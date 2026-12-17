@@ -1,0 +1,8 @@
+{
+  "name": "Kurogane Kanji",
+  "description": "Offline dark-mode Japanese Kanji training studio featuring 1,000 media and daily-life kanji across four adaptive difficulty stages, contextual Japanese sentences, and mastery trials.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

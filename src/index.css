@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", "Noto Sans JP", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans JP", system-ui, sans-serif;
+  --font-kanji: "Shippori Mincho", "Noto Sans JP", serif;
+  --font-jp: "Noto Sans JP", "Plus Jakarta Sans", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: #0a0c10;
+    font-family: var(--font-sans);
+  }
+
+  body {
+    min-height: 100vh;
+    overflow-x: hidden;
+    background-color: #0a0c10;
+    color: #e8ecf2;
+    letter-spacing: 0.008em;
+  }
+}
+
+/* Elegant Anodized Matte Metallic Canvas */
+.metallic-canvas {
+  background-color: #0a0c10;
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% -12%, rgba(92, 108, 138, 0.16), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 88% 18%, rgba(224, 82, 70, 0.06), transparent 60%),
+    radial-gradient(ellipse 60% 50% at 12% 85%, rgba(217, 164, 65, 0.05), transparent 62%),
+    linear-gradient(160deg, #0d1016 0%, #090b0f 48%, #0e1118 100%);
+  position: relative;
+}
+
+.metallic-canvas::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 220px 220px;
+}
+
+/* Matte Anodized Squircle Surface */
+.squircle-panel {
+  border-radius: 26px;
+  background: linear-gradient(155deg, rgba(28, 33, 44, 0.92) 0%, rgba(18, 21, 29, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 20px 50px -24px rgba(0, 0, 0, 0.78);
+}
+
+.squircle-card {
+  border-radius: 22px;
+  background: linear-gradient(160deg, rgba(31, 36, 48, 0.86) 0%, rgba(19, 22, 30, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.065),
+    0 12px 28px -18px rgba(0, 0, 0, 0.72);
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.squircle-card-interactive:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 18px 34px -18px rgba(0, 0, 0, 0.85);
+}
+
+.squircle-card-interactive:active:not(:disabled) {
+  transform: translateY(0px) scale(0.99);
+}
+
+.squircle-btn {
+  border-radius: 16px;
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 160ms ease;
+}
+
+.squircle-btn:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.kanji-monolith {
+  border-radius: 30px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.055), transparent 62%),
+    linear-gradient(170deg, #1b202b 0%, #12151d 100%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 24px 60px -24px rgba(0, 0, 0, 0.85);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes scalePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes gentleShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  45% { transform: translateX(4px); }
+  70% { transform: translateX(-3px); }
+  90% { transform: translateX(2px); }
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-pop {
+  animation: scalePop 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-shake {
+  animation: gentleShake 260ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-pop,
+  .animate-shake,
+  .squircle-card,
+  .squircle-btn {
+    animation: none !important;
+    transition: none !important;
+  }
+}
