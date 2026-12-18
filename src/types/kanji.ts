@@ -22,7 +22,8 @@ export type AuraType =
   | 'reflex'
   | 'blossom'
   | 'eclipse'
-  | 'kiwami';
+  | 'kiwami'
+  | 'scribe';
 
 export type AuraTier = 1 | 2 | 3 | 4 | 5;
 
@@ -60,6 +61,18 @@ export interface KanjiAuraProfile {
   isEvolved: boolean;
 }
 
+export type LexiconDomain = 'daily' | 'shinto' | 'anime';
+
+export interface LexiconEntry {
+  id: string;
+  word: string;
+  reading: string;
+  romaji: string;
+  meaning: string;
+  domain: LexiconDomain;
+  kanjiChars: string[];
+}
+
 export interface KanjiWordExample {
   /** Japanese word containing the target kanji (e.g. "花火") */
   word: string;
@@ -78,6 +91,8 @@ export interface KanjiEntry {
   char: string;
   meaning: string;
   altMeanings: string[];
+  /** Deduplicated full spectrum of valid English senses (primary + alt + enriched nuances) */
+  allMeanings: string[];
   kun: string[];
   on: string[];
   strokes: number;
@@ -86,6 +101,16 @@ export interface KanjiEntry {
   category: KanjiCategory;
   freqRank: number;
   examples: [KanjiWordExample, KanjiWordExample];
+}
+
+export type Mode1QuestionVariant = 'single' | 'select-all';
+
+export interface Mode1Question {
+  kanji: KanjiEntry;
+  variant: Mode1QuestionVariant;
+  /** 1 target meaning for 'single' (dynamically rotated), 2–3 valid meanings for 'select-all' */
+  targetMeanings: string[];
+  choices: string[];
 }
 
 export interface SentenceToken {
@@ -123,6 +148,29 @@ export interface ContextSentence {
   featuredWordEnglish: string;
 }
 
+export interface MasteryXpBreakdown {
+  totalXp: number;
+  recognitionXp: number;
+  noveltyXp: number;
+  selectAllXp: number;
+  forgeXp: number;
+  spacedBonusXp: number;
+  streakBonusXp: number;
+  repeatDecayApplied: boolean;
+  notes: string[];
+}
+
+export interface MasteryRankInfo {
+  rankIndex: number;
+  title: string;
+  japaneseTitle: string;
+  currentXp: number;
+  rankFloorXp: number;
+  nextRankXp: number;
+  progressPct: number;
+  accentHex: string;
+}
+
 export interface KanjiProgress {
   char: string;
   /** Mode 1 stats */
@@ -155,6 +203,17 @@ export interface KanjiProgress {
   fastSolveCount: number;
   noAidCleanCount: number;
   lastStruggleClearedAt: number;
+  /** v3 Active Recall Forge, Multi-Meaning & Mastery XP telemetry */
+  kanjiXp: number;
+  masteredMeanings: string[];
+  typedReadings: string[];
+  typedWordIds: string[];
+  forgeTriggerCount: number;
+  forgePerfectEntries: number;
+  lastForgeRound: number;
+  lastForgeAt: number;
+  sameDayRepeatCount: number;
+  lastRepeatDate: string;
 }
 
 export interface SessionRecord {
@@ -166,6 +225,7 @@ export interface SessionRecord {
   averageScore: number;
   perfectCount: number;
   totalPoints: number;
+  xpEarned?: number;
 }
 
 export interface PlayerSaveData {
@@ -174,6 +234,12 @@ export interface PlayerSaveData {
   sessions: SessionRecord[];
   totalSessionsCompleted: number;
   lastPlayedStage: StageNumber;
+  /** v3 Global Mastery XP, Streak & Lexicon Discovery */
+  totalXp: number;
+  dailyStreak: number;
+  lastActiveDate: string;
+  discoveredWordIds: string[];
+  roundCounter: number;
 }
 
 export interface StageMetadata {
@@ -198,4 +264,13 @@ export interface RoundResultItem {
   hintsUsed: number;
   skipped: boolean;
   detailNote?: string;
+  xpEarned?: number;
+  xpBreakdown?: MasteryXpBreakdown;
+  forgeWordsDiscovered?: string[];
+  forgeReadingsLogged?: string[];
+  forgeXpEarned?: number;
+  forgeEntriesCount?: number;
+  questionVariant?: Mode1QuestionVariant;
+  testedMeanings?: string[];
+  evolvedBadge?: string | null;
 }

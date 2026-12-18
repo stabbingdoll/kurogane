@@ -13,7 +13,7 @@ import { buildMode3Trial } from '../engine/scheduler';
 import { evaluateMode3Score, Mode3Evaluation } from '../engine/scoring';
 import { KanjiEntry, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
-import { KanjiAuraFrame } from './KanjiAuraFrame';
+import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 import { StrokePracticePad } from './StrokePracticePad';
 
 interface Mode3ArenaProps {
@@ -388,9 +388,11 @@ export function Mode3Arena({
                   : 'bg-white/[0.04] border-white/15 text-[#9aa5ba]'
               }`}
             >
-              <span className="font-[var(--font-kanji)] text-5xl leading-none" lang="ja">
-                {currentKanji.char}
-              </span>
+              <LivingKanjiGlyph
+                char={currentKanji.char}
+                progress={progressMap[currentKanji.char]}
+                className="font-[var(--font-kanji)] text-5xl leading-none"
+              />
             </KanjiAuraFrame>
             <div className="flex items-center gap-2 text-lg font-[var(--font-display)] font-semibold text-white">
               {evaluation.masteryEarned && <Award className="w-5 h-5 text-[#d9a441]" />}

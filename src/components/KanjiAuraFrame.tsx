@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
-import { AURA_META, evaluateKanjiAuras } from '../engine/auras';
-import { ActiveAura, KanjiProgress } from '../types/kanji';
+import { AURA_META, evaluateKanjiAuras, getKanjiGlyphFxSpec } from '../engine/auras';
+import { ActiveAura, KanjiAuraProfile, KanjiProgress } from '../types/kanji';
 
 interface KanjiAuraFrameProps {
   progress?: KanjiProgress;
@@ -62,6 +62,7 @@ export function KanjiAuraFrame({
   const blossom = byType.get('blossom');
   const eclipse = byType.get('eclipse');
   const kiwami = byType.get('kiwami');
+  const scribe = byType.get('scribe');
 
   const primary = profile.primaryAura;
   const secondary = profile.auras[1] ?? null;
@@ -416,6 +417,92 @@ export function KanjiAuraFrame({
               ))}
             </div>
           )}
+
+          {/* 9. SCRIBE'S GILT: Calligraphy Gold-Leaf Brush Arcs & Champagne Dust */}
+          {scribe && (
+            <>
+              <svg
+                viewBox="0 0 120 120"
+                className="absolute inset-0 w-full h-full"
+                preserveAspectRatio="none"
+              >
+                <path
+                  d="M12 18 Q60 4 108 18"
+                  fill="none"
+                  stroke={scribe.accentHex}
+                  strokeWidth={scribe.tier >= 4 ? 1.5 : 1.0}
+                  strokeOpacity={0.28 + scribe.tier * 0.11}
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M12 102 Q60 116 108 102"
+                  fill="none"
+                  stroke={scribe.secondaryHex}
+                  strokeWidth={scribe.tier >= 4 ? 1.4 : 0.9}
+                  strokeOpacity={0.24 + scribe.tier * 0.1}
+                  strokeLinecap="round"
+                />
+                {scribe.tier >= 3 && !isCompact && (
+                  <path
+                    d="M16 104 C28 74, 92 46, 104 16"
+                    fill="none"
+                    stroke={scribe.accentHex}
+                    strokeWidth="0.9"
+                    strokeOpacity={0.18 + scribe.tier * 0.06}
+                    strokeDasharray="6 6"
+                  />
+                )}
+              </svg>
+              {scribe.tier >= 2 && (
+                <div
+                  className="aura-gold-sweep absolute inset-y-0 w-12"
+                  style={{
+                    background: `linear-gradient(90deg, transparent, ${scribe.accentHex}34, transparent)`,
+                    animationDuration: scribe.tier >= 4 ? '3.1s' : '4.2s',
+                  }}
+                />
+              )}
+              {!isCompact &&
+                Array.from({ length: Math.min(6, scribe.tier + 1) }).map((_, i) => (
+                  <span
+                    key={`scribe-leaf-${i}`}
+                    className="aura-twinkle absolute rounded-full"
+                    style={{
+                      top: `${16 + ((i * 19) % 68)}%`,
+                      left: `${12 + ((i * 23) % 76)}%`,
+                      width: scribe.tier >= 4 && i % 2 === 0 ? '4px' : '3px',
+                      height: scribe.tier >= 4 && i % 2 === 0 ? '4px' : '3px',
+                      backgroundColor: i % 2 === 0 ? scribe.accentHex : scribe.secondaryHex,
+                      animationDelay: `${(i * 0.48).toFixed(2)}s`,
+                    }}
+                  />
+                ))}
+            </>
+          )}
+
+          {/* APEX FUSION OVERDRIVE RING */}
+          {profile.fusion &&
+            (profile.fusion.id === 'gilded_sovereign' ||
+              profile.fusion.id === 'grand_manuscript' ||
+              profile.fusion.id === 'celestial_convergence') && (
+              <svg
+                viewBox="0 0 120 120"
+                className="absolute inset-0 w-full h-full opacity-95"
+                preserveAspectRatio="xMidYMid slice"
+              >
+                <circle
+                  cx="60"
+                  cy="60"
+                  r={isCompact ? 46 : 51}
+                  fill="none"
+                  stroke={profile.fusion.primaryHex}
+                  strokeWidth={isCompact ? 1.1 : 1.5}
+                  strokeOpacity="0.45"
+                  strokeDasharray="18 7 4 7"
+                  className="aura-orbit-slow"
+                />
+              </svg>
+            )}
         </div>
       )}
 
@@ -562,5 +649,53 @@ export function KanjiAuraFrame({
         </>
       )}
     </div>
+  );
+}
+
+interface LivingKanjiGlyphProps {
+  char: string;
+  progress?: KanjiProgress;
+  profile?: KanjiAuraProfile;
+  justEvolved?: boolean;
+  className?: string;
+}
+
+/**
+ * Renders the kanji character itself with Living Kanji Glyph Typography FX:
+ * neon outer blooms, archetype-specific animated stroke gradients,
+ * named Fusion overdrive palettes, and an evolution surge animation.
+ */
+export function LivingKanjiGlyph({
+  char,
+  progress,
+  profile: explicitProfile,
+  justEvolved = false,
+  className = '',
+}: LivingKanjiGlyphProps) {
+  const computedProfile = useMemo(
+    () => explicitProfile ?? evaluateKanjiAuras(progress),
+    [explicitProfile, progress]
+  );
+  const spec = useMemo(() => getKanjiGlyphFxSpec(computedProfile), [computedProfile]);
+
+  const inlineStyle = useMemo(
+    () =>
+      ({
+        '--glyph-c1': spec.primaryHex,
+        '--glyph-c2': spec.secondaryHex,
+      }) as React.CSSProperties,
+    [spec.primaryHex, spec.secondaryHex]
+  );
+
+  return (
+    <span
+      data-testid="living-kanji-glyph"
+      data-glyph-tier={spec.tier}
+      data-glyph-fx={spec.archetypeKey}
+      style={inlineStyle}
+      className={`${spec.className} ${justEvolved ? 'living-kanji-glyph--surge' : ''} ${className}`}
+    >
+      {char}
+    </span>
   );
 }

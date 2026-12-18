@@ -1,14 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
+import { ALL_KANJI, getKanjiByChar, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
+import {
+  ALL_LEXICON_ENTRIES,
+  getLexiconForKanji,
+  LEXICON_DOMAIN_COUNTS,
+  LEXICON_TOTAL_COUNT,
+} from '../data/lexiconIndex';
 import {
   buildContextSentence,
   buildMode1Hints,
   buildSimpleSpecializedSentence,
   getUnifiedReadings,
 } from '../data/sentenceEngine';
-import { kanaToRomaji, katakanaToHiragana } from '../utils/japanese';
-import { evaluateKanjiAuras } from './auras';
+import {
+  applyHiraganaModifier,
+  kanaToRomaji,
+  katakanaToHiragana,
+  romajiToHiragana,
+} from '../utils/japanese';
+import {
+  detectAuraEvolution,
+  evaluateKanjiAuras,
+  getKanjiGlyphFxSpec,
+} from './auras';
+import { computeMode1MasteryXp, getMasteryRank, MASTERY_RANKS } from './masteryXp';
 import {
   computeStruggleIndex,
   evaluateMode1Score,
@@ -22,6 +38,7 @@ import {
 } from './scoring';
 import {
   buildMode1Choices,
+  buildMode1Question,
   buildMode25SentenceOptions,
   buildMode2KanjiOptions,
   buildMode3Trial,
@@ -34,6 +51,8 @@ import {
   selectSpecializedLessonQueue,
 } from './scheduler';
 import {
+  applyForgeEntryOutcome,
+  applyForgeTriggered,
   applyMode1Outcome,
   applyMode2Outcome,
   applyMode3Outcome,
@@ -42,6 +61,7 @@ import {
   createEmptySaveData,
   normalizePlayerSave,
 } from './storage';
+import { evaluateForgeSubmission, predictGoldenForgeTrigger } from './typingForge';
 
 test('catalog contains exactly 1,000 unique valid kanji across 4 stages with scaled choice counts', () => {
   assert.equal(ALL_KANJI.length, 1000);
@@ -537,7 +557,376 @@ test('Living Kanji Evolution Auras evaluate all 8 archetypes, 5 tiers, overlappi
       } as never,
     },
   });
-  assert.equal(migrated.version, 2);
+  assert.equal(migrated.version, 3);
   assert.equal(migrated.progress['買'].consecutiveFailures, 0);
   assert.equal(migrated.progress['買'].historicalStrugglePeak, 2);
+});
+
+test('5,000+ Japanese Manuscript Lexicon covers Daily, Shinto, and Anime domains with clean kanji cross-indexing', () => {
+  assert.ok(LEXICON_TOTAL_COUNT >= 5000, `Expected >= 5000 words, got ${LEXICON_TOTAL_COUNT}`);
+  assert.equal(ALL_LEXICON_ENTRIES.length, LEXICON_TOTAL_COUNT);
+  assert.ok(LEXICON_DOMAIN_COUNTS.daily >= 2500);
+  assert.ok(LEXICON_DOMAIN_COUNTS.shinto >= 800);
+  assert.ok(LEXICON_DOMAIN_COUNTS.anime >= 1000);
+
+  for (const e of ALL_LEXICON_ENTRIES) {
+    assert.ok(e.word.length > 0 && e.reading.length > 0 && e.meaning.length > 0);
+  }
+
+  const kamiWords = getLexiconForKanji('神');
+  assert.ok(kamiWords.length >= 15, `Expected many 神 words, got ${kamiWords.length}`);
+  assert.ok(kamiWords.some((w) => w.word === '神社' && w.reading === 'じんじゃ'));
+
+  const isekaiWords = getLexiconForKanji('異');
+  assert.ok(isekaiWords.some((w) => w.word === '異世界' && w.reading === 'いせかい'));
+
+  // Every kanji in catalog now has multiple nuanced meanings in allMeanings[]
+  const multiSenseCount = ALL_KANJI.filter((k) => k.allMeanings.length >= 2).length;
+  assert.equal(multiSenseCount, 1000, 'All 1,000 kanji should expose >= 2 nuanced meanings');
+});
+
+test('Mode 1 question builder rotates unmastered nuances and generates valid Select-All bonus cards', () => {
+  const stage1 = KANJI_BY_STAGE[1];
+  const target = getKanjiByChar('生') ?? stage1[0];
+  assert.ok(target.allMeanings.length >= 3);
+
+  // Rotating single-sense prefers an unmastered nuance when primary is already mastered
+  const prog = {
+    ...createEmptyKanjiProgress(target.char),
+    seenCount: 2,
+    correctCount: 2,
+    masteredMeanings: [target.allMeanings[0]],
+  };
+  const qSingle = buildMode1Question({
+    target,
+    stagePool: stage1,
+    allPool: ALL_KANJI,
+    choiceCount: 6,
+    progress: prog,
+    questionIndex: 0,
+    forceVariant: 'single',
+    rng: () => 0.1,
+  });
+  assert.equal(qSingle.variant, 'single');
+  assert.equal(qSingle.targetMeanings.length, 1);
+  assert.notEqual(qSingle.targetMeanings[0], target.allMeanings[0]);
+  assert.equal(qSingle.choices.length, 6);
+  assert.ok(qSingle.choices.includes(qSingle.targetMeanings[0]));
+
+  // Select-All multi-meaning card has 2-3 valid targets and zero duplicate glosses
+  const qMulti = buildMode1Question({
+    target,
+    stagePool: stage1,
+    allPool: ALL_KANJI,
+    choiceCount: 8,
+    progress: prog,
+    questionIndex: 2,
+    forceVariant: 'select-all',
+    rng: () => 0.2,
+  });
+  assert.equal(qMulti.variant, 'select-all');
+  assert.ok(qMulti.targetMeanings.length >= 2 && qMulti.targetMeanings.length <= 3);
+  assert.equal(qMulti.choices.length, 8);
+  for (const m of qMulti.targetMeanings) {
+    assert.ok(qMulti.choices.includes(m));
+  }
+});
+
+test('Golden Active Recall Forge enforces 0-hint gate, anti-farming cooldown, multi-script scoring, fuzzy tolerance, and Hiragana modifiers', () => {
+  assert.equal(romajiToHiragana('jinja'), 'じんじゃ');
+  assert.equal(romajiToHiragana('gakkou'), 'がっこう');
+  assert.equal(applyHiraganaModifier('か', 'dakuten'), 'が');
+  assert.equal(applyHiraganaModifier('は', 'handakuten'), 'ぱ');
+  assert.equal(applyHiraganaModifier('や', 'small'), 'ゃ');
+
+  const kami = getKanjiByChar('神')!;
+  const readyProgress = {
+    ...createEmptyKanjiProgress('神'),
+    seenCount: 3,
+    correctCount: 3,
+    totalScore: 290,
+    streak: 3,
+  };
+
+  // Gate 1: Rejects if hints used or wrong guess
+  const blockedByHint = predictGoldenForgeTrigger({
+    kanji: kami,
+    progress: readyProgress,
+    wrongAttempts: 0,
+    hintsUsed: 1,
+    usedIDontKnow: false,
+    skipped: false,
+    roundCounter: 2,
+    triggersInThisRound: 0,
+    cardIndexInRound: 1,
+    totalCardsInRound: 10,
+  });
+  assert.equal(blockedByHint.shouldTrigger, false);
+
+  // Clean zero-hint first-guess triggers cleanly
+  const allowed = predictGoldenForgeTrigger({
+    kanji: kami,
+    progress: readyProgress,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    usedIDontKnow: false,
+    skipped: false,
+    roundCounter: 3,
+    triggersInThisRound: 0,
+    cardIndexInRound: 1,
+    totalCardsInRound: 10,
+  });
+  assert.equal(allowed.shouldTrigger, true);
+
+  // Anti-farming cooldown blocks immediately triggering again on same kanji in next round
+  const cooledDown = predictGoldenForgeTrigger({
+    kanji: kami,
+    progress: { ...readyProgress, forgeTriggerCount: 1, lastForgeRound: 3, lastForgeAt: 10_000 },
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    usedIDontKnow: false,
+    skipped: false,
+    roundCounter: 4,
+    triggersInThisRound: 0,
+    cardIndexInRound: 2,
+    totalCardsInRound: 10,
+    nowMs: 20_000,
+  });
+  assert.equal(cooledDown.shouldTrigger, false);
+
+  // Script tier payouts: Native Kanji > Native Kana > Exact Romaji > Fuzzy Close
+  const wordKanji = evaluateForgeSubmission({
+    rawInput: '神社',
+    kanji: kami,
+    progress: readyProgress,
+    sessionReadings: [],
+    sessionWordIds: [],
+    dailyStreak: 1,
+  });
+  assert.equal(wordKanji.accepted, true);
+  assert.equal(wordKanji.entry?.kind, 'word');
+  assert.equal(wordKanji.entry?.scriptTier, 'kanji_native');
+  assert.equal(wordKanji.entry?.isFirstDiscovery, true);
+
+  const wordKana = evaluateForgeSubmission({
+    rawInput: 'じんじゃ',
+    kanji: kami,
+    progress: readyProgress,
+    sessionReadings: [],
+    sessionWordIds: [],
+    dailyStreak: 1,
+  });
+  assert.equal(wordKana.accepted, true);
+  assert.equal(wordKana.entry?.scriptTier, 'kana_native');
+
+  const wordRomaji = evaluateForgeSubmission({
+    rawInput: 'jinja',
+    kanji: kami,
+    progress: readyProgress,
+    sessionReadings: [],
+    sessionWordIds: [],
+    dailyStreak: 1,
+  });
+  assert.equal(wordRomaji.accepted, true);
+  assert.equal(wordRomaji.entry?.scriptTier, 'romaji_exact');
+
+  const wordFuzzy = evaluateForgeSubmission({
+    rawInput: 'jinjo',
+    kanji: kami,
+    progress: readyProgress,
+    sessionReadings: [],
+    sessionWordIds: [],
+    dailyStreak: 1,
+  });
+  assert.equal(wordFuzzy.accepted, true);
+  assert.equal(wordFuzzy.entry?.scriptTier, 'fuzzy_close');
+  assert.ok(wordFuzzy.entry?.fuzzyCorrection);
+
+  assert.ok(wordKanji.entry!.xpAwarded > wordKana.entry!.xpAwarded);
+  assert.ok(wordKana.entry!.xpAwarded > wordRomaji.entry!.xpAwarded);
+  assert.ok(wordRomaji.entry!.xpAwarded > wordFuzzy.entry!.xpAwarded);
+
+  // Repeat memory recall pays ~40% of First Discovery (anti-farming)
+  const wordRepeat = evaluateForgeSubmission({
+    rawInput: '神社',
+    kanji: kami,
+    progress: { ...readyProgress, typedWordIds: [wordKanji.entry!.canonicalId] },
+    sessionReadings: [],
+    sessionWordIds: [],
+    dailyStreak: 1,
+  });
+  assert.equal(wordRepeat.accepted, true);
+  assert.equal(wordRepeat.entry?.isFirstDiscovery, false);
+  assert.ok(wordRepeat.entry!.xpAwarded < wordKanji.entry!.xpAwarded * 0.5);
+
+  // Caps: max 2 readings & max 2 words per Forge event
+  const r1 = evaluateForgeSubmission({
+    rawInput: 'かみ',
+    kanji: kami,
+    progress: readyProgress,
+    sessionReadings: [],
+    sessionWordIds: [],
+  });
+  const r2 = evaluateForgeSubmission({
+    rawInput: 'しん',
+    kanji: kami,
+    progress: readyProgress,
+    sessionReadings: [r1.entry!.canonicalId],
+    sessionWordIds: [],
+  });
+  const r3Blocked = evaluateForgeSubmission({
+    rawInput: 'じん',
+    kanji: kami,
+    progress: readyProgress,
+    sessionReadings: [r1.entry!.canonicalId, r2.entry!.canonicalId],
+    sessionWordIds: [],
+  });
+  assert.equal(r1.accepted, true);
+  assert.equal(r2.accepted, true);
+  assert.equal(r3Blocked.accepted, false);
+});
+
+test('Grindy Mastery XP economy decays same-day repeats while rewarding novelty, Select-All, spaced recall, and ranks', () => {
+  assert.equal(MASTERY_RANKS.length, 12);
+  assert.equal(getMasteryRank(0).rankIndex, 0);
+  assert.equal(getMasteryRank(60000).rankIndex, 11);
+
+  const now = 1_750_000_000_000;
+  const freshXp = computeMode1MasteryXp({
+    score: 100,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    skipped: false,
+    variant: 'single',
+    testedMeanings: ['god'],
+    prevProgress: undefined,
+    dailyStreak: 1,
+    nowMs: now,
+  });
+
+  // Same-day repeat of already-mastered meaning suffers steep decay
+  const repeatProgress = {
+    ...createEmptyKanjiProgress('神'),
+    seenCount: 3,
+    correctCount: 3,
+    masteredMeanings: ['god'],
+    sameDayRepeatCount: 2,
+    lastRepeatDate: new Date(now).toISOString().slice(0, 10),
+    lastSeenAt: now - 300_000,
+  };
+  const decayedXp = computeMode1MasteryXp({
+    score: 100,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    skipped: false,
+    variant: 'single',
+    testedMeanings: ['god'],
+    prevProgress: repeatProgress,
+    dailyStreak: 1,
+    nowMs: now,
+  });
+  assert.equal(decayedXp.repeatDecayApplied, true);
+  assert.ok(decayedXp.totalXp < freshXp.totalXp / 3);
+
+  // Select-All + 24h+ spaced recall + 5-day streak pays generously
+  const spacedMultiXp = computeMode1MasteryXp({
+    score: 100,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    skipped: false,
+    variant: 'select-all',
+    testedMeanings: ['deity', 'spirit'],
+    prevProgress: {
+      ...createEmptyKanjiProgress('神'),
+      seenCount: 2,
+      correctCount: 2,
+      masteredMeanings: ['god'],
+      lastSeenAt: now - 30 * 3_600_000,
+    },
+    dailyStreak: 5,
+    nowMs: now,
+  });
+  assert.ok(spacedMultiXp.selectAllXp >= 48);
+  assert.ok(spacedMultiXp.spacedBonusXp >= 38);
+  assert.ok(spacedMultiXp.streakBonusXp > 0);
+  assert.ok(spacedMultiXp.totalXp > freshXp.totalXp * 2);
+});
+
+test('9th Aura Scribe Gilt, high-tier synergies (Grand Manuscript & Gilded Sovereign), and Living Kanji Glyph FX work deterministically', () => {
+  let save = createEmptySaveData();
+  save = applyForgeTriggered(save, '神', 1000);
+  save = applyForgeEntryOutcome(save, {
+    char: '神',
+    kind: 'reading',
+    canonicalId: 'かみ',
+    xpAwarded: 74,
+    isPerfectScript: true,
+    nowMs: 1100,
+  });
+  const afterOne = evaluateKanjiAuras(save.progress['神']);
+  assert.ok(afterOne.auras.some((a) => a.type === 'scribe' && a.tier === 1));
+
+  // Add second reading + words -> evolves Scribe's Gilt higher
+  save = applyForgeEntryOutcome(save, {
+    char: '神',
+    kind: 'word',
+    canonicalId: '神社|じんじゃ',
+    xpAwarded: 184,
+    isPerfectScript: true,
+    nowMs: 1200,
+  });
+  const afterTwo = evaluateKanjiAuras(save.progress['神']);
+  const evo = detectAuraEvolution(afterOne, afterTwo);
+  assert.ok(evo !== null, 'Expected live aura evolution event from Scribe I -> II');
+  assert.ok(save.discoveredWordIds.includes('神社|じんじゃ'));
+
+  // Grand Manuscript Fusion (Scribe II+ + Ink Blossom II+)
+  const manuscript = evaluateKanjiAuras({
+    ...createEmptyKanjiProgress('神'),
+    seenCount: 2,
+    correctCount: 2,
+    totalScore: 200,
+    mode2Attempts: 2,
+    mode2Correct: 2,
+    mode2TotalScore: 195,
+    solvedSentenceIds: ['s0', 's1'],
+    typedReadings: ['かみ', 'しん'],
+    typedWordIds: ['神社|じんじゃ', '神様|かみさま'],
+    forgePerfectEntries: 3,
+    forgeTriggerCount: 2,
+  });
+  assert.equal(manuscript.fusion?.id, 'grand_manuscript');
+  const manuscriptFx = getKanjiGlyphFxSpec(manuscript);
+  assert.equal(manuscriptFx.isFusion, true);
+  assert.ok(manuscriptFx.className.includes('glyph-fx-fusion-grand_manuscript'));
+
+  // Gilded Sovereign Fusion (Apex Scribe + 3+ other Tier II+ auras)
+  const gilded = evaluateKanjiAuras({
+    ...createEmptyKanjiProgress('神'),
+    seenCount: 8,
+    correctCount: 7,
+    wrongCount: 2,
+    totalScore: 760,
+    recentScores: [100, 100, 100, 100],
+    streak: 6,
+    historicalStrugglePeak: 3,
+    specializedCompletions: 2,
+    fastSolveCount: 6,
+    noAidCleanCount: 8,
+    mode2Attempts: 3,
+    mode2Correct: 3,
+    mode2TotalScore: 295,
+    solvedSentenceIds: ['k0', 'k1'],
+    mastered: true,
+    mode3Attempts: 1,
+    mode3BestScore: 100,
+    typedReadings: ['かみ', 'しん'],
+    typedWordIds: ['神社|じんじゃ', '神様|かみさま', '神道|しんとう'],
+    forgePerfectEntries: 5,
+    forgeTriggerCount: 3,
+  });
+  assert.equal(gilded.fusion?.id, 'gilded_sovereign');
+  const gildedFx = getKanjiGlyphFxSpec(gilded);
+  assert.equal(gildedFx.tier, 5);
+  assert.ok(gildedFx.className.includes('glyph-fx-fusion-gilded_sovereign'));
 });

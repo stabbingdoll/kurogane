@@ -13,7 +13,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
+import { LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
 import { evaluateKanjiAuras } from '../engine/auras';
+import { getMasteryRank } from '../engine/masteryXp';
 import { getStrugglingKanji } from '../engine/scheduler';
 import {
   isKanjiAcquainted,
@@ -58,6 +60,8 @@ export function StageHub({
     [save.progress]
   );
   const specializedUnlocked = strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD;
+
+  const rankInfo = useMemo(() => getMasteryRank(save.totalXp), [save.totalXp]);
 
   const globalStats = useMemo(() => {
     let seen = 0;
@@ -163,55 +167,111 @@ export function StageHub({
               Kurogane Kanji
             </h1>
             <p className="text-xs sm:text-sm text-[#8f99ad]">
-              1,000 Media &amp; Daily-Life Kanji · Offline Local Progress
+              1,000 Kanji · {LEXICON_TOTAL_COUNT.toLocaleString()}-Word Manuscript Lexicon · Offline Local Progress
             </p>
           </div>
         </div>
 
         <button
           type="button"
+          data-testid="open-codex-btn"
           onClick={onOpenCodex}
-          className="squircle-btn inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#e6ecf6] bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 whitespace-nowrap"
+          className="squircle-btn inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#e6ecf6] bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 whitespace-nowrap cursor-pointer"
         >
-          <BookOpen className="w-4 h-4 text-[#d9a441]" />
-          1,000 Kanji Codex
+          <BookOpen className="w-4 h-4 text-[#f5d076]" />
+          Codex &amp; {LEXICON_TOTAL_COUNT.toLocaleString()} Lexicon
         </button>
       </div>
 
-      {/* Global Progress Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 my-5">
-        <div className="squircle-card px-4 py-3.5">
-          <div className="text-xs text-[#8994a9]">Kanji Encountered</div>
-          <div className="font-mono tabular-nums text-xl sm:text-2xl font-semibold text-white mt-0.5">
-            {globalStats.seen}
-            <span className="text-xs sm:text-sm font-normal text-[#788296]"> / 1,000</span>
+      {/* Mastery Rank & Long-Term Progress Strip */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 my-5">
+        {/* Mastery Rank Progress Card */}
+        <div
+          data-testid="mastery-rank-card"
+          className="lg:col-span-5 squircle-card px-4 py-3.5 flex flex-col justify-between gap-2.5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] uppercase tracking-[0.12em] text-[#98a3b8]">
+                Mastery Rank {rankInfo.rankIndex + 1} / 12
+              </div>
+              <div className="flex items-baseline gap-2 mt-0.5 flex-wrap">
+                <span
+                  className="font-[var(--font-display)] text-lg sm:text-xl font-semibold text-white"
+                  style={{ color: rankInfo.accentHex }}
+                >
+                  {rankInfo.title}
+                </span>
+                <span className="font-[var(--font-jp)] text-xs text-[#9aa5ba]" lang="ja">
+                  {rankInfo.japaneseTitle}
+                </span>
+              </div>
+            </div>
+
+            <div className="text-right shrink-0">
+              <div className="font-mono tabular-nums text-sm font-semibold text-[#f5d076]">
+                {rankInfo.currentXp.toLocaleString()} XP
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-[#8d98ad]">
+                {save.dailyStreak > 0 ? `${save.dailyStreak}d streak` : 'Day 1'}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${Math.max(rankInfo.progressPct, rankInfo.currentXp > 0 ? 4 : 0)}%`,
+                  background: `linear-gradient(90deg, ${rankInfo.accentHex}, #f5d076)`,
+                }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#8994a9]">
+              <span>{rankInfo.progressPct}% to next rank</span>
+              <span>Next: {rankInfo.nextRankXp.toLocaleString()} XP</span>
+            </div>
           </div>
         </div>
 
-        <div className="squircle-card px-4 py-3.5">
-          <div className="text-xs text-[#8994a9]">Acquainted (Mode 2 Ready)</div>
-          <div className="font-mono tabular-nums text-xl sm:text-2xl font-semibold text-[#68e6b0] mt-0.5">
-            {globalStats.acquainted}
-            <span className="text-xs sm:text-sm font-normal text-[#788296]"> / 1,000</span>
+        {/* 3 Companion Mastery Counters */}
+        <div className="lg:col-span-7 grid grid-cols-3 gap-3">
+          <div className="squircle-card px-3.5 sm:px-4 py-3.5 flex flex-col justify-between">
+            <div className="text-xs text-[#8994a9]">Kanji Seen / Acq</div>
+            <div className="font-mono tabular-nums text-lg sm:text-2xl font-semibold text-white mt-1">
+              {globalStats.seen}
+              <span className="text-xs font-normal text-[#68e6b0] ml-1.5">
+                ({globalStats.acquainted} acq)
+              </span>
+            </div>
+            <div className="text-[11px] text-[#788296] mt-0.5 font-mono tabular-nums">
+              of 1,000 Kanji
+            </div>
           </div>
-        </div>
 
-        <div className="squircle-card px-4 py-3.5">
-          <div className="text-xs text-[#8994a9]">Evolved Auras Active</div>
-          <div className="font-mono tabular-nums text-xl sm:text-2xl font-semibold text-[#9ad8ff] mt-0.5">
-            {globalStats.evolved}
-            <span className="text-xs sm:text-sm font-normal text-[#788296]"> glowing</span>
+          <div className="squircle-card px-3.5 sm:px-4 py-3.5 flex flex-col justify-between">
+            <div className="text-xs text-[#8994a9]">Lexicon &amp; Auras</div>
+            <div className="font-mono tabular-nums text-lg sm:text-2xl font-semibold text-[#9ad8ff] mt-1">
+              {save.discoveredWordIds.length}
+              <span className="text-xs font-normal text-[#788296]">
+                {' '}
+                / {LEXICON_TOTAL_COUNT.toLocaleString()}
+              </span>
+            </div>
+            <div className="text-[11px] text-[#8d98ad] mt-0.5 font-mono tabular-nums">
+              {globalStats.evolved} living glyph auras
+            </div>
           </div>
-        </div>
 
-        <div className="squircle-card px-4 py-3.5">
-          <div className="text-xs text-[#8994a9]">Mastered Seals 「極」</div>
-          <div className="font-mono tabular-nums text-xl sm:text-2xl font-semibold text-[#f3cf7c] mt-0.5">
-            {globalStats.mastered}
-            <span className="text-xs sm:text-sm font-normal text-[#788296]">
-              {' '}
-              · {save.totalSessionsCompleted} runs
-            </span>
+          <div className="squircle-card px-3.5 sm:px-4 py-3.5 flex flex-col justify-between">
+            <div className="text-xs text-[#8994a9]">Kiwami Seals 「極」</div>
+            <div className="font-mono tabular-nums text-lg sm:text-2xl font-semibold text-[#f3cf7c] mt-1">
+              {globalStats.mastered}
+            </div>
+            <div className="text-[11px] text-[#788296] mt-0.5 font-mono tabular-nums">
+              {save.totalSessionsCompleted} sessions logged
+            </div>
           </div>
         </div>
       </div>
@@ -364,7 +424,8 @@ export function StageHub({
                   </h3>
                 </div>
                 <p className="text-xs sm:text-sm text-[#9aa5ba] leading-relaxed">
-                  {stageMeta.mode1ChoiceCount} multiple-choice meanings with &ldquo;I Don&apos;t Know&rdquo;, up to 2 phonetic hints, skip, living kanji auras, and adaptive spaced repetition.
+                  {stageMeta.mode1ChoiceCount} scaled choices mixing rotating nuances &amp; Select-All multi-meaning rounds, plus the{' '}
+                  <span className="text-[#f5d076] font-medium">Golden Active Recall Forge</span> on zero-hint first guesses.
                 </p>
                 <div className="text-xs text-[#7c869b] pt-0.5 font-mono tabular-nums">
                   {activeStats.seen} / {activeStats.total} seen · {activeRoundCount} rounds · {stageMeta.mode1ChoiceCount} choices

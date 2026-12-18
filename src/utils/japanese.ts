@@ -156,3 +156,204 @@ export function readingStem(reading: string): string {
   const idx = reading.indexOf('.');
   return idx >= 0 ? reading.slice(0, idx) : reading;
 }
+
+/** Extracts all unique CJK Unified Ideographs from a Japanese word/string in order. */
+export function extractKanjiChars(text: string): string[] {
+  const matches = text.match(/[\u4e00-\u9faf]/g);
+  if (!matches) return [];
+  return Array.from(new Set(matches));
+}
+
+/** True if string contains only hiragana/katakana/long-vowel marks (no kanji or latin). */
+export function isPureKana(text: string): boolean {
+  const cleaned = text.trim();
+  return cleaned.length > 0 && /^[\u3041-\u3096\u30a1-\u30f6ー]+$/.test(cleaned);
+}
+
+/** True if string contains ASCII latin letters (romaji). */
+export function containsLatin(text: string): boolean {
+  return /[a-zA-Z]/.test(text);
+}
+
+/** Strips macrons and accents from romaji for forgiving comparison ("ō" -> "ou"/"o"). */
+export function stripRomajiMacrons(romaji: string, expandLong = false): string {
+  const map: Record<string, string> = expandLong
+    ? { ā: 'aa', ī: 'ii', ū: 'uu', ē: 'ei', ō: 'ou' }
+    : { ā: 'a', ī: 'i', ū: 'u', ē: 'e', ō: 'o' };
+  return romaji
+    .toLowerCase()
+    .replace(/[āīūēō]/g, (m) => map[m] ?? m)
+    .replace(/['’\-.\s]/g, '');
+}
+
+const ROMAJI_TO_HIRA_TABLE: Array<[string, string]> = [
+  ['ltsu', 'っ'], ['xtsu', 'っ'],
+  ['sha', 'しゃ'], ['shi', 'し'], ['shu', 'しゅ'], ['sho', 'しょ'], ['she', 'しぇ'],
+  ['cha', 'ちゃ'], ['chi', 'ち'], ['chu', 'ちゅ'], ['cho', 'ちょ'], ['che', 'ちぇ'],
+  ['tsu', 'つ'], ['dzu', 'づ'],
+  ['kya', 'きゃ'], ['kyu', 'きゅ'], ['kyo', 'きょ'],
+  ['gya', 'ぎゃ'], ['gyu', 'ぎゅ'], ['gyo', 'ぎょ'],
+  ['sya', 'しゃ'], ['syu', 'しゅ'], ['syo', 'しょ'],
+  ['zya', 'じゃ'], ['zyu', 'じゅ'], ['zyo', 'じょ'],
+  ['jya', 'じゃ'], ['jyu', 'じゅ'], ['jyo', 'じょ'],
+  ['tya', 'ちゃ'], ['tyu', 'ちゅ'], ['tyo', 'ちょ'],
+  ['cya', 'ちゃ'], ['cyu', 'ちゅ'], ['cyo', 'ちょ'],
+  ['dya', 'ぢゃ'], ['dyu', 'ぢゅ'], ['dyo', 'ぢょ'],
+  ['nya', 'にゃ'], ['nyu', 'にゅ'], ['nyo', 'にょ'],
+  ['hya', 'ひゃ'], ['hyu', 'ひゅ'], ['hyo', 'ひょ'],
+  ['bya', 'びゃ'], ['byu', 'びゅ'], ['byo', 'びょ'],
+  ['pya', 'ぴゃ'], ['pyu', 'ぴゅ'], ['pyo', 'ぴょ'],
+  ['mya', 'みゃ'], ['myu', 'みゅ'], ['myo', 'みょ'],
+  ['rya', 'りゃ'], ['ryu', 'りゅ'], ['ryo', 'りょ'],
+  ['lya', 'ゃ'], ['lyu', 'ゅ'], ['lyo', 'ょ'],
+  ['xya', 'ゃ'], ['xyu', 'ゅ'], ['xyo', 'ょ'],
+  ['ja', 'じゃ'], ['ji', 'じ'], ['ju', 'じゅ'], ['je', 'じぇ'], ['jo', 'じょ'],
+  ['fa', 'ふぁ'], ['fi', 'ふぃ'], ['fe', 'ふぇ'], ['fo', 'ふぉ'], ['fu', 'ふ'],
+  ['ka', 'か'], ['ki', 'き'], ['ku', 'く'], ['ke', 'け'], ['ko', 'こ'],
+  ['ga', 'が'], ['gi', 'ぎ'], ['gu', 'ぐ'], ['ge', 'げ'], ['go', 'ご'],
+  ['sa', 'さ'], ['si', 'し'], ['su', 'す'], ['se', 'せ'], ['so', 'そ'],
+  ['za', 'ざ'], ['zi', 'じ'], ['zu', 'ず'], ['ze', 'ぜ'], ['zo', 'ぞ'],
+  ['ta', 'た'], ['ti', 'ち'], ['tu', 'つ'], ['te', 'て'], ['to', 'と'],
+  ['da', 'だ'], ['di', 'ぢ'], ['du', 'づ'], ['de', 'で'], ['do', 'ど'],
+  ['na', 'な'], ['ni', 'に'], ['nu', 'ぬ'], ['ne', 'ね'], ['no', 'の'],
+  ['ha', 'は'], ['hi', 'ひ'], ['hu', 'ふ'], ['he', 'へ'], ['ho', 'ほ'],
+  ['ba', 'ば'], ['bi', 'び'], ['bu', 'ぶ'], ['be', 'べ'], ['bo', 'ぼ'],
+  ['pa', 'ぱ'], ['pi', 'ぴ'], ['pu', 'ぷ'], ['pe', 'ぺ'], ['po', 'ぽ'],
+  ['ma', 'ま'], ['mi', 'み'], ['mu', 'む'], ['me', 'め'], ['mo', 'も'],
+  ['ya', 'や'], ['yu', 'ゆ'], ['yo', 'よ'],
+  ['ra', 'ら'], ['ri', 'り'], ['ru', 'る'], ['re', 'れ'], ['ro', 'ろ'],
+  ['wa', 'わ'], ['wo', 'を'], ['nn', 'ん'], ["n'", 'ん'],
+  ['la', 'ぁ'], ['li', 'ぃ'], ['lu', 'ぅ'], ['le', 'ぇ'], ['lo', 'ぉ'],
+  ['xa', 'ぁ'], ['xi', 'ぃ'], ['xu', 'ぅ'], ['xe', 'ぇ'], ['xo', 'ぉ'],
+  ['a', 'あ'], ['i', 'い'], ['u', 'う'], ['e', 'え'], ['o', 'お'],
+];
+
+/**
+ * Converts Hepburn or Kunrei-shiki Romaji into Hiragana cleanly, handling double
+ * consonants (kk/tt/ss/pp/tch -> っ), trailing/pre-consonant n -> ん, and macrons.
+ */
+export function romajiToHiragana(raw: string): string {
+  const s = raw
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/ā/g, 'aa')
+    .replace(/ī/g, 'ii')
+    .replace(/ū/g, 'uu')
+    .replace(/ē/g, 'ei')
+    .replace(/ō/g, 'ou')
+    .replace(/[\s\-_]/g, '');
+
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    // Handle tch -> っち
+    if (s.slice(i, i + 3) === 'tch') {
+      out += 'っ';
+      i += 1;
+      continue;
+    }
+
+    // Handle doubled consonant (e.g. kk, tt, pp, ss, gg, zz, dd, bb, rr, hh)
+    if (
+      i + 1 < s.length &&
+      s[i] === s[i + 1] &&
+      /[bcdfghjklmpqrstvwxz]/.test(s[i])
+    ) {
+      out += 'っ';
+      i += 1;
+      continue;
+    }
+
+    let matched = false;
+    for (const [rom, kana] of ROMAJI_TO_HIRA_TABLE) {
+      if (s.startsWith(rom, i)) {
+        out += kana;
+        i += rom.length;
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+
+    // Standalone 'n' or 'm' before b/p/m -> ん
+    if (s[i] === 'n' || (s[i] === 'm' && i + 1 < s.length && /[bpm]/.test(s[i + 1]))) {
+      out += 'ん';
+      i += 1;
+      continue;
+    }
+
+    out += s[i];
+    i += 1;
+  }
+
+  return out;
+}
+
+/** Standard Levenshtein edit distance for fuzzy spelling tolerance in Active Recall Forge. */
+export function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a.length === 0) return b.length;
+  if (b.length === 0) return a.length;
+
+  const prev = new Array<number>(b.length + 1);
+  const curr = new Array<number>(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+
+  return prev[b.length];
+}
+
+/** Dakuten (゛) toggle map for the full on-screen Hiragana keyboard. */
+export const HIRAGANA_DAKUTEN_MAP: Record<string, string> = {
+  か: 'が', き: 'ぎ', く: 'ぐ', け: 'げ', こ: 'ご',
+  さ: 'ざ', し: 'じ', す: 'ず', せ: 'ぜ', そ: 'ぞ',
+  た: 'だ', ち: 'ぢ', つ: 'づ', て: 'で', と: 'ど',
+  は: 'ば', ひ: 'び', ふ: 'ぶ', へ: 'べ', ほ: 'ぼ',
+  う: 'ゔ',
+  が: 'か', ぎ: 'き', ぐ: 'く', げ: 'け', ご: 'こ',
+  ざ: 'さ', じ: 'し', ず: 'す', ぜ: 'せ', ぞ: 'そ',
+  だ: 'た', ぢ: 'ち', づ: 'つ', で: 'て', ど: 'と',
+  ば: 'は', び: 'ひ', ぶ: 'ふ', べ: 'へ', ぼ: 'ほ',
+  ぱ: 'ば', ぴ: 'び', ぷ: 'ぶ', ぺ: 'べ', ぽ: 'ぼ',
+};
+
+/** Handakuten (゜) toggle map for the full on-screen Hiragana keyboard. */
+export const HIRAGANA_HANDAKUTEN_MAP: Record<string, string> = {
+  は: 'ぱ', ひ: 'ぴ', ふ: 'ぷ', へ: 'ぺ', ほ: 'ぽ',
+  ば: 'ぱ', び: 'ぴ', ぶ: 'ぷ', べ: 'ぺ', ぼ: 'ぽ',
+  ぱ: 'は', ぴ: 'ひ', ぷ: 'ふ', ぺ: 'へ', ぽ: 'ほ',
+};
+
+/** Small kana (小) toggle map for the full on-screen Hiragana keyboard. */
+export const HIRAGANA_SMALL_MAP: Record<string, string> = {
+  あ: 'ぁ', い: 'ぃ', う: 'ぅ', え: 'ぇ', お: 'ぉ',
+  や: 'ゃ', ゆ: 'ゅ', よ: 'ょ', つ: 'っ', わ: 'ゎ',
+  ぁ: 'あ', ぃ: 'い', ぅ: 'う', ぇ: 'え', ぉ: 'お',
+  ゃ: 'や', ゅ: 'ゆ', ょ: 'よ', っ: 'つ', ゎ: 'わ',
+};
+
+/** Transforms the trailing character of a hiragana input string via dakuten/handakuten/small toggle. */
+export function applyHiraganaModifier(
+  text: string,
+  modifier: 'dakuten' | 'handakuten' | 'small'
+): string {
+  if (!text) return text;
+  const last = text[text.length - 1];
+  const map =
+    modifier === 'dakuten'
+      ? HIRAGANA_DAKUTEN_MAP
+      : modifier === 'handakuten'
+        ? HIRAGANA_HANDAKUTEN_MAP
+        : HIRAGANA_SMALL_MAP;
+  const replacement = map[last];
+  if (!replacement) return text;
+  return text.slice(0, -1) + replacement;
+}

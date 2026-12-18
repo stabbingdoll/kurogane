@@ -107,6 +107,15 @@ export const AURA_META: Record<AuraType, AuraVisualMeta> = {
     secondaryHex: '#fef08a',
     tagline: 'Sealed via Mode 3 Kiwami Mastery',
   },
+  scribe: {
+    type: 'scribe',
+    label: "Scribe's Gilt",
+    shortLabel: 'Scribe',
+    symbol: '筆',
+    accentHex: '#f5d076',
+    secondaryHex: '#fef3c7',
+    tagline: 'Active Japanese recall forged in gold ink',
+  },
 };
 
 function clampTier(raw: number): AuraTier {
@@ -139,12 +148,17 @@ function makeAura(
 }
 
 /**
- * Pure, deterministic evaluator computing all active overlapping auras (up to 8),
+ * Pure, deterministic evaluator computing all active overlapping auras (up to 9),
  * their individual intensity tiers (I..V), human-readable evolution stories,
  * and named Fusion States from a kanji's KanjiProgress record.
  */
 export function evaluateKanjiAuras(p?: KanjiProgress): KanjiAuraProfile {
-  if (!p || (p.seenCount === 0 && p.specializedCompletions === 0 && !p.mastered)) {
+  const hasForgeActivity =
+    (p?.typedReadings?.length ?? 0) > 0 || (p?.typedWordIds?.length ?? 0) > 0;
+  if (
+    !p ||
+    (p.seenCount === 0 && p.specializedCompletions === 0 && !p.mastered && !hasForgeActivity)
+  ) {
     return {
       auras: [],
       highestTier: 0,
@@ -422,9 +436,63 @@ export function evaluateKanjiAuras(p?: KanjiProgress): KanjiAuraProfile {
     );
   }
 
+  // 9. SCRIBE'S GILT — Active Recall Forge Mastery (typing readings & words in Japanese/romaji)
+  const typedReadingCount = p.typedReadings?.length ?? 0;
+  const typedWordCount = p.typedWordIds?.length ?? 0;
+  const perfectForgeCount = p.forgePerfectEntries ?? 0;
+  const forgeTriggerCount = p.forgeTriggerCount ?? 0;
+  if (typedReadingCount + typedWordCount >= 1) {
+    const scribeScore =
+      typedReadingCount * 1.5 +
+      typedWordCount * 2.3 +
+      Math.min(8, perfectForgeCount) * 0.9 +
+      Math.min(4, forgeTriggerCount) * 0.5;
+
+    let tier: AuraTier = 1;
+    let nextHint: string | null =
+      'Type both a reading and a vocabulary word in the Golden Forge for Kindled (II)';
+    let pct = 28;
+
+    if ((typedReadingCount >= 2 && typedWordCount >= 3 && perfectForgeCount >= 4) || scribeScore >= 13.5) {
+      tier = 5;
+      nextHint = null;
+      pct = 100;
+    } else if ((typedReadingCount >= 2 && typedWordCount >= 2 && perfectForgeCount >= 2) || scribeScore >= 9.5) {
+      tier = 4;
+      nextHint = 'Log 3+ vocabulary words & 4+ native/exact entries for Apex (V)';
+      pct = 82;
+    } else if ((typedReadingCount >= 1 && typedWordCount >= 2) || scribeScore >= 6.4) {
+      tier = 3;
+      nextHint = 'Type 2 readings & 2 words with exact Japanese spelling for Radiant (IV)';
+      pct = 62;
+    } else if ((typedReadingCount >= 1 && typedWordCount >= 1) || typedReadingCount >= 2 || typedWordCount >= 2 || scribeScore >= 3.8) {
+      tier = 2;
+      nextHint = 'Discover more vocabulary compounds containing this kanji for Resonant (III)';
+      pct = 44;
+    }
+
+    const parts: string[] = [];
+    if (typedReadingCount > 0) {
+      parts.push(`${typedReadingCount} reading${typedReadingCount > 1 ? 's' : ''}`);
+    }
+    if (typedWordCount > 0) {
+      parts.push(`${typedWordCount} word${typedWordCount > 1 ? 's' : ''}`);
+    }
+    auras.push(
+      makeAura(
+        'scribe',
+        tier,
+        `Active Recall Forge: typed ${parts.join(' & ')} (${perfectForgeCount} exact/native)`,
+        nextHint,
+        pct
+      )
+    );
+  }
+
   // Sort auras by highest tier first, then priority order
   const PRIORITY_ORDER: AuraType[] = [
     'kiwami',
+    'scribe',
     'flame',
     'sparkle',
     'tempered',
@@ -472,8 +540,25 @@ function detectAuraFusion(auras: ActiveAura[]): AuraFusion | null {
 
   const hasTier = (type: AuraType, minTier = 2) => (byType.get(type)?.tier ?? 0) >= minTier;
 
-  // 1. Celestial Convergence (4+ overlapping auras, at least 3 at Tier II+)
+  // 0. Gilded Sovereign (Apex synergy: Scribe's Gilt II+ combined with 3+ other Tier II+ auras, or Scribe III+ with 2+ other Tier III+ auras)
   const strongCount = auras.filter((a) => a.tier >= 2).length;
+  const otherTier3Count = auras.filter((a) => a.type !== 'scribe' && a.tier >= 3).length;
+  if (
+    hasTier('scribe', 2) &&
+    ((auras.length >= 4 && strongCount >= 4) || (hasTier('scribe', 3) && otherTier3Count >= 2))
+  ) {
+    return {
+      id: 'gilded_sovereign',
+      title: 'Gilded Sovereign',
+      subtitle: `Apex prism-gold synergy: Active Recall Forge crowning ${auras.length} overlapping auras`,
+      symbol: '璽',
+      primaryHex: '#f5d076',
+      secondaryHex: '#a78bfa',
+      components: auras.slice(0, 4).map((a) => a.type),
+    };
+  }
+
+  // 1. Celestial Convergence (4+ overlapping auras, at least 3 at Tier II+)
   if (auras.length >= 4 && strongCount >= 3) {
     return {
       id: 'celestial_convergence',
@@ -486,7 +571,24 @@ function detectAuraFusion(auras: ActiveAura[]): AuraFusion | null {
     };
   }
 
-  // 2. Solar Phoenix (Flame + Sparkle)
+  // 2. Grand Manuscript (Scribe's Gilt + Ink Blossom / Kiwami / Eclipse)
+  if (
+    hasTier('scribe', 2) &&
+    (hasTier('blossom', 2) || hasTier('kiwami', 3) || hasTier('eclipse', 2))
+  ) {
+    const partner = byType.get('blossom') ?? byType.get('kiwami') ?? byType.get('eclipse');
+    return {
+      id: 'grand_manuscript',
+      title: 'Grand Manuscript',
+      subtitle: 'Active reading & vocabulary recall woven with deep Japanese fluency',
+      symbol: '典',
+      primaryHex: '#f5d076',
+      secondaryHex: partner?.accentHex ?? '#f472b6',
+      components: partner ? ['scribe', partner.type] : ['scribe'],
+    };
+  }
+
+  // 3. Solar Phoenix (Flame + Sparkle)
   if (hasTier('flame', 1) && hasTier('sparkle', 1) && (hasTier('flame', 2) || hasTier('sparkle', 2))) {
     return {
       id: 'solar_phoenix',
@@ -499,7 +601,7 @@ function detectAuraFusion(auras: ActiveAura[]): AuraFusion | null {
     };
   }
 
-  // 3. Kintsugi Sovereign (Tempered Gold + Kiwami Crown)
+  // 4. Kintsugi Sovereign (Tempered Gold + Kiwami Crown)
   if (hasTier('tempered', 1) && hasTier('kiwami', 3)) {
     return {
       id: 'kintsugi_sovereign',
@@ -512,7 +614,7 @@ function detectAuraFusion(auras: ActiveAura[]): AuraFusion | null {
     };
   }
 
-  // 4. Prism Tempest (Crystal + Reflex)
+  // 5. Prism Tempest (Crystal + Reflex)
   if (hasTier('crystal', 1) && hasTier('reflex', 1) && (hasTier('crystal', 2) || hasTier('reflex', 2))) {
     return {
       id: 'prism_tempest',
@@ -525,7 +627,7 @@ function detectAuraFusion(auras: ActiveAura[]): AuraFusion | null {
     };
   }
 
-  // 5. Moonlit Sakura (Eclipse + Blossom)
+  // 6. Moonlit Sakura (Eclipse + Blossom)
   if (hasTier('eclipse', 1) && hasTier('blossom', 1) && (hasTier('eclipse', 2) || hasTier('blossom', 2))) {
     return {
       id: 'moonlit_sakura',
@@ -538,7 +640,7 @@ function detectAuraFusion(auras: ActiveAura[]): AuraFusion | null {
     };
   }
 
-  // 6. Wildfire Flash (Flame + Reflex)
+  // 7. Wildfire Flash (Flame + Reflex)
   if (hasTier('flame', 1) && hasTier('reflex', 1)) {
     return {
       id: 'wildfire_flash',
@@ -561,6 +663,118 @@ function detectAuraFusion(auras: ActiveAura[]): AuraFusion | null {
       primaryHex: auras[0].accentHex,
       secondaryHex: auras[1].accentHex,
       components: [auras[0].type, auras[1].type],
+    };
+  }
+
+  return null;
+}
+
+export interface KanjiGlyphFxSpec {
+  tier: 0 | AuraTier;
+  archetypeKey: string;
+  className: string;
+  primaryHex: string;
+  secondaryHex: string;
+  isFusion: boolean;
+}
+
+/**
+ * Maps a KanjiAuraProfile into CSS classes and CSS custom property colors
+ * for Living Kanji Glyph Typography FX applied directly to the kanji font itself.
+ */
+export function getKanjiGlyphFxSpec(profile: KanjiAuraProfile): KanjiGlyphFxSpec {
+  if (!profile.isEvolved || !profile.primaryAura) {
+    return {
+      tier: 0,
+      archetypeKey: 'base',
+      className: 'living-kanji-glyph text-white',
+      primaryHex: '#ffffff',
+      secondaryHex: '#cbd5e1',
+      isFusion: false,
+    };
+  }
+
+  const primary = profile.primaryAura;
+  const tier = profile.highestTier as AuraTier;
+  const primaryHex = profile.fusion?.primaryHex ?? primary.accentHex;
+  const secondaryHex =
+    profile.fusion?.secondaryHex ?? profile.auras[1]?.accentHex ?? primary.secondaryHex;
+
+  if (profile.fusion) {
+    const fusionClass = `glyph-fx-fusion-${profile.fusion.id}`;
+    return {
+      tier,
+      archetypeKey: `fusion:${profile.fusion.id}`,
+      className: `living-kanji-glyph glyph-tier-${tier} glyph-fx-fusion ${fusionClass}`,
+      primaryHex,
+      secondaryHex,
+      isFusion: true,
+    };
+  }
+
+  return {
+    tier,
+    archetypeKey: primary.type,
+    className: `living-kanji-glyph glyph-tier-${tier} glyph-fx-${primary.type}`,
+    primaryHex,
+    secondaryHex,
+    isFusion: false,
+  };
+}
+
+export interface AuraEvolutionEvent {
+  headline: string;
+  detail: string;
+  symbol: string;
+  accentHex: string;
+  isFusion: boolean;
+}
+
+/**
+ * Compares a kanji's aura profile before and after an action (Mode 1 solve or Golden Forge entry)
+ * and returns an Evolution Event whenever an aura activates, upgrades a tier, or unlocks a fusion.
+ */
+export function detectAuraEvolution(
+  before: KanjiAuraProfile,
+  after: KanjiAuraProfile
+): AuraEvolutionEvent | null {
+  if (!after.isEvolved) return null;
+
+  // 1. New or upgraded fusion
+  if (after.fusion && (!before.fusion || before.fusion.id !== after.fusion.id)) {
+    return {
+      headline: `Fusion Unlocked · ${after.fusion.title}`,
+      detail: after.fusion.subtitle,
+      symbol: after.fusion.symbol,
+      accentHex: after.fusion.primaryHex,
+      isFusion: true,
+    };
+  }
+
+  // 2. Upgraded or newly unlocked aura
+  const beforeMap = new Map<AuraType, number>();
+  for (const a of before.auras) beforeMap.set(a.type, a.tier);
+
+  let bestUpgrade: ActiveAura | null = null;
+  for (const a of after.auras) {
+    const prevTier = beforeMap.get(a.type) ?? 0;
+    if (a.tier > prevTier) {
+      if (!bestUpgrade || a.tier > bestUpgrade.tier) {
+        bestUpgrade = a;
+      }
+    }
+  }
+
+  if (bestUpgrade) {
+    const isBrandNew = (beforeMap.get(bestUpgrade.type) ?? 0) === 0;
+    return {
+      headline: isBrandNew
+        ? `Aura Awakened · ${bestUpgrade.label} ${bestUpgrade.romanTier}`
+        : `Evolved · ${bestUpgrade.label} ${bestUpgrade.romanTier} (${bestUpgrade.tierName})`,
+      detail: bestUpgrade.reason,
+      symbol: AURA_META[bestUpgrade.type].symbol,
+      accentHex: bestUpgrade.accentHex,
+      isFusion: false,
     };
   }
 

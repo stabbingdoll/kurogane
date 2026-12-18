@@ -8,6 +8,8 @@ import {
   selectSpecializedLessonQueue,
 } from './engine/scheduler';
 import {
+  applyForgeEntryOutcome,
+  applyForgeTriggered,
   applyMode1Outcome,
   applyMode2Outcome,
   applyMode3Outcome,
@@ -164,8 +166,27 @@ export default function App() {
       hintsUsed: number;
       skipped: boolean;
       elapsedMs?: number;
+      xpEarned?: number;
+      testedMeanings?: string[];
     }) => {
       setSave((prev) => applyMode1Outcome(prev, params));
+    },
+    []
+  );
+
+  const handleForgeTriggered = useCallback((char: string) => {
+    setSave((prev) => applyForgeTriggered(prev, char));
+  }, []);
+
+  const handleForgeEntry = useCallback(
+    (params: {
+      char: string;
+      kind: 'reading' | 'word';
+      canonicalId: string;
+      xpAwarded: number;
+      isPerfectScript: boolean;
+    }) => {
+      setSave((prev) => applyForgeEntryOutcome(prev, params));
     },
     []
   );
@@ -208,6 +229,7 @@ export default function App() {
   const handleFinishSession = useCallback(
     (stage: StageNumber, mode: GameMode, roundCount: number, results: RoundResultItem[]) => {
       const totalPoints = results.reduce((s, r) => s + r.score, 0);
+      const totalXpEarned = results.reduce((s, r) => s + (r.xpEarned ?? 0), 0);
       const averageScore = results.length > 0 ? Math.round(totalPoints / results.length) : 0;
       const perfectThreshold = mode === 'specialized' ? 120 : 95;
       const perfectCount = results.filter((r) => r.score >= perfectThreshold).length;
@@ -220,6 +242,7 @@ export default function App() {
           averageScore,
           perfectCount,
           totalPoints,
+          xpEarned: totalXpEarned,
         })
       );
 
@@ -280,7 +303,11 @@ export default function App() {
             stage={screen.stage}
             queue={screen.queue}
             progressMap={save.progress}
+            dailyStreak={save.dailyStreak}
+            roundCounter={save.roundCounter}
             onRecordAnswer={handleMode1Answer}
+            onForgeTriggered={handleForgeTriggered}
+            onForgeEntry={handleForgeEntry}
             onFinishSession={(results) =>
               handleFinishSession(screen.stage, 'mode1', screen.roundCount, results)
             }
@@ -333,6 +360,8 @@ export default function App() {
             mode={screen.mode}
             results={screen.results}
             progressMap={save.progress}
+            totalXp={save.totalXp}
+            dailyStreak={save.dailyStreak}
             strugglingCount={strugglingCount}
             onStartSpecialized={startSpecializedLesson}
             onPlayAgain={() => startMode(screen.stage, screen.mode, screen.roundCount)}
@@ -348,6 +377,7 @@ export default function App() {
       {codexOpen && (
         <KanjiCodexModal
           progressMap={save.progress}
+          discoveredWordIds={save.discoveredWordIds}
           initialSelectedChar={codexChar}
           onClose={() => setCodexOpen(false)}
         />

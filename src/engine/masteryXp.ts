@@ -1,0 +1,261 @@
+import {
+  KanjiProgress,
+  MasteryRankInfo,
+  MasteryXpBreakdown,
+  Mode1QuestionVariant,
+} from '../types/kanji';
+
+export interface RankTierDef {
+  title: string;
+  japaneseTitle: string;
+  floorXp: number;
+  accentHex: string;
+}
+
+/**
+ * 12 enduring Mastery Ranks designed to span hours and multi-session dedication.
+ * Grinding repeats crawls; discovering new meanings, typing native Japanese compounds
+ * in the Golden Forge, and returning via spaced recall accelerate rank climbs.
+ */
+export const MASTERY_RANKS: RankTierDef[] = [
+  { title: 'Unforged Initiate', japaneseTitle: '見習い', floorXp: 0, accentHex: '#94a3b8' },
+  { title: 'Iron Apprentice', japaneseTitle: '鉄弟子', floorXp: 450, accentHex: '#cbd5e1' },
+  { title: 'Kana Wayfarer', japaneseTitle: '仮名旅人', floorXp: 1200, accentHex: '#7dd3fc' },
+  { title: 'Shrine Scribe', japaneseTitle: '社書生', floorXp: 2400, accentHex: '#34d399' },
+  { title: 'Bladesmith Adept', japaneseTitle: '鍛冶師', floorXp: 4200, accentHex: '#a78bfa' },
+  { title: 'Lexicon Keeper', japaneseTitle: '語彙守', floorXp: 6800, accentHex: '#f472b6' },
+  { title: 'Crimson Scholar', japaneseTitle: '紅学者', floorXp: 10500, accentHex: '#fb7185' },
+  { title: 'Gilded Chronicler', japaneseTitle: '金箔録', floorXp: 15500, accentHex: '#f59e0b' },
+  { title: 'Shinto Archivist', japaneseTitle: '神道典', floorXp: 22000, accentHex: '#eab308' },
+  { title: 'Kiwami Virtuoso', japaneseTitle: '極達人', floorXp: 31000, accentHex: '#fb923c' },
+  { title: 'Obsidian Sovereign', japaneseTitle: '黒鉄王', floorXp: 43000, accentHex: '#38bdf8' },
+  { title: 'Grand Manuscript Master', japaneseTitle: '大典極', floorXp: 60000, accentHex: '#fef08a' },
+];
+
+export function getLocalDateKey(nowMs: number = Date.now()): string {
+  const d = new Date(nowMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function computeNextDailyStreak(
+  prevDate: string,
+  prevStreak: number,
+  nowMs: number = Date.now()
+): { dailyStreak: number; activeDate: string } {
+  const today = getLocalDateKey(nowMs);
+  if (!prevDate) {
+    return { dailyStreak: 1, activeDate: today };
+  }
+  if (prevDate === today) {
+    return { dailyStreak: Math.max(1, prevStreak), activeDate: today };
+  }
+  const yesterday = getLocalDateKey(nowMs - 86_400_000);
+  if (prevDate === yesterday) {
+    return { dailyStreak: Math.max(1, prevStreak) + 1, activeDate: today };
+  }
+  return { dailyStreak: 1, activeDate: today };
+}
+
+export function getMasteryRank(totalXp: number): MasteryRankInfo {
+  const safeXp = Math.max(0, Math.floor(totalXp));
+  let idx = 0;
+  for (let i = MASTERY_RANKS.length - 1; i >= 0; i--) {
+    if (safeXp >= MASTERY_RANKS[i].floorXp) {
+      idx = i;
+      break;
+    }
+  }
+  const current = MASTERY_RANKS[idx];
+  const next = MASTERY_RANKS[idx + 1];
+  const rankFloorXp = current.floorXp;
+  const nextRankXp = next ? next.floorXp : current.floorXp + 20000;
+  const span = Math.max(1, nextRankXp - rankFloorXp);
+  const progressPct = next
+    ? Math.min(100, Math.max(0, Math.round(((safeXp - rankFloorXp) / span) * 100)))
+    : 100;
+
+  return {
+    rankIndex: idx,
+    title: current.title,
+    japaneseTitle: current.japaneseTitle,
+    currentXp: safeXp,
+    rankFloorXp,
+    nextRankXp,
+    progressPct,
+    accentHex: current.accentHex,
+  };
+}
+
+export interface Mode1XpInput {
+  score: number; // 0..100 accuracy quality score
+  wrongAttempts: number;
+  hintsUsed: number;
+  skipped: boolean;
+  variant: Mode1QuestionVariant;
+  testedMeanings: string[];
+  prevProgress?: KanjiProgress;
+  dailyStreak: number;
+  nowMs?: number;
+}
+
+/**
+ * Grindy, novelty-first Mastery XP calculator for Mode 1.
+ * - Base recognition XP is intentionally modest (max 24 XP) and decays steeply on same-day repeats.
+ * - Genuine learning milestones pay heavily: first-time kanji discovery, new meaning nuances,
+ *   Select-All multi-sense sweeps, spaced recall after hours/days away, and daily streak consistency.
+ */
+export function computeMode1MasteryXp(input: Mode1XpInput): MasteryXpBreakdown {
+  const now = input.nowMs ?? Date.now();
+  const today = getLocalDateKey(now);
+  const notes: string[] = [];
+
+  if (input.skipped || input.score <= 0) {
+    return {
+      totalXp: 0,
+      recognitionXp: 0,
+      noveltyXp: 0,
+      selectAllXp: 0,
+      forgeXp: 0,
+      spacedBonusXp: 0,
+      streakBonusXp: 0,
+      repeatDecayApplied: false,
+      notes: ['Moved on — 0 XP'],
+    };
+  }
+
+  const prev = input.prevProgress;
+  const isClean = input.wrongAttempts === 0 && input.hintsUsed === 0;
+  const qualityRatio = Math.max(0.2, Math.min(1, input.score / 100));
+
+  // Base recognition XP is deliberately modest (24 XP max) to prevent mindless score inflation
+  let baseRec = Math.round(24 * qualityRatio);
+
+  // Diminishing returns on raw repetition within the same day or already-mastered single gloss
+  const sameDayRepeats =
+    prev && prev.lastRepeatDate === today ? prev.sameDayRepeatCount : 0;
+  const masteredSet = new Set((prev?.masteredMeanings ?? []).map((m) => m.toLowerCase()));
+  const newlyMasteredMeanings = input.testedMeanings.filter(
+    (m) => !masteredSet.has(m.toLowerCase())
+  );
+
+  let repeatDecayApplied = false;
+  if (sameDayRepeats >= 1 && newlyMasteredMeanings.length === 0) {
+    repeatDecayApplied = true;
+    const decayFactor = sameDayRepeats === 1 ? 0.55 : sameDayRepeats === 2 ? 0.32 : 0.2;
+    baseRec = Math.max(5, Math.round(baseRec * decayFactor));
+    notes.push('Repeat decay (try new kanji or Golden Forge for full XP)');
+  } else if (prev && prev.correctCount >= 4 && newlyMasteredMeanings.length === 0) {
+    const elapsedHours = (now - prev.lastSeenAt) / 3_600_000;
+    if (elapsedHours < 4) {
+      repeatDecayApplied = true;
+      baseRec = Math.max(6, Math.round(baseRec * 0.45));
+      notes.push('Short-interval repeat decay');
+    }
+  }
+
+  // Novelty bonuses: first time ever conquering this kanji OR unlocking a brand-new meaning nuance
+  let noveltyXp = 0;
+  if (!prev || prev.correctCount === 0) {
+    noveltyXp += isClean ? 28 : 14;
+    notes.push('First-time Kanji mastery');
+  }
+  if (newlyMasteredMeanings.length > 0) {
+    const perSense = isClean ? 22 : 10;
+    noveltyXp += newlyMasteredMeanings.length * perSense;
+    notes.push(
+      newlyMasteredMeanings.length > 1
+        ? `${newlyMasteredMeanings.length} new meaning nuances unlocked`
+        : 'New meaning nuance unlocked'
+    );
+  }
+
+  // Select-All Multi-Sense Bonus
+  let selectAllXp = 0;
+  if (input.variant === 'select-all') {
+    selectAllXp = isClean ? 48 : Math.round(24 * qualityRatio);
+    notes.push(isClean ? 'Select-All flawless sweep' : 'Select-All multi-sense bonus');
+  }
+
+  // Spaced-Recall Bonus (returning cleanly after 6h+ or 24h+)
+  let spacedBonusXp = 0;
+  if (prev && prev.lastSeenAt > 0 && prev.correctCount >= 1 && input.wrongAttempts === 0) {
+    const elapsedHours = (now - prev.lastSeenAt) / 3_600_000;
+    if (elapsedHours >= 24) {
+      spacedBonusXp = 38;
+      notes.push('24h+ deep spaced recall');
+    } else if (elapsedHours >= 6) {
+      spacedBonusXp = 20;
+      notes.push('6h+ spaced recall');
+    }
+  }
+
+  // Daily Consistency Streak Multiplier (+5% per day starting Day 2, up to +35%)
+  const streakMultiplier =
+    input.dailyStreak >= 2 ? Math.min(0.35, (input.dailyStreak - 1) * 0.05) : 0;
+  const subtotal = baseRec + noveltyXp + selectAllXp + spacedBonusXp;
+  const streakBonusXp =
+    streakMultiplier > 0 && !repeatDecayApplied
+      ? Math.round(subtotal * streakMultiplier)
+      : 0;
+  if (streakBonusXp > 0) {
+    notes.push(`${input.dailyStreak}-day consistency streak (+${Math.round(streakMultiplier * 100)}%)`);
+  }
+
+  const totalXp = subtotal + streakBonusXp;
+
+  return {
+    totalXp,
+    recognitionXp: baseRec,
+    noveltyXp,
+    selectAllXp,
+    forgeXp: 0,
+    spacedBonusXp,
+    streakBonusXp,
+    repeatDecayApplied,
+    notes,
+  };
+}
+
+/** Unified Mastery XP for Mode 2 / 2.5 sentence mastery (favors solving new sentences cleanly). */
+export function computeMode2MasteryXp(params: {
+  score: number;
+  skipped: boolean;
+  isNewSentence: boolean;
+  usedRomaji: boolean;
+  dailyStreak: number;
+}): number {
+  if (params.skipped || params.score <= 0) return 0;
+  const base = Math.round((params.score / 100) * (params.isNewSentence ? 52 : 18));
+  const purist = !params.usedRomaji && params.score >= 95 ? 16 : 0;
+  const streakMult = params.dailyStreak >= 2 ? 1 + Math.min(0.35, (params.dailyStreak - 1) * 0.05) : 1;
+  return Math.round((base + purist) * streakMult);
+}
+
+/** Unified Mastery XP for Specialized Lesson redemption. */
+export function computeSpecializedMasteryXp(params: {
+  score: number;
+  timedOut: boolean;
+  isFastSolve: boolean;
+  dailyStreak: number;
+}): number {
+  if (params.timedOut) return 15;
+  const base = Math.round((params.score / 160) * 58) + (params.isFastSolve ? 18 : 0);
+  const streakMult = params.dailyStreak >= 2 ? 1 + Math.min(0.35, (params.dailyStreak - 1) * 0.05) : 1;
+  return Math.round(base * streakMult);
+}
+
+/** Unified Mastery XP for Mode 3 Kiwami Mastery Trial. */
+export function computeMode3MasteryXp(params: {
+  score: number;
+  masteryEarned: boolean;
+  firstTimeMastered: boolean;
+  dailyStreak: number;
+}): number {
+  const base = Math.round((params.score / 100) * 75);
+  const sealBonus = params.firstTimeMastered ? 140 : params.masteryEarned ? 35 : 0;
+  const streakMult = params.dailyStreak >= 2 ? 1 + Math.min(0.35, (params.dailyStreak - 1) * 0.05) : 1;
+  return Math.round((base + sealBonus) * streakMult);
+}

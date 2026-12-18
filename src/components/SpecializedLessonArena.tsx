@@ -15,7 +15,7 @@ import { evaluateSpecializedScore, SpecializedEvaluation } from '../engine/scori
 import { KanjiEntry, KanjiProgress, RoundResultItem } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
-import { KanjiAuraFrame } from './KanjiAuraFrame';
+import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 import { KanjiVisualScene } from './KanjiVisualScene';
 
 interface SpecializedLessonArenaProps {
@@ -321,10 +321,13 @@ export function SpecializedLessonArena({
                 </div>
                 <div
                   data-testid="specialized-correlate-kanji"
-                  className="font-[var(--font-kanji)] text-[110px] leading-none text-white my-2 select-none"
+                  className="font-[var(--font-kanji)] text-[110px] leading-none my-2 select-none"
                   lang="ja"
                 >
-                  {activeCorrelateKanji.char}
+                  <LivingKanjiGlyph
+                    char={activeCorrelateKanji.char}
+                    progress={progressMap[activeCorrelateKanji.char]}
+                  />
                 </div>
                 <div className="font-[var(--font-display)] text-2xl font-semibold text-[#fde68a] capitalize mt-2">
                   {activeCorrelateKanji.meaning}

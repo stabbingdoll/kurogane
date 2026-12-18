@@ -1,5 +1,5 @@
 import { buildContextSentence } from '../data/sentenceEngine';
-import { ContextSentence, KanjiEntry, KanjiProgress } from '../types/kanji';
+import { ContextSentence, KanjiEntry, KanjiProgress, Mode1Question } from '../types/kanji';
 import { cleanReading, katakanaToHiragana } from '../utils/japanese';
 import {
   computeStruggleIndex,
@@ -108,22 +108,35 @@ export function selectMode1RoundQueue(
 }
 
 /**
- * Builds difficulty-scaled multiple-choice English meaning options for Mode 1
- * (Stage 1: 6, Stage 2: 8, Stage 3: 9, Stage 4: 10).
- * Prioritizes same-category & same-stage distractors first to prevent blind guessing.
+ * Helper collecting distractor glosses that never collide with any valid meaning of target.
  */
-export function buildMode1Choices(
+function pickSafeDistractors(
   target: KanjiEntry,
   stagePool: KanjiEntry[],
   allPool: KanjiEntry[],
-  choiceCount: number = 6,
-  rng: () => number = Math.random
+  neededCount: number,
+  rng: () => number
 ): string[] {
-  const neededDistractors = Math.max(4, choiceCount - 1);
-  const usedNormalized = new Set<string>([
-    target.meaning.toLowerCase(),
-    ...target.altMeanings.map((m) => m.toLowerCase()),
-  ]);
+  const forbidden = new Set<string>(
+    (target.allMeanings.length > 0 ? target.allMeanings : [target.meaning, ...target.altMeanings]).map((m) =>
+      m.toLowerCase()
+    )
+  );
+  const targetTokens = new Set<string>(
+    Array.from(forbidden)
+      .join(' ')
+      .split(/[^a-z]+/)
+      .filter((w) => w.length > 3)
+  );
+
+  const isSafeGloss = (gloss: string): boolean => {
+    const lower = gloss.toLowerCase();
+    if (forbidden.has(lower)) return false;
+    const words = lower.split(/[^a-z]+/).filter((w) => w.length > 3);
+    // Avoid obvious overlap with target's core senses
+    if (words.length === 1 && targetTokens.has(words[0])) return false;
+    return true;
+  };
 
   const distractors: string[] = [];
   const sameCategory = shuffleArray(
@@ -135,38 +148,141 @@ export function buildMode1Choices(
     rng
   );
 
-  // Pull up to ~45% from the same semantic category for authentic challenge, rest from stage pool
-  const catQuota = Math.max(2, Math.floor(neededDistractors * 0.45));
+  const pickGloss = (cand: KanjiEntry): string => {
+    const pool = cand.allMeanings.length > 0 ? cand.allMeanings : [cand.meaning];
+    return pool[Math.floor(rng() * pool.length)] ?? cand.meaning;
+  };
+
+  const catQuota = Math.max(2, Math.floor(neededCount * 0.45));
   for (const cand of sameCategory) {
-    const norm = cand.meaning.toLowerCase();
-    if (!usedNormalized.has(norm)) {
-      usedNormalized.add(norm);
-      distractors.push(cand.meaning);
+    const g = pickGloss(cand);
+    if (isSafeGloss(g)) {
+      forbidden.add(g.toLowerCase());
+      distractors.push(g);
       if (distractors.length >= catQuota) break;
     }
   }
 
   for (const cand of [...otherStage, ...sameCategory]) {
-    if (distractors.length >= neededDistractors) break;
-    const norm = cand.meaning.toLowerCase();
-    if (!usedNormalized.has(norm)) {
-      usedNormalized.add(norm);
-      distractors.push(cand.meaning);
+    if (distractors.length >= neededCount) break;
+    const g = pickGloss(cand);
+    if (isSafeGloss(g)) {
+      forbidden.add(g.toLowerCase());
+      distractors.push(g);
     }
   }
 
-  if (distractors.length < neededDistractors) {
+  if (distractors.length < neededCount) {
     for (const cand of shuffleArray(allPool, rng)) {
-      if (distractors.length >= neededDistractors) break;
-      const norm = cand.meaning.toLowerCase();
-      if (cand.char !== target.char && !usedNormalized.has(norm)) {
-        usedNormalized.add(norm);
-        distractors.push(cand.meaning);
+      if (distractors.length >= neededCount) break;
+      if (cand.char === target.char) continue;
+      const g = cand.meaning;
+      if (!forbidden.has(g.toLowerCase())) {
+        forbidden.add(g.toLowerCase());
+        distractors.push(g);
       }
     }
   }
 
+  return distractors;
+}
+
+/**
+ * Builds difficulty-scaled multiple-choice English meaning options for Mode 1
+ * (Stage 1: 6, Stage 2: 8, Stage 3: 9, Stage 4: 10).
+ */
+export function buildMode1Choices(
+  target: KanjiEntry,
+  stagePool: KanjiEntry[],
+  allPool: KanjiEntry[],
+  choiceCount: number = 6,
+  rng: () => number = Math.random
+): string[] {
+  const neededDistractors = Math.max(4, choiceCount - 1);
+  const distractors = pickSafeDistractors(target, stagePool, allPool, neededDistractors, rng);
   return shuffleArray([target.meaning, ...distractors], rng);
+}
+
+/**
+ * Builds a rich Mode 1 Question featuring BOTH:
+ * - Rotating single-sense meanings (preferring under-practiced nuances from allMeanings[])
+ * - Periodic "Select All" multi-meaning bonus cards (2–3 valid meanings hidden in the grid)
+ */
+export function buildMode1Question(params: {
+  target: KanjiEntry;
+  stagePool: KanjiEntry[];
+  allPool: KanjiEntry[];
+  choiceCount: number;
+  progress?: KanjiProgress;
+  questionIndex: number;
+  forceVariant?: 'single' | 'select-all';
+  rng?: () => number;
+}): Mode1Question {
+  const rng = params.rng ?? Math.random;
+  const meaningsPool =
+    params.target.allMeanings.length > 0
+      ? params.target.allMeanings
+      : [params.target.meaning, ...params.target.altMeanings];
+
+  const canSelectAll = meaningsPool.length >= 2;
+  const shouldSelectAll =
+    canSelectAll &&
+    (params.forceVariant === 'select-all' ||
+      (params.forceVariant !== 'single' &&
+        (params.questionIndex % 4 === 2 || (params.questionIndex > 0 && rng() < 0.24))));
+
+  if (shouldSelectAll) {
+    const desiredCorrect =
+      meaningsPool.length >= 3 && params.choiceCount >= 8 && rng() < 0.45 ? 3 : 2;
+    const pickedTargets = shuffleArray(meaningsPool, rng).slice(0, desiredCorrect);
+    const neededDistractors = Math.max(3, params.choiceCount - pickedTargets.length);
+    const distractors = pickSafeDistractors(
+      params.target,
+      params.stagePool,
+      params.allPool,
+      neededDistractors,
+      rng
+    );
+
+    return {
+      kanji: params.target,
+      variant: 'select-all',
+      targetMeanings: pickedTargets,
+      choices: shuffleArray([...pickedTargets, ...distractors], rng),
+    };
+  }
+
+  // Rotating Single-Sense Mode: prioritize nuances not yet mastered so answers diversify!
+  const masteredSet = new Set(
+    (params.progress?.masteredMeanings ?? []).map((m) => m.toLowerCase())
+  );
+  const unmastered = meaningsPool.filter((m) => !masteredSet.has(m.toLowerCase()));
+  let chosenMeaning: string;
+
+  if (!params.progress || params.progress.seenCount === 0) {
+    // First exposure can show primary or occasionally a vivid secondary sense
+    chosenMeaning = meaningsPool.length >= 2 && rng() < 0.35 ? meaningsPool[1] : meaningsPool[0];
+  } else if (unmastered.length > 0) {
+    chosenMeaning = unmastered[Math.floor(rng() * unmastered.length)];
+  } else {
+    chosenMeaning = meaningsPool[Math.floor(rng() * meaningsPool.length)];
+  }
+
+  const neededDistractors = Math.max(4, params.choiceCount - 1);
+  const distractors = pickSafeDistractors(
+    params.target,
+    params.stagePool,
+    params.allPool,
+    neededDistractors,
+    rng
+  );
+
+  return {
+    kanji: params.target,
+    variant: 'single',
+    targetMeanings: [chosenMeaning],
+    choices: shuffleArray([chosenMeaning, ...distractors], rng),
+  };
 }
 
 /**

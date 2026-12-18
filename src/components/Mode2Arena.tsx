@@ -19,7 +19,7 @@ import {
   StageNumber,
 } from '../types/kanji';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
-import { KanjiAuraFrame } from './KanjiAuraFrame';
+import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 
 interface Mode2QueueItem {
   kanji: KanjiEntry;
@@ -374,10 +374,13 @@ export function Mode2Arena({
             <div className="text-xs text-[#8f99ad] mb-2 pt-3">Match this Kanji to its sentence</div>
             <div
               data-testid="mode25-kanji"
-              className="font-[var(--font-kanji)] text-[104px] sm:text-[124px] leading-none text-white my-3 select-none"
+              className="font-[var(--font-kanji)] text-[104px] sm:text-[124px] leading-none my-3 select-none"
               lang="ja"
             >
-              {currentItem.kanji.char}
+              <LivingKanjiGlyph
+                char={currentItem.kanji.char}
+                progress={progressMap[currentItem.kanji.char]}
+              />
             </div>
             <div className="text-xs text-[#8f99ad] font-mono tabular-nums">
               {currentItem.kanji.strokes} strokes · {currentItem.kanji.category}

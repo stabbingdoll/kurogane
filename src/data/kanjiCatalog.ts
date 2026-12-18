@@ -2,6 +2,7 @@ import { STAGE_1_RAW } from './stage1Data';
 import { STAGE_2_RAW } from './stage2Data';
 import { STAGE_3_RAW } from './stage3Data';
 import { STAGE_4_RAW } from './stage4Data';
+import { KANJI_EXTRA_NUANCES } from './kanjiNuances';
 import {
   JlptLevel,
   KanjiCategory,
@@ -189,10 +190,21 @@ function parseStageRaw(raw: string, stage: StageNumber, startId: number): KanjiE
       w2En,
     ] = line.split('|');
 
-    const meanings = rawMeaning
+    const baseMeanings = rawMeaning
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+
+    const extraNuances = KANJI_EXTRA_NUANCES[char] ?? [];
+    const seenLower = new Set<string>();
+    const allMeanings: string[] = [];
+    for (const m of [...baseMeanings, ...extraNuances]) {
+      const key = m.toLowerCase();
+      if (!seenLower.has(key)) {
+        seenLower.add(key);
+        allMeanings.push(m);
+      }
+    }
 
     const kun = rawKun && rawKun !== '-' ? rawKun.split('・').map((s) => s.trim()).filter(Boolean) : [];
     const on = rawOn && rawOn !== '-' ? rawOn.split('・').map((s) => s.trim()).filter(Boolean) : [];
@@ -221,8 +233,9 @@ function parseStageRaw(raw: string, stage: StageNumber, startId: number): KanjiE
     return {
       id,
       char,
-      meaning: meanings[0] ?? rawMeaning.trim(),
-      altMeanings: meanings.slice(1),
+      meaning: allMeanings[0] ?? rawMeaning.trim(),
+      altMeanings: allMeanings.slice(1),
+      allMeanings,
       kun,
       on,
       strokes: Number.parseInt(rawStrokes, 10) || 1,
