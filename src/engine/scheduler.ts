@@ -1,7 +1,13 @@
 import { buildContextSentence } from '../data/sentenceEngine';
 import { ContextSentence, KanjiEntry, KanjiProgress } from '../types/kanji';
 import { cleanReading, katakanaToHiragana } from '../utils/japanese';
-import { getMode1Average, isKanjiAcquainted, isKanjiMode3Eligible } from './scoring';
+import {
+  computeStruggleIndex,
+  getMode1Average,
+  isKanjiAcquainted,
+  isKanjiMode3Eligible,
+  isKanjiStruggling,
+} from './scoring';
 
 /**
  * Deterministic-capable Fisher-Yates shuffle (accepts optional rng for testing).
@@ -17,20 +23,12 @@ export function shuffleArray<T>(items: T[], rng: () => number = Math.random): T[
 
 /**
  * Computes an adaptive learning priority score for a single Kanji in Mode 1.
- * Higher score => scheduled sooner.
- *
- * Factors:
- * 1. Score Deficit: Lower historical & recent scores boost priority strongly.
- * 2. Failure & Skip Pressure: High miss ratio and skips push kanji back into focus.
- * 3. Forgetting Curve (Ebbinghaus decay): Longer time since last review boosts priority.
- * 4. Streak & Mastery Damping: Mastered or high-streak kanji cool down naturally.
  */
 export function computeAdaptivePriority(
   progress: KanjiProgress | undefined,
   nowMs: number
 ): number {
   if (!progress || progress.seenCount === 0) {
-    // Unseen kanji sit at a balanced baseline priority
     return 52;
   }
 
@@ -40,27 +38,18 @@ export function computeAdaptivePriority(
       ? progress.recentScores.reduce((sum, v) => sum + v, 0) / progress.recentScores.length
       : avgScore;
 
-  // 1. Score deficit (0..50)
   const scoreDeficit = ((100 - (avgScore * 0.4 + recentAvg * 0.6)) / 100) * 50;
-
-  // 2. Failure + skip + hint pressure (0..35)
   const struggleRatio =
     (progress.wrongCount * 1.15 + progress.skipCount * 1.5 + progress.hintUsedCount * 0.35) /
     Math.max(1, progress.seenCount);
-  const struggleWeight = Math.min(35, struggleRatio * 24);
+  const struggleWeight = Math.min(35, struggleRatio * 24) + progress.consecutiveFailures * 6;
 
-  // 3. Forgetting curve decay based on elapsed hours (0..28)
   const elapsedHours = Math.max(0, (nowMs - progress.lastSeenAt) / (1000 * 60 * 60));
   const decayWeight = Math.min(28, Math.log1p(elapsedHours / 3) * 11);
-
-  // 4. Low-exposure consolidation bonus (encourage getting seen kanji to >= 2 correct for Mode 2!)
   const consolidationBonus = progress.correctCount === 1 ? 14 : progress.correctCount === 0 ? 18 : 0;
 
-  // 5. Mastery & streak damping
   const streakDamping = Math.min(24, progress.streak * 4.5);
   const masteryDamping = progress.mastered ? 32 : 0;
-
-  // Slight recency cooldown if seen within the last 2 minutes and answered well
   const recentCooldown = elapsedHours < 0.03 && recentAvg >= 80 ? 22 : 0;
 
   const raw =
@@ -77,11 +66,7 @@ export function computeAdaptivePriority(
 }
 
 /**
- * Selects the optimal round queue for Mode 1:
- * - For brand-new players (0 seen in stage): selects random kanji cleanly.
- * - For returning players: blends high-priority adaptive reviews (~65%) with
- *   fresh unseen kanji discovery (~35%) so learners steadily conquer all 1,000 kanji
- *   while drilling weak points.
+ * Selects the optimal round queue for Mode 1.
  */
 export function selectMode1RoundQueue(
   stageKanji: KanjiEntry[],
@@ -97,7 +82,6 @@ export function selectMode1RoundQueue(
   for (const k of stageKanji) {
     const p = progressMap[k.char];
     if (p && p.seenCount > 0) {
-      // Tiny jitter so ties don't lock into identical ordering
       const jitter = (rng() - 0.5) * 4;
       seenList.push({ kanji: k, priority: computeAdaptivePriority(p, nowMs) + jitter });
     } else {
@@ -105,15 +89,12 @@ export function selectMode1RoundQueue(
     }
   }
 
-  // Brand-new player in this stage -> pure random selection
   if (seenList.length === 0) {
     return shuffleArray(unseenList, rng).slice(0, count);
   }
 
-  // Sort seen kanji by descending adaptive priority
   seenList.sort((a, b) => b.priority - a.priority);
 
-  // Target ~65% adaptive review, ~35% fresh discovery (clamped to available counts)
   const desiredNew = unseenList.length > 0 ? Math.max(2, Math.round(count * 0.35)) : 0;
   const actualNew = Math.min(desiredNew, unseenList.length);
   const actualReview = Math.min(count - actualNew, seenList.length);
@@ -127,42 +108,60 @@ export function selectMode1RoundQueue(
 }
 
 /**
- * Builds 5 multiple-choice English meaning options for Mode 1.
- * Guarantees 1 exact target meaning + 4 distinct non-overlapping distractors.
+ * Builds difficulty-scaled multiple-choice English meaning options for Mode 1
+ * (Stage 1: 6, Stage 2: 8, Stage 3: 9, Stage 4: 10).
+ * Prioritizes same-category & same-stage distractors first to prevent blind guessing.
  */
 export function buildMode1Choices(
   target: KanjiEntry,
   stagePool: KanjiEntry[],
   allPool: KanjiEntry[],
+  choiceCount: number = 6,
   rng: () => number = Math.random
 ): string[] {
+  const neededDistractors = Math.max(4, choiceCount - 1);
   const usedNormalized = new Set<string>([
     target.meaning.toLowerCase(),
     ...target.altMeanings.map((m) => m.toLowerCase()),
   ]);
 
   const distractors: string[] = [];
-  const candidates = shuffleArray(
-    stagePool.filter((k) => k.char !== target.char),
+  const sameCategory = shuffleArray(
+    stagePool.filter((k) => k.char !== target.char && k.category === target.category),
+    rng
+  );
+  const otherStage = shuffleArray(
+    stagePool.filter((k) => k.char !== target.char && k.category !== target.category),
     rng
   );
 
-  for (const cand of candidates) {
+  // Pull up to ~45% from the same semantic category for authentic challenge, rest from stage pool
+  const catQuota = Math.max(2, Math.floor(neededDistractors * 0.45));
+  for (const cand of sameCategory) {
     const norm = cand.meaning.toLowerCase();
     if (!usedNormalized.has(norm)) {
       usedNormalized.add(norm);
       distractors.push(cand.meaning);
-      if (distractors.length === 4) break;
+      if (distractors.length >= catQuota) break;
     }
   }
 
-  if (distractors.length < 4) {
+  for (const cand of [...otherStage, ...sameCategory]) {
+    if (distractors.length >= neededDistractors) break;
+    const norm = cand.meaning.toLowerCase();
+    if (!usedNormalized.has(norm)) {
+      usedNormalized.add(norm);
+      distractors.push(cand.meaning);
+    }
+  }
+
+  if (distractors.length < neededDistractors) {
     for (const cand of shuffleArray(allPool, rng)) {
+      if (distractors.length >= neededDistractors) break;
       const norm = cand.meaning.toLowerCase();
       if (cand.char !== target.char && !usedNormalized.has(norm)) {
         usedNormalized.add(norm);
         distractors.push(cand.meaning);
-        if (distractors.length === 4) break;
       }
     }
   }
@@ -171,8 +170,132 @@ export function buildMode1Choices(
 }
 
 /**
- * Selects eligible Acquainted kanji (correctCount >= 2) for Mode 2 & Mode 2.5,
- * prioritizing kanji with fewer solved sentences or lower Mode 2 scores.
+ * Returns all kanji currently flagged as repeatedly struggling across all 1,000 kanji.
+ */
+export function getStrugglingKanji(
+  allKanji: KanjiEntry[],
+  progressMap: Record<string, KanjiProgress>
+): KanjiEntry[] {
+  return allKanji.filter((k) => isKanjiStruggling(progressMap[k.char]));
+}
+
+/**
+ * Orders struggling kanji for the Specialized Lesson using an optimal confidence-and-peak
+ * learning curve:
+ * 1. Picks up to maxCount (default 8) highest-severity struggling kanji.
+ * 2. Opens with a slightly lower-stroke character for immediate momentum.
+ * 3. Places the highest-struggle characters in the middle peak.
+ * 4. Minimizes consecutive identical categories so visual correlation stays fresh.
+ */
+export function selectSpecializedLessonQueue(
+  allKanji: KanjiEntry[],
+  progressMap: Record<string, KanjiProgress>,
+  maxCount: number = 8
+): KanjiEntry[] {
+  const flagged = getStrugglingKanji(allKanji, progressMap);
+  if (flagged.length === 0) return [];
+
+  const scored = flagged
+    .map((kanji) => ({
+      kanji,
+      severity: computeStruggleIndex(progressMap[kanji.char]),
+      strokes: kanji.strokes,
+    }))
+    .sort((a, b) => b.severity - a.severity || a.strokes - b.strokes)
+    .slice(0, maxCount);
+
+  if (scored.length <= 2) {
+    return scored.map((s) => s.kanji);
+  }
+
+  // Pick a friendly opener (lowest strokes among top candidates) to build immediate flow
+  const openerIdx = scored.reduce(
+    (bestIdx, item, idx, arr) => (item.strokes < arr[bestIdx].strokes ? idx : bestIdx),
+    0
+  );
+  const opener = scored.splice(openerIdx, 1)[0];
+
+  // Remaining items sorted descending by severity, then greedily interleaved to avoid same category adjacent
+  const ordered: typeof scored = [opener];
+  const pool = [...scored];
+
+  while (pool.length > 0) {
+    const lastCat = ordered[ordered.length - 1].kanji.category;
+    const diffIdx = pool.findIndex((item) => item.kanji.category !== lastCat);
+    const nextIdx = diffIdx >= 0 ? diffIdx : 0;
+    ordered.push(pool.splice(nextIdx, 1)[0]);
+  }
+
+  return ordered.map((item) => item.kanji);
+}
+
+/**
+ * Builds the 10-kanji grid for the Specialized Lesson timed sprint:
+ * 1 featured target kanji + 9 TOTALLY UNRELATED kanji (different category,
+ * non-overlapping meaning words, and distinct primary reading).
+ */
+export function buildSpecializedKanjiGrid(
+  target: KanjiEntry,
+  allKanji: KanjiEntry[],
+  rng: () => number = Math.random
+): KanjiEntry[] {
+  const targetWords = new Set(
+    [target.meaning, ...target.altMeanings]
+      .join(' ')
+      .toLowerCase()
+      .split(/[^a-z]+/)
+      .filter((w) => w.length > 2)
+  );
+  const targetReadings = new Set(
+    [...target.kun, ...target.on].map((r) => katakanaToHiragana(cleanReading(r)))
+  );
+
+  const unrelatedPool = shuffleArray(
+    allKanji.filter((k) => {
+      if (k.char === target.char) return false;
+      if (k.category === target.category) return false;
+      const candWords = [k.meaning, ...k.altMeanings]
+        .join(' ')
+        .toLowerCase()
+        .split(/[^a-z]+/);
+      if (candWords.some((w) => targetWords.has(w))) return false;
+      const candReadings = [...k.kun, ...k.on].map((r) => katakanaToHiragana(cleanReading(r)));
+      if (candReadings.some((r) => r && targetReadings.has(r))) return false;
+      return true;
+    }),
+    rng
+  );
+
+  // Spread unrelated picks across distinct categories for clean visual variety
+  const chosen: KanjiEntry[] = [];
+  const usedChars = new Set<string>([target.char]);
+  const usedCategories = new Map<string, number>();
+
+  for (const cand of unrelatedPool) {
+    if (chosen.length >= 9) break;
+    const catCount = usedCategories.get(cand.category) ?? 0;
+    if (catCount < 2) {
+      chosen.push(cand);
+      usedChars.add(cand.char);
+      usedCategories.set(cand.category, catCount + 1);
+    }
+  }
+
+  if (chosen.length < 9) {
+    for (const cand of shuffleArray(allKanji, rng)) {
+      if (chosen.length >= 9) break;
+      if (!usedChars.has(cand.char)) {
+        chosen.push(cand);
+        usedChars.add(cand.char);
+      }
+    }
+  }
+
+  return shuffleArray([target, ...chosen], rng);
+}
+
+/**
+ * Selects eligible Acquainted kanji (correctCount >= 2) for Mode 2 & Mode 2.5.
  */
 export function selectMode2Queue(
   stageKanji: KanjiEntry[],
@@ -183,7 +306,6 @@ export function selectMode2Queue(
   const acquainted = stageKanji.filter((k) => isKanjiAcquainted(progressMap[k.char]));
   if (acquainted.length === 0) return [];
 
-  // Score each acquainted kanji for Mode 2 priority (unsolved sentence variants first!)
   const ranked = acquainted
     .map((k) => {
       const p = progressMap[k.char];
@@ -210,7 +332,6 @@ export function selectMode2Queue(
     result.push({ kanji: item.kanji, sentence: item.sentence });
   }
 
-  // If the user has fewer acquainted kanji than roundCount, also add their alternate sentence variant
   if (result.length < roundCount) {
     for (const item of ranked) {
       if (result.length >= roundCount) break;
@@ -232,7 +353,6 @@ export function buildMode2KanjiOptions(
   rng: () => number = Math.random
 ): KanjiEntry[] {
   const others = stagePool.filter((k) => k.char !== target.char);
-  // Mix acquainted kanji first so options feel authentically challenging
   const acquaintedOthers = shuffleArray(
     others.filter((k) => isKanjiAcquainted(progressMap[k.char])),
     rng
@@ -247,8 +367,7 @@ export function buildMode2KanjiOptions(
 }
 
 /**
- * Builds 5-6 Japanese sentence options for Mode 2.5 (Kanji Presented -> Pick Matching Sentence).
- * Only ONE sentence belongs to the target kanji; distractors belong to other kanji in the stage.
+ * Builds 5-6 Japanese sentence options for Mode 2.5.
  */
 export function buildMode25SentenceOptions(
   target: KanjiEntry,
@@ -302,7 +421,6 @@ export function selectMode3Queue(
   rng: () => number = Math.random
 ): KanjiEntry[] {
   const eligible = stageKanji.filter((k) => isKanjiMode3Eligible(progressMap[k.char]));
-  // Prioritize unmastered eligible kanji first
   const unmastered = shuffleArray(
     eligible.filter((k) => !progressMap[k.char]?.mastered),
     rng
@@ -315,10 +433,7 @@ export function selectMode3Queue(
 }
 
 /**
- * Constructs a rich 3-phase Mode 3 Mastery Trial for a single kanji:
- * - Phase A (Reading Shift): Tests distinct pronunciations across 2 real Japanese sentences
- * - Phase B (Stroke Precision): Interactive stroke writing pad validating stroke count
- * - Phase C (Zero-Aid Nuance Synthesis): Rapid no-romaji meaning/usage verification
+ * Constructs a 3-phase Mode 3 Mastery Trial for a single kanji.
  */
 export function buildMode3Trial(
   kanji: KanjiEntry,
@@ -330,7 +445,6 @@ export function buildMode3Trial(
 
   const buildReadingOptions = (correct: string): string[] => {
     const pool = new Set<string>([correct]);
-    // Include the kanji's own OTHER readings as authentic reading-shift distractors!
     for (const k of kanji.kun) {
       const c = katakanaToHiragana(cleanReading(k));
       if (c && c !== correct) pool.add(c);
@@ -339,7 +453,6 @@ export function buildMode3Trial(
       const c = katakanaToHiragana(cleanReading(o));
       if (c && c !== correct) pool.add(c);
     }
-    // Fill remaining up to 4 from neighboring kanji readings
     for (const other of shuffleArray(stagePool, rng)) {
       if (pool.size >= 4) break;
       const cand =
@@ -365,7 +478,6 @@ export function buildMode3Trial(
     },
   ];
 
-  // Phase C: Zero-Aid Nuance Synthesis (match the exact Japanese usage & meaning without romaji)
   const synthesisSentence = rng() > 0.5 ? s0 : s1;
   const wrongMeanings = shuffleArray(
     stagePool.filter((k) => k.char !== kanji.char && k.meaning !== kanji.meaning),

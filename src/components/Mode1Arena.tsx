@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,22 +10,25 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
-import { buildMode1Hints } from '../data/sentenceEngine';
+import { buildMode1Hints, getUnifiedReadings } from '../data/sentenceEngine';
 import { buildMode1Choices } from '../engine/scheduler';
 import { evaluateMode1Score, ScoreEvaluation } from '../engine/scoring';
-import { KanjiEntry, RoundResultItem, StageNumber } from '../types/kanji';
+import { KanjiEntry, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
+import { KanjiAuraFrame } from './KanjiAuraFrame';
 import { StrokePracticePad } from './StrokePracticePad';
 
 interface Mode1ArenaProps {
   stage: StageNumber;
   queue: KanjiEntry[];
+  progressMap: Record<string, KanjiProgress>;
   onRecordAnswer: (params: {
     char: string;
     score: number;
     wrongAttempts: number;
     hintsUsed: number;
     skipped: boolean;
+    elapsedMs: number;
   }) => void;
   onFinishSession: (results: RoundResultItem[]) => void;
   onExitToMenu: () => void;
@@ -34,6 +37,7 @@ interface Mode1ArenaProps {
 export function Mode1Arena({
   stage,
   queue,
+  progressMap,
   onRecordAnswer,
   onFinishSession,
   onExitToMenu,
@@ -53,18 +57,25 @@ export function Mode1Arena({
   } | null>(null);
   const [showWritingPad, setShowWritingPad] = useState(false);
 
+  const questionStartRef = useRef<number>(Date.now());
+
   const currentKanji = queue[index];
   const stageMeta = STAGE_METADATA[stage];
   const stagePool = KANJI_BY_STAGE[stage];
 
   const choices = useMemo(() => {
     if (!currentKanji) return [];
-    return buildMode1Choices(currentKanji, stagePool, ALL_KANJI);
-  }, [currentKanji, stagePool]);
+    return buildMode1Choices(currentKanji, stagePool, ALL_KANJI, stageMeta.mode1ChoiceCount);
+  }, [currentKanji, stagePool, stageMeta.mode1ChoiceCount]);
 
   const hints = useMemo(() => {
     if (!currentKanji) return ['', ''] as [string, string];
     return buildMode1Hints(currentKanji);
+  }, [currentKanji]);
+
+  const unifiedReadings = useMemo(() => {
+    if (!currentKanji) return [];
+    return getUnifiedReadings(currentKanji, 5);
   }, [currentKanji]);
 
   const totalPoints = results.reduce((sum, r) => sum + r.score, 0);
@@ -77,6 +88,7 @@ export function Mode1Arena({
     setLastWrongShake(null);
     setResolved(null);
     setShowWritingPad(false);
+    questionStartRef.current = Date.now();
   };
 
   const finalizeQuestion = (params: {
@@ -85,6 +97,7 @@ export function Mode1Arena({
     idontKnow: boolean;
     skipped: boolean;
   }) => {
+    const elapsedMs = Math.max(0, Date.now() - questionStartRef.current);
     const evaluation = evaluateMode1Score({
       wrongAttempts: params.wrongAttempts,
       hintsUsed: params.hintsUsed,
@@ -101,6 +114,7 @@ export function Mode1Arena({
       wrongAttempts: params.wrongAttempts,
       hintsUsed: params.hintsUsed,
       skipped: params.skipped,
+      elapsedMs,
     });
 
     setResults((prev) => [
@@ -134,7 +148,6 @@ export function Mode1Arena({
       setLastWrongShake(choice);
       window.setTimeout(() => setLastWrongShake(null), 320);
 
-      // Incorrect choice automatically guides the player to a hint (up to max 2)
       if (hintsRevealed < 2) {
         setHintsRevealed((prev) => Math.min(2, prev + 1));
       }
@@ -188,7 +201,7 @@ export function Mode1Arena({
     }
   };
 
-  // Keyboard shortcuts: 1-5 to answer, Enter to advance once resolved
+  // Keyboard shortcuts: 1-9 and 0 (for 10th choice) to answer, Enter to advance
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -199,11 +212,13 @@ export function Mode1Arena({
         }
         return;
       }
-      if (e.key >= '1' && e.key <= '5') {
+      if (e.key >= '1' && e.key <= '9') {
         const idx = Number(e.key) - 1;
         if (choices[idx]) {
           handleSelectChoice(choices[idx]);
         }
+      } else if (e.key === '0' && choices[9]) {
+        handleSelectChoice(choices[9]);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -215,7 +230,7 @@ export function Mode1Arena({
   const progressPct = ((index + (resolved ? 1 : 0)) / queue.length) * 100;
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
       {/* Compact Session HUD */}
       <div className="flex items-center justify-between gap-4 mb-5">
         <button
@@ -230,7 +245,7 @@ export function Mode1Arena({
         <div className="flex items-center gap-3 text-xs sm:text-sm text-[#9aa5ba] whitespace-nowrap">
           <span className="font-medium text-[#e5eaf4]">{stageMeta.title}</span>
           <span aria-hidden="true">·</span>
-          <span>Mode 1: Meaning</span>
+          <span>Mode 1: Meaning ({choices.length} choices)</span>
           <span aria-hidden="true">·</span>
           <span className="font-mono tabular-nums text-white">
             {index + 1} / {queue.length}
@@ -253,12 +268,17 @@ export function Mode1Arena({
         />
       </div>
 
-      {/* Primary Arena Split: Kanji Monolith + Hints (Left) & Choice Deck + Feedback (Right) */}
+      {/* Primary Arena Split: Living Kanji Monolith + Hints (Left) & Scaled Choice Deck + Feedback (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Kanji Monolith + Progressive Creative Hints (Max 2) */}
+        {/* Left: Kanji Monolith with Live Evolution Auras & Badges + Hints */}
         <div className="lg:col-span-5 flex flex-col gap-4">
-          <div className="kanji-monolith p-6 sm:p-7 flex flex-col items-center text-center">
-            <div className="text-xs text-[#8f99ad] mb-2 flex items-center gap-2">
+          <KanjiAuraFrame
+            progress={progressMap[currentKanji.char]}
+            size="lg"
+            interactiveBadge
+            className="kanji-monolith p-6 sm:p-7 flex flex-col items-center text-center"
+          >
+            <div className="text-xs text-[#8f99ad] mb-2 flex items-center gap-2 pt-3">
               <span>{currentKanji.category}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">{currentKanji.strokes} strokes</span>
@@ -277,7 +297,7 @@ export function Mode1Arena({
             <div className="text-xs text-[#7c869b] mt-1">
               Rank #{currentKanji.freqRank} of 1,000
             </div>
-          </div>
+          </KanjiAuraFrame>
 
           {hintsRevealed > 0 && (
             <div className="squircle-card p-5 space-y-3 animate-fade-up">
@@ -307,31 +327,38 @@ export function Mode1Arena({
           )}
         </div>
 
-        {/* Right: 5 Multiple Choice Answers + Instant Feedback */}
+        {/* Right: Scaled 6/8/9/10 Multiple Choice Answers + Instant Feedback */}
         <div className="lg:col-span-7 flex flex-col gap-4">
           <div className="squircle-panel p-5 sm:p-6">
-            <h2 className="font-[var(--font-display)] text-base sm:text-lg font-medium text-[#e8ecf2] mb-3.5">
-              Select the meaning of this Kanji
-            </h2>
+            <div className="flex items-center justify-between gap-2 mb-3.5">
+              <h2 className="font-[var(--font-display)] text-base sm:text-lg font-medium text-[#e8ecf2]">
+                Select the meaning of this Kanji
+              </h2>
+              <span className="text-xs font-mono tabular-nums text-[#8d98ad]">
+                {choices.length} options
+              </span>
+            </div>
 
-            <div className="grid grid-cols-1 gap-2" role="group" aria-label="Meaning choices">
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+              role="group"
+              aria-label="Meaning choices"
+            >
               {choices.map((choice, cIdx) => {
                 const isWrong = wrongChoices.includes(choice);
                 const isCorrectTarget = choice === currentKanji.meaning;
                 const showAsCorrect = Boolean(resolved) && isCorrectTarget;
                 const isShaking = lastWrongShake === choice;
+                const keyHint = cIdx === 9 ? '0' : String(cIdx + 1);
 
                 let stateClasses =
                   'bg-[#171b24] hover:bg-[#1f2533] border-white/[0.08] hover:border-white/20 text-[#eef2f8]';
                 if (showAsCorrect) {
-                  stateClasses =
-                    'bg-[#2ec486]/15 border-[#2ec486]/55 text-[#8ff2c6]';
+                  stateClasses = 'bg-[#2ec486]/15 border-[#2ec486]/55 text-[#8ff2c6]';
                 } else if (isWrong) {
-                  stateClasses =
-                    'bg-[#f06464]/10 border-[#f06464]/35 text-[#e49696] opacity-65';
+                  stateClasses = 'bg-[#f06464]/10 border-[#f06464]/35 text-[#e49696] opacity-60';
                 } else if (resolved) {
-                  stateClasses =
-                    'bg-[#131720] border-white/[0.04] text-[#6d7688] opacity-55';
+                  stateClasses = 'bg-[#131720] border-white/[0.04] text-[#6d7688] opacity-55';
                 }
 
                 return (
@@ -340,28 +367,24 @@ export function Mode1Arena({
                     type="button"
                     disabled={Boolean(resolved) || isWrong}
                     onClick={() => handleSelectChoice(choice)}
-                    className={`squircle-btn w-full min-h-[46px] px-4 py-2.5 border text-left flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default ${stateClasses} ${
+                    className={`squircle-btn w-full min-h-[44px] px-3.5 py-2.5 border text-left flex items-center justify-between gap-2.5 cursor-pointer disabled:cursor-default ${stateClasses} ${
                       isShaking ? 'animate-shake' : ''
                     }`}
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <span className="font-mono text-xs tabular-nums text-[#7b859a] w-5 shrink-0">
-                        {cIdx + 1}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-mono text-xs tabular-nums text-[#7b859a] w-4 shrink-0">
+                        {keyHint}
                       </span>
-                      <span className="text-[15px] font-medium capitalize truncate">{choice}</span>
+                      <span className="text-sm sm:text-[15px] font-medium capitalize truncate">
+                        {choice}
+                      </span>
                     </div>
 
                     {showAsCorrect && (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#68e6b0] shrink-0">
-                        <CheckCircle2 className="w-4 h-4" />
-                        Correct
-                      </span>
+                      <CheckCircle2 className="w-4 h-4 text-[#68e6b0] shrink-0" aria-label="Correct" />
                     )}
                     {isWrong && (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#f06464] shrink-0">
-                        <XCircle className="w-4 h-4" />
-                        Incorrect
-                      </span>
+                      <XCircle className="w-4 h-4 text-[#f06464] shrink-0" aria-label="Incorrect" />
                     )}
                   </button>
                 );
@@ -434,7 +457,7 @@ export function Mode1Arena({
             )}
           </div>
 
-          {/* Instant Feedback & Knowledge Breakdown */}
+          {/* Instant Feedback & Clean Unified Reading Breakdown (No Kun'yomi / On'yomi labels) */}
           {resolved && (
             <div className="squircle-panel p-5 animate-pop">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.07]">
@@ -477,23 +500,13 @@ export function Mode1Arena({
                 </button>
               </div>
 
-              {/* Readings & Vocabulary */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-3 text-sm">
-                <div>
-                  <div className="text-xs text-[#8994a9] mb-0.5">Kun&apos;yomi (Japanese)</div>
-                  <div className="text-[#eef2f8] font-[var(--font-jp)]">
-                    {currentKanji.kun.length > 0
-                      ? currentKanji.kun.map((k) => `${k} (${kanaToRomaji(k)})`).join(' · ')
-                      : '—'}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-[#8994a9] mb-0.5">On&apos;yomi (Sino-Japanese)</div>
-                  <div className="text-[#eef2f8] font-[var(--font-jp)]">
-                    {currentKanji.on.length > 0
-                      ? currentKanji.on.map((o) => `${o} (${kanaToRomaji(o)})`).join(' · ')
-                      : '—'}
-                  </div>
+              {/* Clean Unified Readings (Kun'yomi / On'yomi headers removed) */}
+              <div className="py-3 text-sm">
+                <div className="text-xs text-[#8994a9] mb-1">Common Readings</div>
+                <div className="text-[#eef2f8] font-[var(--font-jp)] leading-relaxed" lang="ja">
+                  {unifiedReadings.length > 0
+                    ? unifiedReadings.map((r) => `${r} (${kanaToRomaji(r)})`).join(' · ')
+                    : '—'}
                 </div>
               </div>
 
@@ -504,8 +517,12 @@ export function Mode1Arena({
                     className="rounded-[14px] bg-[#11151e] border border-white/[0.06] px-3.5 py-2 text-xs"
                   >
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-base font-[var(--font-jp)] text-white">{ex.word}</span>
-                      <span className="text-[#9bb0d4] font-[var(--font-jp)]">{ex.reading}</span>
+                      <span className="text-base font-[var(--font-jp)] text-white" lang="ja">
+                        {ex.word}
+                      </span>
+                      <span className="text-[#9bb0d4] font-[var(--font-jp)]" lang="ja">
+                        {ex.reading}
+                      </span>
                     </div>
                     <div className="text-[#8d98ad] mt-0.5">{ex.english}</div>
                   </div>

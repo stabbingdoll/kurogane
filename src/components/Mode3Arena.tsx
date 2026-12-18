@@ -11,13 +11,15 @@ import {
 import { KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
 import { buildMode3Trial } from '../engine/scheduler';
 import { evaluateMode3Score, Mode3Evaluation } from '../engine/scoring';
-import { KanjiEntry, RoundResultItem, StageNumber } from '../types/kanji';
+import { KanjiEntry, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
+import { KanjiAuraFrame } from './KanjiAuraFrame';
 import { StrokePracticePad } from './StrokePracticePad';
 
 interface Mode3ArenaProps {
   stage: StageNumber;
   queue: KanjiEntry[];
+  progressMap: Record<string, KanjiProgress>;
   onRecordMastery: (params: {
     char: string;
     score: number;
@@ -39,6 +41,7 @@ type TrialPhase = 'reading' | 'stroke' | 'synthesis' | 'result';
 export function Mode3Arena({
   stage,
   queue,
+  progressMap,
   onRecordMastery,
   onFinishSession,
   onExitToMenu,
@@ -375,8 +378,11 @@ export function Mode3Arena({
       {phase === 'result' && evaluation && (
         <div className="squircle-panel p-6 sm:p-8 animate-pop text-center">
           <div className="inline-flex flex-col items-center mb-5">
-            <div
-              className={`w-24 h-24 rounded-[26px] flex flex-col items-center justify-center border-2 mb-3 ${
+            <KanjiAuraFrame
+              progress={progressMap[currentKanji.char]}
+              size="md"
+              interactiveBadge
+              className={`w-32 h-32 rounded-[26px] flex flex-col items-center justify-center border-2 mb-3 ${
                 evaluation.masteryEarned
                   ? 'bg-[#d9a441]/15 border-[#d9a441] text-[#f4cf7a] shadow-[0_0_36px_rgba(217,164,65,0.22)]'
                   : 'bg-white/[0.04] border-white/15 text-[#9aa5ba]'
@@ -385,7 +391,7 @@ export function Mode3Arena({
               <span className="font-[var(--font-kanji)] text-5xl leading-none" lang="ja">
                 {currentKanji.char}
               </span>
-            </div>
+            </KanjiAuraFrame>
             <div className="flex items-center gap-2 text-lg font-[var(--font-display)] font-semibold text-white">
               {evaluation.masteryEarned && <Award className="w-5 h-5 text-[#d9a441]" />}
               <span>{evaluation.label}</span>

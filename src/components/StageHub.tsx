@@ -10,9 +10,16 @@ import {
   RotateCcw,
   Sparkles,
   Upload,
+  Zap,
 } from 'lucide-react';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
-import { isKanjiAcquainted, isKanjiMode3Eligible } from '../engine/scoring';
+import { evaluateKanjiAuras } from '../engine/auras';
+import { getStrugglingKanji } from '../engine/scheduler';
+import {
+  isKanjiAcquainted,
+  isKanjiMode3Eligible,
+  SPECIALIZED_UNLOCK_THRESHOLD,
+} from '../engine/scoring';
 import { GameMode, PlayerSaveData, StageNumber } from '../types/kanji';
 
 interface StageHubProps {
@@ -20,6 +27,7 @@ interface StageHubProps {
   selectedStage: StageNumber;
   onSelectStage: (stage: StageNumber) => void;
   onStartMode: (stage: StageNumber, mode: GameMode, roundCount: number) => void;
+  onStartSpecialized: () => void;
   onOpenCodex: () => void;
   onExportSave: () => void;
   onImportSave: (jsonText: string) => boolean;
@@ -31,6 +39,7 @@ export function StageHub({
   selectedStage,
   onSelectStage,
   onStartMode,
+  onStartSpecialized,
   onOpenCodex,
   onExportSave,
   onImportSave,
@@ -44,20 +53,26 @@ export function StageHub({
 
   const activeRoundCount = customRounds[selectedStage] ?? stageMeta.defaultRounds;
 
+  const strugglingKanji = useMemo(
+    () => getStrugglingKanji(ALL_KANJI, save.progress),
+    [save.progress]
+  );
+  const specializedUnlocked = strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD;
+
   const globalStats = useMemo(() => {
     let seen = 0;
     let acquainted = 0;
-    let mode3Ready = 0;
+    let evolved = 0;
     let mastered = 0;
     for (const k of ALL_KANJI) {
       const p = save.progress[k.char];
       if (!p) continue;
       if (p.seenCount > 0) seen++;
       if (isKanjiAcquainted(p)) acquainted++;
-      if (isKanjiMode3Eligible(p)) mode3Ready++;
+      if (evaluateKanjiAuras(p).isEvolved) evolved++;
       if (p.mastered) mastered++;
     }
-    return { seen, acquainted, mode3Ready, mastered };
+    return { seen, acquainted, evolved, mastered };
   }, [save.progress]);
 
   const stageStats = useMemo(() => {
@@ -182,9 +197,10 @@ export function StageHub({
         </div>
 
         <div className="squircle-card px-4 py-3.5">
-          <div className="text-xs text-[#8994a9]">Kiwami Eligible (Mode 3)</div>
-          <div className="font-mono tabular-nums text-xl sm:text-2xl font-semibold text-[#e5b355] mt-0.5">
-            {globalStats.mode3Ready}
+          <div className="text-xs text-[#8994a9]">Evolved Auras Active</div>
+          <div className="font-mono tabular-nums text-xl sm:text-2xl font-semibold text-[#9ad8ff] mt-0.5">
+            {globalStats.evolved}
+            <span className="text-xs sm:text-sm font-normal text-[#788296]"> glowing</span>
           </div>
         </div>
 
@@ -199,6 +215,43 @@ export function StageHub({
           </div>
         </div>
       </div>
+
+      {/* DYNAMIC SPECIALIZED LESSON BANNER (Appears automatically when 5+ Kanji are repeatedly missed) */}
+      {specializedUnlocked && (
+        <div
+          data-testid="specialized-lesson-banner"
+          className="mb-5 squircle-panel p-4 sm:p-5 border-[#eab308]/45 bg-gradient-to-r from-[#1d1914] via-[#181c26] to-[#121e1c] animate-pop"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Zap className="w-4 h-4 text-[#facc15] fill-current shrink-0" />
+                <h2 className="font-[var(--font-display)] text-base sm:text-lg font-semibold text-[#fef08a]">
+                  Specialized Lesson Ready · Visual Memory &amp; Timed Sprint
+                </h2>
+              </div>
+              <p className="text-xs sm:text-sm text-[#cfd8e8] leading-relaxed">
+                Our smart tracker gathered{' '}
+                <span className="font-mono font-semibold text-[#fde047]">
+                  {strugglingKanji.length} repeatedly missed kanji
+                </span>{' '}
+                ({strugglingKanji.slice(0, 6).map((k) => k.char).join(' ')}
+                {strugglingKanji.length > 6 ? '…' : ''}). Lock them in with animated visual scenes, then race a 10-kanji simple sentence sprint for bonus points!
+              </p>
+            </div>
+
+            <button
+              type="button"
+              data-testid="start-specialized-btn"
+              onClick={onStartSpecialized}
+              className="squircle-btn px-5 py-3 text-sm font-semibold text-[#0c0e14] bg-gradient-to-r from-[#eab308] to-[#facc15] hover:brightness-105 shadow-lg shadow-[#eab308]/25 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-4 h-4" />
+              Start Specialized Lesson
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Split Workspace: Stage Selector (Left) + Stage Mode Deck (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -248,7 +301,7 @@ export function StageHub({
                 <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#8994a9]">
                   <span>{meta.strokeProfile}</span>
                   <span className="font-mono tabular-nums text-[#cfd6e3]">
-                    {stats.acquainted}/{stats.total} acq · {stats.mastered} 極
+                    {stats.acquainted}/{stats.total} acq · {meta.mode1ChoiceCount} opt
                   </span>
                 </div>
 
@@ -311,10 +364,10 @@ export function StageHub({
                   </h3>
                 </div>
                 <p className="text-xs sm:text-sm text-[#9aa5ba] leading-relaxed">
-                  5 multiple-choice meanings with &ldquo;I Don&apos;t Know&rdquo;, up to 2 creative phonetic hints, skip, and adaptive spaced repetition.
+                  {stageMeta.mode1ChoiceCount} multiple-choice meanings with &ldquo;I Don&apos;t Know&rdquo;, up to 2 phonetic hints, skip, living kanji auras, and adaptive spaced repetition.
                 </p>
                 <div className="text-xs text-[#7c869b] pt-0.5 font-mono tabular-nums">
-                  {activeStats.seen} / {activeStats.total} seen · {activeRoundCount} rounds
+                  {activeStats.seen} / {activeStats.total} seen · {activeRoundCount} rounds · {stageMeta.mode1ChoiceCount} choices
                 </div>
               </div>
 
@@ -429,6 +482,11 @@ export function StageHub({
       <footer className="mt-6 pt-4 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-4 text-xs text-[#7c869b]">
         <div>
           All progress saves automatically in your browser. Press Enter to start Mode 1 anytime.
+          {!specializedUnlocked && strugglingKanji.length > 0 && (
+            <span className="ml-2.5 text-[#d9a441] font-mono tabular-nums">
+              · Focus tracker: {strugglingKanji.length}/{SPECIALIZED_UNLOCK_THRESHOLD} toward Specialized Lesson
+            </span>
+          )}
           {importNotice && <span className="ml-3 text-[#68e6b0]">{importNotice}</span>}
         </div>
 

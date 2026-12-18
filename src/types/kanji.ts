@@ -12,7 +12,53 @@ export type KanjiCategory =
   | 'Motion & Craft'
   | 'Fantasy & Sci-Fi';
 
-export type GameMode = 'mode1' | 'mode2' | 'mode2_5' | 'mode3';
+export type GameMode = 'mode1' | 'mode2' | 'mode2_5' | 'mode3' | 'specialized';
+
+export type AuraType =
+  | 'sparkle'
+  | 'crystal'
+  | 'flame'
+  | 'tempered'
+  | 'reflex'
+  | 'blossom'
+  | 'eclipse'
+  | 'kiwami';
+
+export type AuraTier = 1 | 2 | 3 | 4 | 5;
+
+export interface ActiveAura {
+  type: AuraType;
+  tier: AuraTier;
+  tierName: string;
+  romanTier: string;
+  label: string;
+  shortLabel: string;
+  accentHex: string;
+  secondaryHex: string;
+  reason: string;
+  nextTierHint: string | null;
+  progressPct: number;
+}
+
+export interface AuraFusion {
+  id: string;
+  title: string;
+  subtitle: string;
+  symbol: string;
+  primaryHex: string;
+  secondaryHex: string;
+  components: AuraType[];
+}
+
+export interface KanjiAuraProfile {
+  auras: ActiveAura[];
+  highestTier: AuraTier | 0;
+  primaryAura: ActiveAura | null;
+  fusion: AuraFusion | null;
+  badgeTitle: string;
+  badgeSymbol: string;
+  isEvolved: boolean;
+}
 
 export interface KanjiWordExample {
   /** Japanese word containing the target kanji (e.g. "花火") */
@@ -102,6 +148,13 @@ export interface KanjiProgress {
   mode3BestScore: number;
   mastered: boolean;
   masteredAt: number | null;
+  /** Struggle-pattern detection & specialized lesson telemetry */
+  consecutiveFailures: number;
+  historicalStrugglePeak: number;
+  specializedCompletions: number;
+  fastSolveCount: number;
+  noAidCleanCount: number;
+  lastStruggleClearedAt: number;
 }
 
 export interface SessionRecord {
@@ -130,6 +183,7 @@ export interface StageMetadata {
   subtitle: string;
   strokeProfile: string;
   defaultRounds: number;
+  mode1ChoiceCount: number;
   mode2OptionCount: number;
   mode25SentenceCount: number;
   accentHex: string;

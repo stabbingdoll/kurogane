@@ -1,5 +1,7 @@
 import { KanjiProgress } from '../types/kanji';
 
+export const SPECIALIZED_UNLOCK_THRESHOLD = 5;
+
 export interface Mode1ScoreInput {
   wrongAttempts: number;
   hintsUsed: number;
@@ -16,11 +18,6 @@ export interface ScoreEvaluation {
 
 /**
  * Creative non-rigid scoring formula for Mode 1 (Meaning Recognition).
- * - Flawless (100): 0 wrong, 0 hints, didn't click "I don't know".
- * - Sharp (80): Clicked "I don't know" -> took 1 hint -> solved cleanly.
- * - Guided (65–72): 1 wrong guess or 2 hints before solving.
- * - Persistent (15–55): Multiple wrong guesses, smoothly decaying so persistence is rewarded.
- * - Skipped / Moved On (0): Clean reset for spaced repetition without harsh negative points.
  */
 export function evaluateMode1Score(input: Mode1ScoreInput): ScoreEvaluation {
   if (input.skipped) {
@@ -50,7 +47,6 @@ export function evaluateMode1Score(input: Mode1ScoreInput): ScoreEvaluation {
     };
   }
 
-  // Smooth diminishing penalty for wrong tries & hints
   const wrongPenalty = input.wrongAttempts * 18 + Math.max(0, input.wrongAttempts - 1) * 4;
   const hintPenalty = input.hintsUsed * 12;
   const uncertaintyPenalty = input.usedIDontKnow ? 6 : 0;
@@ -75,8 +71,6 @@ export interface Mode2ScoreInput {
 
 /**
  * Creative scoring formula for Mode 2 (Fill Kanji) & Mode 2.5 (Kanji -> Sentence).
- * Using Romaji is a gentle learning aid (-5 pts), using the 1 Hint is -20 pts,
- * and each wrong attempt is -22 pts (minimum 15 pts if solved).
  */
 export function evaluateMode2Score(input: Mode2ScoreInput): ScoreEvaluation {
   if (input.skipped) {
@@ -107,15 +101,96 @@ export function evaluateMode2Score(input: Mode2ScoreInput): ScoreEvaluation {
   return { score, maxScore: 100, label: 'Steady Recovery', tier: 'recover' };
 }
 
+export interface SpecializedScoreInput {
+  remainingSeconds: number;
+  totalSeconds: number;
+  wrongTaps: number;
+  timedOut: boolean;
+}
+
+export interface SpecializedEvaluation extends ScoreEvaluation {
+  speedBonus: number;
+  remainingRatio: number;
+  isFastSolve: boolean;
+}
+
+/**
+ * Warm, rewarding speed-based scoring for the Specialized Lesson Timed Sprint.
+ * More time remaining => higher score (100 base + up to +60 speed bonus).
+ */
+export function evaluateSpecializedScore(input: SpecializedScoreInput): SpecializedEvaluation {
+  const ratio =
+    input.totalSeconds > 0
+      ? Math.max(0, Math.min(1, input.remainingSeconds / input.totalSeconds))
+      : 0;
+
+  if (input.timedOut) {
+    return {
+      score: 45,
+      maxScore: 160,
+      speedBonus: 0,
+      remainingRatio: 0,
+      isFastSolve: false,
+      label: 'Locked In',
+      tier: 'good',
+    };
+  }
+
+  const speedBonus = Math.round(ratio * 60);
+  const wrongDeduction = input.wrongTaps * 12;
+  const score = Math.max(55, Math.min(160, 100 + speedBonus - wrongDeduction));
+  const isFastSolve = input.wrongTaps === 0 && ratio >= 0.58;
+
+  if (input.wrongTaps === 0 && ratio >= 0.72) {
+    return {
+      score,
+      maxScore: 160,
+      speedBonus,
+      remainingRatio: ratio,
+      isFastSolve: true,
+      label: 'Lightning Lock!',
+      tier: 'perfect',
+    };
+  }
+  if (input.wrongTaps === 0 && ratio >= 0.45) {
+    return {
+      score,
+      maxScore: 160,
+      speedBonus,
+      remainingRatio: ratio,
+      isFastSolve,
+      label: 'Swift Spark!',
+      tier: 'perfect',
+    };
+  }
+  if (input.wrongTaps === 0) {
+    return {
+      score,
+      maxScore: 160,
+      speedBonus,
+      remainingRatio: ratio,
+      isFastSolve: false,
+      label: 'Smooth Match',
+      tier: 'great',
+    };
+  }
+  return {
+    score,
+    maxScore: 160,
+    speedBonus: Math.max(0, speedBonus - wrongDeduction),
+    remainingRatio: ratio,
+    isFastSolve: false,
+    label: 'Nice Recovery',
+    tier: 'good',
+  };
+}
+
 export interface Mode3ScoreInput {
-  /** Number of reading shift prompts solved on first try (out of totalReadingPrompts) */
   readingFirstTryCount: number;
   totalReadingPrompts: number;
   readingMistakes: number;
-  /** Difference between drawn strokes and target kanji stroke count */
   strokeDelta: number;
   usedGhostGuide: boolean;
-  /** Whether the zero-aid nuance synthesis check was answered right on first try */
   synthesisCorrect: boolean;
 }
 
@@ -127,11 +202,7 @@ export interface Mode3Evaluation extends ScoreEvaluation {
 }
 
 /**
- * Mode 3 (Kiwami Mastery Trial) scoring formula:
- * - Reading Shift (Pronunciations across sentences): 50 pts
- * - Zero-Aid Nuance Synthesis: 30 pts
- * - Stroke Precision Fidelity: 20 pts
- * Achieving >= 85 pts earns the Kanji Mastery Seal (極).
+ * Mode 3 (Kiwami Mastery Trial) scoring formula.
  */
 export function evaluateMode3Score(input: Mode3ScoreInput): Mode3Evaluation {
   const readingRatio =
@@ -195,18 +266,48 @@ export function getMode2Average(p?: KanjiProgress): number {
 }
 
 /**
- * Prerequisite for Mode 2 & 2.5:
- * Player must have answered the kanji correctly at least 2 times in Mode 1.
+ * Computes a 0..100 struggle severity score capturing repeated failure patterns,
+ * consecutive misses, skips, and depressed recent scores.
  */
+export function computeStruggleIndex(p?: KanjiProgress): number {
+  if (!p || p.seenCount === 0) return 0;
+  // Recently cleared kanji with a clean streak cool down out of active struggle
+  if (p.consecutiveFailures === 0 && p.streak >= 2) return 0;
+
+  const avg = getMode1Average(p);
+  const recentAvg =
+    p.recentScores.length > 0
+      ? p.recentScores.reduce((s, v) => s + v, 0) / p.recentScores.length
+      : avg;
+
+  const consecutiveWeight = p.consecutiveFailures * 26;
+  const errorDensity = ((p.wrongCount + p.skipCount * 1.4) / Math.max(1, p.seenCount)) * 22;
+  const scoreDeficit = Math.max(0, (70 - recentAvg) * 0.55);
+  const recoveryRelief = p.streak * 14;
+
+  const raw = consecutiveWeight + errorDensity + scoreDeficit - recoveryRelief;
+  return Math.max(0, Math.min(100, Math.round(raw)));
+}
+
+/**
+ * Returns true if the player has repeatedly struggled to memorize this kanji
+ * and it should be saved for the Specialized Lesson.
+ */
+export function isKanjiStruggling(p?: KanjiProgress): boolean {
+  if (!p || p.seenCount === 0) return false;
+  if (p.consecutiveFailures >= 2) return true;
+  const avg = getMode1Average(p);
+  if (p.consecutiveFailures >= 1 && p.wrongCount >= 3 && avg < 62) return true;
+  if (p.skipCount >= 2 && p.correctCount < 2 && p.streak === 0) return true;
+  return false;
+}
+
+/** Prerequisite for Mode 2 & 2.5: answered correctly at least 2 times in Mode 1. */
 export function isKanjiAcquainted(p?: KanjiProgress): boolean {
   return Boolean(p && p.correctCount >= 2);
 }
 
-/**
- * Prerequisite for Mode 3 (Mastery Trial):
- * Player must score very high in Mode 1 (>= 85 avg, >= 3 correct) AND
- * demonstrate mastery across Mode 2/2.5 sentences (>= 2 solved distinct sentences, >= 80 avg).
- */
+/** Prerequisite for Mode 3 (Mastery Trial). */
 export function isKanjiMode3Eligible(p?: KanjiProgress): boolean {
   if (!p) return false;
   const m1Avg = getMode1Average(p);

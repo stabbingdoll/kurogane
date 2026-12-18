@@ -86,15 +86,15 @@
 .squircle-btn {
   border-radius: 16px;
   transition:
-    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 160ms ease;
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 150ms ease;
 }
 
 .squircle-btn:active:not(:disabled) {
-  transform: scale(0.975);
+  transform: scale(0.96);
 }
 
 .kanji-monolith {
@@ -112,6 +112,7 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Base UI Animations (Compositor-only) */
 @keyframes fadeSlideUp {
   from {
     opacity: 0;
@@ -126,7 +127,7 @@
 @keyframes scalePop {
   0% {
     opacity: 0;
-    transform: scale(0.95);
+    transform: scale(0.94);
   }
   100% {
     opacity: 1;
@@ -142,6 +143,191 @@
   90% { transform: translateX(2px); }
 }
 
+/* Tactile Specialized Lesson Tap Burst & Slot Snap */
+@keyframes tapRipple {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.35);
+  }
+}
+
+@keyframes springRewardPop {
+  0% {
+    transform: scale(0.82);
+  }
+  45% {
+    transform: scale(1.09);
+  }
+  75% {
+    transform: scale(0.98);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes floatBonusUp {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.9);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.04);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-16px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-26px) scale(0.96);
+  }
+}
+
+/* Kanji Evolution Aura Keyframes (8 Archetypes × 5 Tiers, Compositor-only) */
+@keyframes auraTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.72) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18) rotate(22deg);
+  }
+}
+
+@keyframes auraOrbitSlow {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes auraFlameRise {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.75);
+  }
+  30% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-34px) scale(1.12);
+  }
+}
+
+@keyframes auraCrystalSheen {
+  0%, 100% {
+    opacity: 0.35;
+    transform: translateX(-45%) rotate(18deg);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translateX(45%) rotate(18deg);
+  }
+}
+
+@keyframes auraGoldSweep {
+  0% {
+    opacity: 0.2;
+    transform: translateX(-110%) skewX(-22deg);
+  }
+  45% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0.2;
+    transform: translateX(130%) skewX(-22deg);
+  }
+}
+
+@keyframes auraReflexFlicker {
+  0%, 72%, 100% {
+    opacity: 0.22;
+    transform: scale(0.98);
+  }
+  76% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  81% {
+    opacity: 0.4;
+    transform: scale(1);
+  }
+  86% {
+    opacity: 0.95;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes auraPetalDrift {
+  0% {
+    opacity: 0;
+    transform: translate(18px, -16px) rotate(0deg);
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-24px, 32px) rotate(135deg);
+  }
+}
+
+@keyframes auraBreathe {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.03);
+  }
+}
+
+/* Visual Correlation Scene Micro-Animations */
+@keyframes sceneFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes scenePulse {
+  0%, 100% { opacity: 0.7; transform: scale(0.97); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes sceneRise {
+  0% { opacity: 0; transform: translateY(10px); }
+  45% { opacity: 0.95; }
+  100% { opacity: 0; transform: translateY(-14px); }
+}
+
+@keyframes sceneSway {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(4deg); }
+}
+
+@keyframes sceneWave {
+  0%, 100% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+}
+
+@keyframes sceneSlide {
+  0%, 100% { transform: translateX(-5px); }
+  50% { transform: translateX(6px); }
+}
+
 .animate-fade-up {
   animation: fadeSlideUp 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -154,10 +340,133 @@
   animation: gentleShake 260ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
+.animate-tap-ripple {
+  animation: tapRipple 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-spring-reward {
+  animation: springRewardPop 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-float-bonus {
+  animation: floatBonusUp 1150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.aura-twinkle {
+  animation: auraTwinkle 2.4s ease-in-out infinite;
+}
+
+.aura-orbit-slow {
+  animation: auraOrbitSlow 18s linear infinite;
+  transform-origin: center;
+}
+
+.aura-flame-rise {
+  animation: auraFlameRise 2.1s ease-out infinite;
+}
+
+.aura-crystal-sheen {
+  animation: auraCrystalSheen 5.5s ease-in-out infinite;
+}
+
+.aura-gold-sweep {
+  animation: auraGoldSweep 4.2s ease-in-out infinite;
+}
+
+.aura-reflex-flicker {
+  animation: auraReflexFlicker 2.8s ease-in-out infinite;
+}
+
+.aura-petal-drift {
+  animation: auraPetalDrift 4.4s ease-in-out infinite;
+}
+
+.aura-breathe {
+  animation: auraBreathe 3.6s ease-in-out infinite;
+}
+
+.scene-float {
+  animation: sceneFloat 2.8s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.scene-float-delay {
+  animation: sceneFloat 3.1s ease-in-out 0.6s infinite;
+  transform-origin: center;
+}
+
+.scene-pulse {
+  animation: scenePulse 2.4s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.scene-flicker {
+  animation: scenePulse 1.6s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.scene-rise {
+  animation: sceneRise 2.2s ease-out infinite;
+}
+
+.scene-rise-delay {
+  animation: sceneRise 2.2s ease-out 0.9s infinite;
+}
+
+.scene-sway {
+  animation: sceneSway 3.4s ease-in-out infinite;
+  transform-origin: 110px 74px;
+}
+
+.scene-sway-delay {
+  animation: sceneSway 3.6s ease-in-out 0.5s infinite;
+  transform-origin: 110px 64px;
+}
+
+.scene-wave {
+  animation: sceneWave 2.8s ease-in-out infinite;
+}
+
+.scene-wave-slow {
+  animation: sceneWave 3.8s ease-in-out 0.4s infinite;
+}
+
+.scene-slide-right {
+  animation: sceneSlide 2.2s ease-in-out infinite;
+}
+
+.scene-spin-slow {
+  animation: auraOrbitSlow 22s linear infinite;
+  transform-origin: 110px 65px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-up,
   .animate-pop,
   .animate-shake,
+  .animate-tap-ripple,
+  .animate-spring-reward,
+  .animate-float-bonus,
+  .aura-twinkle,
+  .aura-orbit-slow,
+  .aura-flame-rise,
+  .aura-crystal-sheen,
+  .aura-gold-sweep,
+  .aura-reflex-flicker,
+  .aura-petal-drift,
+  .aura-breathe,
+  .scene-float,
+  .scene-float-delay,
+  .scene-pulse,
+  .scene-flicker,
+  .scene-rise,
+  .scene-rise-delay,
+  .scene-sway,
+  .scene-sway-delay,
+  .scene-wave,
+  .scene-wave-slow,
+  .scene-slide-right,
+  .scene-spin-slow,
   .squircle-card,
   .squircle-btn {
     animation: none !important;

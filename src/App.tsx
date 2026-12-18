@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
-import { KANJI_BY_STAGE, STAGE_METADATA } from './data/kanjiCatalog';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from './data/kanjiCatalog';
 import {
+  getStrugglingKanji,
   selectMode1RoundQueue,
   selectMode2Queue,
   selectMode3Queue,
+  selectSpecializedLessonQueue,
 } from './engine/scheduler';
 import {
   applyMode1Outcome,
   applyMode2Outcome,
   applyMode3Outcome,
   applySessionCompletion,
+  applySpecializedOutcome,
   createEmptySaveData,
   loadPlayerSave,
+  normalizePlayerSave,
   savePlayerSave,
 } from './engine/storage';
 import {
@@ -27,6 +31,7 @@ import { Mode1Arena } from './components/Mode1Arena';
 import { Mode2Arena } from './components/Mode2Arena';
 import { Mode3Arena } from './components/Mode3Arena';
 import { RoundSummary } from './components/RoundSummary';
+import { SpecializedLessonArena } from './components/SpecializedLessonArena';
 import { StageHub } from './components/StageHub';
 
 type ActiveScreen =
@@ -39,6 +44,7 @@ type ActiveScreen =
       roundCount: number;
     }
   | { view: 'mode3'; stage: StageNumber; queue: KanjiEntry[]; roundCount: number }
+  | { view: 'specialized'; queue: KanjiEntry[] }
   | {
       view: 'summary';
       stage: StageNumber;
@@ -53,6 +59,11 @@ export default function App() {
   const [screen, setScreen] = useState<ActiveScreen>({ view: 'hub' });
   const [codexOpen, setCodexOpen] = useState(false);
   const [codexChar, setCodexChar] = useState<string | null>(null);
+
+  const strugglingCount = useMemo(
+    () => getStrugglingKanji(ALL_KANJI, save.progress).length,
+    [save.progress]
+  );
 
   // Persist locally on every save update
   useEffect(() => {
@@ -70,8 +81,22 @@ export default function App() {
     }
   }, [screen.view]);
 
+  const startSpecializedLesson = useCallback(() => {
+    const queue = selectSpecializedLessonQueue(ALL_KANJI, save.progress, 8);
+    if (queue.length === 0) {
+      setScreen({ view: 'hub' });
+      return;
+    }
+    setScreen({ view: 'specialized', queue });
+  }, [save.progress]);
+
   const startMode = useCallback(
     (stage: StageNumber, mode: GameMode, roundCount: number) => {
+      if (mode === 'specialized') {
+        startSpecializedLesson();
+        return;
+      }
+
       const stageKanji = KANJI_BY_STAGE[stage];
       setSelectedStage(stage);
 
@@ -94,7 +119,7 @@ export default function App() {
         setScreen({ view: 'mode3', stage, queue, roundCount });
       }
     },
-    [save.progress]
+    [save.progress, startSpecializedLesson]
   );
 
   // Support ?autostart=1 to jump straight into Stage 1 Mode 1 gameplay
@@ -138,6 +163,7 @@ export default function App() {
       wrongAttempts: number;
       hintsUsed: number;
       skipped: boolean;
+      elapsedMs?: number;
     }) => {
       setSave((prev) => applyMode1Outcome(prev, params));
     },
@@ -145,8 +171,29 @@ export default function App() {
   );
 
   const handleMode2Answer = useCallback(
-    (params: { char: string; sentenceId: string; score: number; skipped: boolean }) => {
+    (params: {
+      char: string;
+      sentenceId: string;
+      score: number;
+      skipped: boolean;
+      wrongAttempts?: number;
+      usedRomaji?: boolean;
+      usedHint?: boolean;
+    }) => {
       setSave((prev) => applyMode2Outcome(prev, params));
+    },
+    []
+  );
+
+  const handleSpecializedOutcome = useCallback(
+    (params: {
+      char: string;
+      score: number;
+      wrongTaps: number;
+      isFastSolve: boolean;
+      timedOut: boolean;
+    }) => {
+      setSave((prev) => applySpecializedOutcome(prev, params));
     },
     []
   );
@@ -162,7 +209,8 @@ export default function App() {
     (stage: StageNumber, mode: GameMode, roundCount: number, results: RoundResultItem[]) => {
       const totalPoints = results.reduce((s, r) => s + r.score, 0);
       const averageScore = results.length > 0 ? Math.round(totalPoints / results.length) : 0;
-      const perfectCount = results.filter((r) => r.score >= 95).length;
+      const perfectThreshold = mode === 'specialized' ? 120 : 95;
+      const perfectCount = results.filter((r) => r.score >= perfectThreshold).length;
 
       setSave((prev) =>
         applySessionCompletion(prev, {
@@ -194,21 +242,7 @@ export default function App() {
     try {
       const parsed = JSON.parse(jsonText) as Partial<PlayerSaveData>;
       if (!parsed || typeof parsed !== 'object' || !parsed.progress) return false;
-      const merged: PlayerSaveData = {
-        version: 1,
-        progress: parsed.progress,
-        sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-        totalSessionsCompleted:
-          typeof parsed.totalSessionsCompleted === 'number' ? parsed.totalSessionsCompleted : 0,
-        lastPlayedStage:
-          parsed.lastPlayedStage === 1 ||
-          parsed.lastPlayedStage === 2 ||
-          parsed.lastPlayedStage === 3 ||
-          parsed.lastPlayedStage === 4
-            ? parsed.lastPlayedStage
-            : 1,
-      };
-      setSave(merged);
+      setSave(normalizePlayerSave(parsed));
       return true;
     } catch {
       return false;
@@ -230,6 +264,7 @@ export default function App() {
             selectedStage={selectedStage}
             onSelectStage={setSelectedStage}
             onStartMode={startMode}
+            onStartSpecialized={startSpecializedLesson}
             onOpenCodex={() => {
               setCodexChar(null);
               setCodexOpen(true);
@@ -244,6 +279,7 @@ export default function App() {
           <Mode1Arena
             stage={screen.stage}
             queue={screen.queue}
+            progressMap={save.progress}
             onRecordAnswer={handleMode1Answer}
             onFinishSession={(results) =>
               handleFinishSession(screen.stage, 'mode1', screen.roundCount, results)
@@ -270,9 +306,22 @@ export default function App() {
           <Mode3Arena
             stage={screen.stage}
             queue={screen.queue}
+            progressMap={save.progress}
             onRecordMastery={handleMode3Mastery}
             onFinishSession={(results) =>
               handleFinishSession(screen.stage, 'mode3', screen.roundCount, results)
+            }
+            onExitToMenu={() => setScreen({ view: 'hub' })}
+          />
+        )}
+
+        {screen.view === 'specialized' && (
+          <SpecializedLessonArena
+            queue={screen.queue}
+            progressMap={save.progress}
+            onRecordSprintOutcome={handleSpecializedOutcome}
+            onFinishSession={(results) =>
+              handleFinishSession(selectedStage, 'specialized', screen.queue.length, results)
             }
             onExitToMenu={() => setScreen({ view: 'hub' })}
           />
@@ -284,6 +333,8 @@ export default function App() {
             mode={screen.mode}
             results={screen.results}
             progressMap={save.progress}
+            strugglingCount={strugglingCount}
+            onStartSpecialized={startSpecializedLesson}
             onPlayAgain={() => startMode(screen.stage, screen.mode, screen.roundCount)}
             onReturnToMenu={() => setScreen({ view: 'hub' })}
             onInspectKanji={(char) => {

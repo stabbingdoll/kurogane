@@ -19,6 +19,7 @@ import {
   StageNumber,
 } from '../types/kanji';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
+import { KanjiAuraFrame } from './KanjiAuraFrame';
 
 interface Mode2QueueItem {
   kanji: KanjiEntry;
@@ -35,6 +36,9 @@ interface Mode2ArenaProps {
     sentenceId: string;
     score: number;
     skipped: boolean;
+    wrongAttempts: number;
+    usedRomaji: boolean;
+    usedHint: boolean;
   }) => void;
   onFinishSession: (results: RoundResultItem[]) => void;
   onExitToMenu: () => void;
@@ -120,6 +124,9 @@ export function Mode2Arena({
       sentenceId: currentItem.sentence.id,
       score: evaluation.score,
       skipped,
+      wrongAttempts: wrongCount,
+      usedRomaji,
+      usedHint: showHint,
     });
 
     setResults((prev) => [
@@ -358,8 +365,13 @@ export function Mode2Arena({
       ) : (
         /* MODE 2.5: Kanji Presenter + 5-6 Japanese Sentences */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-4 kanji-monolith p-6 sm:p-8 flex flex-col items-center text-center">
-            <div className="text-xs text-[#8f99ad] mb-2">Match this Kanji to its sentence</div>
+          <KanjiAuraFrame
+            progress={progressMap[currentItem.kanji.char]}
+            size="lg"
+            interactiveBadge
+            className="lg:col-span-4 kanji-monolith p-6 sm:p-8 flex flex-col items-center text-center"
+          >
+            <div className="text-xs text-[#8f99ad] mb-2 pt-3">Match this Kanji to its sentence</div>
             <div
               data-testid="mode25-kanji"
               className="font-[var(--font-kanji)] text-[104px] sm:text-[124px] leading-none text-white my-3 select-none"
@@ -414,7 +426,7 @@ export function Mode2Arena({
                 {currentItem.sentence.hint}
               </div>
             )}
-          </div>
+          </KanjiAuraFrame>
 
           <div className="lg:col-span-8 squircle-panel p-5 sm:p-6">
             <h2 className="font-[var(--font-display)] text-base font-medium text-[#e8ecf2] mb-4">

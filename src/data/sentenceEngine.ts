@@ -347,29 +347,147 @@ export function buildContextSentence(kanji: KanjiEntry, variant: 0 | 1 = 0): Con
 }
 
 /**
+ * Returns clean, unified hiragana readings for a kanji (no Kun'yomi / On'yomi split).
+ */
+export function getUnifiedReadings(kanji: KanjiEntry, limit: number = 4): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  for (const raw of [...kanji.kun, ...kanji.on]) {
+    const hira = katakanaToHiragana(raw).trim();
+    const norm = cleanReading(hira);
+    if (norm && !seen.has(norm)) {
+      seen.add(norm);
+      out.push(norm);
+      if (out.length >= limit) break;
+    }
+  }
+
+  if (out.length === 0 && kanji.examples[0]?.targetPronunciation) {
+    out.push(kanji.examples[0].targetPronunciation);
+  }
+  return out;
+}
+
+interface SimpleSpecializedFrame {
+  idSuffix: string;
+  before: SentenceToken[];
+  after: SentenceToken[];
+  english: (wordEn: string) => string;
+}
+
+const SIMPLE_SPECIALIZED_FRAMES: SimpleSpecializedFrame[] = [
+  {
+    idSuffix: 'simple_kore',
+    before: [
+      { text: 'これ', reading: 'これ' },
+      { text: 'は', reading: 'わ' },
+      { text: '、', reading: '', isPunct: true },
+    ],
+    after: [
+      { text: 'です', reading: 'です' },
+      { text: '。', reading: '', isPunct: true },
+    ],
+    english: (w) => `This is "${w}".`,
+  },
+  {
+    idSuffix: 'simple_kyou',
+    before: [
+      { text: 'きょう', reading: 'きょう' },
+      { text: 'は', reading: 'わ' },
+    ],
+    after: [
+      { text: 'を', reading: 'を' },
+      { text: 'みます', reading: 'みます' },
+      { text: '。', reading: '', isPunct: true },
+    ],
+    english: (w) => `Today I see "${w}".`,
+  },
+  {
+    idSuffix: 'simple_mainichi',
+    before: [{ text: 'まいにち', reading: 'まいにち' }],
+    after: [
+      { text: 'が', reading: 'が' },
+      { text: 'あります', reading: 'あります' },
+      { text: '。', reading: '', isPunct: true },
+    ],
+    english: (w) => `Every day there is "${w}".`,
+  },
+  {
+    idSuffix: 'simple_ima',
+    before: [{ text: 'いま', reading: 'いま' }],
+    after: [
+      { text: 'を', reading: 'を' },
+      { text: 'かんじます', reading: 'かんじます' },
+      { text: '。', reading: '', isPunct: true },
+    ],
+    english: (w) => `Right now I feel "${w}".`,
+  },
+  {
+    idSuffix: 'simple_suki',
+    before: [
+      { text: 'わたし', reading: 'わたし' },
+      { text: 'は', reading: 'わ' },
+    ],
+    after: [
+      { text: 'が', reading: 'が' },
+      { text: 'すきです', reading: 'すきです' },
+      { text: '。', reading: '', isPunct: true },
+    ],
+    english: (w) => `I like "${w}".`,
+  },
+];
+
+/**
+ * Builds a short, approachable simple Japanese sentence for the Specialized Lesson
+ * timed sprint so the player builds sentences quickly and confidently.
+ */
+export function buildSimpleSpecializedSentence(kanji: KanjiEntry): ContextSentence {
+  const example = kanji.examples[0];
+  const { tokens: wordTokens, targetReading } = tokenizeWordWithBlank(kanji.char, example);
+  const frame = SIMPLE_SPECIALIZED_FRAMES[kanji.id % SIMPLE_SPECIALIZED_FRAMES.length];
+  const tokens: SentenceToken[] = [...frame.before, ...wordTokens, ...frame.after];
+
+  const fullJapanese = tokens.map((t) => (t.isBlank ? kanji.char : t.text)).join('');
+  const fullHiragana = tokens
+    .map((t) => (t.isPunct ? t.text : katakanaToHiragana(t.reading)))
+    .join('');
+  const fullRomaji = tokens
+    .map((t) => (t.isPunct ? (t.text === '。' ? '.' : ',') : kanaToRomaji(t.reading)))
+    .join(' ')
+    .replace(/\s+\./g, '.')
+    .replace(/\s+,/g, ',')
+    .trim();
+
+  return {
+    id: `${kanji.char}_spec_${frame.idSuffix}`,
+    kanjiChar: kanji.char,
+    tokens,
+    fullJapanese,
+    fullHiragana,
+    fullRomaji,
+    english: frame.english(example.english),
+    targetReading,
+    hint: `Meaning "${kanji.meaning}" · Spoken as 「${targetReading || example.reading}」 in ${example.word}`,
+    featuredWord: example.word,
+    featuredWordEnglish: example.english,
+  };
+}
+
+/**
  * Generates up to 2 creative, non-spoiler Mode 1 hints combining
- * the kanji's meaning imagery and hiragana pronunciation rhythm.
+ * the kanji's meaning imagery and natural hiragana pronunciation (without Kun/On jargon).
  */
 export function buildMode1Hints(kanji: KanjiEntry): [string, string] {
-  const primaryKun = kanji.kun[0] ? cleanReading(kanji.kun[0]) : '';
-  const primaryOn = kanji.on[0] ? katakanaToHiragana(cleanReading(kanji.on[0])) : '';
-  const spokenKana = primaryKun || primaryOn || kanji.examples[0].targetPronunciation;
+  const readings = getUnifiedReadings(kanji, 3);
+  const spokenKana = cleanReading(readings[0] ?? kanji.examples[0].targetPronunciation);
   const spokenRomaji = kanaToRomaji(spokenKana);
 
-  // Mask exact meaning words in hint 1 while keeping evocative clues
   const meaningClue = buildConceptualClue(kanji);
-
-  // Hint 1: Creative phonetic + imagery riddle using hiragana pronunciation
   const hint1 = `Listen for 「${spokenKana}」 (${spokenRomaji}) — ${meaningClue}`;
 
-  // Hint 2: Deeper structural + real compound + alternate reading clue
-  const readingSummaryParts: string[] = [];
-  if (kanji.kun.length > 0) {
-    readingSummaryParts.push(`Kun: ${kanji.kun.slice(0, 2).join(' / ')}`);
-  }
-  if (kanji.on.length > 0) {
-    readingSummaryParts.push(`On: ${kanji.on.slice(0, 2).join(' / ')}`);
-  }
+  const readingsText =
+    readings.length > 0 ? `Readings: ${readings.join(' / ')}` : '';
 
   const veiledExample = kanji.examples[0].english
     .split(/\s+/)
@@ -383,7 +501,7 @@ export function buildMode1Hints(kanji: KanjiEntry): [string, string] {
     })
     .join(' ');
 
-  const hint2 = `${kanji.strokes} strokes (${kanji.jlpt} · ${kanji.category}). ${readingSummaryParts.join(' · ')}. Appears in ${kanji.examples[0].word} (${kanji.examples[0].reading}), evoking "${veiledExample}".`;
+  const hint2 = `${kanji.strokes} strokes (${kanji.jlpt} · ${kanji.category}). ${readingsText}. Appears in ${kanji.examples[0].word} (${kanji.examples[0].reading}), evoking "${veiledExample}".`;
 
   return [hint1, hint2];
 }
