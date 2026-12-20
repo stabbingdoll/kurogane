@@ -56,7 +56,7 @@ interface OgProfile2HubProps {
 }
 
 const ROUNDS_STORAGE_KEY = 'kurogane_stage_rounds_v1';
-const SHADER_TUNING_STORAGE_KEY = 'kurogane_profile2_shader_tuning_v1';
+const SHADER_TUNING_STORAGE_KEY = 'kurogane_profile2_shader_tuning_v2';
 
 function loadSavedShaderTuning(): ShaderTuningParams {
   try {

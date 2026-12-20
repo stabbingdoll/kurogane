@@ -30,20 +30,20 @@ export interface ShaderTuningParams {
 }
 
 export const DEFAULT_SHADER_TUNING: ShaderTuningParams = {
-  zoom: 0.95,
-  cellSize: 0.44,
-  speed: 0.85,
-  brightness: 1.5,
-  lineWidth: 0.0085,
-  chromaSplit: 0.028,
-  colorR: 1.0,
-  colorG: 1.0,
-  colorB: 1.0,
-  contrast: 1.05,
-  opacity: 1.0,
-  durationMs: 1800,
+  zoom: 1.75,
+  cellSize: 0.22,
+  speed: 2.1,
+  brightness: 0.75,
+  lineWidth: 0.004,
+  chromaSplit: 0.07,
+  colorR: 2,
+  colorG: 2,
+  colorB: 2,
+  contrast: 0.6,
+  opacity: 1,
+  durationMs: 3700,
   continuousLoop: false,
-  blendMode: 'screen',
+  blendMode: 'normal',
 };
 
 export const SHADER_TUNING_PRESETS: Record<string, { label: string; params: ShaderTuningParams }> = {
