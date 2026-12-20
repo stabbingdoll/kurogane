@@ -28,6 +28,7 @@ import {
 import { GameMode, PlayerSaveData, StageNumber } from '../types/kanji';
 import { HeroineCircleAvatar } from './HeroineAvatarBadge';
 import { Mode2WorkspaceTab } from './Mode2Workspace';
+import { LiquidButton, LiquidGlassTint } from './ui/LiquidButton';
 
 interface StageHubProps {
   save: PlayerSaveData;
@@ -83,6 +84,8 @@ export function StageHub({
   );
   const [confirmReset, setConfirmReset] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [demoTint, setDemoTint] = useState<LiquidGlassTint>('clear');
+  const [demoPressCount, setDemoPressCount] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleSelectRounds = (stage: StageNumber, count: number) => {
@@ -551,15 +554,16 @@ export function StageHub({
             </div>
           </div>
 
-          <button
-            type="button"
+          <LiquidButton
+            tint="amethyst"
+            size="lg"
             data-start="true"
             onClick={() => onStartMode(selectedStage, 'mode1', activeRoundCount)}
-            className="liquid-glass-btn liquid-glass-amethyst w-full px-5 py-3 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full"
           >
             <Play className="w-4 h-4 fill-current" />
             <span>Start Kanji Forge · {activeRoundCount} Rounds</span>
-          </button>
+          </LiquidButton>
         </div>
 
         {/* CARD 2: STORY CONTEXT (BISHOUJO VN SESSIONS) */}
@@ -613,24 +617,26 @@ export function StageHub({
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-            <button
-              type="button"
+            <LiquidButton
+              tint="iris"
+              size="lg"
               data-testid="launch-mode2-play-btn"
               onClick={() => onOpenMode2Workspace('play')}
-              className="liquid-glass-btn liquid-glass-iris flex-1 py-3 px-4 text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+              className="flex-1"
             >
               <Play className="w-4 h-4 fill-current" />
               <span>Play Story Context</span>
-            </button>
-            <button
-              type="button"
+            </LiquidButton>
+            <LiquidButton
+              tint="moonstone"
+              size="lg"
               data-testid="launch-mode2-worlds-btn"
               onClick={() => onOpenMode2Workspace('worlds')}
-              className="liquid-glass-btn liquid-glass-moonstone inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold whitespace-nowrap cursor-pointer"
+              className="px-5"
             >
               <Compass className="w-4 h-4 text-[#f5d076]" />
               <span>Bishoujo Worlds</span>
-            </button>
+            </LiquidButton>
           </div>
         </div>
 
@@ -698,15 +704,16 @@ export function StageHub({
             </div>
           </div>
 
-          <button
-            type="button"
+          <LiquidButton
+            tint="orchid"
+            size="lg"
             data-testid="launch-mode25-btn"
             onClick={() => onOpenMode2Workspace('mode25')}
-            className="liquid-glass-btn liquid-glass-orchid w-full py-3 px-4 text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+            className="w-full"
           >
             <Sparkles className="w-4 h-4" />
             <span>Play Reverse Recall</span>
-          </button>
+          </LiquidButton>
         </div>
 
         {/* CARD 4: KIWAMI MASTERY TRIAL */}
@@ -758,8 +765,9 @@ export function StageHub({
             </div>
           </div>
 
-          <button
-            type="button"
+          <LiquidButton
+            tint="dusk"
+            size="lg"
             data-testid="enter-mode3-btn"
             disabled={!mode3Unlocked}
             onClick={() =>
@@ -769,7 +777,7 @@ export function StageHub({
                 Math.min(5, allEligibleSealed ? activeStats.mode3Ready : activeStats.unsealedEligible)
               )
             }
-            className="liquid-glass-btn liquid-glass-dusk w-full px-5 py-3 text-sm font-semibold whitespace-nowrap cursor-pointer disabled:cursor-default"
+            className="w-full"
           >
             <span>
               {!mode3Unlocked
@@ -778,7 +786,7 @@ export function StageHub({
                   ? 'Replay Mastered Trial'
                   : 'Enter Kiwami Trial 「極」'}
             </span>
-          </button>
+          </LiquidButton>
         </div>
       </section>
 
@@ -854,6 +862,94 @@ export function StageHub({
           )}
         </div>
       </footer>
+
+      {/* DEV PLAYGROUND: LIQUID GLASS BUTTON LAB */}
+      <section
+        data-testid="dev-liquid-glass-playground"
+        aria-label="Dev playground for Liquid Glass button testing"
+        className="mt-6 squircle-panel p-5 border border-dashed border-[#c084fc]/25 bg-[#0d1018]/90 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-mono uppercase tracking-[0.14em] px-2 py-0.5 rounded-full bg-[#a855f7]/15 text-[#d8b4fe] border border-[#a855f7]/35">
+                Dev Playground
+              </span>
+              <span className="text-xs font-semibold text-white">
+                Liquid Glass Button Testbed (SVG Optical Refraction)
+              </span>
+            </div>
+            <p className="text-[11px] text-[#8f99ad] mt-1">
+              Pseudo button that does nothing — hover, click, and hold to inspect the glass refraction and press animation.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Liquid glass tint preview">
+            {(
+              [
+                { id: 'clear', label: 'Clear Glass' },
+                { id: 'amethyst', label: 'Amethyst' },
+                { id: 'iris', label: 'Iris' },
+                { id: 'orchid', label: 'Orchid' },
+                { id: 'dusk', label: 'Dusk' },
+              ] as Array<{ id: LiquidGlassTint; label: string }>
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={demoTint === t.id}
+                onClick={() => setDemoTint(t.id)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-mono transition-colors cursor-pointer border ${
+                  demoTint === t.id
+                    ? 'bg-[#a855f7]/25 border-[#c084fc]/60 text-white font-semibold'
+                    : 'bg-white/[0.04] border-white/[0.08] text-[#9aa5ba] hover:text-white'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Refractive Optical Stage */}
+        <div className="relative h-44 w-full overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#0b0d15] flex flex-col items-center justify-center gap-3">
+          {/* Layered Background Shapes & Kanji Watermark to Showcase Real SVG Refraction */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-12 left-1/4 h-44 w-44 rounded-full bg-[#9333ea]/35 blur-2xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-14 right-1/4 h-48 w-48 rounded-full bg-[#6366f1]/30 blur-2xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center gap-8 font-[var(--font-kanji)] text-6xl sm:text-7xl font-bold tracking-widest text-white/[0.11] select-none"
+          >
+            <span>鉄</span>
+            <span>美</span>
+            <span>極</span>
+            <span>光</span>
+          </div>
+
+          <LiquidButton
+            tint={demoTint}
+            size="xl"
+            data-testid="dev-liquid-glass-demo-btn"
+            onClick={() => setDemoPressCount((c) => c + 1)}
+            className="px-10"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Liquid Glass</span>
+          </LiquidButton>
+
+          <span className="relative z-10 text-[11px] font-mono tabular-nums text-[#9aa5ba]">
+            {demoPressCount === 0
+              ? `Tint: ${demoTint} · Click or hold to test press animation`
+              : `Tint: ${demoTint} · Pressed ${demoPressCount}× (pseudo button — no action)`}
+          </span>
+        </div>
+      </section>
     </div>
   );
 }

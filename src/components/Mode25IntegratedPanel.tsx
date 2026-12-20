@@ -47,6 +47,7 @@ import { applyMode25ReverseOutcome } from '../engine/storage';
 import { Mode2WordMemory, PlayerSaveData } from '../types/kanji';
 import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 import { ChibiOverrideBubble, KurohaChibiMascot } from './KurohaChibiMascot';
+import { LiquidButton } from './ui/LiquidButton';
 
 type Mode25PlayPhase = 'setup' | 'playing' | 'summary';
 type Mode25SentenceCount = 4 | 6;
@@ -736,15 +737,15 @@ export function Mode25IntegratedPanel({
               </div>
             </div>
 
-            <button
-              type="button"
+            <LiquidButton
+              tint="orchid"
+              size="lg"
               data-testid="mode25-start-session-btn"
               onClick={() => handleStartConfiguredSession()}
-              className="liquid-glass-btn liquid-glass-orchid inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
               <span>Start Reverse Recall ({config.roundCount})</span>
-            </button>
+            </LiquidButton>
           </div>
         </div>
       </div>

@@ -41,6 +41,7 @@ import { Mode3Arena } from './components/Mode3Arena';
 import { RoundSummary } from './components/RoundSummary';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
 import { StageHub } from './components/StageHub';
+import { LiquidGlassFilterDefs } from './components/ui/LiquidButton';
 
 type ActiveScreen =
   | { view: 'hub' }
@@ -371,6 +372,7 @@ export default function App() {
 
   return (
     <div className="metallic-canvas min-h-screen text-[#e8ecf2]">
+      <LiquidGlassFilterDefs />
       <main className="relative z-10 min-h-screen">
         {screen.view === 'hub' && (
           <StageHub

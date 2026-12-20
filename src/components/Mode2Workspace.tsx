@@ -113,6 +113,7 @@ import { ChibiOverrideBubble, ChibiSkin, KurohaChibiMascot } from './KurohaChibi
 import { Mode25IntegratedPanel } from './Mode25IntegratedPanel';
 import { Mode2PromotionGateModal } from './Mode2PromotionGateModal';
 import { Mode2StudyPlanDrawer } from './Mode2StudyPlanDrawer';
+import { LiquidButton } from './ui/LiquidButton';
 
 export type Mode2WorkspaceTab = 'worlds' | 'play' | 'mode25';
 type Mode2PlayPhase = 'setup' | 'playing' | 'summary';
@@ -1571,23 +1572,23 @@ export function Mode2Workspace({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
+                    <LiquidButton
+                      tint="moonstone"
+                      size="md"
                       onClick={() => setActiveTab('worlds')}
-                      className="liquid-glass-btn liquid-glass-moonstone inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-medium cursor-pointer"
                     >
                       <Compass className="w-4 h-4 text-[#f5d076]" />
                       <span>Bishoujo Worlds</span>
-                    </button>
-                    <button
-                      type="button"
+                    </LiquidButton>
+                    <LiquidButton
+                      tint="iris"
+                      size="lg"
                       data-testid="mode2-start-session-btn"
                       onClick={() => startConfiguredSession()}
-                      className="liquid-glass-btn liquid-glass-iris inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold cursor-pointer"
                     >
                       <Play className="w-4 h-4 fill-current" />
                       <span>Start Story Context ({sessionConfig.roundCount})</span>
-                    </button>
+                    </LiquidButton>
                   </div>
                 </div>
               </div>
