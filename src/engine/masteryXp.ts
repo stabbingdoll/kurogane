@@ -261,16 +261,18 @@ export function computeRebalancedMode2Xp(params: {
   isEnhancedNoAidClean: boolean;
   globalPointModifier?: number;
   auraPointModifier?: number;
+  choiceDifficultyMultiplier?: number;
+  lost?: boolean;
   skipped?: boolean;
 }): RebalancedMode2XpResult {
-  if (params.skipped) {
+  if (params.skipped || params.lost) {
     return {
       totalXp: 0,
       baseXp: 0,
       challengeBonusApplied: false,
       repeatDecayApplied: false,
       effectiveMultiplier: 0,
-      notes: ['Skipped — 0 XP'],
+      notes: [params.lost ? 'Round lost — 0 XP' : 'Skipped — 0 XP'],
     };
   }
 
@@ -305,13 +307,18 @@ export function computeRebalancedMode2Xp(params: {
     notes.push('Enhanced Difficulty Zero-Aid Bonus (+50%)');
   }
 
+  const choiceMult = Math.max(1.0, Math.min(1.65, params.choiceDifficultyMultiplier ?? 1.0));
+  if (choiceMult > 1.0) {
+    notes.push(`Grid difficulty scaling (×${choiceMult.toFixed(2)})`);
+  }
+
   const globalMod = Math.max(
     0.15,
     Math.min(2.0, params.globalPointModifier ?? MODE2_BALANCE_CONFIG.globalMode2PointModifier)
   );
   const auraMod = Math.max(0.25, Math.min(2.5, params.auraPointModifier ?? 1.0));
   const effectiveMultiplier = Number(
-    (qualityRatio * aidFactor * repeatDecay * challengeMult * globalMod * auraMod).toFixed(3)
+    (qualityRatio * aidFactor * repeatDecay * challengeMult * choiceMult * globalMod * auraMod).toFixed(3)
   );
 
   const totalXp = Math.max(1, Math.round(baseXp * effectiveMultiplier));

@@ -19,8 +19,10 @@ import {
   SlidersHorizontal,
   Sparkles,
   SplitSquareHorizontal,
+  Timer,
   Trophy,
   X,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import {
@@ -70,6 +72,13 @@ import {
   computeMode2PromotionStatus,
 } from '../engine/mode2AdaptiveEngine';
 import { getMasteryRank } from '../engine/masteryXp';
+import {
+  computeChoiceDifficultyMultiplier,
+  computeChoiceParMs,
+  evaluateKanjiPsychometrics,
+  evaluateMode2RoundPerformance,
+  MODE2_PSYCHOMETRIC_CONFIG,
+} from '../engine/mode2Psychometrics';
 import {
   buildMode2CuratedSessionQueue,
   buildMode2KnowledgeNote,
@@ -161,10 +170,19 @@ function saveMode2SessionPrefs(cfg: Mode2SessionConfig): void {
 }
 
 interface Mode2SolveFeedback {
+  baseScore: number;
+  speedBonus: number;
   score: number;
   xpEarned: number;
+  lost: boolean;
+  gaveUp: boolean;
   stageXpCapped: boolean;
   enhancedBonus: boolean;
+  choiceMultiplier: number;
+  elapsedMs: number;
+  parMs: number;
+  paceRatio: number;
+  ratingLabel: string;
   wasClean: boolean;
   wasDrillReplay: boolean;
 }
@@ -182,6 +200,9 @@ interface Mode2WorkspaceProps {
     perfectCount: number;
     totalPoints: number;
     xpEarned: number;
+    lostCount?: number;
+    grade?: string;
+    avgMisses?: number;
   }) => void;
   onExit: () => void;
 }
@@ -247,6 +268,7 @@ export function Mode2Workspace({
   const [wrongChars, setWrongChars] = useState<string[]>([]);
   const [shakeChar, setShakeChar] = useState<string | null>(null);
   const [solved, setSolved] = useState(false);
+  const [roundLost, setRoundLost] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [justBrightened, setJustBrightened] = useState(false);
   const [evolutionBanner, setEvolutionBanner] = useState<AuraEvolutionEvent | null>(null);
@@ -366,6 +388,21 @@ export function Mode2Workspace({
     () => getKanjiVisualStatus(card.targetChar, save),
     [card.targetChar, save]
   );
+  const targetPsychometrics = useMemo(
+    () => evaluateKanjiPsychometrics(save.progress[card.targetChar]),
+    [save.progress, card.targetChar]
+  );
+  const roundEnded = solved || roundLost;
+  const maxAttempts = MODE2_PSYCHOMETRIC_CONFIG.maxAttempts;
+  const attemptsRemaining = Math.max(0, maxAttempts - wrongChars.length);
+  const activeParMs = useMemo(
+    () => computeChoiceParMs(randomizedChoices.length),
+    [randomizedChoices.length]
+  );
+  const activeChoiceMultiplier = useMemo(
+    () => computeChoiceDifficultyMultiplier(randomizedChoices.length),
+    [randomizedChoices.length]
+  );
 
   // Ready promotion trials across the user's save (surfaced on setup & summary)
   const readyPromotionChars = useMemo(() => {
@@ -399,7 +436,7 @@ export function Mode2Workspace({
   const isManualHardMode = sessionConfig.difficulty === 'hard';
   const isAdaptiveEnhanced =
     sessionConfig.difficulty === 'adaptive' && adaptiveProfile.isEnhancedChallenge;
-  const isEnhancedLocked = (isManualHardMode || isAdaptiveEnhanced) && !solved;
+  const isEnhancedLocked = (isManualHardMode || isAdaptiveEnhanced) && !roundEnded;
   const effectiveAutoHiragana = isEnhancedLocked ? false : autoHiragana;
   const effectiveShowRomaji = isEnhancedLocked
     ? false
@@ -412,7 +449,7 @@ export function Mode2Workspace({
       ? true
       : (dynamicAidPref && adaptiveProfile.isStruggling) || hintEligibility.canUseHint;
   const showCoachingCard =
-    !solved &&
+    !roundEnded &&
     !isManualHardMode &&
     dismissedCoachCardId !== card.id &&
     (adaptiveProfile.isStruggling || wrongChars.length >= 2);
@@ -425,7 +462,7 @@ export function Mode2Workspace({
   const currentSessionStreak = useMemo(() => {
     let s = 0;
     for (let i = sessionResults.length - 1; i >= 0; i--) {
-      if (sessionResults[i].wrongAttempts === 0) s += 1;
+      if (!sessionResults[i].lost && sessionResults[i].wrongAttempts === 0) s += 1;
       else break;
     }
     return s;
@@ -460,9 +497,31 @@ export function Mode2Workspace({
   const activeChibiMood: ChibiMood = manualChibiMood ?? liveChibiMood;
 
   const chibiOverrideBubble: ChibiOverrideBubble | null = useMemo(() => {
+    // On a round loss, offer a supportive comeback line in the heroine's voice
+    if (roundLost && manualChibiMood === null) {
+      if (cardCharacterId === 'kuroha') {
+        return {
+          jp: `大丈夫ですわ。答えは「${card.targetChar}」——次で必ず取り返しましょう♪`,
+          en: `Do not be discouraged — the answer was 「${card.targetChar}」 (${card.featuredWord}). Let us reclaim it cleanly next round.`,
+          tag: 'Round Lost · 0 pts · Hint Restored',
+        };
+      }
+      if (cardCharacterId === 'hina') {
+        return {
+          jp: `どんまいどんまい！正解は「${card.targetChar}」だよ〜次は絶対いけるって！`,
+          en: `No worries! It was 「${card.targetChar}」 (${card.featuredWord}) — we logged it so you can crush the rematch!`,
+          tag: 'Round Lost · 0 pts · Hint Restored',
+        };
+      }
+      return {
+        jp: `え、えっと…正解は「${card.targetChar}」。失敗データは記憶定着の起爆剤だから、次で回収しよう…！`,
+        en: `U-um, it was 「${card.targetChar}」 (${card.featuredWord}). A logged lapse sharpens next recall — we'll get the comeback.`,
+        tag: 'Round Lost · 0 pts · Hint Restored',
+      };
+    }
     // Never mask a wrong-answer reaction bubble with an active hint bubble
     if (wrongPulseActive) return null;
-    if (showHint && !solved && !isEnhancedLocked && manualChibiMood === null) {
+    if (showHint && !roundEnded && !isEnhancedLocked && manualChibiMood === null) {
       return {
         jp: personalityHint.jpIntro,
         en: personalityHint.clueEn,
@@ -470,7 +529,18 @@ export function Mode2Workspace({
       };
     }
     return null;
-  }, [wrongPulseActive, showHint, solved, isEnhancedLocked, manualChibiMood, personalityHint]);
+  }, [
+    roundLost,
+    roundEnded,
+    cardCharacterId,
+    card.targetChar,
+    card.featuredWord,
+    wrongPulseActive,
+    showHint,
+    isEnhancedLocked,
+    manualChibiMood,
+    personalityHint,
+  ]);
 
   const atomicCompoundIndices = useMemo(
     () => findAtomicBlankCompoundIndices(variant.tokens, card.featuredWord),
@@ -504,6 +574,7 @@ export function Mode2Workspace({
     setShakeChar(null);
     setWrongPulseActive(false);
     setSolved(false);
+    setRoundLost(false);
     setShowHint(false);
     setJustBrightened(false);
     setEvolutionBanner(null);
@@ -582,6 +653,9 @@ export function Mode2Workspace({
         perfectCount: summary.cleanCount,
         totalPoints: summary.totalPoints,
         xpEarned: summary.totalXpEarned,
+        lostCount: summary.lostCount,
+        grade: summary.grade,
+        avgMisses: summary.avgMissesPerRound,
       });
     }
   };
@@ -745,87 +819,180 @@ export function Mode2Workspace({
     }
   };
 
-  const handlePickChoice = (char: string) => {
-    if (solved || wrongChars.includes(char)) return;
-    setManualChibiMood(null);
-    if (char === card.targetChar) {
-      if (wrongPulseTimerRef.current !== null) {
-        window.clearTimeout(wrongPulseTimerRef.current);
-        wrongPulseTimerRef.current = null;
-      }
-      setWrongPulseActive(false);
-      const elapsedMs = Math.max(400, Date.now() - cardStartedAtRef.current);
-      const beforeAura = evaluateKanjiAuras(save.progress[card.targetChar]);
-      const wordKey = `${cardCharacterId}:${card.featuredWord}`;
-      const usedHintThisRound = showHint && !isEnhancedLocked;
-      const outcomeParams = {
-        wordKey,
+  const handleRematchLostKanji = (lostChars: string[]) => {
+    if (lostChars.length === 0) return;
+    const targetSet = new Set(lostChars);
+    const curatedMatches = getSmartOrderedCuratedCards(save).filter((c) =>
+      targetSet.has(c.targetChar)
+    );
+    if (curatedMatches.length > 0) {
+      setDynamicQueue(null);
+      setDynamicIndex(0);
+      setCuratedOrder(curatedMatches);
+      setCardIndex(0);
+      setForcedR2OverrideUrl(null);
+      setChibiSkin(resolveCardCharacterId(curatedMatches[0]));
+      beginFreshSessionTracking(`Lost Kanji Rematch (${curatedMatches.length})`);
+      setActiveTab('play');
+      return;
+    }
+    handleStartRecoverySet(lostChars);
+  };
+
+  const finalizeMode2Round = (params: {
+    wrongCount: number;
+    lost: boolean;
+    gaveUp: boolean;
+  }) => {
+    if (wrongPulseTimerRef.current !== null) {
+      window.clearTimeout(wrongPulseTimerRef.current);
+      wrongPulseTimerRef.current = null;
+    }
+    setWrongPulseActive(false);
+
+    const elapsedMs = Math.max(400, Date.now() - cardStartedAtRef.current);
+    const optionCount = randomizedChoices.length;
+    const usedHintThisRound = showHint && !isEnhancedLocked;
+    const perf = evaluateMode2RoundPerformance({
+      wrongAttempts: params.wrongCount,
+      lost: params.lost,
+      gaveUp: params.gaveUp,
+      usedHint: usedHintThisRound,
+      optionCount,
+      elapsedMs,
+    });
+
+    const beforeAura = evaluateKanjiAuras(save.progress[card.targetChar]);
+    const wordKey = `${cardCharacterId}:${card.featuredWord}`;
+    const outcomeParams = {
+      wordKey,
+      targetChar: card.targetChar,
+      characterId: cardCharacterId,
+      word: card.featuredWord,
+      reading: card.featuredWordReading,
+      meaning: card.featuredWordMeaning,
+      pillar: activeDynamicWord?.pillar ?? card.sceneKey ?? 'context',
+      register: tone,
+      wrongAttempts: params.wrongCount,
+      usedHint: usedHintThisRound,
+      usedRomaji: effectiveShowRomaji,
+      elapsedMs,
+      sourceCardId: card.id,
+      enhancedChallenge: isEnhancedLocked,
+      lost: perf.lost,
+      gaveUp: perf.gaveUp,
+      optionCount,
+    };
+
+    const projected = applyMode2WordOutcome(save, outcomeParams);
+    const afterAura = evaluateKanjiAuras(projected.progress[card.targetChar]);
+    const ev = perf.lost ? null : detectAuraEvolution(beforeAura, afterAura);
+    const xpDelta = perf.lost ? 0 : Math.max(0, projected.totalXp - save.totalXp);
+    const projectedPromo = computeMode2PromotionStatus(projected.progress[card.targetChar]);
+    const enhancedBonus = !perf.lost && isEnhancedLocked && params.wrongCount === 0;
+
+    if (perf.lost) {
+      setRoundLost(true);
+      setSolved(false);
+      setSameKanjiStreak(null);
+      setJustBrightened(false);
+    } else {
+      setSolved(true);
+      setRoundLost(false);
+      setJustBrightened(true);
+      setSameKanjiStreak((prev) =>
+        updateSameKanjiStreak(prev, card.targetChar, params.wrongCount === 0)
+      );
+      window.setTimeout(() => setJustBrightened(false), 950);
+    }
+
+    setEvolutionBanner(ev);
+    setLastSolveFeedback({
+      baseScore: perf.baseScore,
+      speedBonus: perf.speedBonus,
+      score: perf.totalScore,
+      xpEarned: xpDelta,
+      lost: perf.lost,
+      gaveUp: perf.gaveUp,
+      stageXpCapped: !perf.lost && xpDelta === 0 && projectedPromo.xpCapped,
+      enhancedBonus,
+      choiceMultiplier: perf.choiceDifficultyMultiplier,
+      elapsedMs,
+      parMs: perf.parMs,
+      paceRatio: perf.paceRatio,
+      ratingLabel: perf.ratingLabel,
+      wasClean: !perf.lost && params.wrongCount === 0,
+      wasDrillReplay: drillingCurrentCard,
+    });
+
+    if (!drillingCurrentCard) {
+      const entry: Mode2SessionRoundResult = {
+        cardId: card.id,
         targetChar: card.targetChar,
-        characterId: cardCharacterId,
-        word: card.featuredWord,
+        featuredWord: card.featuredWord,
         reading: card.featuredWordReading,
         meaning: card.featuredWordMeaning,
-        pillar: activeDynamicWord?.pillar ?? card.sceneKey ?? 'context',
-        register: tone,
-        wrongAttempts: wrongChars.length,
+        characterId: cardCharacterId,
+        baseScore: perf.baseScore,
+        speedBonus: perf.speedBonus,
+        score: perf.totalScore,
+        xpEarned: xpDelta,
+        wrongAttempts: params.wrongCount,
+        lost: perf.lost,
+        gaveUp: perf.gaveUp,
         usedHint: usedHintThisRound,
         usedRomaji: effectiveShowRomaji,
-        elapsedMs,
-        sourceCardId: card.id,
         enhancedChallenge: isEnhancedLocked,
+        optionCount,
+        parMs: perf.parMs,
+        paceRatio: perf.paceRatio,
+        elapsedMs,
+        ratingLabel: perf.ratingLabel,
+        auraEvolvedLabel: ev ? `${ev.symbol} ${ev.headline}` : null,
       };
-      const projected = applyMode2WordOutcome(save, outcomeParams);
-      const afterAura = evaluateKanjiAuras(projected.progress[card.targetChar]);
-      const ev = detectAuraEvolution(beforeAura, afterAura);
-      const xpDelta = Math.max(0, projected.totalXp - save.totalXp);
-      const projectedPromo = computeMode2PromotionStatus(projected.progress[card.targetChar]);
-      const roundScore = Math.max(
-        40,
-        100 - wrongChars.length * 18 - (usedHintThisRound ? 8 : 0)
-      );
-      const enhancedBonus = isEnhancedLocked && wrongChars.length === 0;
+      setSessionResults((prev) => [...prev, entry]);
+    }
 
-      setSolved(true);
-      setJustBrightened(true);
-      setEvolutionBanner(ev);
-      setLastSolveFeedback({
-        score: roundScore,
-        xpEarned: xpDelta,
-        stageXpCapped: xpDelta === 0 && projectedPromo.xpCapped,
-        enhancedBonus,
-        wasClean: wrongChars.length === 0,
-        wasDrillReplay: drillingCurrentCard,
+    onRecordMode2Outcome(outcomeParams);
+  };
+
+  const handleGiveUp = () => {
+    // Pretesting effect: "I Don't Know" is strictly gated behind >= 1 real retrieval attempt!
+    if (roundEnded || wrongChars.length < 1) return;
+    setManualChibiMood(null);
+    finalizeMode2Round({
+      wrongCount: wrongChars.length,
+      lost: true,
+      gaveUp: true,
+    });
+  };
+
+  const handlePickChoice = (char: string) => {
+    if (roundEnded || wrongChars.includes(char)) return;
+    setManualChibiMood(null);
+    if (char === card.targetChar) {
+      finalizeMode2Round({
+        wrongCount: wrongChars.length,
+        lost: false,
+        gaveUp: false,
       });
+    } else {
+      const nextWrong = [...wrongChars, char];
+      setSameKanjiStreak(null);
+      setWrongChars(nextWrong);
+      setShakeChar(char);
+      window.setTimeout(() => setShakeChar(null), 320);
 
-      if (!drillingCurrentCard) {
-        const entry: Mode2SessionRoundResult = {
-          cardId: card.id,
-          targetChar: card.targetChar,
-          featuredWord: card.featuredWord,
-          reading: card.featuredWordReading,
-          meaning: card.featuredWordMeaning,
-          characterId: cardCharacterId,
-          score: roundScore,
-          xpEarned: xpDelta,
-          wrongAttempts: wrongChars.length,
-          usedHint: usedHintThisRound,
-          usedRomaji: effectiveShowRomaji,
-          enhancedChallenge: isEnhancedLocked,
-          elapsedMs,
-          auraEvolvedLabel: ev ? `${ev.symbol} ${ev.headline}` : null,
-        };
-        setSessionResults((prev) => [...prev, entry]);
+      // 3rd wrong attempt -> Round Lost (0 pts, 0 XP)
+      if (nextWrong.length >= maxAttempts) {
+        finalizeMode2Round({
+          wrongCount: nextWrong.length,
+          lost: true,
+          gaveUp: false,
+        });
+        return;
       }
 
-      setSameKanjiStreak((prev) =>
-        updateSameKanjiStreak(prev, card.targetChar, wrongChars.length === 0)
-      );
-      onRecordMode2Outcome(outcomeParams);
-      window.setTimeout(() => setJustBrightened(false), 950);
-    } else {
-      setSameKanjiStreak(null);
-      setWrongChars((prev) => [...prev, char]);
-      setShakeChar(char);
       // Force dynamic wrong-answer chibi reaction (even after opening a hint or on consecutive misses)
       setWrongPulseActive(true);
       setChibiReactionNonce((n) => n + 1);
@@ -838,7 +1005,6 @@ export function Mode2Workspace({
       }, 1800);
       // Immediately re-enable hint if this word had previously graduated to locked
       onRecordMode2Miss(`${cardCharacterId}:${card.featuredWord}`);
-      window.setTimeout(() => setShakeChar(null), 320);
     }
   };
 
@@ -874,9 +1040,9 @@ export function Mode2Workspace({
     }
   };
 
-  // Keyboard Enter / Space to advance smoothly once solved
+  // Keyboard Enter / Space to advance smoothly once resolved (won or lost)
   useEffect(() => {
-    if (activeTab !== 'play' || playPhase !== 'playing' || !solved || promotionModalChar || studyPlanOpen) {
+    if (activeTab !== 'play' || playPhase !== 'playing' || !roundEnded || promotionModalChar || studyPlanOpen) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1131,6 +1297,8 @@ export function Mode2Workspace({
                     <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Kanji answer option count">
                       {([12, 18] as Mode2OptionCount[]).map((optCount) => {
                         const active = sessionConfig.optionCount === optCount;
+                        const parSec = (computeChoiceParMs(optCount) / 1000).toFixed(1);
+                        const mult = computeChoiceDifficultyMultiplier(optCount).toFixed(2);
                         return (
                           <button
                             key={optCount}
@@ -1149,13 +1317,13 @@ export function Mode2Workspace({
                                 {optCount} Kanji
                               </span>
                               <span className="text-[10px] font-mono text-[#68e6b0]">
-                                {optCount === 12 ? '2× Grid' : '3× Grid'}
+                                ×{mult} XP · {parSec}s par
                               </span>
                             </div>
                             <div className="text-[11px] text-[#9aa5ba] mt-0.5">
                               {optCount === 12
-                                ? 'Balanced 2×6 randomized grid'
-                                : 'Dense 3×6 challenge grid'}
+                                ? 'Balanced 2×6 randomized · 3 attempts/round'
+                                : 'Dense 3×6 challenge · higher XP & speed par'}
                             </div>
                           </button>
                         );
@@ -1480,7 +1648,8 @@ export function Mode2Workspace({
                         <span className="text-xs text-[#8994a9] font-normal">/ {sessionGrade.maxPoints}</span>
                       </div>
                       <div className="text-xs text-[#9aa5ba] font-mono tabular-nums">
-                        {sessionGrade.averageScore}% avg score
+                        {sessionGrade.averageScore}% base avg
+                        {sessionGrade.totalSpeedBonus > 0 ? ` · +${sessionGrade.totalSpeedBonus} speed` : ''}
                       </div>
                     </div>
 
@@ -1507,26 +1676,60 @@ export function Mode2Workspace({
                     </div>
 
                     <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1">
-                      <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Clean First Guesses</div>
-                      <div className="font-mono text-2xl font-semibold text-[#7dd3fc] tabular-nums">
-                        {sessionGrade.cleanCount}/{sessionGrade.totalRounds}
+                      <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Accuracy &amp; Losses</div>
+                      <div className="font-mono text-2xl font-semibold text-[#7dd3fc] tabular-nums flex items-baseline gap-2">
+                        <span>{sessionGrade.cleanCount}/{sessionGrade.totalRounds}</span>
+                        {sessionGrade.lostCount > 0 && (
+                          <span data-testid="mode2-summary-lost-count" className="text-sm text-[#f06464]">
+                            ({sessionGrade.lostCount} lost)
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-[#9aa5ba] font-mono tabular-nums">
-                        {sessionGrade.accuracyPct}% clean · Best streak {sessionGrade.bestStreak}
+                        {sessionGrade.accuracyPct}% 1st-try · Best streak {sessionGrade.bestStreak}
                       </div>
                     </div>
 
                     <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1">
-                      <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Progression Unlocks</div>
+                      <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Psychometric Pace</div>
                       <div className="font-mono text-2xl font-semibold text-[#22d3ee] tabular-nums">
-                        {earnedMode25Count}
-                        <span className="text-xs text-[#8994a9] font-normal"> Mode 2.5</span>
+                        {sessionGrade.avgMissesPerRound.toFixed(1)}{' '}
+                        <span className="text-xs text-[#8994a9] font-normal">avg misses</span>
                       </div>
                       <div className="text-xs text-[#9aa5ba] font-mono tabular-nums">
-                        {sessionGrade.aurasEvolvedCount} aura evolution{sessionGrade.aurasEvolvedCount === 1 ? '' : 's'}
+                        {sessionGrade.avgPaceRatio.toFixed(2)}× grid par · {earnedMode25Count} Mode 2.5
                       </div>
                     </div>
                   </div>
+
+                  {/* Lost Kanji Rematch Alert */}
+                  {sessionGrade.lostKanjiChars.length > 0 && (
+                    <div
+                      data-testid="mode2-summary-lost-banner"
+                      className="rounded-[16px] bg-[#1f1215] border border-[#f06464]/45 p-4 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="text-xs font-semibold text-[#f87171] flex items-center gap-1.5">
+                          <XCircle className="w-4 h-4" />
+                          {sessionGrade.lostCount} Round{sessionGrade.lostCount === 1 ? '' : 's'} Lost (0 pts · 0 XP) — Lapses Logged
+                        </div>
+                        <p className="text-xs text-[#e2b6bc]">
+                          Lost kanji were dropped in FSRS memory stability, excluded from Mode 2.5 until solved cleanly, and had Free Hints restored:{' '}
+                          <span className="font-[var(--font-kanji)] text-white font-semibold" lang="ja">
+                            {sessionGrade.lostKanjiChars.join('・')}
+                          </span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="mode2-rematch-lost-btn"
+                        onClick={() => handleRematchLostKanji(sessionGrade.lostKanjiChars)}
+                        className="squircle-btn px-4 py-2 text-xs font-semibold text-white bg-[#e05246] hover:brightness-110 cursor-pointer whitespace-nowrap"
+                      >
+                        Rematch Lost Kanji ({sessionGrade.lostKanjiChars.length})
+                      </button>
+                    </div>
+                  )}
 
                   {/* Promotion Trials Unlocked Banner */}
                   {sessionPromoReadyChars.length > 0 && (
@@ -1565,6 +1768,7 @@ export function Mode2Workspace({
                       <div className="divide-y divide-white/[0.06] rounded-[16px] bg-[#10141e] border border-white/[0.08] max-h-72 overflow-y-auto">
                         {sessionResults.map((res, idx) => {
                           const world = STARTER_CHARACTER_WORLDS[res.characterId];
+                          const kPsycho = evaluateKanjiPsychometrics(save.progress[res.targetChar]);
                           return (
                             <div
                               key={`${res.cardId}-${idx}`}
@@ -1575,32 +1779,44 @@ export function Mode2Workspace({
                                   {idx + 1}.
                                 </span>
                                 <span
-                                  className="font-[var(--font-kanji)] text-xl font-semibold text-white"
+                                  className={`font-[var(--font-kanji)] text-xl font-semibold ${
+                                    res.lost ? 'text-[#f87171]' : 'text-white'
+                                  }`}
                                   lang="ja"
                                 >
                                   {res.targetChar}
                                 </span>
                                 <div className="min-w-0">
-                                  <div className="text-white font-medium truncate">
-                                    <span className="font-[var(--font-jp)]" lang="ja">
-                                      {res.featuredWord}
-                                    </span>{' '}
-                                    <span className="text-[#8fa4c6] font-[var(--font-jp)]" lang="ja">
-                                      ({res.reading})
-                                    </span>{' '}
-                                    — {res.meaning}
+                                  <div className="text-white font-medium truncate flex items-center gap-2">
+                                    <span>
+                                      <span className="font-[var(--font-jp)]" lang="ja">
+                                        {res.featuredWord}
+                                      </span>{' '}
+                                      <span className="text-[#8fa4c6] font-[var(--font-jp)]" lang="ja">
+                                        ({res.reading})
+                                      </span>{' '}
+                                      — {res.meaning}
+                                    </span>
+                                    <span
+                                      className="px-1.5 py-0.5 rounded text-[10px] font-mono border shrink-0"
+                                      style={{
+                                        color: kPsycho.accentHex,
+                                        borderColor: `${kPsycho.accentHex}55`,
+                                        backgroundColor: `${kPsycho.accentHex}16`,
+                                      }}
+                                    >
+                                      {kPsycho.statusLabel} · {kPsycho.recallPct}%
+                                    </span>
                                   </div>
                                   <div className="text-[11px] text-[#8994a9] flex flex-wrap items-center gap-2">
                                     <span style={{ color: world.accentHex }}>{world.name}</span>
                                     <span>·</span>
-                                    <span>
-                                      {res.wrongAttempts === 0
-                                        ? res.usedHint
-                                          ? 'Solved with hint'
-                                          : res.enhancedChallenge
-                                            ? 'Hard Zero-Aid Clean'
-                                            : 'Clean first guess'
-                                        : `${res.wrongAttempts} miss${res.wrongAttempts === 1 ? '' : 'es'}`}
+                                    <span className={res.lost ? 'text-[#f87171] font-medium' : undefined}>
+                                      {res.ratingLabel}
+                                    </span>
+                                    <span>·</span>
+                                    <span className="font-mono tabular-nums">
+                                      {(res.elapsedMs / 1000).toFixed(1)}s ({res.paceRatio.toFixed(2)}× par)
                                     </span>
                                     {res.auraEvolvedLabel && (
                                       <span className="text-[#c4b5fd]">{res.auraEvolvedLabel}</span>
@@ -1608,19 +1824,29 @@ export function Mode2Workspace({
                                   </div>
                                 </div>
                               </div>
-                              <div className="flex items-center gap-3 font-mono tabular-nums shrink-0">
-                                <span
-                                  className={
-                                    res.score >= 95
-                                      ? 'text-[#f5d076] font-semibold'
-                                      : res.score >= 80
-                                        ? 'text-[#68e6b0]'
-                                        : 'text-[#fb923c]'
-                                  }
-                                >
-                                  +{res.score} pts
-                                </span>
-                                <span className="text-[#68e6b0]">+{res.xpEarned} XP</span>
+                              <div className="flex items-center gap-2.5 font-mono tabular-nums shrink-0">
+                                {res.lost ? (
+                                  <>
+                                    <span className="text-[#f06464] font-semibold">0 pts</span>
+                                    <span className="text-[#7c869b]">0 XP</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <span
+                                      className={
+                                        res.baseScore >= 95
+                                          ? 'text-[#f5d076] font-semibold'
+                                          : res.baseScore >= 65
+                                            ? 'text-[#68e6b0]'
+                                            : 'text-[#fb923c]'
+                                      }
+                                    >
+                                      +{res.baseScore}
+                                      {res.speedBonus > 0 ? `+${res.speedBonus}⚡` : ''} pts
+                                    </span>
+                                    <span className="text-[#68e6b0]">+{res.xpEarned} XP</span>
+                                  </>
+                                )}
                               </div>
                             </div>
                           );
@@ -1719,6 +1945,15 @@ export function Mode2Workspace({
                       <Zap className="w-3.5 h-3.5" />
                       +{sessionGrade.totalXpEarned} XP
                     </span>
+                    {sessionGrade.lostCount > 0 && (
+                      <span
+                        data-testid="mode2-hud-lost"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#241216] border border-[#f06464]/45 text-[#f87171] font-semibold"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        Lost {sessionGrade.lostCount}
+                      </span>
+                    )}
                     {currentSessionStreak >= 1 && (
                       <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[8px] bg-[#211512] border border-[#fb923c]/40 text-[#fb923c]">
                         <Flame className="w-3.5 h-3.5" />
@@ -1753,7 +1988,7 @@ export function Mode2Workspace({
                         width: `${Math.min(
                           100,
                           Math.round(
-                            ((activeRoundIndex + (solved ? 1 : 0)) / Math.max(1, activeTotalRounds)) *
+                            ((activeRoundIndex + (roundEnded ? 1 : 0)) / Math.max(1, activeTotalRounds)) *
                               100
                           )
                         )}%`,
@@ -1768,7 +2003,11 @@ export function Mode2Workspace({
                         const isCurrent = idx === activeRoundIndex;
                         let dotCls = 'bg-white/15';
                         if (res) {
-                          dotCls = res.wrongAttempts === 0 ? 'bg-[#68e6b0]' : 'bg-[#fb923c]';
+                          dotCls = res.lost
+                            ? 'bg-[#f06464]'
+                            : res.wrongAttempts === 0
+                              ? 'bg-[#68e6b0]'
+                              : 'bg-[#fb923c]';
                         } else if (isCurrent) {
                           dotCls = 'bg-[#f5d076] ring-2 ring-[#f5d076]/40';
                         }
@@ -1784,8 +2023,8 @@ export function Mode2Workspace({
                     </div>
                     <span className="font-mono tabular-nums">
                       {sessionResults.length > 0
-                        ? `${sessionGrade.accuracyPct}% clean · ${sessionGrade.averageScore}% avg`
-                        : `${randomizedChoices.length} randomized kanji/round`}
+                        ? `${sessionGrade.accuracyPct}% 1st-try · ${sessionGrade.avgMissesPerRound.toFixed(1)} avg misses · ${sessionGrade.averageScore}% base`
+                        : `${randomizedChoices.length} shuffled · ${(activeParMs / 1000).toFixed(1)}s par · ×${activeChoiceMultiplier.toFixed(2)} XP`}
                     </span>
                   </div>
                 </div>
@@ -1972,7 +2211,7 @@ export function Mode2Workspace({
                           : `Romaji ${effectiveShowRomaji ? 'On' : 'Off'}`}
                       </button>
 
-                      {!solved && (
+                      {!roundEnded && (
                         <button
                           type="button"
                           data-testid="mode2-word-hint-btn"
@@ -2008,6 +2247,20 @@ export function Mode2Workspace({
                           </span>
                         </button>
                       )}
+
+                      {/* Gated "I Don't Know" button — strictly appears ONLY after >= 1 genuine attempt */}
+                      {!roundEnded && wrongChars.length >= 1 && (
+                        <button
+                          type="button"
+                          data-testid="mode2-give-up-btn"
+                          onClick={handleGiveUp}
+                          title="Forfeit this round (0 pts, 0 XP) and reveal the answer to learn it"
+                          className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium border border-[#f06464]/50 bg-[#f06464]/12 hover:bg-[#f06464]/22 text-[#fca5a5] hover:text-white whitespace-nowrap cursor-pointer animate-fade-up"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>I Don&apos;t Know (0 pts)</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -2031,7 +2284,11 @@ export function Mode2Workspace({
                     </div>
                   )}
 
-                  {!isEnhancedLocked && adaptiveProfile.needsSpeedCalibration && !solved && (
+                  {!isEnhancedLocked &&
+                    sessionConfig.difficulty === 'adaptive' &&
+                    adaptiveProfile.needsSpeedCalibration &&
+                    (adaptiveProfile.avgResponseMs ?? 0) > activeParMs &&
+                    !roundEnded && (
                     <div
                       data-testid="mode2-speed-calibration-strip"
                       className="px-4 sm:px-5 py-2 bg-[#101622] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs text-[#c5cedf]"
@@ -2043,7 +2300,7 @@ export function Mode2Workspace({
                           <span className="font-mono text-white tabular-nums">
                             {((adaptiveProfile.avgResponseMs ?? 0) / 1000).toFixed(1)}s
                           </span>{' '}
-                          — bring pace under 4.2s to unlock Enhanced Difficulty
+                          — bring pace under {(activeParMs / 1000).toFixed(1)}s par for {randomizedChoices.length} choices
                         </span>
                       </div>
                       <span className="font-mono text-[11px] text-[#7dd3fc] tabular-nums">
@@ -2211,7 +2468,7 @@ export function Mode2Workspace({
                               : 'text-[#a8e6cf] font-medium'
                           }
                         >
-                          {!solved
+                          {!roundEnded
                             ? isVerifiedForgedWord
                               ? 'Forged Word Hook (Golden Typing Bar)'
                               : card.forgedHookDemo
@@ -2229,7 +2486,7 @@ export function Mode2Workspace({
                     </div>
 
                     {/* Smart Contextual Knowledge Note (Hidden during Enhanced No-Aid Challenges) */}
-                    {!solved &&
+                    {!roundEnded &&
                       !isEnhancedLocked &&
                       !knowledgeNote.retired &&
                       (knowledgeNote.showAutomatically || showHint) && (
@@ -2269,7 +2526,7 @@ export function Mode2Workspace({
                               tok,
                               knownKanji,
                               effectiveAutoHiragana,
-                              solved ? card.targetChar : null,
+                              roundEnded ? card.targetChar : null,
                               isAtomicPartner
                             );
                             const cleanRomaji = sanitizeRomajiDisplay(tok.romaji);
@@ -2306,14 +2563,22 @@ export function Mode2Workspace({
                                           backgroundColor: `${targetVisualStatus.accentHex}22`,
                                           boxShadow: `0 0 22px -4px ${targetVisualStatus.accentHex}66`,
                                         }
-                                      : undefined
+                                      : roundLost
+                                        ? {
+                                            borderColor: '#f06464cc',
+                                            backgroundColor: 'rgba(240, 100, 100, 0.16)',
+                                            boxShadow: '0 0 18px -4px rgba(240, 100, 100, 0.5)',
+                                          }
+                                        : undefined
                                   }
                                   className={`inline-flex flex-col items-center mx-1 px-2.5 py-0.5 rounded-[12px] border font-[var(--font-kanji)] transition-all ${
                                     solved
                                       ? justBrightened
                                         ? 'kanji-brighten-burst text-white'
                                         : 'text-white'
-                                      : 'bg-[#0c0f16]/85 border-[#f5d076]/55 text-[#f5d076]'
+                                      : roundLost
+                                        ? 'text-[#fecaca]'
+                                        : 'bg-[#0c0f16]/85 border-[#f5d076]/55 text-[#f5d076]'
                                   }`}
                                 >
                                   {solved ? (
@@ -2329,9 +2594,11 @@ export function Mode2Workspace({
                                   {effectiveShowRomaji && (
                                     <span
                                       data-testid="mode2-blank-romaji"
-                                      className="text-[11px] font-mono text-[#f5d076]/85 mt-0.5 leading-none"
+                                      className={`text-[11px] font-mono mt-0.5 leading-none ${
+                                        roundLost ? 'text-[#fca5a5]' : 'text-[#f5d076]/85'
+                                      }`}
                                     >
-                                      {solved ? cleanRomaji : '···'}
+                                      {roundEnded ? cleanRomaji : '···'}
                                     </span>
                                   )}
                                 </span>
@@ -2404,7 +2671,7 @@ export function Mode2Workspace({
                           ·
                         </span>
                         <span className="text-white font-medium">
-                          {!solved
+                          {!roundEnded
                             ? peekedToken.gloss
                                 .replaceAll(card.featuredWord, '「　」')
                                 .replaceAll(card.targetChar, '　')
@@ -2432,7 +2699,7 @@ export function Mode2Workspace({
                   )}
 
                   {/* Whole-Word Personality Hint Banner (Synced with Explaining Chibi) */}
-                  {showHint && !solved && !isEnhancedLocked && (
+                  {showHint && !roundEnded && !isEnhancedLocked && (
                     <div
                       data-testid="mode2-whole-word-hint-box"
                       className="px-4 sm:px-6 py-3 bg-[#1a1812] border-t border-[#f5d076]/25 text-xs sm:text-sm text-[#ecd29b] flex items-start gap-2.5 animate-fade-up"
@@ -2448,19 +2715,70 @@ export function Mode2Workspace({
                   )}
                 </div>
 
-                {/* Expanded & Randomized Kanji Choice Tiles (12 = 2× or 18 = 3×) */}
+                {/* Expanded & Randomized Kanji Choice Tiles (12 = 2× or 18 = 3×) + 3-Attempt Spark Rail */}
                 <div className="squircle-panel p-5 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                    <span className="text-xs text-[#9aa5ba]">
-                      Choose the missing Kanji for 「{card.featuredWord.replace(card.targetChar, '　')}」{' '}
-                      <span className="text-[#6d7688] font-mono">
-                        ({randomizedChoices.length} shuffled)
+                    <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                      <span className="text-[#9aa5ba]">
+                        Choose the missing Kanji for 「{card.featuredWord.replace(card.targetChar, '　')}」
                       </span>
-                    </span>
-                    <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-[#7c869b]">
-                      <span className="text-[#c5cedf]">
-                        Stage {promoStatus.currentStage} · {promoStatus.stageXp}/{promoStatus.stageXpCap} XP
+                      {/* 3-Attempt Forge Sparks Indicator */}
+                      <span
+                        data-testid="mode2-attempts-indicator"
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[11px] border ${
+                          roundLost
+                            ? 'bg-[#f06464]/16 border-[#f06464]/50 text-[#fca5a5]'
+                            : attemptsRemaining === 1
+                              ? 'bg-[#fb923c]/16 border-[#fb923c]/50 text-[#fdba74]'
+                              : 'bg-[#121620] border-white/10 text-[#dce3f0]'
+                        }`}
+                      >
+                        <span className="tracking-widest" aria-hidden="true">
+                          {Array.from({ length: maxAttempts }).map((_, i) => (
+                            <span
+                              key={i}
+                              className={
+                                i < attemptsRemaining && !roundLost
+                                  ? attemptsRemaining === 1
+                                    ? 'text-[#fb923c]'
+                                    : 'text-[#f5d076]'
+                                  : 'text-white/20'
+                              }
+                            >
+                              ♦
+                            </span>
+                          ))}
+                        </span>
+                        <span>
+                          {roundLost
+                            ? 'Lost (0/3)'
+                            : attemptsRemaining === 1
+                              ? 'Last Try!'
+                              : `${attemptsRemaining}/${maxAttempts} tries`}
+                        </span>
                       </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono tabular-nums text-[#7c869b]">
+                      <span
+                        className="inline-flex items-center gap-1 text-[#9aa5ba]"
+                        title="Hick-Hyman grid-adjusted speed par and Shannon XP multiplier"
+                      >
+                        <Timer className="w-3 h-3 text-[#7dd3fc]" />
+                        {(activeParMs / 1000).toFixed(1)}s par · ×{activeChoiceMultiplier.toFixed(2)}
+                      </span>
+                      {targetPsychometrics.attempts > 0 && (
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[10px] border"
+                          style={{
+                            color: targetPsychometrics.accentHex,
+                            borderColor: `${targetPsychometrics.accentHex}55`,
+                            backgroundColor: `${targetPsychometrics.accentHex}16`,
+                          }}
+                        >
+                          {targetPsychometrics.statusLabel} · {targetPsychometrics.recallPct}%
+                        </span>
+                      )}
                       {promoStatus.promotionReady && (
                         <button
                           type="button"
@@ -2472,9 +2790,6 @@ export function Mode2Workspace({
                           Take Promotion Trial
                         </button>
                       )}
-                      <span>
-                        Round {activeRoundIndex + 1} / {activeTotalRounds}
-                      </span>
                     </div>
                   </div>
 
@@ -2488,6 +2803,7 @@ export function Mode2Workspace({
                       const isWrong = wrongChars.includes(opt.char);
                       const isTarget = opt.char === card.targetChar;
                       const isSolvedTarget = solved && isTarget;
+                      const isLostTarget = roundLost && isTarget;
                       const isShaking = shakeChar === opt.char;
                       const optStatus = getKanjiVisualStatus(opt.char, save);
 
@@ -2495,10 +2811,12 @@ export function Mode2Workspace({
                         'bg-[#171b24] hover:bg-[#222938] border-white/[0.09] hover:border-white/25 text-white';
                       if (isSolvedTarget) {
                         cls = 'text-white';
+                      } else if (isLostTarget) {
+                        cls = 'bg-[#f06464]/18 border-[#f06464]/80 text-[#fef2f2] ring-2 ring-[#f06464]/45';
                       } else if (isWrong) {
                         cls = 'bg-[#f06464]/10 border-[#f06464]/35 text-[#e49696] opacity-45';
-                      } else if (solved) {
-                        cls = 'bg-[#12161f] border-white/[0.04] text-[#6d7688] opacity-45';
+                      } else if (roundEnded) {
+                        cls = 'bg-[#12161f] border-white/[0.04] text-[#6d7688] opacity-40';
                       }
 
                       return (
@@ -2507,7 +2825,7 @@ export function Mode2Workspace({
                           type="button"
                           data-testid={`mode2-choice-${opt.char}`}
                           data-choice-index={idx}
-                          disabled={solved || isWrong}
+                          disabled={roundEnded || isWrong}
                           onClick={() => handlePickChoice(opt.char)}
                           style={
                             isSolvedTarget
@@ -2547,77 +2865,114 @@ export function Mode2Workspace({
                                 : opt.meaning}
                             </span>
                           )}
-                          {isWrong && <span className="text-[10px] text-[#f06464]">Try again</span>}
+                          {isLostTarget && (
+                            <span className="text-[10px] font-semibold text-[#fca5a5] truncate max-w-[92%]">
+                              Answer · {opt.meaning}
+                            </span>
+                          )}
+                          {isWrong && <span className="text-[10px] text-[#f06464]">Miss</span>}
                         </button>
                       );
                     })}
                   </div>
                 </div>
 
-                {/* Post-Solve Natural Meaning, Visible Points/XP Reward, Aura Evolution & Nuance Reveal */}
-                {solved && (
+                {/* Post-Round Outcome Reveal (Win OR Loss), Points/Speed/XP & Bayesian Psychometrics */}
+                {roundEnded && (
                   <div
                     data-testid="mode2-solve-reveal"
-                    className="squircle-panel p-5 sm:p-6 border-[#2ec486]/35 space-y-4 animate-pop"
+                    data-round-outcome={roundLost ? 'lost' : 'won'}
+                    className={`squircle-panel p-5 sm:p-6 space-y-4 animate-pop ${
+                      roundLost ? 'border-[#f06464]/50 bg-[#171117]' : 'border-[#2ec486]/35'
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
-                      <div className="flex items-center gap-2 text-[#68e6b0] font-semibold">
-                        <CheckCircle2 className="w-5 h-5 shrink-0" />
+                      <div
+                        className={`flex items-center gap-2 font-semibold ${
+                          roundLost ? 'text-[#f87171]' : 'text-[#68e6b0]'
+                        }`}
+                      >
+                        {roundLost ? (
+                          <XCircle className="w-5 h-5 shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="w-5 h-5 shrink-0" />
+                        )}
                         <span>
                           {card.featuredWord} ({card.featuredWordReading} · {kanaToRomaji(card.featuredWordReading)}) — {card.featuredWordMeaning}
                         </span>
                       </div>
 
-                      {/* Visible Points, XP & Mastery Feedback Badges */}
+                      {/* Visible Points, Speed Bonus, XP & Loss Feedback Badges */}
                       <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
-                        {lastSolveFeedback && !lastSolveFeedback.wasDrillReplay && (
-                          <span
-                            data-testid="mode2-solve-points-badge"
-                            className="px-2.5 py-1 rounded-[8px] bg-[#f5d076]/16 border border-[#f5d076]/45 text-[#f5d076] font-semibold"
-                          >
-                            +{lastSolveFeedback.score} pts
-                          </span>
+                        {lastSolveFeedback?.lost ? (
+                          <>
+                            <span
+                              data-testid="mode2-solve-points-badge"
+                              className="px-2.5 py-1 rounded-[8px] bg-[#f06464]/18 border border-[#f06464]/55 text-[#fca5a5] font-semibold"
+                            >
+                              {lastSolveFeedback.ratingLabel} · 0 pts
+                            </span>
+                            <span
+                              data-testid="mode2-solve-xp-badge"
+                              className="px-2.5 py-1 rounded-[8px] bg-white/[0.04] border border-white/10 text-[#9aa5ba] font-semibold"
+                            >
+                              0 XP
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            {lastSolveFeedback && !lastSolveFeedback.wasDrillReplay && (
+                              <span
+                                data-testid="mode2-solve-points-badge"
+                                className="px-2.5 py-1 rounded-[8px] bg-[#f5d076]/16 border border-[#f5d076]/45 text-[#f5d076] font-semibold"
+                              >
+                                +{lastSolveFeedback.baseScore} pts
+                              </span>
+                            )}
+                            {lastSolveFeedback && !lastSolveFeedback.wasDrillReplay && lastSolveFeedback.speedBonus > 0 && (
+                              <span
+                                data-testid="mode2-solve-speed-badge"
+                                title={`${(lastSolveFeedback.elapsedMs / 1000).toFixed(1)}s vs ${(lastSolveFeedback.parMs / 1000).toFixed(1)}s par`}
+                                className="px-2.5 py-1 rounded-[8px] bg-[#38bdf8]/16 border border-[#38bdf8]/45 text-[#7dd3fc] font-semibold"
+                              >
+                                +{lastSolveFeedback.speedBonus} Speed ({(lastSolveFeedback.elapsedMs / 1000).toFixed(1)}s)
+                              </span>
+                            )}
+                            {lastSolveFeedback && (
+                              <span
+                                data-testid="mode2-solve-xp-badge"
+                                className={`px-2.5 py-1 rounded-[8px] border font-semibold ${
+                                  lastSolveFeedback.stageXpCapped
+                                    ? 'bg-[#f5d076]/14 border-[#f5d076]/45 text-[#fef3c7]'
+                                    : 'bg-[#2ec486]/16 border-[#2ec486]/45 text-[#68e6b0]'
+                                }`}
+                              >
+                                {lastSolveFeedback.stageXpCapped
+                                  ? 'Stage XP Capped · Promotion Ready'
+                                  : `+${lastSolveFeedback.xpEarned} XP${lastSolveFeedback.enhancedBonus ? ' · Hard +50%' : ''}${lastSolveFeedback.choiceMultiplier > 1 ? ` · ×${lastSolveFeedback.choiceMultiplier.toFixed(2)}` : ''}`}
+                              </span>
+                            )}
+                          </>
                         )}
-                        {lastSolveFeedback && (
-                          <span
-                            data-testid="mode2-solve-xp-badge"
-                            className={`px-2.5 py-1 rounded-[8px] border font-semibold ${
-                              lastSolveFeedback.stageXpCapped
-                                ? 'bg-[#f5d076]/14 border-[#f5d076]/45 text-[#fef3c7]'
-                                : 'bg-[#2ec486]/16 border-[#2ec486]/45 text-[#68e6b0]'
-                            }`}
-                          >
-                            {lastSolveFeedback.stageXpCapped
-                              ? 'Stage XP Capped · Promotion Ready'
-                              : `+${lastSolveFeedback.xpEarned} XP${lastSolveFeedback.enhancedBonus ? ' · Hard +50%' : ''}`}
-                          </span>
-                        )}
-                        <span style={{ color: targetVisualStatus.accentHex }}>
-                          {targetVisualStatus.statusLabel}
-                        </span>
-                        <span className="text-[#8994a9]">
-                          · Lv.{targetVisualStatus.understanding.level}
-                        </span>
                       </div>
                     </div>
 
-                    {/* Kanji Mode 2 Stage XP Bar */}
-                    <div className="rounded-[12px] bg-[#101521] border border-white/[0.07] px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <span className="font-mono text-[#c5cedf] whitespace-nowrap">
-                          「{card.targetChar}」 Stage {promoStatus.currentStage}
+                    {/* Kanji Bayesian Status + Mode 2 Stage XP Bar */}
+                    <div className="rounded-[12px] bg-[#101521] border border-white/[0.07] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
+                        <span
+                          data-testid="mode2-kanji-psycho-badge"
+                          className="px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold border whitespace-nowrap"
+                          style={{
+                            color: targetPsychometrics.accentHex,
+                            borderColor: `${targetPsychometrics.accentHex}55`,
+                            backgroundColor: `${targetPsychometrics.accentHex}18`,
+                          }}
+                        >
+                          {targetPsychometrics.summaryLine}
                         </span>
-                        <div className="flex-1 min-w-[90px] h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
-                          <div
-                            className="h-full rounded-full transition-all duration-300"
-                            style={{
-                              width: `${promoStatus.progressPct}%`,
-                              backgroundColor: promoStatus.promotionReady ? '#f5d076' : '#7dd3fc',
-                            }}
-                          />
-                        </div>
                         <span className="font-mono text-[11px] text-[#9aa5ba] tabular-nums whitespace-nowrap">
-                          {promoStatus.stageXp}/{promoStatus.stageXpCap} XP
+                          Stage {promoStatus.currentStage} ({promoStatus.stageXp}/{promoStatus.stageXpCap} XP) · S={targetPsychometrics.stabilityDays}d
                         </span>
                       </div>
                       {promoStatus.promotionReady ? (
@@ -2628,15 +2983,13 @@ export function Mode2Workspace({
                         >
                           Take Type-Bar Promotion Trial
                         </button>
+                      ) : roundLost ? (
+                        <span className="text-[11px] text-[#fca5a5]">
+                          Lapse recorded · Free Hint restored for next time
+                        </span>
                       ) : (
                         <span className="text-[11px] text-[#8994a9]">
-                          {wrongChars.length === 0
-                            ? showHint && !isEnhancedLocked
-                              ? 'Solved with Free Hint'
-                              : isEnhancedLocked
-                                ? 'Hard Zero-Aid Flawless'
-                                : 'Clean first guess'
-                            : `${wrongChars.length} miss${wrongChars.length === 1 ? '' : 'es'}`}
+                          {lastSolveFeedback?.ratingLabel}
                         </span>
                       )}
                     </div>

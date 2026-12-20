@@ -22,6 +22,7 @@ import {
   PlayerSaveData,
 } from '../types/kanji';
 import { evaluateKanjiAuras } from './auras';
+import { evaluateKanjiPsychometrics } from './mode2Psychometrics';
 import { isKanjiAcquainted } from './scoring';
 
 export type KanjiKnowledgeTier = 'unseen' | 'acquainted' | 'forged' | 'mastered' | 'evolved';
@@ -699,9 +700,16 @@ export function computeWordMatchupMetrics(
   const wordAlreadyMastered = (mem?.cleanSolves ?? 0) >= 2;
   const wordForged = entry.kanjiChars.some((ch) => hasTypedWordInMode1Forge(entry.word, ch, save));
 
-  // Smart priority: Known-kanji words NOT yet mastered in Mode 2 rise to the top!
+  // Smart priority: Failing / lapsed kanji surface first for redemption,
+  // followed by known-kanji words NOT yet mastered in Mode 2!
   const knownRatio = entry.kanjiChars.length > 0 ? knownCount / entry.kanjiChars.length : 0;
-  let smartPriorityScore = 0;
+  let failingBoost = 0;
+  for (const ch of entry.kanjiChars) {
+    const psycho = evaluateKanjiPsychometrics(save.progress[ch]);
+    if (psycho.status === 'failing') failingBoost = Math.max(failingBoost, 50);
+    else if (psycho.status === 'shaky' && psycho.lossCount > 0) failingBoost = Math.max(failingBoost, 25);
+  }
+  let smartPriorityScore = failingBoost;
   if (knownCount > 0 && !wordAlreadyMastered) {
     smartPriorityScore += 100 + Math.round(knownRatio * 40);
     if (wordForged) smartPriorityScore += 25;
@@ -790,7 +798,12 @@ export function getSmartOrderedCuratedCards(save: PlayerSaveData): BetaMode2Card
     const typed = hasTypedWordInMode1Forge(card.featuredWord, card.targetChar, save);
 
     let priority = 0;
-    if (status.isKnown && !(mem && mem.cleanSolves >= 2)) {
+    const psycho = evaluateKanjiPsychometrics(save.progress[card.targetChar]);
+    if (psycho.status === 'failing') {
+      priority = 165;
+    } else if (psycho.status === 'shaky' && psycho.lossCount > 0) {
+      priority = 148;
+    } else if (status.isKnown && !(mem && mem.cleanSolves >= 2)) {
       priority = typed ? 140 : 120;
       if (status.isMastered) priority += 10;
     } else if (status.isKnown) {
@@ -1043,6 +1056,8 @@ export interface Mode2SessionConfig {
   showRomaji: boolean;
 }
 
+export type Mode2SessionGradeLetter = 'S' | 'A' | 'B' | 'C' | 'D' | 'F';
+
 export interface Mode2SessionRoundResult {
   cardId: string;
   targetChar: string;
@@ -1050,29 +1065,51 @@ export interface Mode2SessionRoundResult {
   reading: string;
   meaning: string;
   characterId: StarterCharacterId;
+  /** Base accuracy points (0 on loss, 35..100 on win) */
+  baseScore: number;
+  /** Hick-Hyman choice-leveled speed bonus (0..20, 1st-try clean only) */
+  speedBonus: number;
+  /** Total points = baseScore + speedBonus (0 on loss) */
   score: number;
   xpEarned: number;
   wrongAttempts: number;
+  lost: boolean;
+  gaveUp?: boolean;
   usedHint: boolean;
   usedRomaji: boolean;
   enhancedChallenge: boolean;
+  optionCount: number;
+  parMs: number;
+  paceRatio: number;
   elapsedMs: number;
+  ratingLabel: string;
   auraEvolvedLabel?: string | null;
 }
 
 export interface Mode2SessionGradeSummary {
-  grade: 'S' | 'A' | 'B' | 'C';
+  grade: Mode2SessionGradeLetter;
   title: string;
   accentHex: string;
+  failedSession: boolean;
   totalRounds: number;
+  totalBasePoints: number;
+  totalSpeedBonus: number;
   totalPoints: number;
   maxPoints: number;
+  /** Honest base accuracy average (0..100, losses = 0, un-inflated by speed bonus) */
   averageScore: number;
   totalXpEarned: number;
   cleanCount: number;
+  recoveredCount: number;
+  lostCount: number;
+  lossRatePct: number;
+  /** First-try clean rate (0..100) */
   accuracyPct: number;
+  avgMissesPerRound: number;
+  avgPaceRatio: number;
   bestStreak: number;
   aurasEvolvedCount: number;
+  lostKanjiChars: string[];
 }
 
 export const DEFAULT_MODE2_SESSION_CONFIG: Mode2SessionConfig = {
@@ -1210,24 +1247,53 @@ export function buildMode2CuratedSessionQueue(
 }
 
 /**
- * Computes a contained Mode 2.0 session grade, totals, accuracy, and best clean streak.
+ * Computes an honest, statistically grounded Mode 2.0 session grade (S / A / B / C / D / F)
+ * from base accuracy score (losses = 0 pts, speed bonus tracked separately so fast answers
+ * reward mastery without masking losses), loss rate, average misses/round, and choice-leveled pace.
  */
 export function computeMode2SessionGrade(
   results: Mode2SessionRoundResult[]
 ): Mode2SessionGradeSummary {
   const totalRounds = results.length;
   const maxPoints = totalRounds * 100;
-  const totalPoints = results.reduce((sum, r) => sum + r.score, 0);
-  const averageScore = totalRounds > 0 ? Math.round(totalPoints / totalRounds) : 0;
-  const totalXpEarned = results.reduce((sum, r) => sum + r.xpEarned, 0);
-  const cleanCount = results.filter((r) => r.wrongAttempts === 0).length;
+  const totalBasePoints = results.reduce((sum, r) => sum + (r.lost ? 0 : r.baseScore), 0);
+  const totalSpeedBonus = results.reduce((sum, r) => sum + (r.lost ? 0 : r.speedBonus), 0);
+  const totalPoints = results.reduce((sum, r) => sum + (r.lost ? 0 : r.score), 0);
+  const averageScore = totalRounds > 0 ? Math.round(totalBasePoints / totalRounds) : 0;
+  const totalXpEarned = results.reduce((sum, r) => sum + (r.lost ? 0 : r.xpEarned), 0);
+
+  const lostResults = results.filter((r) => r.lost);
+  const lostCount = lostResults.length;
+  const lossRate = totalRounds > 0 ? lostCount / totalRounds : 0;
+  const lossRatePct = Math.round(lossRate * 100);
+  const cleanCount = results.filter((r) => !r.lost && r.wrongAttempts === 0).length;
+  const recoveredCount = results.filter((r) => !r.lost && r.wrongAttempts > 0).length;
   const accuracyPct = totalRounds > 0 ? Math.round((cleanCount / totalRounds) * 100) : 0;
-  const aurasEvolvedCount = results.filter((r) => Boolean(r.auraEvolvedLabel)).length;
+  const aurasEvolvedCount = results.filter((r) => !r.lost && Boolean(r.auraEvolvedLabel)).length;
+
+  const totalEffectiveMisses = results.reduce((sum, r) => {
+    if (r.lost) {
+      return sum + (r.gaveUp ? Math.max(2, Math.min(3, r.wrongAttempts + 1)) : 3);
+    }
+    return sum + r.wrongAttempts;
+  }, 0);
+  const avgMissesPerRound =
+    totalRounds > 0 ? Number((totalEffectiveMisses / totalRounds).toFixed(2)) : 0;
+
+  const avgPaceRatio =
+    totalRounds > 0
+      ? Number(
+          (
+            results.reduce((sum, r) => sum + (r.paceRatio > 0 ? r.paceRatio : 1), 0) /
+            totalRounds
+          ).toFixed(2)
+        )
+      : 1.0;
 
   let bestStreak = 0;
   let running = 0;
   for (const r of results) {
-    if (r.wrongAttempts === 0) {
+    if (!r.lost && r.wrongAttempts === 0) {
       running += 1;
       if (running > bestStreak) bestStreak = running;
     } else {
@@ -1235,36 +1301,63 @@ export function computeMode2SessionGrade(
     }
   }
 
-  let grade: 'S' | 'A' | 'B' | 'C' = 'C';
-  let title = 'Keep Forging';
-  let accentHex = '#fb923c';
+  const lostKanjiChars = Array.from(new Set(lostResults.map((r) => r.targetChar)));
 
-  if (totalRounds > 0 && averageScore >= 95 && accuracyPct >= 90) {
+  let grade: Mode2SessionGradeLetter = 'F';
+  let title = 'Trial Failed — Forge Again';
+  let accentHex = '#f06464';
+
+  if (totalRounds === 0) {
+    grade = 'C';
+    title = 'Session Incomplete';
+    accentHex = '#94a3b8';
+  } else if (averageScore < 50 || lossRate >= 0.5) {
+    grade = 'F';
+    title = 'Session Failed — Review Weak Kanji';
+    accentHex = '#f06464';
+  } else if (averageScore >= 95 && lostCount === 0 && accuracyPct >= 90) {
     grade = 'S';
     title = 'Kiwami Context Flow';
     accentHex = '#f5d076';
-  } else if (totalRounds > 0 && averageScore >= 85) {
+  } else if (averageScore >= 85 && lossRate <= 0.1) {
     grade = 'A';
     title = 'Sharp Context Recall';
     accentHex = '#68e6b0';
-  } else if (totalRounds > 0 && averageScore >= 70) {
+  } else if (averageScore >= 75) {
     grade = 'B';
-    title = 'Steady Momentum';
+    title = 'Steady Context Mastery';
     accentHex = '#7dd3fc';
+  } else if (averageScore >= 65) {
+    grade = 'C';
+    title = 'Developing Recall';
+    accentHex = '#c4b5fd';
+  } else {
+    grade = 'D';
+    title = 'Shaky Recall — Reinforce Now';
+    accentHex = '#fb923c';
   }
 
   return {
     grade,
     title,
     accentHex,
+    failedSession: grade === 'F',
     totalRounds,
+    totalBasePoints,
+    totalSpeedBonus,
     totalPoints,
     maxPoints,
     averageScore,
     totalXpEarned,
     cleanCount,
+    recoveredCount,
+    lostCount,
+    lossRatePct,
     accuracyPct,
+    avgMissesPerRound,
+    avgPaceRatio,
     bestStreak,
     aurasEvolvedCount,
+    lostKanjiChars,
   };
 }

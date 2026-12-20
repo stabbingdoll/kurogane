@@ -10,6 +10,10 @@ import {
 import { katakanaToHiragana, romajiToHiragana } from '../utils/japanese';
 import { getActiveAuraConfig } from './auraConfig';
 import { MODE2_BALANCE_CONFIG } from './balanceConfig';
+import {
+  evaluateKanjiPsychometrics,
+  KanjiPsychometricStatus,
+} from './mode2Psychometrics';
 
 export interface Mode2AdaptiveProfile {
   tier: Mode2AdaptiveTier;
@@ -58,6 +62,15 @@ export interface StudyPlanKanjiNote {
   failedAfterHintCount: number;
   recommendation: string;
   sampleWords: string[];
+  /** v6 Psychometric failure & mastery fields */
+  psychometricStatus: KanjiPsychometricStatus;
+  statusLabel: string;
+  statusAccentHex: string;
+  recallPct: number;
+  lossCount: number;
+  avgMisses: number;
+  paceRatio: number;
+  stabilityDays: number;
 }
 
 export interface Mode2StudyActionPlan {
@@ -239,16 +252,26 @@ export function computeMode2AdaptiveProfile(progress?: KanjiProgress): Mode2Adap
   const hintRatePct = Math.round(hintRate * 100);
   const reasons: string[] = [];
 
-  // 1. Struggling Detection (highest intervention priority)
+  // 1. Struggling Detection (highest intervention priority — includes explicit Mode 2 losses & Bayesian failing tier)
+  const psycho = evaluateKanjiPsychometrics(progress);
+  const lossCount = progress.mode2LossCount ?? 0;
+  const consecutiveLosses = progress.mode2ConsecutiveLosses ?? 0;
   const isStruggling =
     totalAttempts >= 1 &&
-    (struggleIndex >= ADAPTIVE_THRESHOLDS.struggleScoreThreshold ||
+    (psycho.status === 'failing' ||
+      consecutiveLosses >= 1 ||
+      struggleIndex >= ADAPTIVE_THRESHOLDS.struggleScoreThreshold ||
       consecutiveFailures >= ADAPTIVE_THRESHOLDS.struggleConsecutiveFails ||
       failedAfterHintCount >= ADAPTIVE_THRESHOLDS.strugglePostHintFails ||
       (totalAttempts >= 2 && failRate >= 0.45) ||
       (avgResponseMs !== null && avgResponseMs >= 10000 && hintRate >= 0.5));
 
   if (isStruggling) {
+    if (lossCount >= 1) {
+      reasons.push(
+        `${psycho.statusLabel}: ${lossCount} lost round${lossCount === 1 ? '' : 's'} (${psycho.recallPct}% Bayesian recall · ${psycho.ewmaMisses.toFixed(1)} avg misses)`
+      );
+    }
     if (failedAfterHintCount >= 1) {
       reasons.push(`Missed ${failedAfterHintCount}× even after revealing a hint`);
     }
@@ -472,6 +495,7 @@ export function buildMode2StudyActionPlan(
     if (totalAttempts === 0) continue;
 
     const adaptive = computeMode2AdaptiveProfile(prog);
+    const psycho = evaluateKanjiPsychometrics(prog);
     const catalogEntry = getKanjiByChar(char);
     const unified = getUnifiedKanjiSummary(char);
     const meaning = catalogEntry?.meaning ?? unified?.meaning ?? 'context kanji';
@@ -484,9 +508,13 @@ export function buildMode2StudyActionPlan(
 
     if (adaptive.dynamicAidActive) dynamicAidEnabledCount += 1;
 
-    if (adaptive.isStruggling) {
+    if (adaptive.isStruggling || psycho.status === 'failing') {
       let recommendation = `Review 「${char}」 (${meaning}) in short baseline sentences with Romaji active.`;
-      if (adaptive.failedAfterHintCount >= 1) {
+      if (psycho.status === 'failing' || psycho.lossCount >= 2) {
+        recommendation = `Failing 「${char}」 (${meaning}) — ${psycho.lossCount} loss${psycho.lossCount === 1 ? '' : 'es'}, ${psycho.ewmaMisses.toFixed(1)} avg misses (${psycho.recallPct}% recall). Lock in one anchor word before retrying.`;
+      } else if (psycho.lossCount === 1) {
+        recommendation = `Lost 1 round on 「${char}」 (${meaning}) — ${psycho.recallPct}% Bayesian recall. Replay once with context clues to rebuild memory stability (${psycho.stabilityDays}d).`;
+      } else if (adaptive.failedAfterHintCount >= 1) {
         recommendation = `Slow down on 「${char}」 (${meaning}) — tie its core meaning to a single familiar word before guessing.`;
       } else if (adaptive.avgResponseMs !== null && adaptive.avgResponseMs >= 9000) {
         recommendation = `Practice quick recognition on 「${char}」 (${meaning}) — readings: ${readings.join('・') || 'check codex'}.`;
@@ -503,8 +531,21 @@ export function buildMode2StudyActionPlan(
         failedAfterHintCount: adaptive.failedAfterHintCount,
         recommendation,
         sampleWords,
+        psychometricStatus: psycho.status,
+        statusLabel: psycho.statusLabel,
+        statusAccentHex: psycho.accentHex,
+        recallPct: psycho.recallPct,
+        lossCount: psycho.lossCount,
+        avgMisses: psycho.ewmaMisses,
+        paceRatio: psycho.ewmaPaceRatio,
+        stabilityDays: psycho.stabilityDays,
       });
-    } else if (adaptive.isEnhancedChallenge || adaptive.needsSpeedCalibration || adaptive.masteryScore >= 70) {
+    } else if (
+      adaptive.isEnhancedChallenge ||
+      adaptive.needsSpeedCalibration ||
+      adaptive.masteryScore >= 70 ||
+      psycho.status === 'solid'
+    ) {
       strengths.push({
         char,
         meaning,
@@ -515,9 +556,17 @@ export function buildMode2StudyActionPlan(
         hintRatePct: adaptive.hintRatePct,
         failedAfterHintCount: adaptive.failedAfterHintCount,
         recommendation: adaptive.isEnhancedChallenge
-          ? `Ready for zero-aid Enhanced Difficulty (+50% XP bonus).`
-          : `Accurate — shave response time under 4.2s to unlock Enhanced Difficulty.`,
+          ? `Ready for zero-aid Enhanced Difficulty (+50% XP bonus) · ${psycho.stabilityDays}d stability.`
+          : `Strong ${psycho.recallPct}% Bayesian recall (${psycho.ewmaPaceRatio.toFixed(2)}× par) · ${psycho.stabilityDays}d memory stability.`,
         sampleWords,
+        psychometricStatus: psycho.status,
+        statusLabel: psycho.statusLabel,
+        statusAccentHex: psycho.accentHex,
+        recallPct: psycho.recallPct,
+        lossCount: psycho.lossCount,
+        avgMisses: psycho.ewmaMisses,
+        paceRatio: psycho.ewmaPaceRatio,
+        stabilityDays: psycho.stabilityDays,
       });
     }
   }

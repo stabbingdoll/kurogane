@@ -197,6 +197,10 @@ export interface Mode2AttemptSnapshot {
   elapsedMs: number;
   timestamp: number;
   mode: 'mode2' | 'mode2_5';
+  lost?: boolean;
+  gaveUp?: boolean;
+  optionCount?: number;
+  paceRatio?: number;
 }
 
 export type AuraVisualEffectStyle =
@@ -359,6 +363,18 @@ export interface KanjiProgress {
   mode2DynamicAidActive?: boolean;
   mode2SameDayRepeatCount?: number;
   mode2LastRepeatDate?: string;
+  /** v6 Mode 2.0 Loss System, Beta–Binomial Bayesian Recall, EWMA & FSRS telemetry */
+  mode2LossCount?: number;
+  mode2GiveUpCount?: number;
+  mode2ConsecutiveLosses?: number;
+  mode2FirstTryCorrect?: number;
+  mode2BetaAlpha?: number;
+  mode2BetaBeta?: number;
+  mode2EwmaMisses?: number;
+  mode2EwmaPaceRatio?: number;
+  mode2FsrsStabilityDays?: number;
+  mode2FsrsDifficulty?: number;
+  mode2LastLossAt?: number;
 }
 
 export type Mode2HintLockState = 'unlocked_free' | 'graduated_locked' | 'reenabled_after_miss';
@@ -375,6 +391,7 @@ export interface Mode2WordMemory {
   correctCount: number;
   cleanSolves: number;
   wrongCount: number;
+  lossCount?: number;
   hintUsedCount: number;
   hintState: Mode2HintLockState;
   fastestMs: number | null;
@@ -396,6 +413,9 @@ export interface SessionRecord {
   perfectCount: number;
   totalPoints: number;
   xpEarned?: number;
+  lostCount?: number;
+  grade?: string;
+  avgMisses?: number;
 }
 
 export interface PlayerSaveData {

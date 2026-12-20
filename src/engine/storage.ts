@@ -21,6 +21,11 @@ import {
   computeMode2AdaptiveProfile,
   computeMode2PromotionStatus,
 } from './mode2AdaptiveEngine';
+import {
+  evaluateMode2RoundPerformance,
+  MODE2_PSYCHOMETRIC_CONFIG,
+  updateKanjiPsychometrics,
+} from './mode2Psychometrics';
 
 export const STORAGE_KEY = 'kurogane_kanji_save_v1';
 
@@ -105,6 +110,17 @@ export function createEmptyKanjiProgress(char: string): KanjiProgress {
     mode2DynamicAidActive: false,
     mode2SameDayRepeatCount: 0,
     mode2LastRepeatDate: '',
+    mode2LossCount: 0,
+    mode2GiveUpCount: 0,
+    mode2ConsecutiveLosses: 0,
+    mode2FirstTryCorrect: 0,
+    mode2BetaAlpha: MODE2_PSYCHOMETRIC_CONFIG.priorAlpha,
+    mode2BetaBeta: MODE2_PSYCHOMETRIC_CONFIG.priorBeta,
+    mode2EwmaMisses: 0,
+    mode2EwmaPaceRatio: 1.0,
+    mode2FsrsStabilityDays: MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
+    mode2FsrsDifficulty: MODE2_PSYCHOMETRIC_CONFIG.initialDifficulty,
+    mode2LastLossAt: 0,
   };
 }
 
@@ -181,6 +197,34 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
     mode2SameDayRepeatCount:
       typeof raw.mode2SameDayRepeatCount === 'number' ? raw.mode2SameDayRepeatCount : 0,
     mode2LastRepeatDate: typeof raw.mode2LastRepeatDate === 'string' ? raw.mode2LastRepeatDate : '',
+    mode2LossCount: typeof raw.mode2LossCount === 'number' ? raw.mode2LossCount : 0,
+    mode2GiveUpCount: typeof raw.mode2GiveUpCount === 'number' ? raw.mode2GiveUpCount : 0,
+    mode2ConsecutiveLosses:
+      typeof raw.mode2ConsecutiveLosses === 'number' ? raw.mode2ConsecutiveLosses : 0,
+    mode2FirstTryCorrect:
+      typeof raw.mode2FirstTryCorrect === 'number' ? raw.mode2FirstTryCorrect : 0,
+    mode2BetaAlpha:
+      typeof raw.mode2BetaAlpha === 'number' && raw.mode2BetaAlpha > 0
+        ? raw.mode2BetaAlpha
+        : MODE2_PSYCHOMETRIC_CONFIG.priorAlpha,
+    mode2BetaBeta:
+      typeof raw.mode2BetaBeta === 'number' && raw.mode2BetaBeta > 0
+        ? raw.mode2BetaBeta
+        : MODE2_PSYCHOMETRIC_CONFIG.priorBeta,
+    mode2EwmaMisses: typeof raw.mode2EwmaMisses === 'number' ? raw.mode2EwmaMisses : 0,
+    mode2EwmaPaceRatio:
+      typeof raw.mode2EwmaPaceRatio === 'number' && raw.mode2EwmaPaceRatio > 0
+        ? raw.mode2EwmaPaceRatio
+        : 1.0,
+    mode2FsrsStabilityDays:
+      typeof raw.mode2FsrsStabilityDays === 'number' && raw.mode2FsrsStabilityDays > 0
+        ? raw.mode2FsrsStabilityDays
+        : MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
+    mode2FsrsDifficulty:
+      typeof raw.mode2FsrsDifficulty === 'number' && raw.mode2FsrsDifficulty > 0
+        ? raw.mode2FsrsDifficulty
+        : MODE2_PSYCHOMETRIC_CONFIG.initialDifficulty,
+    mode2LastLossAt: typeof raw.mode2LastLossAt === 'number' ? raw.mode2LastLossAt : 0,
   };
 }
 
@@ -218,6 +262,7 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
           correctCount: typeof mem.correctCount === 'number' ? mem.correctCount : 0,
           cleanSolves: typeof mem.cleanSolves === 'number' ? mem.cleanSolves : 0,
           wrongCount: typeof mem.wrongCount === 'number' ? mem.wrongCount : 0,
+          lossCount: typeof mem.lossCount === 'number' ? mem.lossCount : 0,
           hintUsedCount: typeof mem.hintUsedCount === 'number' ? mem.hintUsedCount : 0,
           hintState:
             mem.hintState === 'graduated_locked' || mem.hintState === 'reenabled_after_miss'
@@ -651,6 +696,9 @@ export function applySessionCompletion(
     perfectCount: number;
     totalPoints: number;
     xpEarned?: number;
+    lostCount?: number;
+    grade?: string;
+    avgMisses?: number;
     nowMs?: number;
   }
 ): PlayerSaveData {
@@ -665,6 +713,9 @@ export function applySessionCompletion(
     perfectCount: params.perfectCount,
     totalPoints: params.totalPoints,
     xpEarned: params.xpEarned,
+    lostCount: params.lostCount,
+    grade: params.grade,
+    avgMisses: params.avgMisses,
   };
 
   return {
@@ -712,6 +763,9 @@ export function applyMode2WordOutcome(
     elapsedMs: number;
     enhancedChallenge?: boolean;
     sourceCardId?: string;
+    lost?: boolean;
+    gaveUp?: boolean;
+    optionCount?: number;
     nowMs?: number;
   }
 ): PlayerSaveData {
@@ -721,16 +775,35 @@ export function applyMode2WordOutcome(
   const prevKanji = normalizeKanjiProgress(params.targetChar, save.progress[params.targetChar]);
   const prevMem = save.mode2WordMemory?.[params.wordKey];
 
-  const isBrandNewWord = !prevMem || prevMem.attempts === 0;
-  const isCleanSolve = params.wrongAttempts === 0;
-  const isHintlessClean = isCleanSolve && !params.usedHint;
-  const isFastFlow = isCleanSolve && params.elapsedMs > 0 && params.elapsedMs <= 4500;
-  const failedAfterHint = params.usedHint && params.wrongAttempts > 0;
-  const wasPreviouslyMissed = (prevMem?.wrongCount ?? 0) > 0 || prevMem?.hintState === 'reenabled_after_miss';
+  const isLost = Boolean(params.lost || params.gaveUp);
+  const isGaveUp = Boolean(params.gaveUp);
+  const optionCount = params.optionCount ?? 6;
+  const evalPerf = evaluateMode2RoundPerformance({
+    wrongAttempts: params.wrongAttempts,
+    lost: isLost,
+    gaveUp: isGaveUp,
+    usedHint: params.usedHint,
+    optionCount,
+    elapsedMs: params.elapsedMs,
+  });
 
-  // Adaptive Free-Hint State Machine
+  const isBrandNewWord = !prevMem || prevMem.attempts === 0;
+  const isCleanSolve = !isLost && params.wrongAttempts === 0;
+  const isHintlessClean = isCleanSolve && !params.usedHint;
+  const isFastFlow = isCleanSolve && evalPerf.paceRatio <= 1.2;
+  const failedAfterHint = params.usedHint && (params.wrongAttempts > 0 || isLost);
+  const wasPreviouslyMissed =
+    (prevMem?.wrongCount ?? 0) > 0 ||
+    (prevMem?.lossCount ?? 0) > 0 ||
+    prevMem?.hintState === 'reenabled_after_miss' ||
+    (prevKanji.mode2LossCount ?? 0) > 0;
+
+  // Adaptive Free-Hint State Machine:
+  // Losses ALWAYS restore free hints so the learner gets guidance next time!
   let nextHintState = prevMem?.hintState ?? 'unlocked_free';
-  if (isHintlessClean) {
+  if (isLost) {
+    nextHintState = 'reenabled_after_miss';
+  } else if (isHintlessClean) {
     nextHintState = 'graduated_locked';
   } else if (params.wrongAttempts > 0 && prevMem?.hintState === 'graduated_locked') {
     nextHintState = 'reenabled_after_miss';
@@ -739,13 +812,19 @@ export function applyMode2WordOutcome(
   }
 
   const nextCleanSolves = (prevMem?.cleanSolves ?? 0) + (isCleanSolve ? 1 : 0);
-  const nextCorrectCount = (prevMem?.correctCount ?? 0) + 1;
+  const nextCorrectCount = (prevMem?.correctCount ?? 0) + (isLost ? 0 : 1);
   const nextAttempts = (prevMem?.attempts ?? 0) + 1;
   const nextWrongCount = (prevMem?.wrongCount ?? 0) + params.wrongAttempts;
-  const nextRegisters = addUnique(prevMem?.registersSolved, params.register);
+  const nextWordLosses = (prevMem?.lossCount ?? 0) + (isLost ? 1 : 0);
+  const nextRegisters = isLost
+    ? prevMem?.registersSolved ?? []
+    : addUnique(prevMem?.registersSolved, params.register);
 
   const wordAccuracy = nextAttempts > 0 ? nextCorrectCount / nextAttempts : 0;
-  const earnedForMode25 = Boolean(prevMem?.earnedForMode25) || isCleanSolve || wordAccuracy >= 0.65;
+  // A lost round NEVER unlocks Mode 2.5 (preserves previously earned status if already unlocked)
+  const earnedForMode25 = isLost
+    ? Boolean(prevMem?.earnedForMode25)
+    : Boolean(prevMem?.earnedForMode25) || isCleanSolve || wordAccuracy >= 0.65;
 
   const updatedMem: Mode2WordMemory = {
     wordKey: params.wordKey,
@@ -759,10 +838,11 @@ export function applyMode2WordOutcome(
     correctCount: nextCorrectCount,
     cleanSolves: nextCleanSolves,
     wrongCount: nextWrongCount,
+    lossCount: nextWordLosses,
     hintUsedCount: (prevMem?.hintUsedCount ?? 0) + (params.usedHint ? 1 : 0),
     hintState: nextHintState,
     fastestMs:
-      params.elapsedMs > 0
+      !isLost && params.elapsedMs > 0
         ? prevMem?.fastestMs != null
           ? Math.min(prevMem.fastestMs, params.elapsedMs)
           : params.elapsedMs
@@ -773,10 +853,12 @@ export function applyMode2WordOutcome(
     sourceCardId: params.sourceCardId ?? prevMem?.sourceCardId,
   };
 
-  const score = Math.max(40, 100 - params.wrongAttempts * 18);
-  const isWordMastered = nextCleanSolves >= 2 || isHintlessClean;
+  const score = evalPerf.baseScore;
+  const isWordMastered = !isLost && (nextCleanSolves >= 2 || isHintlessClean);
 
-  const nextAcquaintedWords = addUnique(prevKanji.mode2AcquaintedWords, params.word);
+  const nextAcquaintedWords = isLost
+    ? prevKanji.mode2AcquaintedWords ?? []
+    : addUnique(prevKanji.mode2AcquaintedWords, params.word);
   const nextMasteredWords = isWordMastered
     ? addUnique(prevKanji.mode2MasteredWords, params.word)
     : prevKanji.mode2MasteredWords ?? [];
@@ -793,7 +875,9 @@ export function applyMode2WordOutcome(
 
   const sentenceId = params.sourceCardId ?? params.wordKey;
   const isNewSentence = !prevKanji.solvedSentenceIds.includes(sentenceId);
-  const nextSolvedSentenceIds = addUnique(prevKanji.solvedSentenceIds, sentenceId);
+  const nextSolvedSentenceIds = isLost
+    ? prevKanji.solvedSentenceIds
+    : addUnique(prevKanji.solvedSentenceIds, sentenceId);
 
   const { dailyStreak, activeDate } = computeNextDailyStreak(
     save.lastActiveDate,
@@ -804,6 +888,7 @@ export function applyMode2WordOutcome(
   // Check if this card ran in Enhanced Difficulty zero-aid mode
   const adaptiveBefore = computeMode2AdaptiveProfile(prevKanji);
   const isEnhancedNoAidClean =
+    !isLost &&
     Boolean(params.enhancedChallenge || adaptiveBefore.isEnhancedChallenge) &&
     isHintlessClean &&
     !params.usedRomaji;
@@ -818,18 +903,35 @@ export function applyMode2WordOutcome(
     usedRomaji: params.usedRomaji,
     sameDayRepeats: isNewSentence ? 0 : sameDayRepeats,
     isEnhancedNoAidClean,
+    choiceDifficultyMultiplier: evalPerf.choiceDifficultyMultiplier,
     globalPointModifier: cfg.globalMode2PointModifier,
+    lost: isLost,
   });
 
   // Enforce Hard Stage XP Cap — NO automatic level-ups until passing Type-Bar Promotion Trial!
+  // Losses strictly yield 0 XP.
   const promoBefore = computeMode2PromotionStatus(prevKanji, cfg);
   const prevStageXp = prevKanji.mode2StageXp ?? 0;
-  const nextStageXp =
-    promoBefore.currentStage >= 5
+  const nextStageXp = isLost
+    ? prevStageXp
+    : promoBefore.currentStage >= 5
       ? promoBefore.stageXpCap
       : Math.min(promoBefore.stageXpCap, prevStageXp + xpResult.totalXp);
-  const appliedXpDelta =
-    promoBefore.currentStage >= 5 ? xpResult.totalXp : Math.max(0, nextStageXp - prevStageXp);
+  const appliedXpDelta = isLost
+    ? 0
+    : promoBefore.currentStage >= 5
+      ? xpResult.totalXp
+      : Math.max(0, nextStageXp - prevStageXp);
+
+  // Psychometric Beta–Binomial + EWMA + FSRS update
+  const psychoNext = updateKanjiPsychometrics({
+    prev: prevKanji,
+    wrongAttempts: params.wrongAttempts,
+    lost: isLost,
+    gaveUp: isGaveUp,
+    usedHint: params.usedHint,
+    paceRatio: evalPerf.paceRatio,
+  });
 
   // Silent Behavioral Tracking Updates
   const snapshot: Mode2AttemptSnapshot = {
@@ -839,28 +941,49 @@ export function applyMode2WordOutcome(
     elapsedMs: Math.max(400, Math.min(30000, Math.round(params.elapsedMs || 0))),
     timestamp: now,
     mode: 'mode2',
+    lost: isLost,
+    gaveUp: isGaveUp,
+    optionCount,
+    paceRatio: evalPerf.paceRatio,
   };
   const nextHistory = [...(prevKanji.mode2RecentHistory ?? []), snapshot].slice(-8);
-  const nextAvgResponseMs = updateRollingResponseMs(prevKanji.mode2AvgResponseMs, params.elapsedMs);
+  const nextAvgResponseMs = isLost
+    ? prevKanji.mode2AvgResponseMs ?? null
+    : updateRollingResponseMs(prevKanji.mode2AvgResponseMs, params.elapsedMs);
 
   const nextConsecutiveClean = isCleanSolve ? (prevKanji.mode2ConsecutiveClean ?? 0) + 1 : 0;
   const nextConsecutiveFailures = isCleanSolve
     ? 0
-    : (prevKanji.mode2ConsecutiveFailures ?? 0) + 1;
+    : (prevKanji.mode2ConsecutiveFailures ?? 0) + (isLost ? 2 : 1);
+  const nextConsecutiveLosses = isLost ? (prevKanji.mode2ConsecutiveLosses ?? 0) + 1 : 0;
   const nextFailedAfterHint = failedAfterHint
     ? (prevKanji.mode2FailedAfterHintCount ?? 0) + 1
     : isHintlessClean && nextConsecutiveClean >= 2
       ? Math.max(0, (prevKanji.mode2FailedAfterHintCount ?? 0) - 1)
       : prevKanji.mode2FailedAfterHintCount ?? 0;
 
+  // Feed global struggle peak on Mode 2 losses so Phoenix Context & Ascendant Flame redemption auras trigger!
+  const nextGlobalConsecutiveFailures = isLost
+    ? prevKanji.consecutiveFailures + 1
+    : isCleanSolve
+      ? 0
+      : prevKanji.consecutiveFailures;
+  const nextGlobalStrugglePeak = Math.max(
+    prevKanji.historicalStrugglePeak,
+    nextGlobalConsecutiveFailures,
+    isLost ? 2 : 0
+  );
+
   const draftKanji: KanjiProgress = {
     ...prevKanji,
     mode2Attempts: prevKanji.mode2Attempts + 1,
-    mode2Correct: prevKanji.mode2Correct + 1,
+    mode2Correct: prevKanji.mode2Correct + (isLost ? 0 : 1),
     mode2TotalScore: prevKanji.mode2TotalScore + score,
     mode2BestScore: Math.max(prevKanji.mode2BestScore, score),
     solvedSentenceIds: nextSolvedSentenceIds,
     lastSeenAt: now,
+    consecutiveFailures: nextGlobalConsecutiveFailures,
+    historicalStrugglePeak: nextGlobalStrugglePeak,
     noAidCleanCount:
       prevKanji.noAidCleanCount + (isHintlessClean && !params.usedRomaji ? 1 : 0),
     kanjiXp: prevKanji.kanjiXp + appliedXpDelta,
@@ -876,8 +999,9 @@ export function applyMode2WordOutcome(
     mode2FastFlowSolves: (prevKanji.mode2FastFlowSolves ?? 0) + (isFastFlow ? 1 : 0),
     mode2PillarsMastered: nextPillarsMastered,
     mode2TotalResponseMs:
-      (prevKanji.mode2TotalResponseMs ?? 0) + (params.elapsedMs > 0 ? Math.min(30000, params.elapsedMs) : 0),
-    mode2TimedSolves: (prevKanji.mode2TimedSolves ?? 0) + (params.elapsedMs > 0 ? 1 : 0),
+      (prevKanji.mode2TotalResponseMs ?? 0) +
+      (!isLost && params.elapsedMs > 0 ? Math.min(30000, params.elapsedMs) : 0),
+    mode2TimedSolves: (prevKanji.mode2TimedSolves ?? 0) + (!isLost && params.elapsedMs > 0 ? 1 : 0),
     mode2WrongAttempts: (prevKanji.mode2WrongAttempts ?? 0) + params.wrongAttempts,
     mode2HintsUsed: (prevKanji.mode2HintsUsed ?? 0) + (params.usedHint ? 1 : 0),
     mode2FailedAfterHintCount: nextFailedAfterHint,
@@ -886,8 +1010,23 @@ export function applyMode2WordOutcome(
     mode2AvgResponseMs: nextAvgResponseMs,
     mode2RecentHistory: nextHistory,
     mode2StageXp: nextStageXp,
-    mode2SameDayRepeatCount: prevKanji.mode2LastRepeatDate === today ? sameDayRepeats + 1 : 1,
-    mode2LastRepeatDate: today,
+    mode2SameDayRepeatCount: isLost
+      ? prevKanji.mode2SameDayRepeatCount ?? 0
+      : prevKanji.mode2LastRepeatDate === today
+        ? sameDayRepeats + 1
+        : 1,
+    mode2LastRepeatDate: isLost ? prevKanji.mode2LastRepeatDate ?? '' : today,
+    mode2LossCount: (prevKanji.mode2LossCount ?? 0) + (isLost ? 1 : 0),
+    mode2GiveUpCount: (prevKanji.mode2GiveUpCount ?? 0) + (isGaveUp ? 1 : 0),
+    mode2ConsecutiveLosses: nextConsecutiveLosses,
+    mode2FirstTryCorrect: (prevKanji.mode2FirstTryCorrect ?? 0) + (isCleanSolve ? 1 : 0),
+    mode2BetaAlpha: psychoNext.alpha,
+    mode2BetaBeta: psychoNext.beta,
+    mode2EwmaMisses: psychoNext.ewmaMisses,
+    mode2EwmaPaceRatio: psychoNext.ewmaPaceRatio,
+    mode2FsrsStabilityDays: psychoNext.stabilityDays,
+    mode2FsrsDifficulty: psychoNext.difficulty,
+    mode2LastLossAt: isLost ? now : prevKanji.mode2LastLossAt ?? 0,
   };
 
   const promoAfter = computeMode2PromotionStatus(draftKanji, cfg);

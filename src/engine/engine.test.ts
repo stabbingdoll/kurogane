@@ -113,6 +113,14 @@ import {
   MASTERY_RANKS,
 } from './masteryXp';
 import {
+  computeChoiceAdjustedSpeedBonus,
+  computeChoiceDifficultyMultiplier,
+  computeChoiceParMs,
+  computeFsrsRetrievability,
+  evaluateKanjiPsychometrics,
+  evaluateMode2RoundPerformance,
+} from './mode2Psychometrics';
+import {
   computeStruggleIndex,
   evaluateMode1Score,
   evaluateMode2Score,
@@ -2486,24 +2494,144 @@ test('Mode 2.0 customizable sessions: randomized doubled choices (12/18), heroin
   const all10 = buildMode2CuratedSessionQueue(emptySave, 10, 'all', rng);
   assert.equal(all10.length, 10);
 
-  // 3. Session grading computes accurate S/A/B/C grades, totals, streaks & XP
+  // 3. Session grading computes accurate S/A/B/C/D/F grades, totals, losses, streaks & XP
   const sGrade = computeMode2SessionGrade([
     {
       cardId: 'c1', targetChar: '神', featuredWord: '神社', reading: 'じんじゃ', meaning: 'shrine',
-      characterId: 'kuroha', score: 100, xpEarned: 14, wrongAttempts: 0, usedHint: false, usedRomaji: false,
-      enhancedChallenge: true, elapsedMs: 2100, auraEvolvedLabel: 'Ink Blossom',
+      characterId: 'kuroha', baseScore: 100, speedBonus: 18, score: 118, xpEarned: 14,
+      wrongAttempts: 0, lost: false, gaveUp: false, usedHint: false, usedRomaji: false,
+      enhancedChallenge: true, optionCount: 12, parMs: 4785, paceRatio: 0.44, elapsedMs: 2100,
+      ratingLabel: 'Lightning Flawless', auraEvolvedLabel: 'Ink Blossom',
     },
     {
       cardId: 'c2', targetChar: '動', featuredWord: '動画', reading: 'どうが', meaning: 'video',
-      characterId: 'hina', score: 100, xpEarned: 14, wrongAttempts: 0, usedHint: false, usedRomaji: false,
-      enhancedChallenge: true, elapsedMs: 2400, auraEvolvedLabel: null,
+      characterId: 'hina', baseScore: 100, speedBonus: 20, score: 120, xpEarned: 14,
+      wrongAttempts: 0, lost: false, gaveUp: false, usedHint: false, usedRomaji: false,
+      enhancedChallenge: true, optionCount: 12, parMs: 4785, paceRatio: 0.5, elapsedMs: 2400,
+      ratingLabel: 'Lightning Flawless', auraEvolvedLabel: null,
     },
   ]);
   assert.equal(sGrade.grade, 'S');
-  assert.equal(sGrade.totalPoints, 200);
+  assert.equal(sGrade.totalBasePoints, 200);
+  assert.equal(sGrade.totalSpeedBonus, 38);
+  assert.equal(sGrade.totalPoints, 238);
   assert.equal(sGrade.totalXpEarned, 28);
+  assert.equal(sGrade.lostCount, 0);
   assert.equal(sGrade.bestStreak, 2);
   assert.equal(sGrade.aurasEvolvedCount, 1);
+
+  // Strict F grade when >= 50% rounds are lost (even with 1 fast clean round!)
+  const fGrade = computeMode2SessionGrade([
+    {
+      cardId: 'c1', targetChar: '神', featuredWord: '神社', reading: 'じんじゃ', meaning: 'shrine',
+      characterId: 'kuroha', baseScore: 100, speedBonus: 20, score: 120, xpEarned: 14,
+      wrongAttempts: 0, lost: false, gaveUp: false, usedHint: false, usedRomaji: false,
+      enhancedChallenge: false, optionCount: 12, parMs: 4785, paceRatio: 0.6, elapsedMs: 2800,
+      ratingLabel: 'Lightning Flawless', auraEvolvedLabel: null,
+    },
+    {
+      cardId: 'c2', targetChar: '荷', featuredWord: '荷物', reading: 'にもつ', meaning: 'luggage',
+      characterId: 'kuroha', baseScore: 0, speedBonus: 0, score: 0, xpEarned: 0,
+      wrongAttempts: 3, lost: true, gaveUp: false, usedHint: false, usedRomaji: false,
+      enhancedChallenge: false, optionCount: 12, parMs: 4785, paceRatio: 1.5, elapsedMs: 7100,
+      ratingLabel: 'Lost · 3 Misses', auraEvolvedLabel: null,
+    },
+  ]);
+  assert.equal(fGrade.grade, 'F');
+  assert.equal(fGrade.failedSession, true);
+  assert.equal(fGrade.lostCount, 1);
+  assert.deepEqual(fGrade.lostKanjiChars, ['荷']);
+  assert.equal(fGrade.avgMissesPerRound, 1.5);
+});
+
+test('Mode 2.0 Psychometric Math: Hick-Hyman speed par, Shannon grid multiplier, strict 0-XP loss, Beta-Binomial & FSRS lapses', () => {
+  // 1. Hick-Hyman + Visual Search par time scales monotonically with choice count
+  const par6 = computeChoiceParMs(6);
+  const par12 = computeChoiceParMs(12);
+  const par18 = computeChoiceParMs(18);
+  assert.ok(par6 < par12 && par12 < par18, `Expected par6 (${par6}) < par12 (${par12}) < par18 (${par18})`);
+  assert.ok(par6 >= 3000 && par6 <= 3800);
+  assert.ok(par12 >= 4400 && par12 <= 5200);
+  assert.ok(par18 >= 5600 && par18 <= 6500);
+
+  // 2. Speed bonus gives full +20 at/under par, tapers between par and 2.2*par, 0 past 2.2*par
+  assert.equal(computeChoiceAdjustedSpeedBonus(par12, 12), 20);
+  assert.equal(computeChoiceAdjustedSpeedBonus(par18, 18), 20);
+  const midBonus = computeChoiceAdjustedSpeedBonus(Math.round(par12 * 1.5), 12);
+  assert.ok(midBonus > 0 && midBonus < 20, `Mid-range speed bonus should taper smoothly (got ${midBonus})`);
+  assert.equal(computeChoiceAdjustedSpeedBonus(Math.round(par12 * 2.5), 12), 0);
+
+  // 3. Shannon choice difficulty multiplier scales XP with grid density
+  const m6 = computeChoiceDifficultyMultiplier(6);
+  const m12 = computeChoiceDifficultyMultiplier(12);
+  const m18 = computeChoiceDifficultyMultiplier(18);
+  assert.equal(m6, 1.0);
+  assert.ok(m12 > m6 && m18 > m12, `Expected m6 (${m6}) < m12 (${m12}) < m18 (${m18})`);
+
+  const xp6 = computeRebalancedMode2Xp({
+    isNewSentence: true, wrongAttempts: 0, usedHint: false, usedRomaji: false,
+    sameDayRepeats: 0, isEnhancedNoAidClean: false, choiceDifficultyMultiplier: m6,
+  });
+  const xp18 = computeRebalancedMode2Xp({
+    isNewSentence: true, wrongAttempts: 0, usedHint: false, usedRomaji: false,
+    sameDayRepeats: 0, isEnhancedNoAidClean: false, choiceDifficultyMultiplier: m18,
+  });
+  assert.ok(xp18.totalXp > xp6.totalXp, `18-choice grid XP (${xp18.totalXp}) must exceed 6-choice (${xp6.totalXp})`);
+
+  // 4. Loss strictly yields 0 pts and 0 XP (both 3-miss loss & give-up loss)
+  const lost3 = evaluateMode2RoundPerformance({
+    wrongAttempts: 3, lost: true, gaveUp: false, usedHint: false, optionCount: 12, elapsedMs: 3000,
+  });
+  assert.equal(lost3.baseScore, 0);
+  assert.equal(lost3.speedBonus, 0);
+  assert.equal(lost3.totalScore, 0);
+  assert.equal(lost3.lost, true);
+
+  const lostGiveUp = evaluateMode2RoundPerformance({
+    wrongAttempts: 1, lost: true, gaveUp: true, usedHint: false, optionCount: 12, elapsedMs: 3000,
+  });
+  assert.equal(lostGiveUp.totalScore, 0);
+  assert.equal(lostGiveUp.gaveUp, true);
+
+  const lostXp = computeRebalancedMode2Xp({
+    isNewSentence: true, wrongAttempts: 3, usedHint: false, usedRomaji: false,
+    sameDayRepeats: 0, isEnhancedNoAidClean: false, lost: true,
+  });
+  assert.equal(lostXp.totalXp, 0);
+
+  // 5. Storage integration: Loss grants 0 XP, does NOT unlock Mode 2.5, drops FSRS stability,
+  //    re-enables hints, and classifies kanji as 'failing' after repeated lapses!
+  let save = createEmptySaveData();
+  save = applyBetaMode2WordOutcome(save, {
+    wordKey: 'kuroha:荷物', word: '荷物', reading: 'にもつ', meaning: 'luggage',
+    targetChar: '荷', characterId: 'kuroha', pillar: 'daily', register: 'polite',
+    wrongAttempts: 3, usedHint: false, usedRomaji: false, elapsedMs: 6500,
+    lost: true, gaveUp: false, optionCount: 12,
+  });
+  assert.equal(save.totalXp, 0, 'Lost round must grant 0 global XP');
+  assert.equal(save.progress['荷'].mode2Correct, 0);
+  assert.equal(save.progress['荷'].mode2LossCount, 1);
+  assert.equal(save.mode2WordMemory?.['kuroha:荷物']?.earnedForMode25, false, 'Lost word must NOT unlock Mode 2.5');
+  assert.equal(save.mode2WordMemory?.['kuroha:荷物']?.hintState, 'reenabled_after_miss');
+
+  // Second consecutive loss triggers 'failing' Bayesian status & sharp FSRS lapse
+  const sAfter1 = save.progress['荷'].mode2FsrsStabilityDays!;
+  save = applyBetaMode2WordOutcome(save, {
+    wordKey: 'kuroha:荷物', word: '荷物', reading: 'にもつ', meaning: 'luggage',
+    targetChar: '荷', characterId: 'kuroha', pillar: 'daily', register: 'polite',
+    wrongAttempts: 1, usedHint: false, usedRomaji: false, elapsedMs: 5000,
+    lost: true, gaveUp: true, optionCount: 12,
+  });
+  const psychoFail = evaluateKanjiPsychometrics(save.progress['荷']);
+  assert.equal(psychoFail.status, 'failing');
+  assert.equal(psychoFail.lossCount, 2);
+  assert.ok(psychoFail.recallPct < 42, `Expected low Bayesian recall after 2 losses (got ${psychoFail.recallPct}%)`);
+  assert.ok(psychoFail.stabilityDays <= sAfter1, 'FSRS stability must drop or stay floored on lapse');
+  assert.ok(computeFsrsRetrievability(1, psychoFail.stabilityDays) < computeFsrsRetrievability(1, 5));
+
+  // Adaptive profile immediately routes failing kanji to Recovery Coaching
+  const adaptiveFail = computeMode2AdaptiveProfile(save.progress['荷']);
+  assert.equal(adaptiveFail.isStruggling, true);
 });
 
 

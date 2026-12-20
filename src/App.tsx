@@ -246,6 +246,9 @@ export default function App() {
       perfectCount: number;
       totalPoints: number;
       xpEarned: number;
+      lostCount?: number;
+      grade?: string;
+      avgMisses?: number;
     }) => {
       setSave((prev) =>
         applySessionCompletion(prev, {
@@ -256,6 +259,9 @@ export default function App() {
           perfectCount: params.perfectCount,
           totalPoints: params.totalPoints,
           xpEarned: params.xpEarned,
+          lostCount: params.lostCount,
+          grade: params.grade,
+          avgMisses: params.avgMisses,
         })
       );
     },

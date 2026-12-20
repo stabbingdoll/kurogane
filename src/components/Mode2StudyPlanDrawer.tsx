@@ -109,7 +109,7 @@ export function Mode2StudyPlanDrawer({
                   {plan.weaknesses.map((item) => (
                     <div key={item.char} className="py-3 space-y-1.5">
                       <div className="flex items-baseline justify-between gap-2">
-                        <div className="flex items-baseline gap-2 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
                           <span
                             className="font-[var(--font-kanji)] text-xl font-semibold text-white"
                             lang="ja"
@@ -119,12 +119,20 @@ export function Mode2StudyPlanDrawer({
                           <span className="text-xs font-medium text-[#fb923c] truncate">
                             {item.meaning}
                           </span>
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border shrink-0"
+                            style={{
+                              color: item.statusAccentHex,
+                              borderColor: `${item.statusAccentHex}55`,
+                              backgroundColor: `${item.statusAccentHex}18`,
+                            }}
+                          >
+                            {item.statusLabel} · {item.recallPct}%
+                          </span>
                         </div>
                         <span className="text-[11px] font-mono tabular-nums text-[#9aa5ba] shrink-0">
-                          {item.accuracyPct}% clean
-                          {item.avgResponseMs != null
-                            ? ` · ${(item.avgResponseMs / 1000).toFixed(1)}s`
-                            : ''}
+                          {item.lossCount > 0 ? `${item.lossCount} loss · ` : ''}
+                          {item.avgMisses.toFixed(1)} avg miss · S={item.stabilityDays}d
                         </span>
                       </div>
                       {item.readings.length > 0 && (
@@ -160,7 +168,7 @@ export function Mode2StudyPlanDrawer({
                   {plan.strengths.map((item) => (
                     <div key={item.char} className="py-3 space-y-1.5">
                       <div className="flex items-baseline justify-between gap-2">
-                        <div className="flex items-baseline gap-2 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
                           <span
                             className="font-[var(--font-kanji)] text-xl font-semibold text-white"
                             lang="ja"
@@ -170,12 +178,19 @@ export function Mode2StudyPlanDrawer({
                           <span className="text-xs font-medium text-[#34d399] truncate">
                             {item.meaning}
                           </span>
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border shrink-0"
+                            style={{
+                              color: item.statusAccentHex,
+                              borderColor: `${item.statusAccentHex}55`,
+                              backgroundColor: `${item.statusAccentHex}18`,
+                            }}
+                          >
+                            {item.statusLabel} · {item.recallPct}%
+                          </span>
                         </div>
                         <span className="text-[11px] font-mono tabular-nums text-[#9aa5ba] shrink-0">
-                          {item.accuracyPct}% clean
-                          {item.avgResponseMs != null
-                            ? ` · ${(item.avgResponseMs / 1000).toFixed(1)}s`
-                            : ''}
+                          {item.paceRatio.toFixed(2)}× par · S={item.stabilityDays}d
                         </span>
                       </div>
                       <p className="text-xs text-[#a5b0c7] leading-relaxed flex items-start gap-1.5">
