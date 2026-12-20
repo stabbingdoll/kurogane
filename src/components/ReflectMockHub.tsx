@@ -176,9 +176,9 @@ export function ReflectMockHub({ save, initialStage, onExit }: ReflectMockHubPro
       </header>
 
       {/* Main Content */}
-      <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 sm:pt-12 space-y-10">
+      <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 sm:pt-12 space-y-8">
         {/* Centered Reflect-Style Hero Section */}
-        <section className="text-center max-w-3xl mx-auto space-y-4">
+        <section className="relative text-center max-w-3xl mx-auto space-y-4 z-20">
           <div className="inline-flex items-center gap-2 px-3.5 py-1 reflect-badge">
             <Sparkles className="w-3.5 h-3.5 text-[#ba9cff]" />
             <span className="text-xs font-medium reflect-badge-text">
@@ -233,87 +233,74 @@ export function ReflectMockHub({ save, initialStage, onExit }: ReflectMockHubPro
           )}
         </section>
 
-        {/* Reflect Open Hairline 4-Column Telemetry Grid (with Left-Edge Accent Ticks) */}
-        <section aria-label="Player mastery telemetry" className="relative">
-          <div className="reflect-hairline-x mb-0" />
-          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.07]">
-            {/* Cell 1: Mastery Rank */}
-            <div className="relative px-5 py-6 group hover:bg-gradient-to-b hover:from-transparent hover:to-white/[0.04] transition-colors">
-              <span aria-hidden="true" className="absolute left-0 top-7 w-[1px] h-4 bg-white/35" />
-              <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#ba9cff]">
-                Rank {rankInfo.rankIndex + 1} / 12
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-2 flex-wrap">
-                <span className="text-lg font-medium text-[#f4f0ff]">{rankInfo.title}</span>
-                <span className="font-[var(--font-jp)] text-xs text-[#efedfd]/55" lang="ja">
-                  {rankInfo.japaneseTitle}
-                </span>
-              </div>
-              <div className="mt-2 h-1 w-full rounded-full bg-white/[0.07] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#712fff] via-[#ba9cff] to-[#e59cff]"
-                  style={{ width: `${Math.max(rankInfo.progressPct, rankInfo.currentXp > 0 ? 6 : 2)}%` }}
-                />
-              </div>
-              <div className="mt-1.5 text-xs font-mono text-[#efedfd]/60 tabular-nums">
-                {rankInfo.currentXp.toLocaleString()} XP · {rankInfo.progressPct}% to next
-              </div>
+        {/* BRIGHT REFLECT-STYLE COSMIC BLACK HOLE / EVENT HORIZON PORTAL */}
+        <div
+          data-testid="reflect-black-hole-portal"
+          aria-hidden="true"
+          className="pointer-events-none relative -mt-6 -mb-24 sm:-mb-28 h-[270px] sm:h-[320px] w-full overflow-visible flex items-end justify-center select-none"
+        >
+          {/* Wide Radiant Violet-White Corona Bloom */}
+          <div className="reflect-bh-corona absolute left-1/2 -top-16 w-[980px] max-w-[140vw] h-[360px] blur-2xl" />
+
+          {/* Upper Semicircle Clip for the Blazing Event Horizon Sphere */}
+          <div
+            className="relative w-[780px] max-w-[115vw] h-[250px] sm:h-[290px] overflow-hidden"
+            style={{
+              maskImage:
+                'linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 76%, rgba(0,0,0,0) 100%)',
+              WebkitMaskImage:
+                'linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 76%, rgba(0,0,0,0) 100%)',
+            }}
+          >
+            {/* Outer Orbital Ring + Twinkling Satellites */}
+            <div className="reflect-orbit-ring w-[680px] h-[680px] !top-[112%] !border-[#cfb8ff]/35">
+              <span className="absolute top-[11%] left-[24%] w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_10px_#fff]" />
+              <span className="absolute top-[18%] right-[19%] w-2 h-2 rounded-full bg-[#e59cff] shadow-[0_0_12px_#e59cff]" />
+            </div>
+            <div
+              className="reflect-orbit-ring w-[520px] h-[520px] !top-[112%] !border-[#ba9cff]/30"
+              style={{ animationDuration: '62s', animationDirection: 'reverse' }}
+            >
+              <span className="absolute top-[14%] left-[62%] w-1.5 h-1.5 rounded-full bg-[#cfb8ff] shadow-[0_0_10px_#cfb8ff]" />
             </div>
 
-            {/* Cell 2: Kanji Progress */}
-            <div className="relative px-5 py-6 group hover:bg-gradient-to-b hover:from-transparent hover:to-white/[0.04] transition-colors">
-              <span aria-hidden="true" className="absolute left-0 top-7 w-[1px] h-4 bg-white/35" />
-              <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#efedfd]/55">
-                Kanji Seen / Acq
-              </div>
-              <div className="mt-1.5 font-mono text-2xl font-medium text-[#f4f0ff] tabular-nums">
-                {globalStats.seen}
-                <span className="text-xs text-[#ba9cff] ml-1.5 font-normal">
-                  ({globalStats.acquainted} acq)
-                </span>
-              </div>
-              <div className="mt-1 text-xs text-[#efedfd]/55 font-mono tabular-nums">
-                of {ALL_KANJI.length.toLocaleString()} total kanji
-              </div>
-            </div>
+            {/* Swirling Luminous Violet-White Accretion Plasma Disks */}
+            <div className="reflect-bh-plasma-ring w-[450px] h-[450px] sm:w-[510px] sm:h-[510px] !top-[116%] blur-[20px] opacity-95" />
+            <div className="reflect-bh-plasma-ring-reverse w-[410px] h-[410px] sm:w-[465px] sm:h-[465px] !top-[116%] blur-[7px] opacity-95" />
 
-            {/* Cell 3: Lexicon & Auras */}
-            <div className="relative px-5 py-6 group hover:bg-gradient-to-b hover:from-transparent hover:to-white/[0.04] transition-colors">
-              <span aria-hidden="true" className="absolute left-0 top-7 w-[1px] h-4 bg-white/35" />
-              <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#efedfd]/55">
-                Lexicon &amp; Auras
-              </div>
-              <div className="mt-1.5 font-mono text-2xl font-medium text-[#f4f0ff] tabular-nums">
-                {save.discoveredWordIds.length}
-                <span className="text-xs text-[#efedfd]/45 font-normal">
-                  {' '}/ {LEXICON_TOTAL_COUNT.toLocaleString()}
-                </span>
-              </div>
-              <div className="mt-1 text-xs text-[#efedfd]/55 font-mono tabular-nums">
-                {globalStats.evolved} living glyph auras
-              </div>
-            </div>
+            {/* Razor-Sharp White-Hot Event Horizon Crown & Pitch-Black Singularity Void */}
+            <div
+              className="reflect-bh-horizon-lip absolute left-1/2 top-[116%] -translate-x-1/2 -translate-y-1/2 w-[382px] h-[382px] sm:w-[436px] sm:h-[436px] rounded-full border-2 border-white/90"
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 42%, #02000d 56%, #140533 78%, rgba(186,156,255,0.45) 95%, rgba(255,255,255,0.9) 100%)',
+              }}
+            />
 
-            {/* Cell 4: Kiwami Seals */}
-            <div className="relative px-5 py-6 group hover:bg-gradient-to-b hover:from-transparent hover:to-white/[0.04] transition-colors">
-              <span aria-hidden="true" className="absolute left-0 top-7 w-[1px] h-4 bg-white/35" />
-              <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#efedfd]/55">
-                Kiwami Seals 「極」
-              </div>
-              <div className="mt-1.5 font-mono text-2xl font-medium text-[#f4f0ff] tabular-nums">
-                {globalStats.mastered}
-              </div>
-              <div className="mt-1 text-xs text-[#efedfd]/55 font-mono tabular-nums">
-                {save.totalSessionsCompleted} sessions logged
-              </div>
-            </div>
+            {/* Horizontal Equatorial Light Flare Beam */}
+            <div
+              className="absolute left-1/2 bottom-[26px] sm:bottom-[32px] -translate-x-1/2 w-[560px] sm:w-[680px] h-[2px]"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(186,156,255,0.65) 22%, rgba(255,255,255,0.98) 50%, rgba(186,156,255,0.65) 78%, rgba(255,255,255,0) 100%)',
+                boxShadow:
+                  '0 0 22px 4px rgba(207, 156, 255, 0.78), 0 0 60px 10px rgba(148, 101, 255, 0.55)',
+              }}
+            />
           </div>
-          <div className="reflect-hairline-x" />
-        </section>
+        </div>
 
         {/* Double-Bezel Reflect Glass Showcase: Stage Rail + 2×2 Training Modes */}
-        <section className="reflect-bezel relative">
-          <div aria-hidden="true" className="reflect-starlight-top w-2/3 mx-auto -mt-[9px] mb-[8px] opacity-80" />
+        <section className="reflect-bezel relative z-20">
+          <div
+            aria-hidden="true"
+            className="h-[2px] w-3/4 mx-auto -mt-[9px] mb-[7px]"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(207,184,255,0.75) 28%, rgba(255,255,255,0.95) 50%, rgba(207,184,255,0.75) 72%, rgba(255,255,255,0) 100%)',
+              boxShadow: '0 0 18px 2px rgba(186, 156, 255, 0.65)',
+            }}
+          />
           <div className="reflect-bezel-inner p-5 sm:p-7 space-y-6">
             {/* Stage Selector Rail */}
             <div className="space-y-3">
@@ -663,6 +650,84 @@ export function ReflectMockHub({ save, initialStage, onExit }: ReflectMockHubPro
               </div>
             </div>
           </div>
+        </section>
+
+        {/* Reflect Open Hairline 4-Column Telemetry Grid (below the Double-Bezel Hero, just like Reflect's #features!) */}
+        <section aria-label="Player mastery telemetry" className="relative z-20 pt-2">
+          <div className="reflect-hairline-x mb-0" />
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.07]">
+            {/* Cell 1: Mastery Rank */}
+            <div className="relative px-5 py-6 group hover:bg-gradient-to-b hover:from-transparent hover:to-white/[0.04] transition-colors">
+              <span aria-hidden="true" className="absolute left-0 top-7 w-[1px] h-4 bg-white/35" />
+              <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#ba9cff]">
+                Rank {rankInfo.rankIndex + 1} / 12
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-2 flex-wrap">
+                <span className="text-lg font-medium text-[#f4f0ff]">{rankInfo.title}</span>
+                <span className="font-[var(--font-jp)] text-xs text-[#efedfd]/55" lang="ja">
+                  {rankInfo.japaneseTitle}
+                </span>
+              </div>
+              <div className="mt-2 h-1 w-full rounded-full bg-white/[0.07] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#712fff] via-[#ba9cff] to-[#e59cff]"
+                  style={{ width: `${Math.max(rankInfo.progressPct, rankInfo.currentXp > 0 ? 6 : 2)}%` }}
+                />
+              </div>
+              <div className="mt-1.5 text-xs font-mono text-[#efedfd]/60 tabular-nums">
+                {rankInfo.currentXp.toLocaleString()} XP · {rankInfo.progressPct}% to next
+              </div>
+            </div>
+
+            {/* Cell 2: Kanji Progress */}
+            <div className="relative px-5 py-6 group hover:bg-gradient-to-b hover:from-transparent hover:to-white/[0.04] transition-colors">
+              <span aria-hidden="true" className="absolute left-0 top-7 w-[1px] h-4 bg-white/35" />
+              <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#efedfd]/55">
+                Kanji Seen / Acq
+              </div>
+              <div className="mt-1.5 font-mono text-2xl font-medium text-[#f4f0ff] tabular-nums">
+                {globalStats.seen}
+                <span className="text-xs text-[#ba9cff] ml-1.5 font-normal">
+                  ({globalStats.acquainted} acq)
+                </span>
+              </div>
+              <div className="mt-1 text-xs text-[#efedfd]/55 font-mono tabular-nums">
+                of {ALL_KANJI.length.toLocaleString()} total kanji
+              </div>
+            </div>
+
+            {/* Cell 3: Lexicon & Auras */}
+            <div className="relative px-5 py-6 group hover:bg-gradient-to-b hover:from-transparent hover:to-white/[0.04] transition-colors">
+              <span aria-hidden="true" className="absolute left-0 top-7 w-[1px] h-4 bg-white/35" />
+              <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#efedfd]/55">
+                Lexicon &amp; Auras
+              </div>
+              <div className="mt-1.5 font-mono text-2xl font-medium text-[#f4f0ff] tabular-nums">
+                {save.discoveredWordIds.length}
+                <span className="text-xs text-[#efedfd]/45 font-normal">
+                  {' '}/ {LEXICON_TOTAL_COUNT.toLocaleString()}
+                </span>
+              </div>
+              <div className="mt-1 text-xs text-[#efedfd]/55 font-mono tabular-nums">
+                {globalStats.evolved} living glyph auras
+              </div>
+            </div>
+
+            {/* Cell 4: Kiwami Seals */}
+            <div className="relative px-5 py-6 group hover:bg-gradient-to-b hover:from-transparent hover:to-white/[0.04] transition-colors">
+              <span aria-hidden="true" className="absolute left-0 top-7 w-[1px] h-4 bg-white/35" />
+              <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#efedfd]/55">
+                Kiwami Seals 「極」
+              </div>
+              <div className="mt-1.5 font-mono text-2xl font-medium text-[#f4f0ff] tabular-nums">
+                {globalStats.mastered}
+              </div>
+              <div className="mt-1 text-xs text-[#efedfd]/55 font-mono tabular-nums">
+                {save.totalSessionsCompleted} sessions logged
+              </div>
+            </div>
+          </div>
+          <div className="reflect-hairline-x" />
         </section>
 
         {/* Tucked-in Dev Pseudo-Button Testbed (Moved off the Main Menu!) */}
