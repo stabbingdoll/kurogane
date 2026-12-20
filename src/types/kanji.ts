@@ -1,4 +1,6 @@
-export type StageNumber = 1 | 2 | 3 | 4;
+export type StageNumber = 1 | 2 | 3 | 4 | 5;
+
+export type HeroineId = 'kuroha' | 'hina' | 'shiori';
 
 export type JlptLevel = 'N5' | 'N4' | 'N3' | 'N2' | 'N1';
 
@@ -23,7 +25,16 @@ export type AuraType =
   | 'blossom'
   | 'eclipse'
   | 'kiwami'
-  | 'scribe';
+  | 'scribe'
+  // Mode 2 & 2.5 Exclusive Auras (8)
+  | 'glass'
+  | 'black_hole'
+  | 'mirror_register'
+  | 'phantom_sight'
+  | 'phoenix_context'
+  | 'velvet_cadence'
+  | 'resonance_echo'
+  | 'worldweaver';
 
 export type AuraTier = 1 | 2 | 3 | 4 | 5;
 
@@ -71,6 +82,8 @@ export interface LexiconEntry {
   meaning: string;
   domain: LexiconDomain;
   kanjiChars: string[];
+  /** Heroine paths whose curated word banks include this word (ordered kuroha -> hina -> shiori) */
+  heroines?: HeroineId[];
 }
 
 export interface KanjiWordExample {
@@ -171,6 +184,109 @@ export interface MasteryRankInfo {
   accentHex: string;
 }
 
+export type Mode2AdaptiveTier =
+  | 'baseline'
+  | 'speed_calibration'
+  | 'enhanced_no_aid'
+  | 'struggling';
+
+export interface Mode2AttemptSnapshot {
+  clean: boolean;
+  wrongCount: number;
+  usedHint: boolean;
+  elapsedMs: number;
+  timestamp: number;
+  mode: 'mode2' | 'mode2_5';
+}
+
+export type AuraVisualEffectStyle =
+  | 'glass'
+  | 'singularity'
+  | 'flame'
+  | 'blossom'
+  | 'starlight'
+  | 'eclipse'
+  | 'gilt'
+  | 'mirror'
+  | 'cadence'
+  | 'echo';
+
+export type CustomAuraMetric =
+  | 'mode2_words'
+  | 'mode2_clean'
+  | 'mode2_heroines'
+  | 'mode25_clean'
+  | 'no_aid_clean'
+  | 'kanji_xp'
+  | 'typed_words';
+
+export interface AuraConfigOverride {
+  label?: string;
+  jpLabel?: string;
+  shortLabel?: string;
+  symbol?: string;
+  accentHex?: string;
+  secondaryHex?: string;
+  tagline?: string;
+  requirementSummary?: string;
+  effectStyle?: AuraVisualEffectStyle;
+  /** Per-aura multiplier on Mode 2 point gains when unlocked (0.25..2.0) */
+  pointModifier?: number;
+  /** Per-aura multiplier on unlock/tier thresholds (0.5..3.0) */
+  grindScale?: number;
+  /** Explicit 5-tier threshold override [t1, t2, t3, t4, t5] */
+  tierThresholds?: [number, number, number, number, number];
+  /** Override whether Tiers II–V require Mode 2 Type-Bar Promotion Trials */
+  requireTypeBarGate?: boolean;
+  /** Minimum Mode 2 mastery stage required before unlocking Tier I (0..4) */
+  minPromotionStage?: number;
+  /** Glow intensity scalar for live visual rendering (0.4..1.8) */
+  glowIntensity?: number;
+  enabled?: boolean;
+}
+
+export interface CustomAuraDefinition {
+  id: string;
+  label: string;
+  jpLabel: string;
+  shortLabel: string;
+  symbol: string;
+  accentHex: string;
+  secondaryHex: string;
+  tagline: string;
+  requirementSummary: string;
+  mode2Exclusive: boolean;
+  effectStyle: AuraVisualEffectStyle;
+  metric: CustomAuraMetric;
+  tierThresholds: [number, number, number, number, number];
+  pointModifier: number;
+  requireTypeBarGate: boolean;
+  minPromotionStage: number;
+  glowIntensity: number;
+  enabled: boolean;
+}
+
+export interface MainframeAuraConfig {
+  version: number;
+  /** Global Mode 2 XP nerf multiplier (default 0.65) */
+  globalMode2PointModifier: number;
+  /** Global Mode 2 aura threshold grind multiplier (default 1.5) */
+  auraGrindMultiplier: number;
+  /** Gate Mode 2 exclusive aura Tiers II–V behind Type-Bar Promotion Trials */
+  requireTypeBarForAuraTiers: boolean;
+  /** Stage XP caps for Mode 2 Mastery Stages 0->1, 1->2, 2->3, 3->4, 4->5 */
+  promotionXpCaps: [number, number, number, number, number];
+  /** Minimum clean reps per stage before Promotion Trial unlocks */
+  promotionMinCleanReps: [number, number, number, number, number];
+  /** Minimum distinct words per stage before Promotion Trial unlocks */
+  promotionRequiredWords: [number, number, number, number, number];
+  /** Built-in aura overrides keyed by AuraType */
+  overrides: Partial<Record<AuraType, AuraConfigOverride>>;
+  /** Creator-authored custom auras */
+  customAuras: CustomAuraDefinition[];
+  updatedAt: number;
+}
+
 export interface KanjiProgress {
   char: string;
   /** Mode 1 stats */
@@ -214,6 +330,60 @@ export interface KanjiProgress {
   lastForgeAt: number;
   sameDayRepeatCount: number;
   lastRepeatDate: string;
+  /** v4 Mode 2 & Mode 2.5 exclusive aura & algorithmic understanding telemetry */
+  mode2AcquaintedWords?: string[];
+  mode2MasteredWords?: string[];
+  mode2HeroinesPracticed?: string[];
+  mode2HeroinesImproved?: string[];
+  mode2RegistersSolved?: Array<'casual' | 'polite'>;
+  mode2HintlessFirstSolves?: number;
+  mode2RedemptionSolves?: number;
+  mode2FastFlowSolves?: number;
+  mode25Attempts?: number;
+  mode25CleanSolves?: number;
+  mode2PillarsMastered?: string[];
+  mode2TotalResponseMs?: number;
+  mode2TimedSolves?: number;
+  /** v5 Mainframe Mode 2 adaptive analytics & Type-Bar Promotion Gate state */
+  mode2WrongAttempts?: number;
+  mode2HintsUsed?: number;
+  mode2FailedAfterHintCount?: number;
+  mode2ConsecutiveClean?: number;
+  mode2ConsecutiveFailures?: number;
+  mode2AvgResponseMs?: number | null;
+  mode2RecentHistory?: Mode2AttemptSnapshot[];
+  mode2MasteryStage?: number;
+  mode2StageXp?: number;
+  mode2PromotionReady?: boolean;
+  mode2PromotionTestsPassed?: number;
+  mode2DynamicAidActive?: boolean;
+  mode2SameDayRepeatCount?: number;
+  mode2LastRepeatDate?: string;
+}
+
+export type Mode2HintLockState = 'unlocked_free' | 'graduated_locked' | 'reenabled_after_miss';
+
+export interface Mode2WordMemory {
+  wordKey: string;
+  word: string;
+  reading: string;
+  meaning: string;
+  targetChar: string;
+  characterId: 'shiori' | 'kuroha' | 'hina';
+  pillar: string;
+  attempts: number;
+  correctCount: number;
+  cleanSolves: number;
+  wrongCount: number;
+  hintUsedCount: number;
+  hintState: Mode2HintLockState;
+  fastestMs: number | null;
+  lastPlayedAt: number;
+  registersSolved: Array<'casual' | 'polite'>;
+  /** True once solved accurately enough to graduate into Mode 2.5 */
+  earnedForMode25: boolean;
+  /** Most recent Mode 2 card snapshot id if curated or world word id */
+  sourceCardId?: string;
 }
 
 export interface SessionRecord {
@@ -240,6 +410,8 @@ export interface PlayerSaveData {
   lastActiveDate: string;
   discoveredWordIds: string[];
   roundCounter: number;
+  /** v4 Per-word Mode 2 & Mode 2.5 memory & adaptive free-hint states */
+  mode2WordMemory?: Record<string, Mode2WordMemory>;
 }
 
 export interface StageMetadata {

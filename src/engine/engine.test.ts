@@ -1,8 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_KANJI, getKanjiByChar, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
+import { resolveChibiMood, updateSameKanjiStreak } from '../data/betaMode2Mock';
+import {
+  alignCompoundWordReadings,
+  ALL_STARTER_WORDS,
+  buildCharacterWordMode2Card,
+  CHARACTER_WORD_BANKS,
+  getFrontierCatalogSummary,
+  getHeroineSentenceVisualMapping,
+  getWordEntryByKey,
+  STARTER_WORLD_STATS,
+} from '../data/characterWorlds/characterWorlds';
+import {
+  checkSentenceSceneContradictions,
+  SCENE_VISUAL_AUDIT,
+} from '../data/characterWorlds/sceneVisualAudit';
+import { formatEnglishGerund, inferWordPos } from '../data/characterWorlds/sentenceLibrary';
+import {
+  buildR2BatchManifest,
+  buildR2GeneratorScript,
+  buildR2SceneUrl,
+  parseR2ManifestPayload,
+} from '../data/characterWorlds/r2Scenes';
+import {
+  getAllowlistedLocalSceneUploads,
+  getR2ConfigFromEnv,
+  isAllowlistedSceneObjectKey,
+  signR2Request,
+} from '../server/r2Client';
+import { ALL_STARTER_SCENES, R2_CDN_BASE_URL } from '../data/characterWorlds/sceneManifest';
+import {
+  KUROHA_EXPANSION_ASSETS,
+  KUROHA_EXPANSION_CARDS,
+  KUROHA_EXPANSION_DEFS,
+} from '../data/characterWorlds/kurohaExpansionScenes';
+import { getUnifiedKanjiSummary } from '../data/expansionKanji';
+import {
+  ALL_KANJI,
+  BASE_CORE_KANJI_COUNT,
+  getKanjiByChar,
+  KANJI_BY_STAGE,
+  STAGE_METADATA,
+} from '../data/kanjiCatalog';
 import {
   ALL_LEXICON_ENTRIES,
+  getHeroinesForKanji,
+  getHeroinesForWord,
   getLexiconForKanji,
   LEXICON_DOMAIN_COUNTS,
   LEXICON_TOTAL_COUNT,
@@ -20,11 +63,44 @@ import {
   romajiToHiragana,
 } from '../utils/japanese';
 import {
+  ALL_AURA_TYPES,
+  BLACK_HOLE_STAGE_NAMES,
+  buildShowcaseAuraProfile,
   detectAuraEvolution,
   evaluateKanjiAuras,
   getKanjiGlyphFxSpec,
+  GLASS_STAGE_NAMES,
+  MODE2_EXCLUSIVE_AURA_TYPES,
 } from './auras';
-import { computeMode1MasteryXp, getMasteryRank, MASTERY_RANKS } from './masteryXp';
+import { DEFAULT_MAINFRAME_AURA_CONFIG } from './auraConfig';
+import { MODE2_BALANCE_CONFIG } from './balanceConfig';
+import {
+  buildMode2StudyActionPlan,
+  computeMode2AdaptiveProfile,
+  computeMode2PromotionStatus,
+  getAvailableMode2WordCountForKanji,
+  validateMode2PromotionSubmission,
+} from './mode2AdaptiveEngine';
+import { BETA_MODE2_CARDS, BETA_STYLE_REVIEW_ITEMS } from '../data/betaMode2Mock';
+import {
+  buildMode25HistoryHint1,
+  buildMode25Round,
+  buildMode25SessionQueue,
+  buildMode2KnowledgeNote,
+  buildPersonalityWholeWordHint,
+  computeKanjiUnderstanding,
+  getEligibleMode25Memories,
+  getSmartOrderedCuratedCards,
+  makeMode2WordKey,
+  resolveWordHintEligibility,
+  sortHeroineWords,
+} from './mode2SmartEngine';
+import {
+  computeMode1MasteryXp,
+  computeRebalancedMode2Xp,
+  getMasteryRank,
+  MASTERY_RANKS,
+} from './masteryXp';
 import {
   computeStruggleIndex,
   evaluateMode1Score,
@@ -51,10 +127,14 @@ import {
   selectSpecializedLessonQueue,
 } from './scheduler';
 import {
+  applyBetaMode2WordOutcome,
   applyForgeEntryOutcome,
   applyForgeTriggered,
   applyMode1Outcome,
+  applyMode25ReverseOutcome,
   applyMode2Outcome,
+  applyMode2PromotionGateResult,
+  applyMode2WordMissReenable,
   applyMode3Outcome,
   applySpecializedOutcome,
   createEmptyKanjiProgress,
@@ -63,19 +143,22 @@ import {
 } from './storage';
 import { evaluateForgeSubmission, predictGoldenForgeTrigger } from './typingForge';
 
-test('catalog contains exactly 1,000 unique valid kanji across 4 stages with scaled choice counts', () => {
-  assert.equal(ALL_KANJI.length, 1000);
+test('catalog contains 1,000 Base Core kanji + all Stage V Heroine Frontier kanji with valid metadata and scaled choices', () => {
+  assert.equal(BASE_CORE_KANJI_COUNT, 1000);
   assert.equal(KANJI_BY_STAGE[1].length, 200);
   assert.equal(KANJI_BY_STAGE[2].length, 250);
   assert.equal(KANJI_BY_STAGE[3].length, 250);
   assert.equal(KANJI_BY_STAGE[4].length, 300);
+  assert.ok(KANJI_BY_STAGE[5].length >= 400, `Expected >= 400 Stage V kanji, got ${KANJI_BY_STAGE[5].length}`);
+  assert.equal(ALL_KANJI.length, BASE_CORE_KANJI_COUNT + KANJI_BY_STAGE[5].length);
   assert.equal(STAGE_METADATA[1].mode1ChoiceCount, 6);
   assert.equal(STAGE_METADATA[2].mode1ChoiceCount, 8);
   assert.equal(STAGE_METADATA[3].mode1ChoiceCount, 9);
   assert.equal(STAGE_METADATA[4].mode1ChoiceCount, 10);
+  assert.equal(STAGE_METADATA[5].mode1ChoiceCount, 10);
 
   const uniqueChars = new Set(ALL_KANJI.map((k) => k.char));
-  assert.equal(uniqueChars.size, 1000);
+  assert.equal(uniqueChars.size, ALL_KANJI.length);
 
   for (const k of ALL_KANJI) {
     assert.match(k.char, /^[\u4e00-\u9faf]$/, `Invalid kanji char: ${k.char}`);
@@ -557,7 +640,7 @@ test('Living Kanji Evolution Auras evaluate all 8 archetypes, 5 tiers, overlappi
       } as never,
     },
   });
-  assert.equal(migrated.version, 3);
+  assert.equal(migrated.version, 4);
   assert.equal(migrated.progress['買'].consecutiveFailures, 0);
   assert.equal(migrated.progress['買'].historicalStrugglePeak, 2);
 });
@@ -580,9 +663,13 @@ test('5,000+ Japanese Manuscript Lexicon covers Daily, Shinto, and Anime domains
   const isekaiWords = getLexiconForKanji('異');
   assert.ok(isekaiWords.some((w) => w.word === '異世界' && w.reading === 'いせかい'));
 
-  // Every kanji in catalog now has multiple nuanced meanings in allMeanings[]
+  // Every kanji in the full catalog (Stages I–V) has multiple nuanced meanings in allMeanings[]
   const multiSenseCount = ALL_KANJI.filter((k) => k.allMeanings.length >= 2).length;
-  assert.equal(multiSenseCount, 1000, 'All 1,000 kanji should expose >= 2 nuanced meanings');
+  assert.equal(
+    multiSenseCount,
+    ALL_KANJI.length,
+    'All kanji in catalog should expose >= 2 nuanced meanings'
+  );
 });
 
 test('Mode 1 question builder rotates unmastered nuances and generates valid Select-All bonus cards', () => {
@@ -930,3 +1017,1327 @@ test('9th Aura Scribe Gilt, high-tier synergies (Grand Manuscript & Gilded Sover
   assert.equal(gildedFx.tier, 5);
   assert.ok(gildedFx.className.includes('glyph-fx-fusion-gilded_sovereign'));
 });
+
+test('Chibi mascot sparkle streak triggers only after 3 consecutive clean solves of the exact same kanji', () => {
+  // Starting state -> thinking
+  assert.equal(
+    resolveChibiMood({ solved: false, wrongCount: 0, targetChar: '神', sameKanjiStreak: null }),
+    'thinking'
+  );
+
+  // Wrong answer -> moyamoya, streak cleared
+  const afterMiss = updateSameKanjiStreak({ char: '神', count: 2 }, '神', false);
+  assert.equal(afterMiss, null);
+  assert.equal(
+    resolveChibiMood({ solved: false, wrongCount: 1, targetChar: '神', sameKanjiStreak: null }),
+    'moyamoya'
+  );
+  // Solved after miss -> yoyuu
+  assert.equal(
+    resolveChibiMood({ solved: true, wrongCount: 1, targetChar: '神', sameKanjiStreak: null }),
+    'yoyuu'
+  );
+
+  // 1st clean solve on 神 -> doya
+  let streak = updateSameKanjiStreak(null, '神', true);
+  assert.deepEqual(streak, { char: '神', count: 1 });
+  assert.equal(
+    resolveChibiMood({ solved: true, wrongCount: 0, targetChar: '神', sameKanjiStreak: streak }),
+    'doya'
+  );
+
+  // 2nd clean solve on 神 -> still doya (not 3 yet)
+  streak = updateSameKanjiStreak(streak, '神', true);
+  assert.deepEqual(streak, { char: '神', count: 2 });
+  assert.equal(
+    resolveChibiMood({ solved: true, wrongCount: 0, targetChar: '神', sameKanjiStreak: streak }),
+    'doya'
+  );
+
+  // 3rd clean solve on 神 -> sparkle!
+  streak = updateSameKanjiStreak(streak, '神', true);
+  assert.deepEqual(streak, { char: '神', count: 3 });
+  assert.equal(
+    resolveChibiMood({ solved: true, wrongCount: 0, targetChar: '神', sameKanjiStreak: streak }),
+    'sparkle'
+  );
+
+  // Switching to a different kanji (駅) cleanly resets streak to 1 -> doya, NOT sparkle
+  streak = updateSameKanjiStreak(streak, '駅', true);
+  assert.deepEqual(streak, { char: '駅', count: 1 });
+  assert.equal(
+    resolveChibiMood({ solved: true, wrongCount: 0, targetChar: '駅', sameKanjiStreak: streak }),
+    'doya'
+  );
+});
+
+test('Mode 2 Phase 1 Foundation delivers exact 600/500/400 words, 60/50/40 scenes, 0 missing frontier kanji, symmetric overlaps, and playable dynamic cards', () => {
+  // Exact curated word counts
+  assert.equal(CHARACTER_WORD_BANKS.kuroha.length, 600);
+  assert.equal(CHARACTER_WORD_BANKS.shiori.length, 500);
+  assert.equal(CHARACTER_WORD_BANKS.hina.length, 400);
+  assert.equal(ALL_STARTER_WORDS.length, 1500);
+
+  // Exact scene pipeline counts (Shiori 73, Kuroha 70, Hina 52 = 195 total; 159 generated)
+  assert.equal(ALL_STARTER_SCENES.shiori.length, 73);
+  assert.equal(ALL_STARTER_SCENES.kuroha.length, 70);
+  assert.equal(ALL_STARTER_SCENES.hina.length, 52);
+
+  const frontier = getFrontierCatalogSummary();
+  assert.equal(frontier.baseCoreKanji, 1000);
+  assert.ok(frontier.registeredExpansionKanji >= 400);
+  assert.equal(frontier.totalRegisteredKanji, frontier.baseCoreKanji + frontier.registeredExpansionKanji);
+  assert.equal(frontier.totalStarterWords, 1500);
+  assert.equal(frontier.totalStarterScenes, 195);
+  assert.equal(frontier.generatedStarterScenes, 159);
+
+  // Every single kanji across all 1,500 words is registered in Base 1,000 or 2,500+ Expansion
+  for (const entry of ALL_STARTER_WORDS) {
+    assert.ok(entry.word.length > 0 && entry.reading.length > 0 && entry.meaning.length > 0);
+    for (const ch of entry.kanjiChars) {
+      assert.ok(
+        getUnifiedKanjiSummary(ch) !== null,
+        `Unregistered kanji ${ch} in ${entry.characterId}:${entry.word}`
+      );
+    }
+  }
+
+  // Pairwise kanji overlap symmetry
+  assert.equal(
+    STARTER_WORLD_STATS.kuroha.overlapWith.shiori,
+    STARTER_WORLD_STATS.shiori.overlapWith.kuroha
+  );
+  assert.equal(
+    STARTER_WORLD_STATS.kuroha.overlapWith.hina,
+    STARTER_WORLD_STATS.hina.overlapWith.kuroha
+  );
+  assert.equal(
+    STARTER_WORLD_STATS.shiori.overlapWith.hina,
+    STARTER_WORLD_STATS.hina.overlapWith.shiori
+  );
+
+  // Dynamic Mode 2 VN card builder works cleanly for every heroine
+  for (const charId of ['shiori', 'kuroha', 'hina'] as const) {
+    const sample = CHARACTER_WORD_BANKS[charId].find((w) => w.expansionKanjiCount > 0)!;
+    const card = buildCharacterWordMode2Card(sample, 7);
+    assert.equal(card.choices.length, 6);
+    assert.equal(new Set(card.choices.map((c) => c.char)).size, 6);
+    assert.ok(card.choices.some((c) => c.char === card.targetChar));
+    assert.ok(card.variants.casual.tokens.some((t) => t.isBlank));
+    assert.ok(card.variants.polite.tokens.some((t) => t.isBlank));
+  }
+});
+
+test('Cloudflare R2 wiring resolves URLs cleanly, parses manifests, exports all 136 queued prompts, and attaches r2ImageUrl only for synced scenes', () => {
+  assert.equal(
+    buildR2SceneUrl('/scenes/shiori/shiori_05_pc_dual_proofs.webp', 'https://example.r2.dev/'),
+    'https://example.r2.dev/scenes/shiori/shiori_05_pc_dual_proofs.webp'
+  );
+
+  assert.deepEqual(parseR2ManifestPayload(['/scenes/a.webp', 'scenes/b.webp', 'scenes/a.webp']), [
+    'scenes/a.webp',
+    'scenes/b.webp',
+  ]);
+  assert.deepEqual(parseR2ManifestPayload({ keys: ['scenes/k.webp'] }), ['scenes/k.webp']);
+  assert.deepEqual(parseR2ManifestPayload({ uploaded: ['scenes/h.webp'] }), ['scenes/h.webp']);
+
+  const allQueued = buildR2BatchManifest('all', false);
+  assert.equal(allQueued.totalScenes, 36);
+  assert.equal(buildR2BatchManifest('shiori', false).totalScenes, 30);
+  assert.equal(buildR2BatchManifest('kuroha', false).totalScenes, 0);
+  assert.equal(buildR2BatchManifest('hina', false).totalScenes, 6);
+  for (const spec of allQueued.scenes) {
+    assert.ok(spec.prompt.includes('pixel art'));
+    assert.ok(spec.targetR2Url.endsWith(spec.r2ObjectKey));
+  }
+
+  const script = buildR2GeneratorScript();
+  assert.ok(script.includes('GEMINI_API_KEY'));
+  assert.ok(script.includes('R2_BUCKET_NAME'));
+  assert.ok(script.includes('scenes/manifest.json'));
+
+  // Without synced R2 keys, card uses bundled local scene without triggering R2 404s
+  const shioriWord = CHARACTER_WORD_BANKS.shiori[0];
+  const localCard = buildCharacterWordMode2Card(shioriWord, 2);
+  assert.equal(localCard.r2ImageUrl, undefined);
+
+  // Bespoke Shiori words map directly to their hand-crafted scene-matched Mode 2 cards
+  const hozonWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '保存')!;
+  const hozonCard = buildCharacterWordMode2Card(hozonWord, 1);
+  assert.equal(hozonCard.sceneKey, 'shiori_snes_boss');
+  assert.equal(hozonCard.targetChar, '存');
+
+  const gamenCard = buildCharacterWordMode2Card(shioriWord, 1);
+  assert.equal(gamenCard.sceneKey, 'shiori_dual_proofs');
+  assert.equal(gamenCard.targetChar, '画');
+
+  const jihankiWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '自販機')!;
+  const jihankiCard = buildCharacterWordMode2Card(jihankiWord, 1);
+  assert.equal(jihankiCard.sceneKey, 'shiori_vending_glow');
+  assert.equal(jihankiCard.targetChar, '販');
+
+  const breathWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '深呼吸')!;
+  const breathCard = buildCharacterWordMode2Card(breathWord, 1);
+  assert.equal(breathCard.sceneKey, 'shiori_park_bench');
+  assert.equal(breathCard.targetChar, '吸');
+
+  const cablesWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '配線')!;
+  const cablesCard = buildCharacterWordMode2Card(cablesWord, 1);
+  assert.equal(cablesCard.sceneKey, 'shiori_cables');
+  assert.equal(cablesCard.targetChar, '線');
+
+  const boxsetWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '全巻')!;
+  const boxsetCard = buildCharacterWordMode2Card(boxsetWord, 1);
+  assert.equal(boxsetCard.sceneKey, 'shiori_boxset');
+  assert.equal(boxsetCard.targetChar, '巻');
+
+  const blushWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '褒め言葉')!;
+  const blushCard = buildCharacterWordMode2Card(blushWord, 1);
+  assert.equal(blushCard.sceneKey, 'shiori_compliment_blush');
+  assert.equal(blushCard.targetChar, '褒');
+
+  const rainWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '雨音')!;
+  const rainCard = buildCharacterWordMode2Card(rainWord, 1);
+  assert.equal(rainCard.sceneKey, 'shiori_rain_blinds');
+  assert.equal(rainCard.targetChar, '音');
+
+  const guideWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '攻略本')!;
+  const guideCard = buildCharacterWordMode2Card(guideWord, 1);
+  assert.equal(guideCard.sceneKey, 'shiori_guidebook');
+  assert.equal(guideCard.targetChar, '攻');
+
+  const calcWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '計算通り')!;
+  const calcCard = buildCharacterWordMode2Card(calcWord, 1);
+  assert.equal(calcCard.sceneKey, 'shiori_glasses_push');
+  assert.equal(calcCard.targetChar, '算');
+
+  const airWord = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === '換気')!;
+  const airCard = buildCharacterWordMode2Card(airWord, 1);
+  assert.equal(airCard.sceneKey, 'shiori_window_air');
+  assert.equal(airCard.targetChar, '換');
+
+  // Newly integrated 18 offsite Shiori scenes resolve directly to their matched cards & kanji
+  const expectedNewShioriMappings: Array<[string, string, string]> = [
+    ['部品', 'shiori_pc_tower', '部'],
+    ['古書店', 'shiori_bottom_shelf', '古'],
+    ['洗濯物', 'shiori_laundromat', '洗'],
+    ['裏道', 'shiori_backstreet', '裏'],
+    ['文具店', 'shiori_stationery', '具'],
+    ['接続', 'shiori_server_crt', '接'],
+    ['掘り出し物', 'shiori_flea_market', '掘'],
+    ['最適化', 'shiori_comp_lab', '適'],
+    ['薄着', 'shiori_sakura_station', '薄'],
+    ['緊張', 'shiori_cake_cafe', '緊'],
+    ['夕暮れ', 'shiori_riverside_dusk', '暮'],
+    ['気分転換', 'shiori_sakura_camera', '転'],
+    ['青空', 'shiori_harbor_soda', '青'],
+    ['勇気', 'shiori_shrine_ema', '勇'],
+    ['分析', 'shiori_diner_coding', '析'],
+    ['電車', 'shiori_night_train', '電'],
+    ['特価', 'shiori_junk_shop', '特'],
+    ['連打', 'shiori_game_center', '打'],
+  ];
+  for (const [word, expectedSceneKey, expectedTargetChar] of expectedNewShioriMappings) {
+    const entry = CHARACTER_WORD_BANKS.shiori.find((w) => w.word === word);
+    assert.ok(entry, `Expected Shiori word ${word} in bank`);
+    const card = buildCharacterWordMode2Card(entry, 1);
+    assert.equal(card.sceneKey, expectedSceneKey, `Word ${word} should map to ${expectedSceneKey}`);
+    assert.equal(card.targetChar, expectedTargetChar, `Word ${word} should target ${expectedTargetChar}`);
+    assert.deepEqual(
+      checkSentenceSceneContradictions(card.sceneKey, card.variants.casual.fullNative, card.variants.casual.english),
+      [],
+      `Casual sentence for ${word} contradicted ${expectedSceneKey}`
+    );
+    assert.deepEqual(
+      checkSentenceSceneContradictions(card.sceneKey, card.variants.polite.fullNative, card.variants.polite.english),
+      [],
+      `Polite sentence for ${word} contradicted ${expectedSceneKey}`
+    );
+  }
+
+  const kurohaTea = CHARACTER_WORD_BANKS.kuroha.find((w) => w.word === '紅茶')!;
+  const kurohaTeaCard = buildCharacterWordMode2Card(kurohaTea, 1);
+  assert.equal(kurohaTeaCard.sceneKey, 'kuroha_tea_pour');
+  assert.equal(kurohaTeaCard.targetChar, '茶');
+
+  const kurohaCat = CHARACTER_WORD_BANKS.kuroha.find((w) => w.word === '黒猫')!;
+  const kurohaCatCard = buildCharacterWordMode2Card(kurohaCat, 1);
+  assert.equal(kurohaCatCard.sceneKey, 'kuroha_black_cat');
+  assert.equal(kurohaCatCard.targetChar, '猫');
+
+  const kurohaGate = CHARACTER_WORD_BANKS.kuroha.find((w) => w.word === '改札')!;
+  const kurohaGateCard = buildCharacterWordMode2Card(kurohaGate, 1);
+  assert.equal(kurohaGateCard.sceneKey, 'kuroha_gate_beep');
+  assert.equal(kurohaGateCard.targetChar, '札');
+
+  const hinaCheers = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '乾杯')!;
+  const hinaCheersCard = buildCharacterWordMode2Card(hinaCheers, 1);
+  assert.equal(hinaCheersCard.sceneKey, 'hina_cheers_drinks');
+  assert.equal(hinaCheersCard.targetChar, '杯');
+
+  const hinaCrepe = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '苺')!;
+  const hinaCrepeCard = buildCharacterWordMode2Card(hinaCrepe, 1);
+  assert.equal(hinaCrepeCard.sceneKey, 'hina_crepe_walk');
+  assert.equal(hinaCrepeCard.targetChar, '苺');
+
+  const hinaFerris = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '観覧車')!;
+  const hinaFerrisCard = buildCharacterWordMode2Card(hinaFerris, 1);
+  assert.equal(hinaFerrisCard.sceneKey, 'hina_ferris_sunset');
+  assert.equal(hinaFerrisCard.targetChar, '観');
+
+  const hinaAqua = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '水族館')!;
+  const hinaAquaCard = buildCharacterWordMode2Card(hinaAqua, 1);
+  assert.equal(hinaAquaCard.sceneKey, 'hina_aquarium_blue');
+  assert.equal(hinaAquaCard.targetChar, '館');
+
+  const hinaWinter = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '夜景')!;
+  const hinaWinterCard = buildCharacterWordMode2Card(hinaWinter, 1);
+  assert.equal(hinaWinterCard.sceneKey, 'hina_winter_lights');
+  assert.equal(hinaWinterCard.targetChar, '景');
+
+  const hinaSelfie = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '自撮り')!;
+  const hinaSelfieCard = buildCharacterWordMode2Card(hinaSelfie, 1);
+  assert.equal(hinaSelfieCard.sceneKey, 'hina_harajuku_selfie');
+  assert.equal(hinaSelfieCard.targetChar, '撮');
+
+  const hinaShopping = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '買い物')!;
+  const hinaShoppingCard = buildCharacterWordMode2Card(hinaShopping, 1);
+  assert.equal(hinaShoppingCard.sceneKey, 'hina_mall_bags');
+  assert.equal(hinaShoppingCard.targetChar, '買');
+
+  const hinaMovie = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '映画館')!;
+  const hinaMovieCard = buildCharacterWordMode2Card(hinaMovie, 1);
+  assert.equal(hinaMovieCard.sceneKey, 'hina_movie_lobby');
+  assert.equal(hinaMovieCard.targetChar, '映');
+
+  const hinaBday = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '誕生日')!;
+  const hinaBdayCard = buildCharacterWordMode2Card(hinaBday, 1);
+  assert.equal(hinaBdayCard.sceneKey, 'hina_bday_cake');
+  assert.equal(hinaBdayCard.targetChar, '誕');
+
+  const hinaUmbrella = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '傘')!;
+  const hinaUmbrellaCard = buildCharacterWordMode2Card(hinaUmbrella, 1);
+  assert.equal(hinaUmbrellaCard.sceneKey, 'hina_folding_umbrella');
+  assert.equal(hinaUmbrellaCard.targetChar, '傘');
+
+  const hinaSakura = CHARACTER_WORD_BANKS.hina.find((w) => w.word === '桜並木')!;
+  const hinaSakuraCard = buildCharacterWordMode2Card(hinaSakura, 1);
+  assert.equal(hinaSakuraCard.sceneKey, 'hina_sakura_stroll');
+  assert.equal(hinaSakuraCard.targetChar, '桜');
+
+  // Newly integrated 15 offsite Hina scenes resolve directly to their matched cards & kanji
+  const expectedNewHinaMappings: Array<[string, string, string]> = [
+    ['交換', 'hina_qr_exchange', '換'],
+    ['席替え', 'hina_seat_shuffle', '席'],
+    ['充電器', 'hina_powerbank_share', '充'],
+    ['勉強会', 'hina_study_cafe', '勉'],
+    ['夕焼け', 'hina_train_sunset', '焼'],
+    ['返信', 'hina_line_sticker', '返'],
+    ['反応', 'hina_stories_bench', '応'],
+    ['加工', 'hina_filter_check', '加'],
+    ['片手', 'hina_line_walk', '片'],
+    ['弁当', 'hina_lunch_laugh', '弁'],
+    ['動画', 'hina_bench_video', '動'],
+    ['放課後', 'hina_desk_circle', '課'],
+    ['文化祭', 'hina_culture_fest', '祭'],
+    ['下校', 'hina_walk_home', '校'],
+    ['夏休み', 'hina_summer_pool', '夏'],
+    ['抹茶', 'hina_latte_reel', '茶'],
+    ['話題', 'hina_viral_react', '題'],
+    ['前髪', 'hina_morning_mirror', '髪'],
+    ['待ち合わせ', 'hina_shibuya_meetup', '待'],
+    ['急行', 'hina_catch_express', '急'],
+    ['案内', 'hina_map_point', '案'],
+    ['電池切れ', 'hina_hallway_charger', '切'],
+    ['高得点', 'hina_bowling_strike', '得'],
+    ['路線', 'hina_seaside_train', '線'],
+    ['海辺', 'hina_beach_watermelon', '海'],
+    ['記念', 'hina_purikura_booth', '記'],
+    ['屋台', 'hina_matsuri_fireworks', '台'],
+    ['寄り道', 'hina_konbini_icecream', '寄'],
+    ['撮影', 'hina_aquarium_jellyfish', '撮'],
+    ['屋上', 'hina_rooftop_fan', '屋'],
+    ['応援', 'hina_batting_cage', '援'],
+  ];
+  for (const [word, expectedSceneKey, expectedTargetChar] of expectedNewHinaMappings) {
+    const entry = CHARACTER_WORD_BANKS.hina.find((w) => w.word === word);
+    assert.ok(entry, `Expected Hina word ${word} in bank`);
+    const card = buildCharacterWordMode2Card(entry, 1);
+    assert.equal(card.sceneKey, expectedSceneKey, `Hina word ${word} should map to ${expectedSceneKey}`);
+    assert.equal(card.targetChar, expectedTargetChar, `Hina word ${word} should target ${expectedTargetChar}`);
+    assert.equal(card.hint.includes(expectedTargetChar), false, `Hint for ${word} must not spoil ${expectedTargetChar}`);
+    assert.deepEqual(
+      checkSentenceSceneContradictions(card.sceneKey, card.variants.casual.fullNative, card.variants.casual.english),
+      [],
+      `Casual sentence for ${word} contradicted ${expectedSceneKey}`
+    );
+    assert.deepEqual(
+      checkSentenceSceneContradictions(card.sceneKey, card.variants.polite.fullNative, card.variants.polite.english),
+      [],
+      `Polite sentence for ${word} contradicted ${expectedSceneKey}`
+    );
+  }
+
+  // When an R2 scene key is synced, card attaches the live R2 URL cleanly
+  const queuedPcScene = ALL_STARTER_SCENES.shiori.find(
+    (s) => s.pillar === 'pc' && s.status === 'queued-r2'
+  )!;
+  const liveKeys = new Set([queuedPcScene.r2ObjectKey]);
+  const r2Card = buildCharacterWordMode2Card(shioriWord, 5, liveKeys);
+  assert.equal(r2Card.r2ObjectKey, queuedPcScene.r2ObjectKey);
+  assert.ok(r2Card.r2ImageUrl?.endsWith(queuedPcScene.r2ObjectKey));
+});
+
+test('Server R2 SigV4 client validates secrets safely, signs requests deterministically, and allowlists all 46 local scenes', () => {
+  const missing = getR2ConfigFromEnv({});
+  assert.equal(missing.configured, false);
+  assert.equal(missing.missing.length, 4);
+
+  const invalidBucket = getR2ConfigFromEnv({
+    R2_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
+    R2_ACCESS_KEY_ID: 'test-access',
+    R2_SECRET_ACCESS_KEY: 'test-secret',
+    R2_BUCKET_NAME: '../bad-bucket',
+  });
+  assert.equal(invalidBucket.configured, false);
+
+  const valid = getR2ConfigFromEnv({
+    R2_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
+    R2_ACCESS_KEY_ID: 'AKIAEXAMPLE',
+    R2_SECRET_ACCESS_KEY: 'SECRETEXAMPLE',
+    R2_BUCKET_NAME: 'kurogane-scenes',
+  });
+  assert.equal(valid.configured, true);
+  if (valid.configured) {
+    const signed = signR2Request({
+      method: 'PUT',
+      config: valid.config,
+      objectKey: 'scenes/shiori/shiori_01_pc_night_vn.webp',
+      payloadHash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      contentType: 'image/jpeg',
+      now: new Date('2026-12-18T00:00:00.000Z'),
+    });
+    assert.equal(
+      signed.url,
+      'https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/kurogane-scenes/scenes/shiori/shiori_01_pc_night_vn.webp'
+    );
+    assert.ok(signed.headers.Authorization.startsWith('AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20261218/auto/s3/aws4_request'));
+    assert.equal(signed.headers['x-amz-date'], '20261218T000000Z');
+  }
+
+  const allLocal = getAllowlistedLocalSceneUploads('all');
+  assert.equal(allLocal.length, 101);
+  assert.equal(getAllowlistedLocalSceneUploads('shiori').length, 43);
+  assert.equal(getAllowlistedLocalSceneUploads('kuroha').length, 12);
+  assert.equal(getAllowlistedLocalSceneUploads('hina').length, 46);
+  for (const item of allLocal) {
+    assert.ok(!item.fileName.includes('..') && !item.fileName.includes('/'));
+    assert.ok(isAllowlistedSceneObjectKey(item.r2ObjectKey));
+  }
+  assert.equal(isAllowlistedSceneObjectKey('scenes/shiori/../../etc/passwd'), false);
+});
+
+test('8 Mode-2-Exclusive Auras (17 total), evolving Glasscraft & Black Hole stages, Mode-2 Fusions, and Showcase profiles work accurately', () => {
+  assert.equal(ALL_AURA_TYPES.length, 17);
+  assert.equal(MODE2_EXCLUSIVE_AURA_TYPES.length, 8);
+
+  // Ren assets/cards are completely removed
+  assert.equal(BETA_STYLE_REVIEW_ITEMS.length, 159);
+  assert.ok(!BETA_MODE2_CARDS.some((c) => /\bren\b/i.test(c.speakerName)));
+  assert.ok(!BETA_STYLE_REVIEW_ITEMS.some((i) => /\bren\b/i.test(i.title)));
+
+  const legacyUngatedConfig = {
+    ...DEFAULT_MAINFRAME_AURA_CONFIG,
+    auraGrindMultiplier: 1.0,
+    requireTypeBarForAuraTiers: false,
+  };
+
+  // Glass Aura evolves across all 5 unique glasscraft stages by distinct Mode 2 words acquainted/mastered
+  const glassStage1 = evaluateKanjiAuras(
+    {
+      ...createEmptyKanjiProgress('傘'),
+      mode2AcquaintedWords: ['傘'],
+      mode2MasteredWords: [],
+    },
+    legacyUngatedConfig
+  );
+  const g1 = glassStage1.auras.find((a) => a.type === 'glass');
+  assert.ok(g1 && g1.tier === 1 && g1.tierName === GLASS_STAGE_NAMES[1]);
+
+  const glassStage5 = evaluateKanjiAuras(
+    {
+      ...createEmptyKanjiProgress('日'),
+      mode2MasteryStage: 5,
+      mode2AcquaintedWords: ['今日', '明日', '毎日', '休日', '日曜日', '日傘'],
+      mode2MasteredWords: ['今日', '明日', '毎日', '休日', '日傘'],
+    },
+    legacyUngatedConfig
+  );
+  const g5 = glassStage5.auras.find((a) => a.type === 'glass');
+  assert.ok(g5 && g5.tier === 5 && g5.tierName === GLASS_STAGE_NAMES[5]);
+
+  // Black Hole Aura unlocks at 2 heroines and evolves to Sovereign Singularity (V) across all 3 heroines
+  const bh1 = evaluateKanjiAuras(
+    {
+      ...createEmptyKanjiProgress('夜'),
+      mode2HeroinesPracticed: ['shiori', 'kuroha'],
+      mode2HeroinesImproved: ['shiori'],
+    },
+    legacyUngatedConfig
+  );
+  const bhAura1 = bh1.auras.find((a) => a.type === 'black_hole');
+  assert.ok(bhAura1 && bhAura1.tier === 1 && bhAura1.tierName === BLACK_HOLE_STAGE_NAMES[1]);
+
+  const bh5 = evaluateKanjiAuras(
+    {
+      ...createEmptyKanjiProgress('夜'),
+      mode2MasteryStage: 5,
+      mode2AcquaintedWords: ['深夜', '夜景', '夜道'],
+      mode2MasteredWords: ['深夜', '夜景', '夜道'],
+      mode2HeroinesPracticed: ['shiori', 'kuroha', 'hina'],
+      mode2HeroinesImproved: ['shiori', 'kuroha', 'hina'],
+    },
+    legacyUngatedConfig
+  );
+  const bhAura5 = bh5.auras.find((a) => a.type === 'black_hole');
+  assert.ok(bhAura5 && bhAura5.tier === 5 && bhAura5.tierName === BLACK_HOLE_STAGE_NAMES[5]);
+  // Glass II+ + Black Hole II+ triggers Prismatic Singularity fusion!
+  assert.equal(bh5.fusion?.id, 'prismatic_singularity');
+
+  // All remaining 6 Mode-2-exclusive auras + Astral Polyglot fusion
+  const allMode2 = evaluateKanjiAuras(
+    {
+      ...createEmptyKanjiProgress('神'),
+      mode2MasteryStage: 5,
+      mode2AcquaintedWords: ['神社', '神様'],
+      mode2MasteredWords: ['神社'],
+      mode2RegistersSolved: ['casual', 'polite'],
+      mode2HintlessFirstSolves: 3,
+      mode2RedemptionSolves: 2,
+      mode2FastFlowSolves: 4,
+      mode25CleanSolves: 3,
+      mode2PillarsMastered: ['kuroha:shrine', 'hina:festival', 'shiori:otaku'],
+    },
+    legacyUngatedConfig
+  );
+  for (const t of [
+    'mirror_register',
+    'phantom_sight',
+    'phoenix_context',
+    'velvet_cadence',
+    'resonance_echo',
+    'worldweaver',
+  ] as const) {
+    assert.ok(allMode2.auras.some((a) => a.type === t), `Missing Mode 2 aura ${t}`);
+  }
+  assert.equal(allMode2.fusion?.id, 'astral_polyglot');
+
+  // Showcase profile helper produces valid live profile for every aura and tier
+  for (const type of ALL_AURA_TYPES) {
+    const profile = buildShowcaseAuraProfile(type, 4);
+    assert.equal(profile.isEvolved, true);
+    assert.equal(profile.primaryAura?.type, type);
+    assert.equal(profile.highestTier, 4);
+  }
+});
+
+test('Mode 2 Adaptive Free-Hint state machine, Smart Prioritization, 8-Mode Sorting, and Merged Mode 2.5 Reverse Match work seamlessly', () => {
+  let save = createEmptySaveData();
+  const sampleCard = BETA_MODE2_CARDS[0]; // e.g., Shiori or Kuroha curated card
+  const targetChar = sampleCard.targetChar;
+  const charId = sampleCard.speakerName.toLowerCase().includes('kuroha')
+    ? 'kuroha'
+    : sampleCard.speakerName.toLowerCase().includes('hina')
+      ? 'hina'
+      : 'shiori';
+  const wordKey = `${charId}:${sampleCard.featuredWord}`;
+
+  // User knows kanji in Mode 1, has NOT typed or mastered the word yet -> Free hint granted with 0 deduction
+  save = applyMode1Outcome(save, {
+    char: targetChar,
+    score: 100,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    skipped: false,
+    nowMs: 1000,
+  });
+  save = applyMode1Outcome(save, {
+    char: targetChar,
+    score: 100,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    skipped: false,
+    nowMs: 2000,
+  });
+
+  const note = buildMode2KnowledgeNote(sampleCard, save);
+  assert.equal(note.kind, 'known_new_word');
+  assert.equal(note.grantsFreeHint, true);
+
+  const elig1 = resolveWordHintEligibility(sampleCard, save);
+  assert.equal(elig1.canUseHint, true);
+  assert.equal(elig1.isFree, true);
+  assert.equal(elig1.state, 'unlocked_free');
+
+  // Personality whole-word clue tailors to heroine
+  const hintPayload = buildPersonalityWholeWordHint(sampleCard, charId);
+  assert.ok(hintPayload.jpIntro.length > 5);
+  assert.ok(hintPayload.clueEn.length > 10);
+
+  // Clean hintless solve graduates the word -> hint is disabled next time this exact word appears
+  save = applyBetaMode2WordOutcome(save, {
+    wordKey,
+    word: sampleCard.featuredWord,
+    reading: sampleCard.featuredWordReading,
+    meaning: sampleCard.featuredWordMeaning,
+    targetChar,
+    characterId: charId,
+    pillar: 'general',
+    register: 'casual',
+    wrongAttempts: 0,
+    usedHint: false,
+    usedRomaji: false,
+    elapsedMs: 2900,
+    sourceCardId: sampleCard.id,
+    nowMs: 3000,
+  });
+
+  const elig2 = resolveWordHintEligibility(sampleCard, save);
+  assert.equal(elig2.canUseHint, false);
+  assert.equal(elig2.state, 'graduated_locked');
+
+  // Failing this exact word once re-enables the hint automatically
+  save = applyMode2WordMissReenable(save, wordKey);
+  const elig3 = resolveWordHintEligibility(sampleCard, save);
+  assert.equal(elig3.canUseHint, true);
+  assert.equal(elig3.state, 'reenabled_after_miss');
+
+  // Algorithmic Kanji Understanding Leveler increases with words, accuracy, and speed
+  const understanding = computeKanjiUnderstanding(save.progress[targetChar]);
+  assert.ok(understanding.level >= 2 && understanding.score > 15);
+  assert.equal(understanding.distinctWordsAcquainted, 1);
+
+  // Smart ordering places cards with known kanji first
+  const orderedCards = getSmartOrderedCuratedCards(save);
+  assert.equal(orderedCards.length, BETA_MODE2_CARDS.length);
+  const targetIdx = orderedCards.findIndex((c) => c.targetChar === targetChar);
+  assert.ok(targetIdx <= 2, `Expected known-kanji card near top, got index ${targetIdx}`);
+
+  // 8-mode heroine sorting works cleanly without losing words
+  const shioriWords = CHARACTER_WORD_BANKS.shiori.slice(0, 40);
+  for (const mode of [
+    'smart_priority',
+    'acquainted_first',
+    'mastered_first',
+    'aura_tier',
+    'forged_first',
+    'cross_character',
+    'understanding_depth',
+    'pillar_order',
+  ] as const) {
+    const sorted = sortHeroineWords(shioriWords, mode, save);
+    assert.equal(sorted.length, shioriWords.length);
+  }
+
+  // Merged Mode 2.5 Reverse Match strictly pulls earned Mode 2 sentences & generates 4 distinct options + Hint 1 history
+  const earned = getEligibleMode25Memories(save);
+  assert.equal(earned.length, 1);
+  assert.equal(earned[0].wordKey, wordKey);
+
+  const hint1 = buildMode25HistoryHint1(earned[0], save.progress[targetChar], charId);
+  assert.ok(hint1.enLine.length > 10 && hint1.statPill.length > 3);
+
+  const round = buildMode25Round(earned[0], earned, 1);
+  assert.equal(round.options.length, 4);
+  assert.equal(round.options.filter((o) => o.isTarget).length, 1);
+  assert.equal(new Set(round.options.map((o) => o.targetChar)).size, 4);
+
+  // Recording Mode 2.5 clean solve awards Resonance Echo Aura!
+  save = applyMode25ReverseOutcome(save, {
+    wordKey,
+    targetChar,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    elapsedMs: 3100,
+    nowMs: 4000,
+  });
+  const afterM25Auras = evaluateKanjiAuras(save.progress[targetChar]);
+  assert.ok(afterM25Auras.auras.some((a) => a.type === 'resonance_echo'));
+
+  // Regression check: Mode 2.5 session queue never gets stuck repeating the just-solved word/kanji
+  const secondCard = BETA_MODE2_CARDS.find((c) => c.targetChar !== targetChar)!;
+  const secondCharId = secondCard.speakerName.toLowerCase().includes('kuroha')
+    ? 'kuroha'
+    : secondCard.speakerName.toLowerCase().includes('hina')
+      ? 'hina'
+      : 'shiori';
+  const secondWordKey = `${secondCharId}:${secondCard.featuredWord}`;
+  save = applyBetaMode2WordOutcome(save, {
+    wordKey: secondWordKey,
+    word: secondCard.featuredWord,
+    reading: secondCard.featuredWordReading,
+    meaning: secondCard.featuredWordMeaning,
+    targetChar: secondCard.targetChar,
+    characterId: secondCharId,
+    pillar: 'general',
+    register: 'casual',
+    wrongAttempts: 0,
+    usedHint: false,
+    usedRomaji: false,
+    elapsedMs: 2500,
+    sourceCardId: secondCard.id,
+    nowMs: 5000,
+  });
+  const twoEarned = getEligibleMode25Memories(save);
+  assert.equal(twoEarned.length, 2);
+  const nextAfterFirst = buildMode25SessionQueue(twoEarned, wordKey, targetChar);
+  assert.notEqual(nextAfterFirst[0].wordKey, wordKey);
+  const nextAfterSecond = buildMode25SessionQueue(twoEarned, secondWordKey, secondCard.targetChar);
+  assert.notEqual(nextAfterSecond[0].wordKey, secondWordKey);
+});
+
+test('Heroine word/kanji labeling, Stage V main-library inclusion, non-spoiling Mode 2 notes, and compound word romaji alignment work seamlessly', () => {
+  // 1. Every single heroine word kanji is now directly in the main library (ALL_KANJI)
+  for (const w of ALL_STARTER_WORDS) {
+    for (const ch of w.kanjiChars) {
+      assert.ok(getKanjiByChar(ch), `Heroine kanji 「${ch}」 (in ${w.word}) must be in main library`);
+    }
+    const heroines = getHeroinesForWord(w.word);
+    assert.ok(
+      heroines.includes(w.characterId),
+      `Lexicon must tag ${w.word} with heroine ${w.characterId}`
+    );
+  }
+
+  // Heroine kanji lookup returns ordered heroines with positive counts
+  const teaHeroines = getHeroinesForKanji('茶');
+  assert.ok(teaHeroines.some((h) => h.id === 'kuroha' && h.wordCount >= 5));
+  const matchaEntry = getLexiconForKanji('抹').find((e) => e.word === '抹茶');
+  assert.ok(matchaEntry, 'Stage V kanji 抹 must expose heroine word 抹茶 in Codex lexicon');
+  assert.ok(matchaEntry.heroines?.includes('kuroha'));
+
+  // 2. Compound word reading & romaji aligner NEVER falls back to isolated readings like やすい こころ for 安心
+  const anshin = alignCompoundWordReadings('安心', 'あんしん', 0);
+  assert.equal(anshin.targetHira, 'あん');
+  assert.equal(anshin.afterHira, 'しん');
+  assert.equal(anshin.targetRomaji, 'an');
+  assert.equal(anshin.afterRomaji, 'shin');
+  assert.notEqual(anshin.targetRomaji, 'yasui');
+  assert.notEqual(anshin.afterRomaji, 'kokoro');
+  assert.equal(anshin.fullRomaji, 'anshin');
+
+  const matcha = alignCompoundWordReadings('抹茶', 'まっちゃ', 0);
+  assert.equal(matcha.targetHira, 'まっ');
+  assert.equal(matcha.afterHira, 'ちゃ');
+  assert.equal(matcha.targetRomaji, 'mat');
+  assert.equal(matcha.afterRomaji, 'cha');
+
+  const jinja = alignCompoundWordReadings('神社', 'じんじゃ', 0);
+  assert.equal(jinja.targetHira, 'じん');
+  assert.equal(jinja.afterHira, 'じゃ');
+  assert.equal(jinja.afterRomaji, 'ja');
+
+  const sado = alignCompoundWordReadings('茶道', 'さどう', 0);
+  assert.equal(sado.targetHira, 'さ');
+  assert.equal(sado.afterHira, 'どう');
+  assert.equal(sado.afterRomaji, 'dou');
+
+  // Sweep ALL 1,500 heroine words: aligned slices ALWAYS reconstruct the exact full word reading
+  for (const w of ALL_STARTER_WORDS) {
+    const targetIdx = Math.max(0, w.word.indexOf(w.kanjiChars[0] ?? w.word[0]));
+    const aligned = alignCompoundWordReadings(w.word, w.reading, targetIdx);
+    const expectedHira = katakanaToHiragana(w.reading).replace(/[\s・.-]/g, '');
+    assert.equal(
+      aligned.beforeHira + aligned.targetHira + aligned.afterHira,
+      expectedHira,
+      `Aligned slices must reconstruct ${w.word} (${expectedHira})`
+    );
+  }
+
+  // 3. Mode 2.0 Knowledge Note NEVER reveals answer kanji or full word, auto-shows only on brand-new, and retires after mastery
+  let save = createEmptySaveData();
+  const card = buildCharacterWordMode2Card(CHARACTER_WORD_BANKS.kuroha[0], 1);
+  const freshNote = buildMode2KnowledgeNote(card, save);
+  assert.equal(freshNote.showAutomatically, true);
+  assert.equal(freshNote.retired, false);
+  assert.equal(freshNote.headline.includes(card.targetChar), false);
+  assert.equal(freshNote.detail.includes(card.targetChar), false);
+  assert.equal(freshNote.headline.includes(card.featuredWord), false);
+  assert.equal(freshNote.detail.includes(card.featuredWord), false);
+
+  // After 1 clean solve -> showAutomatically becomes false (hint-gated only)
+  const wordKey = makeMode2WordKey('kuroha', card.featuredWord);
+  save = applyBetaMode2WordOutcome(save, {
+    wordKey,
+    word: card.featuredWord,
+    reading: card.featuredWordReading,
+    meaning: card.featuredWordMeaning,
+    targetChar: card.targetChar,
+    characterId: 'kuroha',
+    pillar: 'tea',
+    register: 'casual',
+    wrongAttempts: 0,
+    usedHint: false,
+    usedRomaji: false,
+    elapsedMs: 3000,
+    nowMs: 1000,
+  });
+  const seenNote = buildMode2KnowledgeNote(card, save);
+  assert.equal(seenNote.showAutomatically, false);
+  assert.equal(seenNote.retired, false);
+  assert.equal(seenNote.headline.includes(card.targetChar), false);
+  assert.equal(seenNote.detail.includes(card.targetChar), false);
+
+  // After 2 clean solves -> note retires completely so onboarding notes don't stay forever
+  save = applyBetaMode2WordOutcome(save, {
+    wordKey,
+    word: card.featuredWord,
+    reading: card.featuredWordReading,
+    meaning: card.featuredWordMeaning,
+    targetChar: card.targetChar,
+    characterId: 'kuroha',
+    pillar: 'tea',
+    register: 'polite',
+    wrongAttempts: 0,
+    usedHint: false,
+    usedRomaji: false,
+    elapsedMs: 2600,
+    nowMs: 2000,
+  });
+  const retiredNote = buildMode2KnowledgeNote(card, save);
+  assert.equal(retiredNote.showAutomatically, false);
+  assert.equal(retiredNote.retired, true);
+});
+
+test('Mode 2 Overhaul: 159-scene visual audit, zero visual-text contradictions across all 1,500 words, pictureless fallback, and diverse voice-tailored sentences', () => {
+  // 1. Every generated scene (159 total: 101 local + 58 R2-hosted Kuroha) has a complete visual audit entry
+  const generatedLocalKeys = [
+    ...ALL_STARTER_SCENES.kuroha,
+    ...ALL_STARTER_SCENES.hina,
+    ...ALL_STARTER_SCENES.shiori,
+  ]
+    .filter((s) => s.status === 'generated' && s.localSceneKey)
+    .map((s) => s.localSceneKey!);
+
+  assert.equal(generatedLocalKeys.length, 159);
+  assert.equal(
+    ALL_STARTER_SCENES.kuroha.filter((s) => s.status === 'generated').length,
+    70,
+    'Kuroha should have 70/70 generated scenes (0 standby remaining)'
+  );
+  assert.equal(KUROHA_EXPANSION_DEFS.length, 58);
+  assert.equal(KUROHA_EXPANSION_CARDS.length, 58);
+  for (const def of KUROHA_EXPANSION_DEFS) {
+    const asset = KUROHA_EXPANSION_ASSETS[def.key];
+    assert.ok(asset && asset.image.startsWith(`${R2_CDN_BASE_URL}/scenes/kuroha/kuroha_`), `Invalid R2 URL for ${def.key}`);
+    assert.ok(isAllowlistedSceneObjectKey(`scenes/kuroha/kuroha_${String(def.sceneIndex).padStart(2, '0')}_${def.slug}.webp`), `R2 key not allowlisted for ${def.key}`);
+  }
+  for (const card of KUROHA_EXPANSION_CARDS) {
+    assert.equal(card.choices.length, 6, `Card ${card.id} must have 6 choices`);
+    assert.ok(card.choices.some((c) => c.char === card.targetChar), `Card ${card.id} choices missing targetChar ${card.targetChar}`);
+    assert.ok(!card.hint.includes(card.targetChar), `Card ${card.id} hint leaks targetChar ${card.targetChar}`);
+    for (const tone of ['casual', 'polite'] as const) {
+      const v = card.variants[tone];
+      assert.equal(v.tokens.map((t) => t.kanjiForm).join(''), v.fullNative, `Token join mismatch in ${card.id} (${tone})`);
+      assert.ok(v.fullNative.includes(card.featuredWord), `${card.id} (${tone}) missing featuredWord ${card.featuredWord}`);
+      assert.equal(v.tokens.filter((t) => t.isBlank).length, 1, `${card.id} (${tone}) must have exactly 1 blank token`);
+      assert.equal(v.tokens.find((t) => t.isBlank)?.kanjiForm, card.targetChar, `${card.id} (${tone}) blank must match targetChar`);
+    }
+  }
+
+  for (const key of generatedLocalKeys) {
+    const audit = SCENE_VISUAL_AUDIT[key];
+    assert.ok(audit, `Missing visual audit entry for scene ${key}`);
+    assert.ok(audit.visibleObjects.length >= 3, `Scene ${key} must tag visible objects`);
+    assert.ok(audit.matchKeywordsJp.length >= 5, `Scene ${key} must list JP visual match keywords`);
+    assert.ok(audit.forbiddenKeywordsJp.length >= 5, `Scene ${key} must list JP contradiction guards`);
+  }
+
+  // 2. Zero visual contradictions across all 46 curated BETA_MODE2_CARDS (both casual & polite)
+  for (const card of BETA_MODE2_CARDS) {
+    const casViolations = checkSentenceSceneContradictions(
+      card.sceneKey,
+      card.variants.casual.fullNative,
+      card.variants.casual.english
+    );
+    const polViolations = checkSentenceSceneContradictions(
+      card.sceneKey,
+      card.variants.polite.fullNative,
+      card.variants.polite.english
+    );
+    assert.deepEqual(
+      casViolations,
+      [],
+      `Curated card ${card.id} casual contradicted scene ${card.sceneKey}: ${casViolations.join('; ')}`
+    );
+    assert.deepEqual(
+      polViolations,
+      [],
+      `Curated card ${card.id} polite contradicted scene ${card.sceneKey}: ${polViolations.join('; ')}`
+    );
+  }
+
+  // 3. Sweep all 1,500 heroine words via getHeroineSentenceVisualMapping()
+  const fullMapping = getHeroineSentenceVisualMapping(undefined, 1);
+  assert.equal(fullMapping.length, ALL_STARTER_WORDS.length);
+
+  for (const charId of ['kuroha', 'hina', 'shiori'] as const) {
+    const records = fullMapping.filter((r) => r.characterId === charId);
+    const matched = records.filter((r) => r.sceneKey !== null);
+    const pictureless = records.filter((r) => r.sceneKey === null);
+    const distinctPatterns = new Set(records.map((r) => r.sentencePatternId));
+
+    // Must have BOTH strictly verified image matches AND genuine pictureless fallbacks (never force-matching!)
+    assert.ok(matched.length >= 40, `${charId} should have verified visual matches (got ${matched.length})`);
+    assert.ok(pictureless.length >= 40, `${charId} should keep unmatched words pictureless (got ${pictureless.length})`);
+
+    // Must have strong sentence structure diversity (no single recycled fill-in-the-blank template!)
+    assert.ok(
+      distinctPatterns.size >= 15,
+      `${charId} must use >= 15 distinct sentence structures (got ${distinctPatterns.size})`
+    );
+
+    for (const rec of records) {
+      // Every sentence must embed the target word cleanly
+      assert.ok(
+        rec.casualSentenceJp.includes(rec.word),
+        `${charId} casual sentence for ${rec.word} must contain the word`
+      );
+      assert.ok(
+        rec.politeSentenceJp.includes(rec.word),
+        `${charId} polite sentence for ${rec.word} must contain the word`
+      );
+      // Zero visual-text contradictions on any paired image
+      const casV = checkSentenceSceneContradictions(rec.sceneKey, rec.casualSentenceJp, rec.casualSentenceEn);
+      const polV = checkSentenceSceneContradictions(rec.sceneKey, rec.politeSentenceJp, rec.politeSentenceEn);
+      assert.deepEqual(
+        casV,
+        [],
+        `${charId} word ${rec.word} casual contradicted ${rec.sceneKey}: ${casV.join('; ')}`
+      );
+      assert.deepEqual(
+        polV,
+        [],
+        `${charId} word ${rec.word} polite contradicted ${rec.sceneKey}: ${polV.join('; ')}`
+      );
+    }
+  }
+
+  // 4. Grammar sanity: verbs and adjectives are recognized accurately and never shoved into "この[verb]"
+  assert.equal(inferWordPos('注ぐ', 'そそぐ', 'to pour'), 'verb');
+  assert.equal(inferWordPos('眩しい', 'まぶしい', 'blinding / dazzling'), 'i_adj');
+  assert.equal(inferWordPos('丁寧', 'ていねい', 'polite / careful'), 'na_adj');
+  assert.equal(inferWordPos('深夜', 'しんや', 'late night'), 'time');
+
+  const pourEntry = CHARACTER_WORD_BANKS.kuroha.find((w) => w.word === '注ぐ');
+  if (pourEntry) {
+    const pourCard = buildCharacterWordMode2Card(pourEntry, 1);
+    assert.equal(pourCard.variants.casual.fullNative.includes('この注ぐ'), false);
+    assert.equal(pourCard.sceneKey, 'kuroha_tea_pour');
+  }
+
+  // 5. Pictureless card carries clean Text-Only Context metadata
+  const unmatchedEntry = ALL_STARTER_WORDS.find(
+    (w) => buildCharacterWordMode2Card(w, 1).sceneKey === null
+  );
+  assert.ok(unmatchedEntry, 'Expected at least one pictureless word card');
+  const piclessCard = buildCharacterWordMode2Card(unmatchedEntry, 1);
+  assert.equal(piclessCard.sceneKey, null);
+  assert.equal(piclessCard.artStyle, 'Text-Only Context');
+  assert.equal(piclessCard.visualAuditSummary, null);
+});
+
+test('22. Playtest Critique Regression Suite: strict visual alignment, POS safety, clean English, and bespoke heroine lines', () => {
+  // 1. English gerund helper never doubles "-ing" or leaves third-person "-s"
+  assert.equal(
+    formatEnglishGerund('ducking behind a bookshelf'),
+    'ducking behind a bookshelf'
+  );
+  assert.equal(
+    formatEnglishGerund('looks great on you!'),
+    'looking great on you'
+  );
+  assert.equal(
+    formatEnglishGerund('to steep tea'),
+    'steeping tea'
+  );
+
+  // 2. Sweep ALL 1,500 dynamic heroine cards for grammar, translation, and punctuation regressions
+  const fullMapping = getHeroineSentenceVisualMapping(undefined, 1);
+  for (const rec of fullMapping) {
+    const bothJp = `${rec.casualSentenceJp} ${rec.politeSentenceJp}`;
+    const bothEn = `${rec.casualSentenceEn} ${rec.politeSentenceEn}`;
+
+    // Zero double-ing typos (excluding real English -ing stems like singing/bringing/ringing) or "Looksing"
+    assert.equal(
+      /\b(?!singing|bringing|ringing|swinging|clinging|springing|flinging|stinging|stringing|wringing)\w+inging\b/i.test(bothEn),
+      false,
+      `Double -ing found in ${rec.characterId}/${rec.word}: ${bothEn}`
+    );
+    assert.equal(
+      /\blooksing\b/i.test(bothEn),
+      false,
+      `Looksing typo found in ${rec.characterId}/${rec.word}: ${bothEn}`
+    );
+    // Zero Mad-Libs double-quoted literal gloss insertions in dynamic translations
+    assert.equal(
+      bothEn.includes('"'),
+      false,
+      `Raw quoted Mad-Libs gloss found in ${rec.characterId}/${rec.word}: ${bothEn}`
+    );
+    // Zero POS-broken Japanese templates from playtest
+    for (const badFrag of ['甘いを見つける', '希少を見つけた', '似合うのこと', 'の映えるは', '今電波']) {
+      assert.equal(
+        bothJp.includes(badFrag),
+        false,
+        `Broken POS fragment "${badFrag}" in ${rec.characterId}/${rec.word}: ${bothJp}`
+      );
+    }
+  }
+
+  // 3. Specific false visual-match regressions now cleanly stay pictureless (null)
+  const byCharWord = (charId: 'kuroha' | 'hina' | 'shiori', word: string) => {
+    const entry = CHARACTER_WORD_BANKS[charId].find((w) => w.word === word);
+    assert.ok(entry, `Expected ${charId} word ${word} in bank`);
+    return buildCharacterWordMode2Card(entry, 1);
+  };
+
+  // Hina 空席 must NOT match hina_movie_lobby via single-kanji 席
+  const kuseki = byCharWord('hina', '空席');
+  assert.equal(kuseki.sceneKey, null);
+
+  // Shiori 保管 must NOT match shiori_dual_proofs via single-kanji 管
+  const hokan = byCharWord('shiori', '保管');
+  assert.equal(hokan.sceneKey, null);
+
+  // Kuroha 緑茶 must NOT match black-tea Darjeeling kuroha_tea_pour or say "お茶と一緒に、緑茶"
+  const ryokucha = byCharWord('kuroha', '緑茶');
+  assert.equal(ryokucha.sceneKey, null);
+  assert.equal(ryokucha.variants.polite.fullNative.includes('お茶と一緒に、緑茶'), false);
+
+  // Kuroha 上品 must NOT match kuroha_parasol_walk and uses grammatical 上品な
+  const jouhin = byCharWord('kuroha', '上品');
+  assert.equal(jouhin.sceneKey, null);
+  assert.ok(jouhin.variants.casual.fullNative.includes('上品な'));
+
+  // Kuroha 木枯らし polite line must NOT call freezing wind warm (温もり)
+  const kogarashi = byCharWord('kuroha', '木枯らし');
+  assert.equal(kogarashi.variants.polite.fullNative.includes('温もり'), false);
+
+  // Hina 甘い uses natural 甘いクレープ (not 甘いを見つける)
+  const amai = byCharWord('hina', '甘い');
+  assert.ok(amai.variants.casual.fullNative.includes('甘いクレープ'));
+
+  // Shiori 似合う uses natural 似合うかどうか (not 似合うのこと)
+  const niauShiori = byCharWord('shiori', '似合う');
+  assert.ok(niauShiori.variants.casual.fullNative.includes('似合うかどうか'));
+
+  // Shiori 希少 uses grammatical 希少な (not 希少を見つけた)
+  const kishou = byCharWord('shiori', '希少');
+  assert.ok(kishou.variants.casual.fullNative.includes('希少な'));
+
+  // Hina 電波, Shiori 不具合, Shiori 隠れる, Kuroha 咲く use natural contextual bespoke lines
+  const denpa = byCharWord('hina', '電波');
+  assert.ok(denpa.variants.casual.fullNative.includes('電波'));
+  assert.equal(denpa.variants.casual.fullNative.includes('流行'), false);
+
+  const fuguai = byCharWord('shiori', '不具合');
+  assert.ok(fuguai.variants.casual.fullNative.includes('不具合'));
+  assert.equal(fuguai.variants.casual.fullNative.includes('仕様書'), false);
+
+  const kakureru = byCharWord('shiori', '隠れる');
+  assert.ok(kakureru.variants.casual.fullNative.includes('隠れる'));
+  assert.equal(kakureru.variants.casual.english.includes('duckinging'), false);
+
+  const saku = byCharWord('kuroha', '咲く');
+  assert.ok(saku.variants.casual.fullNative.includes('咲く'));
+  assert.equal(saku.variants.casual.fullNative.includes('所作'), false);
+});
+
+test('Mainframe Integration Overhaul: Adaptive analytics routing, Tier 1 baseline sentences, Chibi animation priority fix, rebalanced XP & Type-Bar Promotion Gate, and Aura Creator config', () => {
+  // 1. Adaptive Engine Routing: baseline -> speed_calibration -> enhanced_no_aid -> struggling
+  const freshProfile = computeMode2AdaptiveProfile(createEmptyKanjiProgress('光'));
+  assert.equal(freshProfile.tier, 'baseline');
+  assert.equal(freshProfile.sentenceTier, 1);
+
+  const hesitantMaster = computeMode2AdaptiveProfile({
+    ...createEmptyKanjiProgress('光'),
+    mode2Attempts: 5,
+    mode2Correct: 5,
+    mode2ConsecutiveClean: 4,
+    mode2AvgResponseMs: 6400, // Accurate, but slow (>4.2s)
+    mode2RecentHistory: [
+      { clean: true, wrongCount: 0, usedHint: false, elapsedMs: 6200, timestamp: 1, mode: 'mode2' },
+      { clean: true, wrongCount: 0, usedHint: false, elapsedMs: 6500, timestamp: 2, mode: 'mode2' },
+      { clean: true, wrongCount: 0, usedHint: false, elapsedMs: 6300, timestamp: 3, mode: 'mode2' },
+      { clean: true, wrongCount: 0, usedHint: false, elapsedMs: 6600, timestamp: 4, mode: 'mode2' },
+    ],
+  });
+  assert.equal(hesitantMaster.tier, 'speed_calibration');
+  assert.equal(hesitantMaster.needsSpeedCalibration, true);
+  assert.equal(hesitantMaster.isEnhancedChallenge, false);
+  assert.equal(hesitantMaster.sentenceTier, 2);
+
+  const fastMaster = computeMode2AdaptiveProfile({
+    ...createEmptyKanjiProgress('光'),
+    mode2Attempts: 5,
+    mode2Correct: 5,
+    mode2ConsecutiveClean: 4,
+    mode2AvgResponseMs: 2400, // Fast & clean (<4.2s)
+    mode2RecentHistory: [
+      { clean: true, wrongCount: 0, usedHint: false, elapsedMs: 2200, timestamp: 1, mode: 'mode2' },
+      { clean: true, wrongCount: 0, usedHint: false, elapsedMs: 2500, timestamp: 2, mode: 'mode2' },
+      { clean: true, wrongCount: 0, usedHint: false, elapsedMs: 2300, timestamp: 3, mode: 'mode2' },
+      { clean: true, wrongCount: 0, usedHint: false, elapsedMs: 2600, timestamp: 4, mode: 'mode2' },
+    ],
+  });
+  assert.equal(fastMaster.tier, 'enhanced_no_aid');
+  assert.equal(fastMaster.isEnhancedChallenge, true);
+  assert.equal(fastMaster.sentenceTier, 2);
+
+  const strugglingProgress = {
+    ...createEmptyKanjiProgress('難'),
+    mode2Attempts: 4,
+    mode2Correct: 1,
+    mode2WrongAttempts: 5,
+    mode2HintsUsed: 3,
+    mode2FailedAfterHintCount: 2,
+    mode2ConsecutiveFailures: 2,
+    mode2AvgResponseMs: 11200,
+    mode2RecentHistory: [
+      { clean: false, wrongCount: 2, usedHint: true, elapsedMs: 11000, timestamp: 1, mode: 'mode2' as const },
+      { clean: false, wrongCount: 2, usedHint: true, elapsedMs: 11400, timestamp: 2, mode: 'mode2' as const },
+    ],
+  };
+  const strugglingProfile = computeMode2AdaptiveProfile(strugglingProgress);
+  assert.equal(strugglingProfile.tier, 'struggling');
+  assert.equal(strugglingProfile.isStruggling, true);
+  assert.equal(strugglingProfile.sentenceTier, 1);
+
+  // Study Action Plan builds Strengths vs Weaknesses & review recommendations
+  const planSave = createEmptySaveData();
+  planSave.progress['光'] = {
+    ...createEmptyKanjiProgress('光'),
+    mode2Attempts: 4,
+    mode2Correct: 4,
+    mode2ConsecutiveClean: 4,
+    mode2AvgResponseMs: 2300,
+  };
+  planSave.progress['難'] = strugglingProgress;
+  const plan = buildMode2StudyActionPlan(planSave, '難');
+  assert.ok(plan.weaknesses.some((w) => w.char === '難'));
+  assert.ok(plan.strengths.some((s) => s.char === '光'));
+  assert.ok(plan.recommendedKanji.includes('難'));
+
+  // 2. Simplified Mode 2.0 Baseline Tier 1 sentences across all 3 heroines + O(1) word index
+  for (const charId of ['kuroha', 'hina', 'shiori'] as const) {
+    const sample = CHARACTER_WORD_BANKS[charId][0];
+    const o1 = getWordEntryByKey(charId, sample.word);
+    assert.ok(o1 && o1.word === sample.word);
+    const tier1Card = buildCharacterWordMode2Card(sample, 1, undefined, 1);
+    assert.ok(tier1Card.variants.casual.fullNative.includes(sample.word));
+    assert.ok(
+      tier1Card.variants.casual.fullNative.length <= 28,
+      `Expected concise N5/N4 baseline sentence for ${charId}/${sample.word}, got: ${tier1Card.variants.casual.fullNative}`
+    );
+    const violations = checkSentenceSceneContradictions(
+      tier1Card.sceneKey,
+      tier1Card.variants.casual.fullNative,
+      tier1Card.variants.casual.english
+    );
+    assert.equal(violations.length, 0);
+  }
+
+  // 3. Dynamic Chibi Animation Priority Fix: wrongPulseActive ALWAYS overrides active hint
+  assert.equal(
+    resolveChibiMood({
+      solved: false,
+      wrongCount: 1,
+      targetChar: '光',
+      sameKanjiStreak: null,
+      showHint: true,
+      hintMode: 'explain',
+      wrongPulseActive: true,
+    }),
+    'moyamoya'
+  );
+  assert.equal(
+    resolveChibiMood({
+      solved: false,
+      wrongCount: 1,
+      targetChar: '光',
+      sameKanjiStreak: null,
+      showHint: true,
+      hintMode: 'kirakira',
+      wrongPulseActive: true,
+    }),
+    'moyamoya'
+  );
+  // Once pulse settles, active hint stance resumes cleanly
+  assert.equal(
+    resolveChibiMood({
+      solved: false,
+      wrongCount: 1,
+      targetChar: '光',
+      sameKanjiStreak: null,
+      showHint: true,
+      hintMode: 'explain',
+      wrongPulseActive: false,
+    }),
+    'explain'
+  );
+
+  // 4. Heavily Nerfed Mode 2 XP Economy, Hard Stage Caps & Type-Bar Promotion Gate for Aura Tiers II-V
+  const cleanNormalXp = computeRebalancedMode2Xp({
+    isNewSentence: true,
+    wrongAttempts: 0,
+    usedHint: false,
+    usedRomaji: false,
+    isEnhancedNoAidClean: false,
+    sameDayRepeats: 0,
+    globalPointModifier: 0.65,
+  });
+  const enhancedXp = computeRebalancedMode2Xp({
+    isNewSentence: true,
+    wrongAttempts: 0,
+    usedHint: false,
+    usedRomaji: false,
+    isEnhancedNoAidClean: true,
+    sameDayRepeats: 0,
+    globalPointModifier: 0.65,
+  });
+  assert.ok(cleanNormalXp.totalXp > 0 && cleanNormalXp.totalXp <= 14, `Expected nerfed Mode 2 XP <= 14, got ${cleanNormalXp.totalXp}`);
+  assert.ok(enhancedXp.totalXp > cleanNormalXp.totalXp, 'Enhanced Difficulty zero-aid solve must grant bonus XP');
+
+  // Stage 0 kanji with 10 mastered words is STRICTLY CAPPED at Tier I on Mode 2 exclusive auras until Type-Bar Trial passes!
+  const cappedProgress = {
+    ...createEmptyKanjiProgress('日'),
+    mode2MasteryStage: 0,
+    mode2AcquaintedWords: ['今日', '明日', '毎日', '休日', '日曜日', '日傘', '朝日', '夕日', '平日', '誕生日'],
+    mode2MasteredWords: ['今日', '明日', '毎日', '休日', '日曜日', '日傘', '朝日', '夕日', '平日', '誕生日'],
+  };
+  const cappedAuras = evaluateKanjiAuras(cappedProgress, DEFAULT_MAINFRAME_AURA_CONFIG);
+  const cappedGlass = cappedAuras.auras.find((a) => a.type === 'glass');
+  assert.ok(cappedGlass && cappedGlass.tier === 1, `Stage 0 kanji must be capped at Glass Tier I, got ${cappedGlass?.tier}`);
+
+  // Hard XP cap prevents auto-leveling & triggers Promotion Gate Ready
+  let promoSave = createEmptySaveData();
+  const baseWords = [
+    { word: '今日', reading: 'きょう', meaning: 'today' },
+    { word: '明日', reading: 'あした', meaning: 'tomorrow' },
+    { word: '毎日', reading: 'まいにち', meaning: 'every day' },
+  ];
+  for (let i = 0; i < 30; i++) {
+    const bw = baseWords[i % baseWords.length];
+    promoSave = applyBetaMode2WordOutcome(promoSave, {
+      wordKey: `shiori:${bw.word}`,
+      word: bw.word,
+      reading: bw.reading,
+      meaning: bw.meaning,
+      targetChar: '日',
+      characterId: 'shiori',
+      pillar: 'daily',
+      register: 'casual',
+      wrongAttempts: 0,
+      usedHint: false,
+      usedRomaji: false,
+      elapsedMs: 2200,
+      nowMs: 1000 + i * 86_400_000, // distinct days to avoid repeat decay
+    });
+  }
+  const promoCheck = computeMode2PromotionStatus(promoSave.progress['日']);
+  assert.equal(promoCheck.currentStage, 0, 'XP alone must NEVER auto-level Mode 2 mastery stage');
+  assert.equal(promoCheck.stageXp, promoCheck.stageXpCap, 'Stage XP must clamp at hard cap');
+  assert.equal(promoCheck.promotionReady, true, 'Kanji at cap with clean reps must unlock Promotion Gate');
+
+  // Type-Bar Verification rejects wrong input and accepts valid romaji/kana reading + practiced word
+  const badSub = validateMode2PromotionSubmission({
+    targetChar: '日',
+    readingInput: 'wrong',
+    wordInput: 'nope',
+    practicedWords: baseWords,
+  });
+  assert.equal(badSub.passed, false);
+
+  const goodSub = validateMode2PromotionSubmission({
+    targetChar: '日',
+    readingInput: 'nichi',
+    wordInput: 'kyou',
+    practicedWords: baseWords,
+  });
+  assert.equal(goodSub.passed, true);
+
+  // Passing Promotion Gate advances stage to 1 & lifts aura ceiling to Tier II!
+  promoSave = applyMode2PromotionGateResult(promoSave, {
+    targetChar: '日',
+    passed: true,
+    typedReading: 'nichi',
+    typedWord: 'kyou',
+  });
+  assert.equal(promoSave.progress['日'].mode2MasteryStage, 1);
+  assert.equal(promoSave.progress['日'].mode2PromotionTestsPassed, 1);
+
+  // 5. Centralized Balance Config & Economy Reachability (Zero Soft-Locks for Single-Word Kanji)
+  assert.equal(DEFAULT_MAINFRAME_AURA_CONFIG.globalMode2PointModifier, MODE2_BALANCE_CONFIG.globalMode2PointModifier);
+  assert.deepEqual(DEFAULT_MAINFRAME_AURA_CONFIG.promotionXpCaps, MODE2_BALANCE_CONFIG.promotionXpCaps);
+  assert.equal(DEFAULT_MAINFRAME_AURA_CONFIG.customAuras.length, 0);
+
+  // Find a rare kanji that appears in only 1 heroine word and confirm Stage 4->5 Promotion Gate never soft-locks
+  const singleWordKanji = ALL_STARTER_WORDS.flatMap((w) => w.kanjiChars).find(
+    (ch) => getAvailableMode2WordCountForKanji(ch) === 1
+  );
+  assert.ok(singleWordKanji, 'Expected at least one single-word kanji in heroine word banks');
+  const rareStatus = computeMode2PromotionStatus({
+    ...createEmptyKanjiProgress(singleWordKanji!),
+    mode2MasteryStage: 4,
+    mode2StageXp: MODE2_BALANCE_CONFIG.promotionXpCaps[4],
+    mode2Correct: MODE2_BALANCE_CONFIG.promotionMinCleanReps[4],
+    mode2AcquaintedWords: ['single_word'],
+  });
+  assert.equal(
+    rareStatus.requiredWords,
+    1,
+    'Rare single-word kanji must clamp requiredWords to 1 so Stage V Promotion Trial is always reachable'
+  );
+  assert.equal(rareStatus.promotionReady, true, 'Single-word kanji at Stage 4 cap must unlock Stage V Trial');
+
+  // Verify Mode 1 -> Mode 2 save migration preserves 100% of legacy Mode 1 data cleanly
+  const legacyMode1 = normalizePlayerSave({
+    version: 1,
+    totalXp: 1240,
+    dailyStreak: 4,
+    progress: {
+      光: {
+        char: '光',
+        seenCount: 9,
+        correctCount: 8,
+        wrongCount: 1,
+        skipCount: 0,
+        hintUsedCount: 0,
+        totalScore: 840,
+        bestScore: 100,
+        recentScores: [100, 100, 95],
+        streak: 6,
+        lastSeenAt: 5000,
+        mode2Attempts: 0,
+        mode2Correct: 0,
+        mode2TotalScore: 0,
+        mode2BestScore: 0,
+        solvedSentenceIds: [],
+        mode3Attempts: 0,
+        mode3BestScore: 0,
+        mastered: false,
+        masteredAt: null,
+        kanjiXp: 210,
+        masteredMeanings: ['Light', 'Ray'],
+      } as never,
+    },
+  });
+  assert.equal(legacyMode1.totalXp, 1240);
+  assert.equal(legacyMode1.progress['光'].correctCount, 8);
+  assert.deepEqual(legacyMode1.progress['光'].masteredMeanings, ['Light', 'Ray']);
+  assert.equal(legacyMode1.progress['光'].mode2MasteryStage, 0);
+  assert.equal(legacyMode1.progress['光'].mode2StageXp, 0);
+});
+
+

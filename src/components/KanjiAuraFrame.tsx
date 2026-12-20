@@ -5,6 +5,7 @@ import { ActiveAura, KanjiAuraProfile, KanjiProgress } from '../types/kanji';
 
 interface KanjiAuraFrameProps {
   progress?: KanjiProgress;
+  profile?: KanjiAuraProfile;
   size?: 'sm' | 'md' | 'lg';
   interactiveBadge?: boolean;
   showBadge?: boolean;
@@ -14,18 +15,22 @@ interface KanjiAuraFrameProps {
 
 /**
  * Reusable Living Kanji Evolution Aura wrapper.
- * Renders up to 8 overlapping story-driven visual aura layers (Tiers I..V),
+ * Renders up to 17 overlapping story-driven visual aura layers (9 Core + 8 Mode-2 Exclusive, Tiers I..V),
  * fusion resonance accents, and an optional interactive "Why It's Evolving" badge & popover.
  */
 export function KanjiAuraFrame({
   progress,
+  profile: explicitProfile,
   size = 'lg',
   interactiveBadge = false,
   showBadge = true,
   className = '',
   children,
 }: KanjiAuraFrameProps) {
-  const profile = useMemo(() => evaluateKanjiAuras(progress), [progress]);
+  const profile = useMemo(
+    () => explicitProfile ?? evaluateKanjiAuras(progress),
+    [explicitProfile, progress]
+  );
   const [popoverOpen, setPopoverOpen] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
 
@@ -63,6 +68,15 @@ export function KanjiAuraFrame({
   const eclipse = byType.get('eclipse');
   const kiwami = byType.get('kiwami');
   const scribe = byType.get('scribe');
+  // 8 Mode-2-Exclusive Auras
+  const glass = byType.get('glass');
+  const blackHole = byType.get('black_hole');
+  const mirrorRegister = byType.get('mirror_register');
+  const phantomSight = byType.get('phantom_sight');
+  const phoenixContext = byType.get('phoenix_context');
+  const velvetCadence = byType.get('velvet_cadence');
+  const resonanceEcho = byType.get('resonance_echo');
+  const worldweaver = byType.get('worldweaver');
 
   const primary = profile.primaryAura;
   const secondary = profile.auras[1] ?? null;
@@ -480,9 +494,460 @@ export function KanjiAuraFrame({
             </>
           )}
 
+          {/* 10. GLASS AURA (Mode 2 Exclusive): 5 Distinct Evolving Glasscraft Stages */}
+          {glass && (
+            <>
+              <svg
+                viewBox="0 0 120 120"
+                className="absolute inset-0 w-full h-full"
+                preserveAspectRatio="none"
+              >
+                {/* Stage I (Frosted Pane): Crisp beveled frosty glass border & diagonal edge highlight */}
+                <line
+                  x1="0"
+                  y1="26"
+                  x2="26"
+                  y2="0"
+                  stroke="#e0f2fe"
+                  strokeOpacity={0.35 + glass.tier * 0.08}
+                  strokeWidth="1.2"
+                />
+                <line
+                  x1="94"
+                  y1="120"
+                  x2="120"
+                  y2="94"
+                  stroke="#7dd3fc"
+                  strokeOpacity={0.3 + glass.tier * 0.08}
+                  strokeWidth="1.2"
+                />
+                {/* Stage II+ (Cut Crystal): Faceted diamond corner bevels */}
+                {glass.tier >= 2 && (
+                  <>
+                    <polygon
+                      points="0,0 28,0 16,16 0,28"
+                      fill="#7dd3fc"
+                      fillOpacity={0.14 + glass.tier * 0.03}
+                      stroke="#e0f2fe"
+                      strokeOpacity="0.45"
+                      strokeWidth="0.7"
+                    />
+                    <polygon
+                      points="120,0 92,0 104,16 120,28"
+                      fill="#f5d0fe"
+                      fillOpacity={0.12 + glass.tier * 0.03}
+                      stroke="#e0f2fe"
+                      strokeOpacity="0.38"
+                      strokeWidth="0.7"
+                    />
+                    <polygon
+                      points="120,120 92,120 104,104 120,92"
+                      fill="#7dd3fc"
+                      fillOpacity={0.14 + glass.tier * 0.03}
+                      stroke="#e0f2fe"
+                      strokeOpacity="0.45"
+                      strokeWidth="0.7"
+                    />
+                    <polygon
+                      points="0,120 28,120 16,104 0,92"
+                      fill="#f5d0fe"
+                      fillOpacity={0.12 + glass.tier * 0.03}
+                      stroke="#e0f2fe"
+                      strokeOpacity="0.38"
+                      strokeWidth="0.7"
+                    />
+                  </>
+                )}
+                {/* Stage III+ (Stained Vitrail): Cathedral leaded glass arches & colored vitrail panels */}
+                {glass.tier >= 3 && (
+                  <>
+                    <path
+                      d="M14 114 L14 48 Q60 4 106 48 L106 114"
+                      fill="none"
+                      stroke="#e0f2fe"
+                      strokeOpacity={0.28 + glass.tier * 0.06}
+                      strokeWidth="1"
+                    />
+                    <polygon
+                      points="60,8 88,28 60,44 32,28"
+                      fill="#f5d0fe"
+                      fillOpacity={glass.tier >= 4 ? 0.16 : 0.1}
+                      stroke="#7dd3fc"
+                      strokeOpacity="0.42"
+                      strokeWidth="0.7"
+                    />
+                  </>
+                )}
+                {/* Stage IV+ (Dichroic Prism): Refracted chromatic light rays */}
+                {glass.tier >= 4 && !isCompact && (
+                  <>
+                    <line
+                      x1="60"
+                      y1="6"
+                      x2="112"
+                      y2="82"
+                      stroke="#38bdf8"
+                      strokeOpacity="0.32"
+                      strokeWidth="0.8"
+                    />
+                    <line
+                      x1="60"
+                      y1="6"
+                      x2="8"
+                      y2="82"
+                      stroke="#f0abfc"
+                      strokeOpacity="0.32"
+                      strokeWidth="0.8"
+                    />
+                    <line
+                      x1="60"
+                      y1="114"
+                      x2="112"
+                      y2="38"
+                      stroke="#fef08a"
+                      strokeOpacity="0.28"
+                      strokeWidth="0.8"
+                    />
+                  </>
+                )}
+                {/* Stage V (Cathedral Kaleidoscope): Rotating rose-window geometric mandala */}
+                {glass.tier >= 5 && (
+                  <g className="aura-orbit-slow" opacity="0.52">
+                    <polygon
+                      points="60,12 94,30 108,60 94,90 60,108 26,90 12,60 26,30"
+                      fill="none"
+                      stroke="#f5d0fe"
+                      strokeWidth="1"
+                    />
+                    <polygon
+                      points="60,20 88,42 88,78 60,100 32,78 32,42"
+                      fill="none"
+                      stroke="#7dd3fc"
+                      strokeWidth="0.9"
+                    />
+                  </g>
+                )}
+              </svg>
+              {/* Sweeping glass prism reflection band */}
+              <div
+                className="aura-glass-sweep absolute -inset-y-8 left-0 w-16"
+                style={{
+                  background:
+                    glass.tier >= 4
+                      ? 'linear-gradient(90deg, transparent, rgba(125,211,252,0.28), rgba(255,255,255,0.42), rgba(245,208,254,0.3), transparent)'
+                      : 'linear-gradient(90deg, transparent, rgba(224,242,254,0.28), transparent)',
+                  animationDuration: glass.tier >= 4 ? '3.4s' : '4.8s',
+                }}
+              />
+            </>
+          )}
+
+          {/* 11. BLACK HOLE AURA (Mode 2 Exclusive): Cross-Heroine Gravitational Singularity */}
+          {blackHole && (
+            <div className="absolute inset-0">
+              {/* Event horizon dark core vignette */}
+              <div
+                className="absolute inset-0"
+                style={{
+                  background: `radial-gradient(circle at 50% 50%, rgba(5, 3, 14, ${
+                    0.32 + blackHole.tier * 0.08
+                  }) 18%, rgba(168, 85, 247, ${0.12 + blackHole.tier * 0.04}) 44%, transparent 74%)`,
+                }}
+              />
+              <svg
+                viewBox="0 0 120 120"
+                className="absolute inset-0 w-full h-full"
+                preserveAspectRatio="xMidYMid slice"
+              >
+                {/* Stage IV+ Twin Polar Quasar Jets */}
+                {blackHole.tier >= 4 && (
+                  <>
+                    <line
+                      x1="60"
+                      y1="2"
+                      x2="60"
+                      y2="34"
+                      stroke="#e879f9"
+                      strokeWidth={blackHole.tier === 5 ? 2.4 : 1.6}
+                      strokeOpacity="0.58"
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1="60"
+                      y1="86"
+                      x2="60"
+                      y2="118"
+                      stroke="#fbbf24"
+                      strokeWidth={blackHole.tier === 5 ? 2.4 : 1.6}
+                      strokeOpacity="0.58"
+                      strokeLinecap="round"
+                    />
+                  </>
+                )}
+                {/* Gravitational Lensing Einstein Ring */}
+                <circle
+                  cx="60"
+                  cy="60"
+                  r={isCompact ? 34 : 40}
+                  fill="none"
+                  stroke="#c084fc"
+                  strokeWidth={1 + blackHole.tier * 0.28}
+                  strokeOpacity={0.34 + blackHole.tier * 0.1}
+                  strokeDasharray={blackHole.tier >= 3 ? '22 5 6 5' : '14 8'}
+                  className="aura-blackhole-orbit"
+                />
+                {/* Stage II+ Relativistic Tilted Accretion Disk */}
+                {blackHole.tier >= 2 && (
+                  <ellipse
+                    cx="60"
+                    cy="60"
+                    rx={isCompact ? 42 : 49}
+                    ry={isCompact ? 13 : 16}
+                    transform="rotate(-22 60 60)"
+                    fill="none"
+                    stroke="#fbbf24"
+                    strokeWidth={blackHole.tier >= 4 ? 1.8 : 1.2}
+                    strokeOpacity={0.35 + blackHole.tier * 0.1}
+                  />
+                )}
+                {/* Stage III+ Inner Photon Ring */}
+                {blackHole.tier >= 3 && (
+                  <circle
+                    cx="60"
+                    cy="60"
+                    r={isCompact ? 25 : 30}
+                    fill="none"
+                    stroke="#fde68a"
+                    strokeWidth="1.1"
+                    strokeOpacity="0.5"
+                    strokeDasharray="10 6"
+                    className="aura-orbit-slow"
+                  />
+                )}
+                {/* Stage V Sovereign Singularity Secondary Cross-Disk */}
+                {blackHole.tier >= 5 && (
+                  <ellipse
+                    cx="60"
+                    cy="60"
+                    rx={isCompact ? 40 : 48}
+                    ry={isCompact ? 15 : 19}
+                    transform="rotate(24 60 60)"
+                    fill="none"
+                    stroke="#a855f7"
+                    strokeWidth="1.3"
+                    strokeOpacity="0.55"
+                  />
+                )}
+              </svg>
+            </div>
+          )}
+
+          {/* 12. MIRROR REGISTER (Mode 2 Exclusive): Split Casual/Polite Reflective Axis */}
+          {mirrorRegister && (
+            <svg
+              viewBox="0 0 120 120"
+              className="absolute inset-0 w-full h-full"
+              preserveAspectRatio="none"
+            >
+              <line
+                x1="60"
+                y1="10"
+                x2="60"
+                y2="110"
+                stroke={mirrorRegister.accentHex}
+                strokeWidth="0.9"
+                strokeOpacity={0.22 + mirrorRegister.tier * 0.08}
+                strokeDasharray="4 4"
+              />
+              <path
+                d="M28 24 A38 38 0 0 0 28 96"
+                fill="none"
+                stroke={mirrorRegister.accentHex}
+                strokeWidth={mirrorRegister.tier >= 4 ? 1.6 : 1.1}
+                strokeOpacity={0.32 + mirrorRegister.tier * 0.08}
+                strokeLinecap="round"
+              />
+              <path
+                d="M92 24 A38 38 0 0 1 92 96"
+                fill="none"
+                stroke={mirrorRegister.secondaryHex}
+                strokeWidth={mirrorRegister.tier >= 4 ? 1.6 : 1.1}
+                strokeOpacity={0.32 + mirrorRegister.tier * 0.08}
+                strokeLinecap="round"
+              />
+            </svg>
+          )}
+
+          {/* 13. PHANTOM SIGHT (Mode 2 Exclusive): Ethereal Emerald Concentric Sight Iris */}
+          {phantomSight && (
+            <svg
+              viewBox="0 0 120 120"
+              className="absolute inset-0 w-full h-full"
+              preserveAspectRatio="xMidYMid slice"
+            >
+              <path
+                d="M14 60 Q60 18 106 60 Q60 102 14 60 Z"
+                fill="none"
+                stroke={phantomSight.accentHex}
+                strokeWidth={phantomSight.tier >= 4 ? 1.4 : 1.0}
+                strokeOpacity={0.28 + phantomSight.tier * 0.09}
+              />
+              {phantomSight.tier >= 3 && (
+                <circle
+                  cx="60"
+                  cy="60"
+                  r={isCompact ? 26 : 32}
+                  fill="none"
+                  stroke={phantomSight.secondaryHex}
+                  strokeWidth="0.9"
+                  strokeOpacity="0.34"
+                  strokeDasharray="6 6"
+                  className="aura-orbit-slow"
+                />
+              )}
+            </svg>
+          )}
+
+          {/* 14. PHOENIX CONTEXT (Mode 2 Exclusive): Crimson Revival Wing Arcs */}
+          {phoenixContext && (
+            <svg
+              viewBox="0 0 120 120"
+              className="absolute inset-0 w-full h-full"
+              preserveAspectRatio="none"
+            >
+              <path
+                d="M12 96 Q24 54 44 26"
+                fill="none"
+                stroke={phoenixContext.accentHex}
+                strokeWidth={phoenixContext.tier >= 4 ? 1.8 : 1.2}
+                strokeOpacity={0.35 + phoenixContext.tier * 0.09}
+                strokeLinecap="round"
+              />
+              <path
+                d="M108 96 Q96 54 76 26"
+                fill="none"
+                stroke={phoenixContext.secondaryHex}
+                strokeWidth={phoenixContext.tier >= 4 ? 1.8 : 1.2}
+                strokeOpacity={0.35 + phoenixContext.tier * 0.09}
+                strokeLinecap="round"
+              />
+              {phoenixContext.tier >= 3 && (
+                <path
+                  d="M24 106 Q60 88 96 106"
+                  fill="none"
+                  stroke={phoenixContext.accentHex}
+                  strokeWidth="1.1"
+                  strokeOpacity="0.45"
+                  strokeLinecap="round"
+                />
+              )}
+            </svg>
+          )}
+
+          {/* 15. VELVET CADENCE (Mode 2 Exclusive): Flowing Harmonic Reading Wave Ribbons */}
+          {velvetCadence && (
+            <svg
+              viewBox="0 0 120 120"
+              className="absolute inset-0 w-full h-full"
+              preserveAspectRatio="none"
+            >
+              <path
+                d="M0 94 Q30 78 60 94 T120 94"
+                fill="none"
+                stroke={velvetCadence.accentHex}
+                strokeWidth={velvetCadence.tier >= 4 ? 1.6 : 1.1}
+                strokeOpacity={0.32 + velvetCadence.tier * 0.09}
+              />
+              {velvetCadence.tier >= 2 && (
+                <path
+                  d="M0 26 Q30 42 60 26 T120 26"
+                  fill="none"
+                  stroke={velvetCadence.secondaryHex}
+                  strokeWidth="1.0"
+                  strokeOpacity={0.25 + velvetCadence.tier * 0.08}
+                />
+              )}
+            </svg>
+          )}
+
+          {/* 16. RESONANCE ECHO (Mode 2.5 Exclusive): Expanding Harmonic Sonar Rings */}
+          {resonanceEcho && (
+            <svg
+              viewBox="0 0 120 120"
+              className="absolute inset-0 w-full h-full"
+              preserveAspectRatio="xMidYMid slice"
+            >
+              <circle
+                cx="60"
+                cy="60"
+                r={isCompact ? 30 : 36}
+                fill="none"
+                stroke={resonanceEcho.accentHex}
+                strokeWidth="1.3"
+                strokeOpacity={0.42 + resonanceEcho.tier * 0.08}
+                className="aura-echo-ripple"
+              />
+              {resonanceEcho.tier >= 2 && (
+                <circle
+                  cx="60"
+                  cy="60"
+                  r={isCompact ? 38 : 46}
+                  fill="none"
+                  stroke={resonanceEcho.secondaryHex}
+                  strokeWidth="1.0"
+                  strokeOpacity="0.34"
+                  strokeDasharray="10 6"
+                  className="aura-orbit-slow"
+                />
+              )}
+            </svg>
+          )}
+
+          {/* 17. WORLDWEAVER (Mode 2 Exclusive): Golden Multi-Pillar Constellation Web */}
+          {worldweaver && (
+            <svg
+              viewBox="0 0 120 120"
+              className="absolute inset-0 w-full h-full"
+              preserveAspectRatio="none"
+            >
+              <polygon
+                points="60,8 110,42 92,108 28,108 10,42"
+                fill="none"
+                stroke={worldweaver.accentHex}
+                strokeWidth={worldweaver.tier >= 4 ? 1.3 : 0.9}
+                strokeOpacity={0.28 + worldweaver.tier * 0.09}
+              />
+              {worldweaver.tier >= 3 && (
+                <>
+                  <line x1="60" y1="8" x2="92" y2="108" stroke={worldweaver.secondaryHex} strokeOpacity="0.22" strokeWidth="0.7" />
+                  <line x1="60" y1="8" x2="28" y2="108" stroke={worldweaver.secondaryHex} strokeOpacity="0.22" strokeWidth="0.7" />
+                  <line x1="10" y1="42" x2="110" y2="42" stroke={worldweaver.secondaryHex} strokeOpacity="0.22" strokeWidth="0.7" />
+                </>
+              )}
+              {[
+                [60, 8],
+                [110, 42],
+                [92, 108],
+                [28, 108],
+                [10, 42],
+              ].map(([cx, cy], idx) => (
+                <circle
+                  key={idx}
+                  cx={cx}
+                  cy={cy}
+                  r={worldweaver.tier >= 4 ? 2.4 : 1.7}
+                  fill={idx % 2 === 0 ? worldweaver.accentHex : worldweaver.secondaryHex}
+                  fillOpacity="0.82"
+                />
+              ))}
+            </svg>
+          )}
+
           {/* APEX FUSION OVERDRIVE RING */}
           {profile.fusion &&
-            (profile.fusion.id === 'gilded_sovereign' ||
+            (profile.fusion.id === 'prismatic_singularity' ||
+              profile.fusion.id === 'astral_polyglot' ||
+              profile.fusion.id === 'gilded_sovereign' ||
               profile.fusion.id === 'grand_manuscript' ||
               profile.fusion.id === 'celestial_convergence') && (
               <svg
@@ -591,14 +1056,19 @@ export function KanjiAuraFrame({
                         className="rounded-[14px] bg-[#161b28] border border-white/[0.06] p-2.5"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                          <span className="text-xs font-semibold text-white flex items-center gap-1.5 min-w-0">
                             <span style={{ color: aura.accentHex }}>
                               {AURA_META[aura.type].symbol}
                             </span>
-                            {aura.label}
+                            <span className="truncate">{aura.label}</span>
+                            {AURA_META[aura.type].mode2Exclusive && (
+                              <span className="text-[9px] font-mono text-[#7dd3fc] shrink-0">
+                                · M2
+                              </span>
+                            )}
                           </span>
                           <span
-                            className="font-mono text-[10px] font-semibold"
+                            className="font-mono text-[10px] font-semibold shrink-0"
                             style={{ color: aura.secondaryHex }}
                           >
                             {aura.tierName} · {aura.romanTier}

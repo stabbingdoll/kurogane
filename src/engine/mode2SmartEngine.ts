@@ -1,0 +1,1021 @@
+import {
+  BETA_MODE2_CARDS,
+  BetaMode2Card,
+} from '../data/betaMode2Mock';
+import {
+  ALL_STARTER_WORDS,
+  buildCharacterWordMode2Card,
+  CharacterWordEntry,
+  getWordEntryByKey,
+  STARTER_CHARACTER_WORLDS,
+} from '../data/characterWorlds/characterWorlds';
+import { StarterCharacterId } from '../data/characterWorlds/sceneManifest';
+import {
+  KanjiAuraProfile,
+  KanjiProgress,
+  Mode2HintLockState,
+  Mode2WordMemory,
+  PlayerSaveData,
+} from '../types/kanji';
+import { evaluateKanjiAuras } from './auras';
+import { isKanjiAcquainted } from './scoring';
+
+export type KanjiKnowledgeTier = 'unseen' | 'acquainted' | 'forged' | 'mastered' | 'evolved';
+
+export type HeroineWordSortKey =
+  | 'smart_priority'
+  | 'acquainted_first'
+  | 'mastered_first'
+  | 'aura_tier'
+  | 'forged_first'
+  | 'cross_character'
+  | 'understanding_depth'
+  | 'pillar_order';
+
+export const HEROINE_SORT_OPTIONS: Array<{
+  key: HeroineWordSortKey;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    key: 'smart_priority',
+    label: 'Smart Study Priority',
+    shortLabel: 'Smart Priority',
+    description: 'Known-kanji words you have not mastered yet come first',
+  },
+  {
+    key: 'acquainted_first',
+    label: 'Acquainted Kanji First',
+    shortLabel: 'Known Kanji',
+    description: 'Highest ratio of kanji you already recognize from Mode 1',
+  },
+  {
+    key: 'mastered_first',
+    label: 'Mastered Kanji First',
+    shortLabel: 'Mastered',
+    description: 'Words anchored by Mode 3 Kiwami-mastered kanji',
+  },
+  {
+    key: 'aura_tier',
+    label: 'Highest Aura & Evolution',
+    shortLabel: 'Top Auras',
+    description: 'Showcases your highest Living Kanji Aura tiers & Mode-2 exclusives',
+  },
+  {
+    key: 'forged_first',
+    label: 'Golden Forge Typed First',
+    shortLabel: 'Forge Typed',
+    description: 'Words and kanji you actively typed in the Mode 1 Golden Typing Bar',
+  },
+  {
+    key: 'cross_character',
+    label: 'Cross-Character Overlap',
+    shortLabel: 'Cross-Heroine',
+    description: 'Kanji shared across 2 or all 3 heroines (ideal for Black Hole Aura)',
+  },
+  {
+    key: 'understanding_depth',
+    label: 'Deepest Understanding',
+    shortLabel: 'Understanding',
+    description: 'Ranked by your internal algorithmic Mode 2 & 2.5 Understanding Level',
+  },
+  {
+    key: 'pillar_order',
+    label: 'Original Catalog Order',
+    shortLabel: 'Default Order',
+    description: 'Curated heroine pillar sequence',
+  },
+];
+
+export interface KanjiUnderstandingSummary {
+  level: number; // 1..10
+  score: number; // 0..100
+  label: string;
+  distinctWordsAcquainted: number;
+  distinctWordsMastered: number;
+  accuracyPct: number;
+  heroineBreadth: number;
+  avgResponseMs: number | null;
+}
+
+const UNDERSTANDING_LABELS = [
+  'Uncharted',
+  'First Spark',
+  'Recognized',
+  'Emerging',
+  'Familiar',
+  'Grounded',
+  'Fluent Context',
+  'Deep Mastery',
+  'Cross-World Sage',
+  'Transcendent',
+];
+
+/**
+ * Algorithmic Kanji Understanding Leveler (Levels 1..10, 0..100 score).
+ * More distinct words mastered + stronger accuracy + faster reading + cross-heroine breadth
+ * produces a deeper internal understanding level per kanji.
+ */
+export function computeKanjiUnderstanding(progress?: KanjiProgress): KanjiUnderstandingSummary {
+  if (!progress) {
+    return {
+      level: 1,
+      score: 0,
+      label: UNDERSTANDING_LABELS[0],
+      distinctWordsAcquainted: 0,
+      distinctWordsMastered: 0,
+      accuracyPct: 0,
+      heroineBreadth: 0,
+      avgResponseMs: null,
+    };
+  }
+
+  const acqWords = progress.mode2AcquaintedWords?.length ?? 0;
+  const masteredWords = progress.mode2MasteredWords?.length ?? 0;
+  const heroines = progress.mode2HeroinesPracticed?.length ?? 0;
+  const m25Clean = progress.mode25CleanSolves ?? 0;
+  const typedWords = progress.typedWordIds?.length ?? 0;
+
+  const totalAttempts = progress.mode2Attempts + (progress.mode25Attempts ?? 0);
+  const totalCorrect = progress.mode2Correct + m25Clean;
+  const accuracyPct =
+    totalAttempts > 0
+      ? Math.round((totalCorrect / totalAttempts) * 100)
+      : progress.seenCount > 0
+        ? Math.round((progress.correctCount / progress.seenCount) * 100)
+        : 0;
+
+  const avgResponseMs =
+    (progress.mode2TimedSolves ?? 0) > 0 && (progress.mode2TotalResponseMs ?? 0) > 0
+      ? Math.round((progress.mode2TotalResponseMs ?? 0) / (progress.mode2TimedSolves ?? 1))
+      : null;
+
+  // 40% distinct words acquainted & mastered
+  const wordScore = Math.min(40, acqWords * 5 + masteredWords * 7);
+  // 25% accuracy & Mode 1/2 foundation
+  const accScore = Math.min(25, Math.round((accuracyPct / 100) * 20) + (progress.mastered ? 5 : 0));
+  // 20% hintless fluency, speed & Mode 2.5 synthesis
+  const speedBonus = avgResponseMs !== null && avgResponseMs <= 4500 ? 6 : avgResponseMs !== null && avgResponseMs <= 7000 ? 3 : 0;
+  const fluencyScore = Math.min(
+    20,
+    (progress.mode2HintlessFirstSolves ?? 0) * 3 + m25Clean * 4 + speedBonus
+  );
+  // 15% cross-character breadth & Golden Forge active typing
+  const breadthScore = Math.min(15, heroines * 4 + Math.min(3, typedWords) * 2);
+
+  const rawScore = Math.min(100, Math.round(wordScore + accScore + fluencyScore + breadthScore));
+  const level = Math.max(1, Math.min(10, Math.floor(rawScore / 10) + 1));
+
+  return {
+    level,
+    score: rawScore,
+    label: UNDERSTANDING_LABELS[level - 1] ?? 'Transcendent',
+    distinctWordsAcquainted: acqWords,
+    distinctWordsMastered: masteredWords,
+    accuracyPct,
+    heroineBreadth: heroines,
+    avgResponseMs,
+  };
+}
+
+export interface KanjiVisualStatus {
+  char: string;
+  tier: KanjiKnowledgeTier;
+  isKnown: boolean;
+  isAcquainted: boolean;
+  isMastered: boolean;
+  isForged: boolean;
+  auraProfile: KanjiAuraProfile;
+  understanding: KanjiUnderstandingSummary;
+  statusLabel: string;
+  accentHex: string;
+}
+
+/** Evaluates a single kanji's real Mode 1 + Mode 2 visual highlight status. */
+export function getKanjiVisualStatus(char: string, save: PlayerSaveData): KanjiVisualStatus {
+  const p = save.progress[char];
+  const auraProfile = evaluateKanjiAuras(p);
+  const understanding = computeKanjiUnderstanding(p);
+
+  if (!p) {
+    return {
+      char,
+      tier: 'unseen',
+      isKnown: false,
+      isAcquainted: false,
+      isMastered: false,
+      isForged: false,
+      auraProfile,
+      understanding,
+      statusLabel: 'New',
+      accentHex: '#94a3b8',
+    };
+  }
+
+  const isMastered = Boolean(p.mastered);
+  const isForged = (p.typedWordIds?.length ?? 0) > 0 || (p.typedReadings?.length ?? 0) > 0;
+  const isAcquainted = isKanjiAcquainted(p) || p.correctCount >= 1 || p.mode2Correct >= 1;
+  const isKnown = isMastered || isForged || isAcquainted || p.seenCount >= 2;
+
+  if (isMastered) {
+    return {
+      char,
+      tier: 'mastered',
+      isKnown: true,
+      isAcquainted: true,
+      isMastered: true,
+      isForged,
+      auraProfile,
+      understanding,
+      statusLabel: auraProfile.badgeTitle || 'Mastered 「極」',
+      accentHex: auraProfile.primaryAura?.accentHex ?? '#f5d076',
+    };
+  }
+
+  if (auraProfile.isEvolved) {
+    return {
+      char,
+      tier: 'evolved',
+      isKnown: true,
+      isAcquainted: true,
+      isMastered: false,
+      isForged,
+      auraProfile,
+      understanding,
+      statusLabel: auraProfile.badgeTitle,
+      accentHex: auraProfile.fusion?.primaryHex ?? auraProfile.primaryAura?.accentHex ?? '#9ad8ff',
+    };
+  }
+
+  if (isForged) {
+    return {
+      char,
+      tier: 'forged',
+      isKnown: true,
+      isAcquainted: true,
+      isMastered: false,
+      isForged: true,
+      auraProfile,
+      understanding,
+      statusLabel: 'Forged',
+      accentHex: '#f5d076',
+    };
+  }
+
+  if (isKnown) {
+    return {
+      char,
+      tier: 'acquainted',
+      isKnown: true,
+      isAcquainted: true,
+      isMastered: false,
+      isForged: false,
+      auraProfile,
+      understanding,
+      statusLabel: 'Known',
+      accentHex: '#68e6b0',
+    };
+  }
+
+  return {
+    char,
+    tier: 'unseen',
+    isKnown: false,
+    isAcquainted: false,
+    isMastered: false,
+    isForged: false,
+    auraProfile,
+    understanding,
+    statusLabel: 'Seen',
+    accentHex: '#94a3b8',
+  };
+}
+
+/** Checks if the user has explicitly typed this exact word in the Mode 1 Golden Typing Bar. */
+export function hasTypedWordInMode1Forge(word: string, targetChar: string, save: PlayerSaveData): boolean {
+  const lowerWord = word.trim();
+  const discovered = save.discoveredWordIds ?? [];
+  if (discovered.some((id) => id === lowerWord || id.includes(lowerWord))) return true;
+  const p = save.progress[targetChar];
+  if (p?.typedWordIds?.some((id) => id === lowerWord || id.includes(lowerWord))) return true;
+  return false;
+}
+
+export function makeMode2WordKey(characterId: StarterCharacterId, word: string): string {
+  return `${characterId}:${word}`;
+}
+
+export function resolveCardCharacterId(card: BetaMode2Card): StarterCharacterId {
+  const lower = card.speakerName.toLowerCase();
+  if (lower.includes('kuroha')) return 'kuroha';
+  if (lower.includes('hina')) return 'hina';
+  return 'shiori';
+}
+
+export interface Mode2KnowledgeNote {
+  kind: 'known_forged' | 'known_new_word' | 'mastered_new_context' | 'brand_new';
+  headline: string;
+  detail: string;
+  accentHex: string;
+  grantsFreeHint: boolean;
+  /** True ONLY for brand-new unpracticed words; seen/forged words only show this note when hint is triggered */
+  showAutomatically: boolean;
+  /** True once the learner has cleanly solved this word repeatedly so onboarding notes retire gracefully */
+  retired: boolean;
+}
+
+/**
+ * Generates the vague, non-spoiling Mode 1 -> Mode 2 assimilation note.
+ * Never reveals the answer kanji or the full compound word.
+ * Auto-displays ONLY on brand-new words; on seen words, only shows when Hint is triggered,
+ * and retires completely once the learner has proven mastery on this word.
+ */
+export function buildMode2KnowledgeNote(
+  card: BetaMode2Card,
+  save: PlayerSaveData
+): Mode2KnowledgeNote {
+  const status = getKanjiVisualStatus(card.targetChar, save);
+  const typedInForge = hasTypedWordInMode1Forge(card.featuredWord, card.targetChar, save);
+  const charId = resolveCardCharacterId(card);
+  const wordKey = makeMode2WordKey(charId, card.featuredWord);
+  const mem = save.mode2WordMemory?.[wordKey];
+  const alreadyLearnedWord = (mem?.cleanSolves ?? 0) >= 1;
+  const retired = (mem?.cleanSolves ?? 0) >= 2;
+  const isBrandNewInMode2 = !mem && !typedInForge && !alreadyLearnedWord;
+
+  if (status.isKnown && typedInForge) {
+    return {
+      kind: 'known_forged',
+      headline: 'Mode 1 → 2 Bridge · Previously Forged',
+      detail: 'You have typed this expression before in the Mode 1 Golden Bar — trust your recall.',
+      accentHex: '#f5d076',
+      grantsFreeHint: false,
+      showAutomatically: false,
+      retired,
+    };
+  }
+
+  if (status.isMastered && !alreadyLearnedWord) {
+    return {
+      kind: 'mastered_new_context',
+      headline: 'Mode 1 → 2 Bridge · Fresh Context',
+      detail: 'You already know the missing character from earlier study, though this word is new here — free clue ready.',
+      accentHex: '#68e6b0',
+      grantsFreeHint: true,
+      showAutomatically: isBrandNewInMode2,
+      retired: false,
+    };
+  }
+
+  if (status.isKnown && !alreadyLearnedWord) {
+    return {
+      kind: 'known_new_word',
+      headline: 'Mode 1 → 2 Bridge · New Compound',
+      detail: 'You have met the missing character in Mode 1 before, though this full word is brand new — free clue available.',
+      accentHex: '#7dd3fc',
+      grantsFreeHint: true,
+      showAutomatically: isBrandNewInMode2,
+      retired: false,
+    };
+  }
+
+  if (status.isKnown && alreadyLearnedWord) {
+    return {
+      kind: 'known_forged',
+      headline: `Familiar Context · Lv.${status.understanding.level} Understanding`,
+      detail: 'You have encountered this compound in Mode 2 before — let the surrounding phrasing guide you.',
+      accentHex: status.accentHex,
+      grantsFreeHint: false,
+      showAutomatically: false,
+      retired,
+    };
+  }
+
+  return {
+    kind: 'brand_new',
+    headline: 'Brand-New Word · First Encounter',
+    detail: 'First time seeing this expression in context — a free whole-word clue is ready with zero point deduction.',
+    accentHex: '#c4b5fd',
+    grantsFreeHint: true,
+    showAutomatically: isBrandNewInMode2,
+    retired,
+  };
+}
+
+export interface WordHintEligibility {
+  canUseHint: boolean;
+  isFree: boolean;
+  state: Mode2HintLockState;
+  label: string;
+  helperText: string;
+}
+
+/**
+ * Adaptive Word-Level Free-Hint State Machine:
+ * - Brand-new word / Known kanji + untyped word -> Free hint (0 point deduction).
+ * - If solved cleanly WITHOUT using hint -> hint locks (disabled) next time this exact word appears.
+ * - If user fails this exact word once while hint is disabled -> hint re-enables automatically.
+ */
+export function resolveWordHintEligibility(
+  card: BetaMode2Card,
+  save: PlayerSaveData
+): WordHintEligibility {
+  const charId = resolveCardCharacterId(card);
+  const wordKey = makeMode2WordKey(charId, card.featuredWord);
+  const mem = save.mode2WordMemory?.[wordKey];
+  const note = buildMode2KnowledgeNote(card, save);
+
+  if (!mem) {
+    return {
+      canUseHint: true,
+      isFree: true,
+      state: 'unlocked_free',
+      label: 'Free Word Hint',
+      helperText: note.grantsFreeHint
+        ? '0 pt deduction · brand-new word clue'
+        : '0 pt deduction · whole-word clue',
+    };
+  }
+
+  if (mem.hintState === 'graduated_locked') {
+    return {
+      canUseHint: false,
+      isFree: false,
+      state: 'graduated_locked',
+      label: 'Hint Graduated',
+      helperText: 'You nailed this word hint-free before! Re-enables automatically if you ever miss it.',
+    };
+  }
+
+  if (mem.hintState === 'reenabled_after_miss') {
+    return {
+      canUseHint: true,
+      isFree: true,
+      state: 'reenabled_after_miss',
+      label: 'Hint Restored (Free)',
+      helperText: 'Re-enabled after a miss — 0 pt deduction',
+    };
+  }
+
+  return {
+    canUseHint: true,
+    isFree: true,
+    state: 'unlocked_free',
+    label: 'Free Word Hint',
+    helperText: '0 pt deduction · whole-word clue',
+  };
+}
+
+/**
+ * Whole-word descriptive clue (describes the WHOLE WORD conceptually, never just the kanji)
+ * wrapped in each heroine's peculiar personal slang & speech register!
+ */
+const CURATED_WHOLE_WORD_CLUES: Record<string, string> = {
+  神社: 'a peaceful sacred place with vermilion torii gates where you toss a coin and make a wish',
+  花火: 'colorful bursts of fire blooming across the summer night sky over the river',
+  食べる: 'what you do when a steaming bowl of hot ramen is sitting right in front of you',
+  写真: 'a captured snapshot you take on your phone to remember a moment or show off a dessert',
+  電池: 'the power source inside your phone that makes you panic when it drops to single digits',
+  確率: 'the mathematical odds or drop-rate percentage of something actually happening',
+  古本: 'a secondhand volume you hunt down in dusty bargain aisles for a fraction of retail price',
+  保存: 'what you desperately need to do to your game file right before walking into a boss room',
+  絶版: 'a rare old title that publishers stopped printing years ago so collectors hunt it down',
+  紅茶: 'aromatic steeped tea leaves poured piping hot into a porcelain cup at teatime',
+  手紙: 'a handwritten message sealed in an envelope and sent to someone you care about',
+  紅葉: 'crimson and amber autumn leaves glowing along park bridges in late fall',
+  日傘: 'something graceful you hold open over your head to shield yourself from bright sunlight',
+  傘: 'something you hold open over your head to cover yourself from the rain',
+  黒猫: 'a sleek midnight-furred feline with glowing eyes strolling quietly down a back alley',
+  改札: 'the station gate where you tap your IC card to walk onto the train platform',
+  乾杯: 'raising your glasses together and clinking them to celebrate a good time with friends',
+  苺: 'a sweet bright-red berry piled onto Harajuku crepes and seasonal parfaits',
+  観覧車: 'a giant slowly rotating wheel with glass gondolas high above the sunset bay',
+  水族館: 'an indoor ocean hall where glowing jellyfish and sea creatures drift behind blue glass',
+  夜景: 'sparkling city lights and winter illuminations glittering across the night skyline',
+  証明: 'a step-by-step logical demonstration proving a theorem is undeniably true',
+  深夜: 'the dead-quiet hours past 2 AM when almost everyone else is fast asleep',
+  外出: 'stepping out the front door into the bright outside world instead of staying indoors',
+  画面: 'the glowing glass display on your PC monitor or phone that you stare at for hours',
+  値札: 'the little sticker or tag telling you how many yen an item costs at the shop',
+  物理: 'the branch of science explaining motion, gravity, energy, and how the universe moves',
+  会計: 'settling up and paying for your basket of snacks at the store checkout',
+  自販機: 'a glowing roadside box where you drop coins in and a chilled drink clunks out',
+  深呼吸: 'slowly inhaling and exhaling deeply to calm your nerves when your heart races',
+  配線: 'a tangled web of power cords and cables snaking behind a desk or console setup',
+  全巻: 'every single volume of a manga series collected together from volume one to the finale',
+  角度: 'the geometric tilt or corner measurement between two lines or stars in the sky',
+  三分: 'the exact tiny stretch of time you wait while boiling water softens cup noodles',
+  褒め言葉: 'kind, flattering words someone gives you that suddenly make your cheeks burn red',
+  雨音: 'the steady, cozy tapping sound of raindrops falling outside your window',
+  攻略本: 'a thick reference book packed with secret maps, boss tips, and hidden routes for a game',
+  計算通り: 'when every move unfolds with 100% precision just like you predicted in your head',
+  換気: 'cracking a window open so stale indoor air clears out and fresh night breeze flows in',
+  自撮り: 'holding up your phone camera at arm’s length to snap a cute photo of yourself or with friends',
+  買い物: 'browsing mall boutiques and heading home with bags full of outfits and treats you bought',
+  映画館: 'a big dark theater with glowing lobby posters and caramel popcorn where you watch movies on a huge screen',
+  誕生日: 'the special day once a year when friends light candles on a cake to celebrate the day you were born',
+  桜並木: 'a picturesque spring street or riverside walkway lined on both sides with blooming pink cherry blossom trees',
+};
+
+function buildWholeWordConceptDescription(card: BetaMode2Card): string {
+  if (CURATED_WHOLE_WORD_CLUES[card.featuredWord]) {
+    return CURATED_WHOLE_WORD_CLUES[card.featuredWord];
+  }
+  const meaning = card.featuredWordMeaning.trim();
+  const reading = card.featuredWordReading.trim();
+  const lower = meaning.toLowerCase();
+  // Frame conceptually around the whole word (not just the isolated kanji)
+  if (lower.startsWith('to ')) {
+    return `an everyday action meaning "${meaning}" — you'd say it as "${reading}" in conversation`;
+  }
+  if (card.featuredWord.length >= 2) {
+    return `a full ${card.featuredWord.length}-character expression read "${reading}" referring to "${meaning}" as a complete idea`;
+  }
+  return `a single-word concept read "${reading}" referring to "${meaning}" in this scene`;
+}
+
+export interface PersonalityHintPayload {
+  characterId: StarterCharacterId;
+  jpIntro: string;
+  clueEn: string;
+  slangTag: string;
+}
+
+export function buildPersonalityWholeWordHint(
+  card: BetaMode2Card,
+  characterId: StarterCharacterId
+): PersonalityHintPayload {
+  const concept = buildWholeWordConceptDescription(card);
+  if (characterId === 'kuroha') {
+    return {
+      characterId,
+      jpIntro: 'ふふ、よろしくてよ。言葉全体のイメージを思い浮かべてみてくださいまし♪',
+      clueEn: `Think of the whole word as ${concept} — quite unmistakable once you picture the scene, desu wa.`,
+      slangTag: 'Ojō-sama Whole-Word Clue',
+    };
+  }
+  if (characterId === 'hina') {
+    return {
+      characterId,
+      jpIntro: 'あっ、ヒントね！マジでわかりやすいから聞いて聞いて〜♪',
+      clueEn: `Okay so like, the whole word is basically ${concept}! Totally clicks once you vibe with it, jan?`,
+      slangTag: 'Imadoki JK Whole-Word Clue',
+    };
+  }
+  return {
+    characterId,
+    jpIntro: 'え、えっと…単語全体で考えると論理的に一択なんだよ…！',
+    clueEn: `U-um, looking at the whole compound logically—it refers to ${concept}. Obvious once you parse the full word... probably.`,
+    slangTag: 'Tensai Whole-Word Clue',
+  };
+}
+
+/**
+ * Mode 2.5 Hint #1: Personalized player-history telemetry spoken in the heroine's voice
+ * right after her 魔法少女 きらきら entrance!
+ */
+export function buildMode25HistoryHint1(
+  memory: Mode2WordMemory,
+  progress: KanjiProgress | undefined,
+  characterId: StarterCharacterId
+): { jpLine: string; enLine: string; statPill: string } {
+  const attempts = memory.attempts;
+  const wrongs = memory.wrongCount + (progress?.wrongCount ?? 0);
+  const fastest = memory.fastestMs;
+  const accuracy = attempts > 0 ? Math.round((memory.correctCount / attempts) * 100) : 100;
+
+  let summaryEn: string;
+  let summaryJp: string;
+  let statPill: string;
+
+  if (fastest !== null && fastest <= 3200 && memory.cleanSolves >= 2) {
+    const sec = (fastest / 1000).toFixed(1);
+    summaryJp = `この言葉、前すっごく速く（${sec}秒！）一発で当ててたやつだよ！`;
+    summaryEn = `You snapped this word super fast before (${sec}s record!) with ${accuracy}% accuracy—you're practically a natural at it!`;
+    statPill = `Fast Record · ${sec}s · ${accuracy}% acc`;
+  } else if (wrongs >= 2) {
+    summaryJp = `前にちょっと苦戦してた言葉だけど、ちゃんと乗り越えたやつだよ！`;
+    summaryEn = `You struggled with this one a bit earlier (${wrongs} past misses), then overcame it—slow down and trust your comeback instinct!`;
+    statPill = `Comeback Word · ${attempts}× seen · ${wrongs} past misses`;
+  } else if (attempts >= 4 && accuracy >= 85) {
+    summaryJp = `もう何度も使ってる得意ワード！自信もって大丈夫だよ！`;
+    summaryEn = `You've practiced this word a lot (${attempts}× total, ${accuracy}% accuracy)—you're seriously strong at this one!`;
+    statPill = `High Mastery · ${attempts}× practiced · ${accuracy}% acc`;
+  } else if (attempts <= 2) {
+    summaryJp = `まだ登場回数が少ないレア寄りの言葉だよ！じっくり思い出してみて！`;
+    summaryEn = `You've only run into this word very little so far (${attempts}×)—take a second to recall which scene it belonged to!`;
+    statPill = `Lightly Practiced · ${attempts}× seen`;
+  } else {
+    summaryJp = `そこそこ練習してる馴染みの言葉だよ！落ち着いて見ればすぐわかるはず！`;
+    summaryEn = `You've used this word a solid handful of times (${attempts}×, ${accuracy}% accuracy)—one of your steadily growing words!`;
+    statPill = `Steady · ${attempts}× seen · ${accuracy}% acc`;
+  }
+
+  if (characterId === 'kuroha') {
+    return {
+      jpLine: `お呼びかしら？✨ ${summaryJp.replace('だよ！', 'ですわ♪')}`,
+      enLine: `You summoned me? ✨ ${summaryEn}`,
+      statPill,
+    };
+  }
+  if (characterId === 'hina') {
+    return {
+      jpLine: `じゃーん☆陽菜ちゃん登場〜！✨ ${summaryJp}`,
+      enLine: `Ta-da☆ Hina to the rescue! ✨ ${summaryEn}`,
+      statPill,
+    };
+  }
+  return {
+    jpLine: `ひゃっ…呼んだ！？✨ えっと、データによると…${summaryJp.replace('だよ！', '…みたい。')}`,
+    enLine: `E-eep, you called?! ✨ Checking my logs... ${summaryEn}`,
+    statPill,
+  };
+}
+
+// Precompute how many heroines share each kanji (1, 2, or 3) for Cross-Character Overlap sorting
+const HEROINE_KANJI_COUNTS: Map<string, number> = (() => {
+  const byChar = new Map<string, Set<StarterCharacterId>>();
+  for (const w of ALL_STARTER_WORDS) {
+    for (const ch of w.kanjiChars) {
+      let set = byChar.get(ch);
+      if (!set) {
+        set = new Set();
+        byChar.set(ch, set);
+      }
+      set.add(w.characterId);
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const [ch, set] of byChar.entries()) counts.set(ch, set.size);
+  return counts;
+})();
+
+export function getCrossCharacterCount(char: string): number {
+  return HEROINE_KANJI_COUNTS.get(char) ?? 1;
+}
+
+export interface WordMatchupMetrics {
+  knownCount: number;
+  masteredCount: number;
+  forgedCount: number;
+  maxAuraTier: number;
+  maxUnderstandingScore: number;
+  maxCrossCharacter: number;
+  wordAlreadyMastered: boolean;
+  smartPriorityScore: number;
+}
+
+export function computeWordMatchupMetrics(
+  entry: CharacterWordEntry,
+  save: PlayerSaveData
+): WordMatchupMetrics {
+  let knownCount = 0;
+  let masteredCount = 0;
+  let forgedCount = 0;
+  let maxAuraTier = 0;
+  let maxUnderstandingScore = 0;
+  let maxCrossCharacter = 1;
+
+  for (const ch of entry.kanjiChars) {
+    const st = getKanjiVisualStatus(ch, save);
+    if (st.isKnown) knownCount += 1;
+    if (st.isMastered) masteredCount += 1;
+    if (st.isForged) forgedCount += 1;
+    if (st.auraProfile.highestTier > maxAuraTier) maxAuraTier = st.auraProfile.highestTier;
+    if (st.understanding.score > maxUnderstandingScore) {
+      maxUnderstandingScore = st.understanding.score;
+    }
+    const cross = getCrossCharacterCount(ch);
+    if (cross > maxCrossCharacter) maxCrossCharacter = cross;
+  }
+
+  const wordKey = makeMode2WordKey(entry.characterId, entry.word);
+  const mem = save.mode2WordMemory?.[wordKey];
+  const wordAlreadyMastered = (mem?.cleanSolves ?? 0) >= 2;
+  const wordForged = entry.kanjiChars.some((ch) => hasTypedWordInMode1Forge(entry.word, ch, save));
+
+  // Smart priority: Known-kanji words NOT yet mastered in Mode 2 rise to the top!
+  const knownRatio = entry.kanjiChars.length > 0 ? knownCount / entry.kanjiChars.length : 0;
+  let smartPriorityScore = 0;
+  if (knownCount > 0 && !wordAlreadyMastered) {
+    smartPriorityScore += 100 + Math.round(knownRatio * 40);
+    if (wordForged) smartPriorityScore += 25;
+    if (masteredCount > 0) smartPriorityScore += 12;
+  } else if (knownCount > 0 && wordAlreadyMastered) {
+    smartPriorityScore += 55 + Math.round(knownRatio * 20);
+  } else {
+    smartPriorityScore += entry.tier === 'U' ? 20 : entry.tier === 'C' ? 10 : 0;
+  }
+
+  return {
+    knownCount,
+    masteredCount,
+    forgedCount: forgedCount + (wordForged ? 1 : 0),
+    maxAuraTier,
+    maxUnderstandingScore,
+    maxCrossCharacter,
+    wordAlreadyMastered,
+    smartPriorityScore,
+  };
+}
+
+/** Sorts a heroine's words according to any of the 8 Sort By modes. */
+export function sortHeroineWords(
+  words: CharacterWordEntry[],
+  sortBy: HeroineWordSortKey,
+  save: PlayerSaveData
+): CharacterWordEntry[] {
+  if (sortBy === 'pillar_order') return words;
+  const decorated = words.map((entry, idx) => ({
+    entry,
+    idx,
+    m: computeWordMatchupMetrics(entry, save),
+  }));
+
+  decorated.sort((a, b) => {
+    switch (sortBy) {
+      case 'smart_priority':
+        if (b.m.smartPriorityScore !== a.m.smartPriorityScore) {
+          return b.m.smartPriorityScore - a.m.smartPriorityScore;
+        }
+        return a.idx - b.idx;
+      case 'acquainted_first':
+        if (b.m.knownCount !== a.m.knownCount) return b.m.knownCount - a.m.knownCount;
+        return a.idx - b.idx;
+      case 'mastered_first':
+        if (b.m.masteredCount !== a.m.masteredCount) return b.m.masteredCount - a.m.masteredCount;
+        if (b.m.knownCount !== a.m.knownCount) return b.m.knownCount - a.m.knownCount;
+        return a.idx - b.idx;
+      case 'aura_tier':
+        if (b.m.maxAuraTier !== a.m.maxAuraTier) return b.m.maxAuraTier - a.m.maxAuraTier;
+        if (b.m.knownCount !== a.m.knownCount) return b.m.knownCount - a.m.knownCount;
+        return a.idx - b.idx;
+      case 'forged_first':
+        if (b.m.forgedCount !== a.m.forgedCount) return b.m.forgedCount - a.m.forgedCount;
+        if (b.m.knownCount !== a.m.knownCount) return b.m.knownCount - a.m.knownCount;
+        return a.idx - b.idx;
+      case 'cross_character':
+        if (b.m.maxCrossCharacter !== a.m.maxCrossCharacter) {
+          return b.m.maxCrossCharacter - a.m.maxCrossCharacter;
+        }
+        if (b.m.knownCount !== a.m.knownCount) return b.m.knownCount - a.m.knownCount;
+        return a.idx - b.idx;
+      case 'understanding_depth':
+        if (b.m.maxUnderstandingScore !== a.m.maxUnderstandingScore) {
+          return b.m.maxUnderstandingScore - a.m.maxUnderstandingScore;
+        }
+        return a.idx - b.idx;
+      default:
+        return a.idx - b.idx;
+    }
+  });
+
+  return decorated.map((d) => d.entry);
+}
+
+/**
+ * Prioritizes curated Mode 2 cards so sentences whose target kanji the user ALREADY knows
+ * from Mode 1 appear FIRST!
+ */
+export function getSmartOrderedCuratedCards(save: PlayerSaveData): BetaMode2Card[] {
+  const decorated = BETA_MODE2_CARDS.map((card, idx) => {
+    const status = getKanjiVisualStatus(card.targetChar, save);
+    const charId = resolveCardCharacterId(card);
+    const mem = save.mode2WordMemory?.[makeMode2WordKey(charId, card.featuredWord)];
+    const typed = hasTypedWordInMode1Forge(card.featuredWord, card.targetChar, save);
+
+    let priority = 0;
+    if (status.isKnown && !(mem && mem.cleanSolves >= 2)) {
+      priority = typed ? 140 : 120;
+      if (status.isMastered) priority += 10;
+    } else if (status.isKnown) {
+      priority = 70;
+    } else {
+      priority = 10;
+    }
+    return { card, idx, priority };
+  });
+
+  decorated.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : a.idx - b.idx));
+  return decorated.map((d) => d.card);
+}
+
+/**
+ * Returns Mode 2 words/sentences earned with good accuracy & understanding for the merged Mode 2.5 Reverse Match!
+ */
+export function getEligibleMode25Memories(save: PlayerSaveData): Mode2WordMemory[] {
+  const map = save.mode2WordMemory ?? {};
+  return Object.values(map)
+    .filter((m) => m.earnedForMode25 && m.correctCount >= 1)
+    .sort((a, b) => {
+      const accA = a.attempts > 0 ? a.correctCount / a.attempts : 0;
+      const accB = b.attempts > 0 ? b.correctCount / b.attempts : 0;
+      // Prioritize well-understood earned sentences with slight variety by recency
+      const scoreA = a.cleanSolves * 10 + accA * 20;
+      const scoreB = b.cleanSolves * 10 + accB * 20;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return b.lastPlayedAt - a.lastPlayedAt;
+    });
+}
+
+/**
+ * Builds a stable, non-repeating Mode 2.5 session queue covering every earned memory once per cycle.
+ * Orders least-recently-played memories first so the user rotates cleanly through all learned kanji,
+ * and guarantees (when ≥2 earned memories exist) that the first card never repeats the just-finished
+ * word or target kanji.
+ */
+export function buildMode25SessionQueue(
+  earned: Mode2WordMemory[],
+  lastWordKey?: string | null,
+  lastTargetChar?: string | null
+): Mode2WordMemory[] {
+  if (earned.length <= 1) return [...earned];
+
+  // Rotate least-recently-played first so Mode 2.5 never gets stuck repeating the latest solved word
+  const ordered = [...earned].sort((a, b) => {
+    if (a.lastPlayedAt !== b.lastPlayedAt) return a.lastPlayedAt - b.lastPlayedAt;
+    if (a.cleanSolves !== b.cleanSolves) return a.cleanSolves - b.cleanSolves;
+    return a.wordKey.localeCompare(b.wordKey);
+  });
+
+  if (lastWordKey && ordered[0].wordKey === lastWordKey) {
+    const swapIdx =
+      ordered.findIndex(
+        (m) => m.wordKey !== lastWordKey && (!lastTargetChar || m.targetChar !== lastTargetChar)
+      ) >= 0
+        ? ordered.findIndex(
+            (m) =>
+              m.wordKey !== lastWordKey && (!lastTargetChar || m.targetChar !== lastTargetChar)
+          )
+        : ordered.findIndex((m) => m.wordKey !== lastWordKey);
+
+    if (swapIdx > 0) {
+      const [picked] = ordered.splice(swapIdx, 1);
+      ordered.unshift(picked);
+    }
+  } else if (lastTargetChar && ordered[0].targetChar === lastTargetChar) {
+    const swapIdx = ordered.findIndex((m) => m.targetChar !== lastTargetChar);
+    if (swapIdx > 0) {
+      const [picked] = ordered.splice(swapIdx, 1);
+      ordered.unshift(picked);
+    }
+  }
+
+  return ordered;
+}
+
+export interface Mode25SentenceOption {
+  id: string;
+  wordKey: string;
+  word: string;
+  reading: string;
+  meaning: string;
+  targetChar: string;
+  characterId: StarterCharacterId;
+  characterName: string;
+  characterJp: string;
+  characterAccent: string;
+  card: BetaMode2Card;
+  isTarget: boolean;
+}
+
+export interface Mode25RoundPayload {
+  targetMemory: Mode2WordMemory;
+  targetCard: BetaMode2Card;
+  options: Mode25SentenceOption[];
+}
+
+function resolveCardForMemory(
+  memory: Mode2WordMemory,
+  r2LiveKeys?: ReadonlySet<string>
+): BetaMode2Card {
+  // Check curated cards first (ensuring the blanked targetChar matches memory.targetChar!)
+  const curated = BETA_MODE2_CARDS.find(
+    (c) =>
+      c.targetChar === memory.targetChar &&
+      (c.id === memory.sourceCardId ||
+        (resolveCardCharacterId(c) === memory.characterId && c.featuredWord === memory.word))
+  );
+  if (curated) return curated;
+
+  // Otherwise build from character word bank in O(1)
+  const entry = getWordEntryByKey(memory.characterId, memory.word);
+  if (entry) {
+    return buildCharacterWordMode2Card(entry, 1, r2LiveKeys);
+  }
+
+  // Fallback minimal synthesis
+  const synthetic: CharacterWordEntry = {
+    id: `m25-${memory.wordKey}`,
+    characterId: memory.characterId,
+    word: memory.word,
+    reading: memory.reading,
+    romaji: memory.reading,
+    meaning: memory.meaning,
+    pillar: memory.pillar,
+    tier: 'C',
+    kanjiChars: [memory.targetChar],
+    baseKanjiCount: 1,
+    expansionKanjiCount: 0,
+  };
+  return buildCharacterWordMode2Card(synthetic, 1, r2LiveKeys);
+}
+
+/**
+ * Builds a Mode 2.5 Reverse Match round:
+ * Shows the standalone target kanji + 4 distinct sentence choices (1 earned correct sentence + 3 distractors).
+ */
+export function buildMode25Round(
+  targetMemory: Mode2WordMemory,
+  allEarned: Mode2WordMemory[],
+  seed: number,
+  r2LiveKeys?: ReadonlySet<string>
+): Mode25RoundPayload {
+  const targetCard = resolveCardForMemory(targetMemory, r2LiveKeys);
+  const targetWorld = STARTER_CHARACTER_WORLDS[targetMemory.characterId];
+
+  const options: Mode25SentenceOption[] = [
+    {
+      id: `opt-${targetMemory.wordKey}`,
+      wordKey: targetMemory.wordKey,
+      word: targetMemory.word,
+      reading: targetMemory.reading,
+      meaning: targetMemory.meaning,
+      targetChar: targetMemory.targetChar,
+      characterId: targetMemory.characterId,
+      characterName: targetWorld.name,
+      characterJp: targetWorld.jpName,
+      characterAccent: targetWorld.accentHex,
+      card: targetCard,
+      isTarget: true,
+    },
+  ];
+
+  const usedWords = new Set<string>([targetMemory.word]);
+  const usedTargetChars = new Set<string>([targetMemory.targetChar]);
+
+  // 1. Prefer other earned Mode 2.5 memories with different kanji as distractors
+  for (const cand of allEarned) {
+    if (options.length >= 4) break;
+    if (usedWords.has(cand.word) || usedTargetChars.has(cand.targetChar)) continue;
+    usedWords.add(cand.word);
+    usedTargetChars.add(cand.targetChar);
+    const cCard = resolveCardForMemory(cand, r2LiveKeys);
+    const wProfile = STARTER_CHARACTER_WORLDS[cand.characterId];
+    options.push({
+      id: `opt-${cand.wordKey}`,
+      wordKey: cand.wordKey,
+      word: cand.word,
+      reading: cand.reading,
+      meaning: cand.meaning,
+      targetChar: cand.targetChar,
+      characterId: cand.characterId,
+      characterName: wProfile.name,
+      characterJp: wProfile.jpName,
+      characterAccent: wProfile.accentHex,
+      card: cCard,
+      isTarget: false,
+    });
+  }
+
+  // 2. Fill any remaining distractor slots from curated Mode 2 cards with distinct target kanji
+  let cursor = Math.abs(seed * 7 + targetMemory.targetChar.charCodeAt(0)) % BETA_MODE2_CARDS.length;
+  let guard = 0;
+  while (options.length < 4 && guard < BETA_MODE2_CARDS.length * 2) {
+    guard += 1;
+    const c = BETA_MODE2_CARDS[cursor % BETA_MODE2_CARDS.length];
+    cursor += 3;
+    if (usedWords.has(c.featuredWord) || usedTargetChars.has(c.targetChar)) continue;
+    usedWords.add(c.featuredWord);
+    usedTargetChars.add(c.targetChar);
+    const cid = resolveCardCharacterId(c);
+    const wProfile = STARTER_CHARACTER_WORLDS[cid];
+    options.push({
+      id: `opt-curated-${c.id}`,
+      wordKey: makeMode2WordKey(cid, c.featuredWord),
+      word: c.featuredWord,
+      reading: c.featuredWordReading,
+      meaning: c.featuredWordMeaning,
+      targetChar: c.targetChar,
+      characterId: cid,
+      characterName: wProfile.name,
+      characterJp: wProfile.jpName,
+      characterAccent: wProfile.accentHex,
+      card: c,
+      isTarget: false,
+    });
+  }
+
+  // Deterministic shuffle
+  for (let i = options.length - 1; i > 0; i--) {
+    const j = Math.abs(seed * 19 + i * 13 + targetMemory.targetChar.charCodeAt(0)) % (i + 1);
+    [options[i], options[j]] = [options[j], options[i]];
+  }
+
+  return {
+    targetMemory,
+    targetCard,
+    options,
+  };
+}

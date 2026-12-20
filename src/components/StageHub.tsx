@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
+  Compass,
   Download,
   Flame,
   Layers,
@@ -12,10 +13,12 @@ import {
   Upload,
   Zap,
 } from 'lucide-react';
+import { ALL_STARTER_WORDS } from '../data/characterWorlds/characterWorlds';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
 import { LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
-import { evaluateKanjiAuras } from '../engine/auras';
+import { ALL_AURA_TYPES, evaluateKanjiAuras } from '../engine/auras';
 import { getMasteryRank } from '../engine/masteryXp';
+import { getEligibleMode25Memories } from '../engine/mode2SmartEngine';
 import { getStrugglingKanji } from '../engine/scheduler';
 import {
   isKanjiAcquainted,
@@ -23,14 +26,17 @@ import {
   SPECIALIZED_UNLOCK_THRESHOLD,
 } from '../engine/scoring';
 import { GameMode, PlayerSaveData, StageNumber } from '../types/kanji';
+import { Mode2WorkspaceTab } from './Mode2Workspace';
 
 interface StageHubProps {
   save: PlayerSaveData;
   selectedStage: StageNumber;
   onSelectStage: (stage: StageNumber) => void;
   onStartMode: (stage: StageNumber, mode: GameMode, roundCount: number) => void;
+  onOpenMode2Workspace: (initialTab: Mode2WorkspaceTab) => void;
   onStartSpecialized: () => void;
   onOpenCodex: () => void;
+  onOpenAuraShowcase: () => void;
   onExportSave: () => void;
   onImportSave: (jsonText: string) => boolean;
   onResetProgress: () => void;
@@ -41,8 +47,10 @@ export function StageHub({
   selectedStage,
   onSelectStage,
   onStartMode,
+  onOpenMode2Workspace,
   onStartSpecialized,
   onOpenCodex,
+  onOpenAuraShowcase,
   onExportSave,
   onImportSave,
   onResetProgress,
@@ -68,15 +76,20 @@ export function StageHub({
     let acquainted = 0;
     let evolved = 0;
     let mastered = 0;
+    const unlockedAuraTypes = new Set<string>();
     for (const k of ALL_KANJI) {
       const p = save.progress[k.char];
       if (!p) continue;
       if (p.seenCount > 0) seen++;
       if (isKanjiAcquainted(p)) acquainted++;
-      if (evaluateKanjiAuras(p).isEvolved) evolved++;
+      const auraProf = evaluateKanjiAuras(p);
+      if (auraProf.isEvolved) {
+        evolved++;
+        for (const a of auraProf.auras) unlockedAuraTypes.add(a.type);
+      }
       if (p.mastered) mastered++;
     }
-    return { seen, acquainted, evolved, mastered };
+    return { seen, acquainted, evolved, mastered, unlockedAuraTypes: unlockedAuraTypes.size };
   }, [save.progress]);
 
   const stageStats = useMemo(() => {
@@ -84,7 +97,7 @@ export function StageHub({
       StageNumber,
       { total: number; seen: number; acquainted: number; mode3Ready: number; mastered: number }
     >;
-    ([1, 2, 3, 4] as StageNumber[]).forEach((st) => {
+    ([1, 2, 3, 4, 5] as StageNumber[]).forEach((st) => {
       const list = KANJI_BY_STAGE[st];
       let seen = 0;
       let acquainted = 0;
@@ -104,8 +117,12 @@ export function StageHub({
   }, [save.progress]);
 
   const activeStats = stageStats[selectedStage];
-  const mode2Unlocked = activeStats.acquainted >= 1;
   const mode3Unlocked = activeStats.mode3Ready >= 1;
+  const mode2SolvedWordCount = useMemo(
+    () => Object.values(save.mode2WordMemory ?? {}).filter((m) => m.correctCount > 0).length,
+    [save.mode2WordMemory]
+  );
+  const earnedMode25Count = useMemo(() => getEligibleMode25Memories(save).length, [save]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -167,20 +184,35 @@ export function StageHub({
               Kurogane Kanji
             </h1>
             <p className="text-xs sm:text-sm text-[#8f99ad]">
-              1,000 Kanji · {LEXICON_TOTAL_COUNT.toLocaleString()}-Word Manuscript Lexicon · Offline Local Progress
+              {ALL_KANJI.length.toLocaleString()} Kanji · {LEXICON_TOTAL_COUNT.toLocaleString()}-Word Manuscript Lexicon · Offline Local Progress
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          data-testid="open-codex-btn"
-          onClick={onOpenCodex}
-          className="squircle-btn inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#e6ecf6] bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 whitespace-nowrap cursor-pointer"
-        >
-          <BookOpen className="w-4 h-4 text-[#f5d076]" />
-          Codex &amp; {LEXICON_TOTAL_COUNT.toLocaleString()} Lexicon
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="open-aura-showcase-btn"
+            onClick={onOpenAuraShowcase}
+            className="squircle-btn inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#f5ecff] bg-gradient-to-r from-[#a855f7]/18 to-[#38bdf8]/16 hover:from-[#a855f7]/28 hover:to-[#38bdf8]/24 border border-[#c084fc]/35 whitespace-nowrap cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4 text-[#c084fc]" />
+            <span>Auras</span>
+            <span className="font-mono text-xs text-[#d8b4fe] tabular-nums">
+              {globalStats.unlockedAuraTypes}/{ALL_AURA_TYPES.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="open-codex-btn"
+            onClick={onOpenCodex}
+            className="squircle-btn inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#e6ecf6] bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 whitespace-nowrap cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4 text-[#f5d076]" />
+            Codex &amp; {LEXICON_TOTAL_COUNT.toLocaleString()} Lexicon
+          </button>
+        </div>
       </div>
 
       {/* Mastery Rank & Long-Term Progress Strip */}
@@ -246,7 +278,7 @@ export function StageHub({
               </span>
             </div>
             <div className="text-[11px] text-[#788296] mt-0.5 font-mono tabular-nums">
-              of 1,000 Kanji
+              of {ALL_KANJI.length.toLocaleString()} Kanji
             </div>
           </div>
 
@@ -315,13 +347,13 @@ export function StageHub({
 
       {/* Main Split Workspace: Stage Selector (Left) + Stage Mode Deck (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Left: 4 Freely Selectable Difficulty Stages */}
+        {/* Left: 5 Freely Selectable Difficulty Stages */}
         <div className="lg:col-span-5 flex flex-col gap-2.5" role="tablist" aria-label="Difficulty stages">
           <div className="text-xs text-[#8f99ad]">
-            Choose any difficulty stage freely (1,000 Kanji total)
+            Choose any difficulty stage freely ({ALL_KANJI.length.toLocaleString()} Kanji total)
           </div>
 
-          {([1, 2, 3, 4] as StageNumber[]).map((st) => {
+          {([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
             const meta = STAGE_METADATA[st];
             const stats = stageStats[st];
             const isSelected = selectedStage === st;
@@ -444,63 +476,70 @@ export function StageHub({
             </div>
           </div>
 
-          {/* MODE 2 & MODE 2.5 */}
+          {/* MODE 2.0 & MODE 2.5 (LIVE MAINFRAME) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="rounded-[18px] bg-[#121620] border border-white/[0.07] p-4 flex flex-col justify-between gap-3.5">
+            <div className="rounded-[18px] bg-[#121620] border border-[#7dd3fc]/22 p-4 flex flex-col justify-between gap-3.5">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
-                    <Layers className="w-4 h-4 text-[#7e9bc8] shrink-0" />
-                    Mode 2 · Sentence Fill
+                    <Layers className="w-4 h-4 text-[#7dd3fc] shrink-0" />
+                    Mode 2.0 · Living Context
                   </h3>
-                  {!mode2Unlocked && <Lock className="w-3.5 h-3.5 text-[#7c869b] shrink-0" />}
                 </div>
                 <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  Full Japanese sentences with 「　」 blank, Romaji toggle below kana &amp; kanji, and {stageMeta.mode2OptionCount} kanji options.
+                  Heroine story sentences with adaptive difficulty, baseline-to-VN scaling, Type-Bar Promotion Trials, and Mode-2-exclusive Auras.
                 </p>
-                <div className="text-[11px] text-[#7c869b] mt-2 font-mono tabular-nums">
-                  {mode2Unlocked
-                    ? `${activeStats.acquainted} acquainted kanji ready`
-                    : 'Answer a kanji right 2× in Mode 1 to unlock'}
+                <div className="text-[11px] text-[#8fa4c6] mt-2 font-mono tabular-nums">
+                  {mode2SolvedWordCount} solved · {ALL_STARTER_WORDS.length.toLocaleString()} heroine words · {globalStats.acquainted} Mode 1 kanji synced
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={!mode2Unlocked}
-                onClick={() => onStartMode(selectedStage, 'mode2', activeRoundCount)}
-                className="squircle-btn w-full py-2.5 px-4 text-xs font-semibold bg-[#222a3a] hover:bg-[#2b3548] disabled:opacity-35 border border-white/10 text-white whitespace-nowrap"
-              >
-                {mode2Unlocked ? 'Play Mode 2' : 'Locked · 0 Acquainted'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="launch-mode2-play-btn"
+                  onClick={() => onOpenMode2Workspace('play')}
+                  className="squircle-btn flex-1 py-2.5 px-3.5 text-xs font-semibold bg-[#222c40] hover:bg-[#2b3852] border border-[#7dd3fc]/30 text-white whitespace-nowrap cursor-pointer"
+                >
+                  Play Mode 2.0
+                </button>
+                <button
+                  type="button"
+                  data-testid="launch-mode2-worlds-btn"
+                  onClick={() => onOpenMode2Workspace('worlds')}
+                  className="squircle-btn inline-flex items-center gap-1.5 py-2.5 px-3 text-xs font-medium bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 text-[#dce3f0] whitespace-nowrap cursor-pointer"
+                >
+                  <Compass className="w-3.5 h-3.5 text-[#f5d076]" />
+                  Worlds
+                </button>
+              </div>
             </div>
 
-            <div className="rounded-[18px] bg-[#121620] border border-white/[0.07] p-4 flex flex-col justify-between gap-3.5">
+            <div className="rounded-[18px] bg-[#121620] border border-[#22d3ee]/22 p-4 flex flex-col justify-between gap-3.5">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
-                    <Sparkles className="w-4 h-4 text-[#68e6b0] shrink-0" />
+                    <Sparkles className="w-4 h-4 text-[#22d3ee] shrink-0" />
                     Mode 2.5 · Reverse Match
                   </h3>
-                  {!mode2Unlocked && <Lock className="w-3.5 h-3.5 text-[#7c869b] shrink-0" />}
                 </div>
                 <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  Kanji is presented as centerpiece — match it to the right Japanese sentence from {stageMeta.mode25SentenceCount} options.
+                  Match a standalone kanji back to your earned heroine sentences, summon companion hints, and awaken Resonance Echo.
                 </p>
-                <div className="text-[11px] text-[#7c869b] mt-2 font-mono tabular-nums">
-                  {mode2Unlocked
-                    ? `${activeStats.acquainted} acquainted kanji ready`
-                    : 'Requires acquainted kanji (2× right)'}
+                <div className="text-[11px] text-[#7bc7d4] mt-2 font-mono tabular-nums">
+                  {earnedMode25Count > 0
+                    ? `${earnedMode25Count} earned sentence${earnedMode25Count === 1 ? '' : 's'} ready`
+                    : 'Solve a Mode 2.0 sentence to start earning reverse cards'}
                 </div>
               </div>
 
               <button
                 type="button"
-                disabled={!mode2Unlocked}
-                onClick={() => onStartMode(selectedStage, 'mode2_5', activeRoundCount)}
-                className="squircle-btn w-full py-2.5 px-4 text-xs font-semibold bg-[#1e2c2a] hover:bg-[#263936] disabled:opacity-35 border border-[#2ec486]/25 text-[#d7f7e9] whitespace-nowrap"
+                data-testid="launch-mode25-btn"
+                onClick={() => onOpenMode2Workspace('mode25')}
+                className="squircle-btn w-full py-2.5 px-4 text-xs font-semibold bg-[#182c32] hover:bg-[#203b44] border border-[#22d3ee]/30 text-[#d7f7fb] whitespace-nowrap cursor-pointer"
               >
-                {mode2Unlocked ? 'Play Mode 2.5' : 'Locked · 0 Acquainted'}
+                Play Mode 2.5
               </button>
             </div>
           </div>

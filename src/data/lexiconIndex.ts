@@ -5,8 +5,14 @@ import { LEXICON_DAILY_B_RAW } from './lexiconDailyB';
 import { LEXICON_DAILY_C_RAW } from './lexiconDailyC';
 import { LEXICON_MANUSCRIPT_RAW } from './lexiconManuscript';
 import { LEXICON_SHINTO_RAW } from './lexiconShinto';
-import { LexiconDomain, LexiconEntry } from '../types/kanji';
+import { KUROHA_WORDS_RAW } from './characterWorlds/kurohaWords';
+import { HINA_WORDS_RAW } from './characterWorlds/hinaWords';
+import { SHIORI_WORDS_RAW } from './characterWorlds/shioriWords';
+import { HeroineId, LexiconDomain, LexiconEntry } from '../types/kanji';
 import { extractKanjiChars, kanaToRomaji, katakanaToHiragana } from '../utils/japanese';
+
+/** Canonical display order matching Red (Kuroha) -> Orange (Hina) -> Purple (Shiori) */
+export const HEROINE_ORDER: HeroineId[] = ['kuroha', 'hina', 'shiori'];
 
 const SHINTO_HINT_REGEX =
   /shrine|shinto|kami|temple|festival|samurai|tea|calligraphy|kimono|sakura|zen|monk|pray|blessing|ritual|pagoda|sword|blade|dragon|fox|spirit|ghost|lantern|bamboo|autumn|spring|blossom|myth|imperial|traditional/i;
@@ -708,6 +714,35 @@ function parseRawLines(
   return results;
 }
 
+function parseHeroineWordPack(
+  raw: string,
+  heroineId: HeroineId
+): Array<[string, string, string, LexiconDomain]> {
+  const out: Array<[string, string, string, LexiconDomain]> = [];
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split('|');
+    if (parts.length < 3) continue;
+    const word = parts[0].trim();
+    const reading = katakanaToHiragana(parts[1].trim());
+    const meaning = parts[2].trim();
+    const pillar = (parts[3] ?? '').trim().toLowerCase();
+    let domain: LexiconDomain = 'daily';
+    if (heroineId === 'kuroha' && (pillar === 'tea' || pillar === 'seasons' || pillar === 'etiquette')) {
+      domain = 'shinto';
+    } else if (heroineId === 'shiori' && (pillar === 'otaku' || pillar === 'pc')) {
+      domain = 'anime';
+    } else if (SHINTO_HINT_REGEX.test(meaning)) {
+      domain = 'shinto';
+    }
+    if (word && reading && meaning) {
+      out.push([word, reading, meaning, domain]);
+    }
+  }
+  return out;
+}
+
 /**
  * Generates additional authentic compound verbs & nouns from well-known Japanese
  * productive suru-verbs & noun compounds, ensuring every entry is 100% genuine Japanese.
@@ -715,6 +750,32 @@ function parseRawLines(
 function buildLexiconIndex() {
   const byKey = new Map<string, LexiconEntry>();
   const domainPriority: Record<LexiconDomain, number> = { shinto: 3, anime: 2, daily: 1 };
+  const wordToHeroines = new Map<string, Set<HeroineId>>();
+  const kanjiToHeroineWords = new Map<string, Record<HeroineId, Set<string>>>();
+
+  const registerHeroineTag = (word: string, heroineId: HeroineId) => {
+    const cleanWord = word.trim();
+    if (!cleanWord) return;
+    let hSet = wordToHeroines.get(cleanWord);
+    if (!hSet) {
+      hSet = new Set<HeroineId>();
+      wordToHeroines.set(cleanWord, hSet);
+    }
+    hSet.add(heroineId);
+
+    for (const ch of extractKanjiChars(cleanWord)) {
+      let counts = kanjiToHeroineWords.get(ch);
+      if (!counts) {
+        counts = {
+          kuroha: new Set<string>(),
+          hina: new Set<string>(),
+          shiori: new Set<string>(),
+        };
+        kanjiToHeroineWords.set(ch, counts);
+      }
+      counts[heroineId].add(cleanWord);
+    }
+  };
 
   const upsert = (word: string, reading: string, meaning: string, domain: LexiconDomain) => {
     const cleanWord = word.trim();
@@ -742,14 +803,27 @@ function buildLexiconIndex() {
     byKey.set(key, entry);
   };
 
-  // 1. Seed with all 2,000 stage Kanji example words
+  // 1. Seed with all stage Kanji example words (Stages I–V)
   for (const k of ALL_KANJI) {
     for (const ex of k.examples) {
       upsert(ex.word, ex.reading, ex.english, inferExampleDomain(k.category, ex.english));
     }
   }
 
-  // 2. Merge curated Shinto, Anime, Daily A/B/C, Manuscript, and Extra packs
+  // 2. Merge all 1,500 Heroine Path words (Kuroha 600, Hina 400, Shiori 500) & tag heroine ownership
+  const heroinePacks: Array<[HeroineId, string]> = [
+    ['kuroha', KUROHA_WORDS_RAW],
+    ['hina', HINA_WORDS_RAW],
+    ['shiori', SHIORI_WORDS_RAW],
+  ];
+  for (const [heroineId, raw] of heroinePacks) {
+    for (const [w, r, m, d] of parseHeroineWordPack(raw, heroineId)) {
+      registerHeroineTag(w, heroineId);
+      upsert(w, r, m, d);
+    }
+  }
+
+  // 3. Merge curated Shinto, Anime, Daily A/B/C, Manuscript, and Extra packs
   for (const [w, r, m, d] of parseRawLines(LEXICON_SHINTO_RAW, 'shinto')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(LEXICON_ANIME_RAW, 'anime')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(LEXICON_DAILY_A_RAW, 'daily')) upsert(w, r, m, d);
@@ -765,6 +839,12 @@ function buildLexiconIndex() {
   const domainCounts: Record<LexiconDomain, number> = { daily: 0, shinto: 0, anime: 0 };
 
   for (const entry of entries) {
+    // Attach ordered heroine path labels onto every lexicon word that appears in a heroine's bank
+    const hSet = wordToHeroines.get(entry.word);
+    if (hSet && hSet.size > 0) {
+      entry.heroines = HEROINE_ORDER.filter((id) => hSet.has(id));
+    }
+
     byId.set(entry.id, entry);
     domainCounts[entry.domain]++;
     for (const ch of entry.kanjiChars) {
@@ -777,7 +857,38 @@ function buildLexiconIndex() {
     }
   }
 
-  return { entries, byKanji, byId, domainCounts };
+  // Sort each kanji's compound list so heroine-path words bubble to the top for instant visibility
+  for (const bucket of byKanji.values()) {
+    bucket.sort((a, b) => {
+      const ah = a.heroines?.length ?? 0;
+      const bh = b.heroines?.length ?? 0;
+      if (bh !== ah) return bh - ah;
+      return a.word.length - b.word.length;
+    });
+  }
+
+  const heroinesByKanji = new Map<string, Array<{ id: HeroineId; wordCount: number }>>();
+  for (const [ch, counts] of kanjiToHeroineWords.entries()) {
+    const list: Array<{ id: HeroineId; wordCount: number }> = [];
+    for (const id of HEROINE_ORDER) {
+      if (counts[id].size > 0) {
+        list.push({ id, wordCount: counts[id].size });
+      }
+    }
+    if (list.length > 0) {
+      heroinesByKanji.set(ch, list);
+    }
+  }
+
+  const heroinesByWord = new Map<string, HeroineId[]>();
+  for (const [word, hSet] of wordToHeroines.entries()) {
+    heroinesByWord.set(
+      word,
+      HEROINE_ORDER.filter((id) => hSet.has(id))
+    );
+  }
+
+  return { entries, byKanji, byId, domainCounts, heroinesByKanji, heroinesByWord };
 }
 
 const built = buildLexiconIndex();
@@ -792,3 +903,14 @@ export const LEXICON_DOMAIN_COUNTS: Record<LexiconDomain, number> = built.domain
 export function getLexiconForKanji(char: string): LexiconEntry[] {
   return LEXICON_BY_KANJI.get(char) ?? [];
 }
+
+/** Instant O(1) lookup of which heroine paths use a specific word. */
+export function getHeroinesForWord(word: string): HeroineId[] {
+  return built.heroinesByWord.get(word.trim()) ?? [];
+}
+
+/** Instant O(1) lookup of which heroines have words containing the given kanji (with word counts). */
+export function getHeroinesForKanji(char: string): Array<{ id: HeroineId; wordCount: number }> {
+  return built.heroinesByKanji.get(char) ?? [];
+}
+

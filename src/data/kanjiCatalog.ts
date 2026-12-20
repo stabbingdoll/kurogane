@@ -2,6 +2,20 @@ import { STAGE_1_RAW } from './stage1Data';
 import { STAGE_2_RAW } from './stage2Data';
 import { STAGE_3_RAW } from './stage3Data';
 import { STAGE_4_RAW } from './stage4Data';
+import {
+  EXPANSION_DOMAIN_MAP,
+  EXPANSION_FALLBACK_WORDS,
+  EXPANSION_KANJI_RAW,
+  ExpansionDomain,
+} from './expansionKanjiRaw';
+import { KUROHA_WORDS_RAW } from './characterWorlds/kurohaWords';
+import { SHIORI_WORDS_RAW } from './characterWorlds/shioriWords';
+import { HINA_WORDS_RAW } from './characterWorlds/hinaWords';
+import { LEXICON_DAILY_A_RAW } from './lexiconDailyA';
+import { LEXICON_DAILY_B_RAW } from './lexiconDailyB';
+import { LEXICON_DAILY_C_RAW } from './lexiconDailyC';
+import { LEXICON_SHINTO_RAW } from './lexiconShinto';
+import { LEXICON_ANIME_RAW } from './lexiconAnime';
 import { KANJI_EXTRA_NUANCES } from './kanjiNuances';
 import {
   JlptLevel,
@@ -11,7 +25,7 @@ import {
   StageMetadata,
   StageNumber,
 } from '../types/kanji';
-import { cleanReading, katakanaToHiragana, readingStem } from '../utils/japanese';
+import { cleanReading, extractKanjiChars, katakanaToHiragana, readingStem } from '../utils/japanese';
 
 const CATEGORY_MAP: Record<string, KanjiCategory> = {
   D: 'Daily Life',
@@ -22,6 +36,17 @@ const CATEGORY_MAP: Record<string, KanjiCategory> = {
   S: 'Society & World',
   M: 'Motion & Craft',
   F: 'Fantasy & Sci-Fi',
+};
+
+const EXPANSION_CATEGORY_MAP: Record<ExpansionDomain, KanjiCategory> = {
+  'Daily & Dining': 'Daily Life',
+  'Etiquette & Classic': 'Society & World',
+  'Nature & Seasons': 'Nature & Time',
+  'Fashion & Craft': 'Motion & Craft',
+  'Tech & Transit': 'Motion & Craft',
+  'Otaku & Media': 'Anime & Action',
+  'STEM & Logic': 'Fantasy & Sci-Fi',
+  'Social & Subculture': 'Emotion & Mind',
 };
 
 const JLPT_MAP: Record<string, JlptLevel> = {
@@ -81,13 +106,25 @@ export const STAGE_METADATA: Record<StageNumber, StageMetadata> = {
     mode25SentenceCount: 6,
     accentHex: '#7e9bc8',
   },
+  5: {
+    stage: 5,
+    title: 'Stage V · Heroine Frontier',
+    japaneseTitle: '物語・拡張',
+    subtitle: 'Every heroine-path kanji from Kuroha, Hina & Shiori — tea, cafés, retro tech & subculture',
+    strokeProfile: '4–24 strokes · Heroine expansion library',
+    defaultRounds: 15,
+    mode1ChoiceCount: 10,
+    mode2OptionCount: 10,
+    mode25SentenceCount: 6,
+    accentHex: '#a78bfa',
+  },
 };
 
 /**
  * Infers the pronunciation of the target kanji inside a given word & reading
  * using the kanji's kun/on reading list (handling rendaku / sokuon shifts).
  */
-function inferTargetPronunciation(
+export function inferTargetPronunciation(
   char: string,
   word: string,
   wordReading: string,
@@ -248,6 +285,204 @@ function parseStageRaw(raw: string, stage: StageNumber, startId: number): KanjiE
   });
 }
 
+function capitalizeLabel(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+  return trimmed[0].toUpperCase() + trimmed.slice(1);
+}
+
+/**
+ * Builds an index of authentic Japanese words from the 3 heroine word banks
+ * plus the core lexicon packs so every Stage V expansion kanji gets 2 real,
+ * domain-authentic Japanese example words.
+ */
+function buildExpansionWordIndex(): Map<string, Array<[string, string, string]>> {
+  const byKanji = new Map<string, Array<[string, string, string]>>();
+  const seenPerKanji = new Map<string, Set<string>>();
+
+  const addWord = (word: string, reading: string, meaning: string) => {
+    const cleanWord = word.trim();
+    const cleanRead = katakanaToHiragana(reading.trim());
+    const cleanMean = meaning.trim();
+    if (!cleanWord || !cleanRead || !cleanMean) return;
+    for (const ch of extractKanjiChars(cleanWord)) {
+      let seen = seenPerKanji.get(ch);
+      if (!seen) {
+        seen = new Set<string>();
+        seenPerKanji.set(ch, seen);
+      }
+      if (seen.has(cleanWord)) continue;
+      seen.add(cleanWord);
+      let list = byKanji.get(ch);
+      if (!list) {
+        list = [];
+        byKanji.set(ch, list);
+      }
+      list.push([cleanWord, cleanRead, cleanMean]);
+    }
+  };
+
+  // Prioritize Heroine words first so Stage V examples showcase Kuroha, Shiori & Hina's exact vocabulary
+  const heroineRaws = [KUROHA_WORDS_RAW, SHIORI_WORDS_RAW, HINA_WORDS_RAW];
+  for (const raw of heroineRaws) {
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parts = trimmed.split('|');
+      if (parts.length >= 3) addWord(parts[0], parts[1], parts[2]);
+    }
+  }
+
+  // Fallback to curated lexicon packs for a second authentic example when a kanji only appears once in heroine paths
+  const extraRaws = [
+    LEXICON_DAILY_A_RAW,
+    LEXICON_DAILY_B_RAW,
+    LEXICON_DAILY_C_RAW,
+    LEXICON_SHINTO_RAW,
+    LEXICON_ANIME_RAW,
+  ];
+  for (const raw of extraRaws) {
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parts = trimmed.split('|');
+      if (parts.length >= 3) addWord(parts[0], parts[1], parts[2]);
+    }
+  }
+
+  // Add curated subculture fallback examples
+  for (const [ch, pairs] of Object.entries(EXPANSION_FALLBACK_WORDS)) {
+    for (const [w, r, m] of pairs) {
+      if (w.includes(ch)) addWord(w, r, m);
+    }
+  }
+
+  return byKanji;
+}
+
+function estimateExpansionStrokes(char: string, domain: ExpansionDomain): number {
+  const code = char.charCodeAt(0);
+  const base =
+    domain === 'Etiquette & Classic' || domain === 'Fashion & Craft'
+      ? 11
+      : domain === 'STEM & Logic' || domain === 'Tech & Transit'
+        ? 10
+        : 9;
+  return base + (code % 7);
+}
+
+function parseStage5Expansion(baseCharSet: Set<string>, startId: number): KanjiEntry[] {
+  const wordIndex = buildExpansionWordIndex();
+  const seen = new Set<string>();
+  const out: KanjiEntry[] = [];
+
+  for (const rawLine of EXPANSION_KANJI_RAW.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const [char, rawReading, rawMeaning, code] = line.split('|');
+    if (!char || baseCharSet.has(char) || seen.has(char)) continue;
+    seen.add(char);
+
+    const domain: ExpansionDomain = EXPANSION_DOMAIN_MAP[code] || 'Daily & Dining';
+    const category = EXPANSION_CATEGORY_MAP[domain] ?? 'Daily Life';
+
+    const readingParts = (rawReading || '')
+      .split('・')
+      .map((r) => r.trim())
+      .filter(Boolean);
+    const kun: string[] = [];
+    const on: string[] = [];
+    if (readingParts.length === 1) {
+      on.push(readingParts[0]);
+    } else if (readingParts.length >= 2) {
+      kun.push(readingParts[0]);
+      on.push(...readingParts.slice(1));
+    }
+
+    const baseMeanings = (rawMeaning || '')
+      .split(/[\/,]/)
+      .map((s) => capitalizeLabel(s))
+      .filter(Boolean);
+
+    const extraNuances = KANJI_EXTRA_NUANCES[char] ?? [];
+    const seenLower = new Set<string>();
+    const allMeanings: string[] = [];
+    for (const m of [...baseMeanings, ...extraNuances]) {
+      const key = m.toLowerCase();
+      if (key && !seenLower.has(key)) {
+        seenLower.add(key);
+        allMeanings.push(m);
+      }
+    }
+
+    const candidateWords = wordIndex.get(char) ?? [];
+    // Ensure >= 2 nuanced meanings if a single-sense entry slipped through
+    if (allMeanings.length < 2 && candidateWords[0]) {
+      const gloss = capitalizeLabel(candidateWords[0][2].split('/')[0]);
+      if (gloss && !seenLower.has(gloss.toLowerCase())) {
+        allMeanings.push(gloss);
+      }
+    }
+    if (allMeanings.length < 2) {
+      allMeanings.push(`${allMeanings[0] ?? 'Character'} (${domain})`);
+    }
+
+    const firstWord = candidateWords[0] ?? [
+      char,
+      readingParts[0] || 'よみ',
+      allMeanings[0] || 'concept',
+    ];
+    const secondWord = candidateWords[1] ?? [
+      firstWord[0],
+      firstWord[1],
+      allMeanings[1] ? `${firstWord[2]} (${allMeanings[1]})` : firstWord[2],
+    ];
+
+    const inferred1 = inferTargetPronunciation(char, firstWord[0], firstWord[1], kun, on);
+    const inferred2 = inferTargetPronunciation(char, secondWord[0], secondWord[1], kun, on);
+
+    const example1: KanjiWordExample = {
+      word: firstWord[0],
+      reading: katakanaToHiragana(firstWord[1]),
+      english: firstWord[2],
+      readingType: inferred1.readingType,
+      targetPronunciation: inferred1.targetPronunciation,
+    };
+
+    const example2: KanjiWordExample = {
+      word: secondWord[0],
+      reading: katakanaToHiragana(secondWord[1]),
+      english: secondWord[2],
+      readingType: inferred2.readingType,
+      targetPronunciation: inferred2.targetPronunciation,
+    };
+
+    const id = startId + out.length;
+    const jlpt: JlptLevel =
+      domain === 'Daily & Dining' || domain === 'Nature & Seasons' || domain === 'Tech & Transit'
+        ? 'N2'
+        : 'N1';
+
+    out.push({
+      id,
+      char,
+      meaning: allMeanings[0] ?? capitalizeLabel(rawMeaning || ''),
+      altMeanings: allMeanings.slice(1),
+      allMeanings,
+      kun,
+      on,
+      strokes: estimateExpansionStrokes(char, domain),
+      stage: 5,
+      jlpt,
+      category,
+      freqRank: id,
+      examples: [example1, example2],
+    });
+  }
+
+  return out;
+}
+
 const stage1Entries = parseStageRaw(STAGE_1_RAW, 1, 1);
 const stage2Entries = parseStageRaw(STAGE_2_RAW, 2, stage1Entries.length + 1);
 const stage3Entries = parseStageRaw(STAGE_3_RAW, 3, stage1Entries.length + stage2Entries.length + 1);
@@ -257,11 +492,21 @@ const stage4Entries = parseStageRaw(
   stage1Entries.length + stage2Entries.length + stage3Entries.length + 1
 );
 
+export const BASE_CORE_KANJI_COUNT =
+  stage1Entries.length + stage2Entries.length + stage3Entries.length + stage4Entries.length;
+
+const baseCoreCharSet = new Set(
+  [...stage1Entries, ...stage2Entries, ...stage3Entries, ...stage4Entries].map((k) => k.char)
+);
+
+const stage5Entries = parseStage5Expansion(baseCoreCharSet, BASE_CORE_KANJI_COUNT + 1);
+
 export const ALL_KANJI: KanjiEntry[] = [
   ...stage1Entries,
   ...stage2Entries,
   ...stage3Entries,
   ...stage4Entries,
+  ...stage5Entries,
 ];
 
 export const KANJI_BY_STAGE: Record<StageNumber, KanjiEntry[]> = {
@@ -269,6 +514,7 @@ export const KANJI_BY_STAGE: Record<StageNumber, KanjiEntry[]> = {
   2: stage2Entries,
   3: stage3Entries,
   4: stage4Entries,
+  5: stage5Entries,
 };
 
 export const KANJI_BY_CHAR: Record<string, KanjiEntry> = Object.fromEntries(

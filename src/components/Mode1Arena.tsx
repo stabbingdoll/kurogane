@@ -32,6 +32,7 @@ import {
 } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { GoldenTypingBar } from './GoldenTypingBar';
+import { Mode1HeroineSidebar } from './HeroineAvatarBadge';
 import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 import { StrokePracticePad } from './StrokePracticePad';
 
@@ -485,60 +486,64 @@ export function Mode1Arena({
 
       {/* Primary Arena Split: Living Kanji Monolith + Hints (Left) & Scaled Choice Deck + Forge + Feedback (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Kanji Monolith with Live Evolution Auras, Living Glyph Typography FX & Evolution Surge */}
+        {/* Left: Heroine Path Badges + Kanji Monolith with Live Evolution Auras & Living Glyph FX */}
         <div className="lg:col-span-5 flex flex-col gap-4">
-          <KanjiAuraFrame
-            progress={currentProgress}
-            size="lg"
-            interactiveBadge
-            className="kanji-monolith p-6 sm:p-7 flex flex-col items-center text-center"
-          >
-            <div className="text-xs text-[#8f99ad] mb-2 flex items-center gap-2 pt-3">
-              <span>{currentKanji.category}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">{currentKanji.strokes} strokes</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono">{currentKanji.jlpt}</span>
-            </div>
+          <div className="flex flex-col lg:flex-row items-center lg:items-start gap-3">
+            <Mode1HeroineSidebar char={currentKanji.char} />
 
-            <div
-              data-testid="active-kanji"
-              className="font-[var(--font-kanji)] text-[108px] sm:text-[128px] leading-none select-none my-3 tracking-tight"
-              lang="ja"
+            <KanjiAuraFrame
+              progress={currentProgress}
+              size="lg"
+              interactiveBadge
+              className="flex-1 w-full kanji-monolith p-6 sm:p-7 flex flex-col items-center text-center"
             >
-              <LivingKanjiGlyph
-                char={currentKanji.char}
-                progress={currentProgress}
-                justEvolved={Boolean(evolutionEvent)}
-              />
-            </div>
-
-            <div className="text-xs text-[#7c869b] mt-1">
-              Rank #{currentKanji.freqRank} of 1,000
-              {currentProgress && currentProgress.kanjiXp > 0 && (
-                <span className="ml-2 font-mono tabular-nums text-[#b6c0d4]">
-                  · {currentProgress.kanjiXp} Kanji XP
-                </span>
-              )}
-            </div>
-
-            {/* Live Mid-Session Evolution Callout */}
-            {evolutionEvent && (
-              <div
-                data-testid="evolution-surge-banner"
-                className="mt-3 w-full rounded-[14px] bg-[#0e121c]/90 border px-3 py-2 text-left animate-spring-reward"
-                style={{ borderColor: `${evolutionEvent.accentHex}66` }}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                  <span style={{ color: evolutionEvent.accentHex }}>{evolutionEvent.symbol}</span>
-                  <span>{evolutionEvent.headline}</span>
-                </div>
-                <p className="text-[11px] text-[#aeb8cc] mt-0.5 leading-snug">
-                  {evolutionEvent.detail}
-                </p>
+              <div className="text-xs text-[#8f99ad] mb-2 flex items-center gap-2 pt-3">
+                <span>{currentKanji.category}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums">{currentKanji.strokes} strokes</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">{currentKanji.jlpt}</span>
               </div>
-            )}
-          </KanjiAuraFrame>
+
+              <div
+                data-testid="active-kanji"
+                className="font-[var(--font-kanji)] text-[108px] sm:text-[128px] leading-none select-none my-3 tracking-tight"
+                lang="ja"
+              >
+                <LivingKanjiGlyph
+                  char={currentKanji.char}
+                  progress={currentProgress}
+                  justEvolved={Boolean(evolutionEvent)}
+                />
+              </div>
+
+              <div className="text-xs text-[#7c869b] mt-1">
+                Rank #{currentKanji.freqRank} of {ALL_KANJI.length.toLocaleString()}
+                {currentProgress && currentProgress.kanjiXp > 0 && (
+                  <span className="ml-2 font-mono tabular-nums text-[#b6c0d4]">
+                    · {currentProgress.kanjiXp} Kanji XP
+                  </span>
+                )}
+              </div>
+
+              {/* Live Mid-Session Evolution Callout */}
+              {evolutionEvent && (
+                <div
+                  data-testid="evolution-surge-banner"
+                  className="mt-3 w-full rounded-[14px] bg-[#0e121c]/90 border px-3 py-2 text-left animate-spring-reward"
+                  style={{ borderColor: `${evolutionEvent.accentHex}66` }}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                    <span style={{ color: evolutionEvent.accentHex }}>{evolutionEvent.symbol}</span>
+                    <span>{evolutionEvent.headline}</span>
+                  </div>
+                  <p className="text-[11px] text-[#aeb8cc] mt-0.5 leading-snug">
+                    {evolutionEvent.detail}
+                  </p>
+                </div>
+              )}
+            </KanjiAuraFrame>
+          </div>
 
           {hintsRevealed > 0 && (
             <div className="squircle-card p-5 space-y-3 animate-fade-up">

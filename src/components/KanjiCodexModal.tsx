@@ -3,6 +3,7 @@ import { Award, BookMarked, Languages, Search, Sparkles, X } from 'lucide-react'
 import { ALL_KANJI, getKanjiByChar, STAGE_METADATA } from '../data/kanjiCatalog';
 import {
   ALL_LEXICON_ENTRIES,
+  getHeroinesForKanji,
   getLexiconForKanji,
   LEXICON_DOMAIN_COUNTS,
   LEXICON_TOTAL_COUNT,
@@ -18,6 +19,7 @@ import {
 } from '../engine/scoring';
 import { KanjiEntry, KanjiProgress, LexiconDomain, StageNumber } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
+import { HeroineCircleAvatar, HEROINE_AVATAR_META, HeroineWordLabelRow } from './HeroineAvatarBadge';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
 import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 import { StrokePracticePad } from './StrokePracticePad';
@@ -73,6 +75,11 @@ export function KanjiCodexModal({
 
   const selectedLexiconWords = useMemo(
     () => (selectedKanji ? getLexiconForKanji(selectedKanji.char) : []),
+    [selectedKanji]
+  );
+
+  const selectedKanjiHeroines = useMemo(
+    () => (selectedKanji ? getHeroinesForKanji(selectedKanji.char) : []),
     [selectedKanji]
   );
 
@@ -146,14 +153,14 @@ export function KanjiCodexModal({
                 ? `Kanji Dossier · ${selectedKanji.char}`
                 : activeTab === 'lexicon'
                   ? `Manuscript Lexicon (${LEXICON_TOTAL_COUNT.toLocaleString()} Words)`
-                  : '1,000 Kanji Atlas'}
+                  : `${ALL_KANJI.length.toLocaleString()} Kanji Atlas`}
             </h2>
             <p className="text-xs text-[#8f99ad] mt-0.5">
               {selectedKanji
                 ? `${STAGE_METADATA[selectedKanji.stage].title} · ${selectedKanji.strokes} strokes · ${selectedKanji.jlpt} · Rank #${selectedKanji.freqRank}`
                 : activeTab === 'lexicon'
                   ? `${filteredLexicon.length.toLocaleString()} of ${LEXICON_TOTAL_COUNT.toLocaleString()} words · Daily (${LEXICON_DOMAIN_COUNTS.daily.toLocaleString()}), Shinto (${LEXICON_DOMAIN_COUNTS.shinto.toLocaleString()}), Anime (${LEXICON_DOMAIN_COUNTS.anime.toLocaleString()})`
-                  : `${filteredKanji.length} of 1,000 kanji shown · Click any character to inspect living auras, lexicon compounds & strokes`}
+                  : `${filteredKanji.length.toLocaleString()} of ${ALL_KANJI.length.toLocaleString()} kanji shown · Click any character to inspect living auras, lexicon compounds & strokes`}
             </p>
           </div>
 
@@ -176,7 +183,7 @@ export function KanjiCodexModal({
                       : 'text-[#8994a9] hover:text-white'
                   }`}
                 >
-                  Kanji Atlas (1,000)
+                  Kanji Atlas ({ALL_KANJI.length.toLocaleString()})
                 </button>
                 <button
                   type="button"
@@ -202,7 +209,7 @@ export function KanjiCodexModal({
                 onClick={() => setSelectedChar(null)}
                 className="squircle-btn px-3.5 py-2 text-xs font-medium text-[#cfd6e3] bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 whitespace-nowrap cursor-pointer"
               >
-                {activeTab === 'lexicon' ? 'Back to Lexicon' : 'All 1,000 Kanji'}
+                {activeTab === 'lexicon' ? 'Back to Lexicon' : `All ${ALL_KANJI.length.toLocaleString()} Kanji`}
               </button>
             )}
             <button
@@ -377,9 +384,9 @@ export function KanjiCodexModal({
               {/* Cross-Indexed Lexicon Words Containing This Kanji */}
               {selectedLexiconWords.length > 0 && (
                 <div className="squircle-card p-5">
-                  <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div className="text-xs text-[#8994a9]">
-                      Manuscript Lexicon Compounds ({selectedLexiconWords.length} words)
+                      Manuscript &amp; Heroine Compounds ({selectedLexiconWords.length} words)
                     </div>
                     <span className="text-[11px] font-mono text-[#f5d076] tabular-nums">
                       {
@@ -388,8 +395,36 @@ export function KanjiCodexModal({
                       forged
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-1">
-                    {selectedLexiconWords.slice(0, 24).map((w) => {
+
+                  {selectedKanjiHeroines.length > 0 && (
+                    <div
+                      data-testid="codex-kanji-heroines"
+                      className="mb-3 pb-3 border-b border-white/[0.07] flex flex-wrap items-center gap-2 text-xs text-[#b4bfd2]"
+                    >
+                      <span className="text-[11px] text-[#8994a9]">
+                        Appears in words used by:
+                      </span>
+                      {selectedKanjiHeroines.map(({ id, wordCount }) => {
+                        const hMeta = HEROINE_AVATAR_META[id];
+                        return (
+                          <span
+                            key={id}
+                            className="inline-flex items-center gap-1.5 pr-1"
+                            title={`This kanji appears in words used by: ${hMeta.name} (${wordCount} words)`}
+                          >
+                            <HeroineCircleAvatar heroineId={id} size="xs" />
+                            <span className="font-medium text-white">{hMeta.name}</span>
+                            <span className="text-[10px] font-mono text-[#8994a9] tabular-nums">
+                              ({wordCount})
+                            </span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
+                    {selectedLexiconWords.slice(0, 60).map((w) => {
                       const isForged = discoveredSet.has(w.id);
                       const dMeta = DOMAIN_META[w.domain];
                       return (
@@ -401,6 +436,7 @@ export function KanjiCodexModal({
                               : 'bg-[#11151e] border-white/[0.06]'
                           }`}
                         >
+                          <HeroineWordLabelRow heroines={w.heroines} compact />
                           <div className="flex items-baseline justify-between gap-2">
                             <span
                               className={`text-base font-[var(--font-jp)] font-medium ${
@@ -542,6 +578,7 @@ export function KanjiCodexModal({
                           }`}
                         >
                           <div className="min-w-0">
+                            <HeroineWordLabelRow heroines={entry.heroines} compact />
                             <div className="flex items-baseline gap-2.5 flex-wrap">
                               <span
                                 className={`font-[var(--font-jp)] text-lg font-semibold ${
@@ -634,14 +671,14 @@ export function KanjiCodexModal({
                     setVisibleLimit(120);
                   }}
                   placeholder="Search kanji, meaning, reading, or romaji..."
-                  aria-label="Search 1,000 Kanji"
+                  aria-label={`Search ${ALL_KANJI.length.toLocaleString()} Kanji`}
                   className="w-full pl-10 pr-4 py-2 rounded-[14px] bg-[#0c0f15] border border-white/10 text-sm text-white placeholder:text-[#6d7688] focus:outline-none focus:border-[#d9a441]/55"
                 />
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-1 p-1 rounded-[14px] bg-[#0c0f15] border border-white/[0.07]">
-                  {([0, 1, 2, 3, 4] as const).map((st) => (
+                  {([0, 1, 2, 3, 4, 5] as const).map((st) => (
                     <button
                       key={st}
                       type="button"

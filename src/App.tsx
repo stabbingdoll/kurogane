@@ -11,7 +11,11 @@ import {
   applyForgeEntryOutcome,
   applyForgeTriggered,
   applyMode1Outcome,
+  applyMode25ReverseOutcome,
   applyMode2Outcome,
+  applyMode2PromotionGateResult,
+  applyMode2WordMissReenable,
+  applyMode2WordOutcome,
   applyMode3Outcome,
   applySessionCompletion,
   applySpecializedOutcome,
@@ -28,9 +32,11 @@ import {
   RoundResultItem,
   StageNumber,
 } from './types/kanji';
+import { AuraShowcaseModal } from './components/AuraShowcaseModal';
 import { KanjiCodexModal } from './components/KanjiCodexModal';
 import { Mode1Arena } from './components/Mode1Arena';
 import { Mode2Arena } from './components/Mode2Arena';
+import { Mode2Workspace, Mode2WorkspaceTab } from './components/Mode2Workspace';
 import { Mode3Arena } from './components/Mode3Arena';
 import { RoundSummary } from './components/RoundSummary';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
@@ -38,6 +44,7 @@ import { StageHub } from './components/StageHub';
 
 type ActiveScreen =
   | { view: 'hub' }
+  | { view: 'mode2_workspace'; initialTab: Mode2WorkspaceTab }
   | { view: 'mode1'; stage: StageNumber; queue: KanjiEntry[]; roundCount: number }
   | {
       view: 'mode2' | 'mode2_5';
@@ -61,6 +68,7 @@ export default function App() {
   const [screen, setScreen] = useState<ActiveScreen>({ view: 'hub' });
   const [codexOpen, setCodexOpen] = useState(false);
   const [codexChar, setCodexChar] = useState<string | null>(null);
+  const [auraShowcaseOpen, setAuraShowcaseOpen] = useState(false);
 
   const strugglingCount = useMemo(
     () => getStrugglingKanji(ALL_KANJI, save.progress).length,
@@ -146,7 +154,7 @@ export default function App() {
 
   // Enter key on hub starts Mode 1 for selected stage
   useEffect(() => {
-    if (screen.view !== 'hub' || codexOpen) return;
+    if (screen.view !== 'hub' || codexOpen || auraShowcaseOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement) return;
       if (e.key === 'Enter') {
@@ -156,7 +164,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen.view, codexOpen, selectedStage, startMode]);
+  }, [screen.view, codexOpen, auraShowcaseOpen, selectedStage, startMode]);
 
   const handleMode1Answer = useCallback(
     (params: {
@@ -202,6 +210,31 @@ export default function App() {
       usedHint?: boolean;
     }) => {
       setSave((prev) => applyMode2Outcome(prev, params));
+    },
+    []
+  );
+
+  const handleMode2WordOutcome = useCallback(
+    (params: Parameters<typeof applyMode2WordOutcome>[1]) => {
+      setSave((prev) => applyMode2WordOutcome(prev, params));
+    },
+    []
+  );
+
+  const handleMode2WordMiss = useCallback((wordKey: string) => {
+    setSave((prev) => applyMode2WordMissReenable(prev, wordKey));
+  }, []);
+
+  const handleMode25ReverseOutcome = useCallback(
+    (params: Parameters<typeof applyMode25ReverseOutcome>[1]) => {
+      setSave((prev) => applyMode25ReverseOutcome(prev, params));
+    },
+    []
+  );
+
+  const handleMode2PromotionGate = useCallback(
+    (params: Parameters<typeof applyMode2PromotionGateResult>[1]) => {
+      setSave((prev) => applyMode2PromotionGateResult(prev, params));
     },
     []
   );
@@ -287,14 +320,30 @@ export default function App() {
             selectedStage={selectedStage}
             onSelectStage={setSelectedStage}
             onStartMode={startMode}
+            onOpenMode2Workspace={(initialTab) =>
+              setScreen({ view: 'mode2_workspace', initialTab })
+            }
             onStartSpecialized={startSpecializedLesson}
             onOpenCodex={() => {
               setCodexChar(null);
               setCodexOpen(true);
             }}
+            onOpenAuraShowcase={() => setAuraShowcaseOpen(true)}
             onExportSave={handleExportSave}
             onImportSave={handleImportSave}
             onResetProgress={handleResetProgress}
+          />
+        )}
+
+        {screen.view === 'mode2_workspace' && (
+          <Mode2Workspace
+            save={save}
+            initialTab={screen.initialTab}
+            onRecordMode2Outcome={handleMode2WordOutcome}
+            onRecordMode2Miss={handleMode2WordMiss}
+            onRecordMode25Outcome={handleMode25ReverseOutcome}
+            onRecordMode2PromotionGate={handleMode2PromotionGate}
+            onExit={() => setScreen({ view: 'hub' })}
           />
         )}
 
@@ -380,6 +429,18 @@ export default function App() {
           discoveredWordIds={save.discoveredWordIds}
           initialSelectedChar={codexChar}
           onClose={() => setCodexOpen(false)}
+        />
+      )}
+
+      {auraShowcaseOpen && (
+        <AuraShowcaseModal
+          progressMap={save.progress}
+          onClose={() => setAuraShowcaseOpen(false)}
+          onInspectKanji={(char) => {
+            setAuraShowcaseOpen(false);
+            setCodexChar(char);
+            setCodexOpen(true);
+          }}
         />
       )}
     </div>

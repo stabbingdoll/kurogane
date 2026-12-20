@@ -4,6 +4,7 @@ import {
   MasteryXpBreakdown,
   Mode1QuestionVariant,
 } from '../types/kanji';
+import { MODE2_BALANCE_CONFIG } from './balanceConfig';
 
 export interface RankTierDef {
   title: string;
@@ -219,7 +220,7 @@ export function computeMode1MasteryXp(input: Mode1XpInput): MasteryXpBreakdown {
   };
 }
 
-/** Unified Mastery XP for Mode 2 / 2.5 sentence mastery (favors solving new sentences cleanly). */
+/** Unified Mastery XP for Mode 2 / 2.5 sentence mastery (legacy helper kept for Mode 2 Stage Hub). */
 export function computeMode2MasteryXp(params: {
   score: number;
   skipped: boolean;
@@ -232,6 +233,102 @@ export function computeMode2MasteryXp(params: {
   const purist = !params.usedRomaji && params.score >= 95 ? 16 : 0;
   const streakMult = params.dailyStreak >= 2 ? 1 + Math.min(0.35, (params.dailyStreak - 1) * 0.05) : 1;
   return Math.round((base + purist) * streakMult);
+}
+
+export interface RebalancedMode2XpResult {
+  totalXp: number;
+  baseXp: number;
+  challengeBonusApplied: boolean;
+  repeatDecayApplied: boolean;
+  effectiveMultiplier: number;
+  notes: string[];
+}
+
+/**
+ * Rebalanced Mode 2.0 / 2.5 Mainframe XP economy:
+ * - Heavily nerfed base gains (14 XP new / 5 XP repeat vs legacy 52 / 18)
+ * - Scaled by creator-configurable globalMode2PointModifier (default 0.65)
+ * - Dampened by romaji (×0.80), hint use (×0.65), wrong taps (-25% each, floor ×0.25),
+ *   and same-day repeats (×0.50 / ×0.25)
+ * - Enhanced Difficulty zero-aid clean clear awards ×1.50 Mastery Challenge Bonus
+ */
+export function computeRebalancedMode2Xp(params: {
+  isNewSentence: boolean;
+  wrongAttempts: number;
+  usedHint: boolean;
+  usedRomaji: boolean;
+  sameDayRepeats: number;
+  isEnhancedNoAidClean: boolean;
+  globalPointModifier?: number;
+  auraPointModifier?: number;
+  skipped?: boolean;
+}): RebalancedMode2XpResult {
+  if (params.skipped) {
+    return {
+      totalXp: 0,
+      baseXp: 0,
+      challengeBonusApplied: false,
+      repeatDecayApplied: false,
+      effectiveMultiplier: 0,
+      notes: ['Skipped — 0 XP'],
+    };
+  }
+
+  const notes: string[] = [];
+  const baseXp = params.isNewSentence
+    ? MODE2_BALANCE_CONFIG.baseNewWordXp
+    : MODE2_BALANCE_CONFIG.baseReviewWordXp;
+  const qualityRatio = Math.max(
+    MODE2_BALANCE_CONFIG.wrongAttemptFloorMultiplier,
+    Math.min(1, 1 - params.wrongAttempts * MODE2_BALANCE_CONFIG.wrongAttemptPenaltyPerMiss)
+  );
+  const romajiFactor = params.usedRomaji ? MODE2_BALANCE_CONFIG.romajiAidMultiplier : 1.0;
+  const hintFactor = params.usedHint ? MODE2_BALANCE_CONFIG.hintAidMultiplier : 1.0;
+  const aidFactor = romajiFactor * hintFactor;
+
+  const repeatDecay =
+    params.sameDayRepeats <= 0
+      ? 1.0
+      : params.sameDayRepeats === 1
+        ? MODE2_BALANCE_CONFIG.sameDayRepeat1Multiplier
+        : MODE2_BALANCE_CONFIG.sameDayRepeat2PlusMultiplier;
+  const repeatDecayApplied = repeatDecay < 1.0;
+  if (repeatDecayApplied) {
+    notes.push(`Same-day repeat decay (×${repeatDecay.toFixed(2)})`);
+  }
+
+  const challengeBonusApplied = Boolean(params.isEnhancedNoAidClean && params.wrongAttempts === 0);
+  const challengeMult = challengeBonusApplied
+    ? MODE2_BALANCE_CONFIG.enhancedChallengeBonusMultiplier
+    : 1.0;
+  if (challengeBonusApplied) {
+    notes.push('Enhanced Difficulty Zero-Aid Bonus (+50%)');
+  }
+
+  const globalMod = Math.max(
+    0.15,
+    Math.min(2.0, params.globalPointModifier ?? MODE2_BALANCE_CONFIG.globalMode2PointModifier)
+  );
+  const auraMod = Math.max(0.25, Math.min(2.5, params.auraPointModifier ?? 1.0));
+  const effectiveMultiplier = Number(
+    (qualityRatio * aidFactor * repeatDecay * challengeMult * globalMod * auraMod).toFixed(3)
+  );
+
+  const totalXp = Math.max(1, Math.round(baseXp * effectiveMultiplier));
+  if (params.usedHint) notes.push(`Hint clarity dampener (×${MODE2_BALANCE_CONFIG.hintAidMultiplier.toFixed(2)})`);
+  if (params.usedRomaji && !challengeBonusApplied) {
+    notes.push(`Romaji aid dampener (×${MODE2_BALANCE_CONFIG.romajiAidMultiplier.toFixed(2)})`);
+  }
+  notes.push(`Economy modifier ×${globalMod.toFixed(2)}`);
+
+  return {
+    totalXp,
+    baseXp,
+    challengeBonusApplied,
+    repeatDecayApplied,
+    effectiveMultiplier,
+    notes,
+  };
 }
 
 /** Unified Mastery XP for Specialized Lesson redemption. */
