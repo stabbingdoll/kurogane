@@ -920,7 +920,10 @@ export function ReflectStageHub({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => onSelectSkin(activeSkin === 'reflect' ? 'classic' : 'reflect')}
+              onClick={() => {
+                const idx = UI_SKIN_ORDER.indexOf(activeSkin);
+                onSelectSkin(UI_SKIN_ORDER[(idx + 1) % UI_SKIN_ORDER.length]);
+              }}
               className="reflect-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#cfb8ff] whitespace-nowrap cursor-pointer"
             >
               <Palette className="w-3.5 h-3.5 text-[#ba9cff]" />

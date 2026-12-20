@@ -43,8 +43,10 @@ import { Mode3Arena } from './components/Mode3Arena';
 import { ReflectCosmicBackdrop } from './components/ReflectCosmicBackdrop';
 import { ReflectStageHub } from './components/ReflectStageHub';
 import { RoundSummary } from './components/RoundSummary';
+import { OgProfile1Hub } from './components/skins/OgProfile1Hub';
+import { OgProfile2Hub } from './components/skins/OgProfile2Hub';
+import { OgProfile3Hub } from './components/skins/OgProfile3Hub';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
-import { StageHub } from './components/StageHub';
 import { LiquidGlassFilterDefs } from './components/ui/LiquidButton';
 
 type ActiveScreen =
@@ -482,49 +484,31 @@ export default function App() {
 
       <main className="relative z-10 min-h-screen">
         {screen.view === 'hub' &&
-          (uiSkin === 'reflect' ? (
-            <ReflectStageHub
-              save={save}
-              selectedStage={selectedStage}
-              onSelectStage={setSelectedStage}
-              onStartMode={startMode}
-              onOpenMode2Workspace={(initialTab) =>
-                setScreen({ view: 'mode2_workspace', initialTab })
-              }
-              onStartSpecialized={startSpecializedLesson}
-              onOpenCodex={() => {
+          (() => {
+            const hubProps = {
+              save,
+              selectedStage,
+              onSelectStage: setSelectedStage,
+              onStartMode: startMode,
+              onOpenMode2Workspace: (initialTab: Mode2WorkspaceTab) =>
+                setScreen({ view: 'mode2_workspace', initialTab }),
+              onStartSpecialized: startSpecializedLesson,
+              onOpenCodex: () => {
                 setCodexChar(null);
                 setCodexOpen(true);
-              }}
-              onOpenAuraShowcase={() => setAuraShowcaseOpen(true)}
-              activeSkin={uiSkin}
-              onSelectSkin={setUiSkin}
-              onExportSave={handleExportSave}
-              onImportSave={handleImportSave}
-              onResetProgress={handleResetProgress}
-            />
-          ) : (
-            <StageHub
-              save={save}
-              selectedStage={selectedStage}
-              onSelectStage={setSelectedStage}
-              onStartMode={startMode}
-              onOpenMode2Workspace={(initialTab) =>
-                setScreen({ view: 'mode2_workspace', initialTab })
-              }
-              onStartSpecialized={startSpecializedLesson}
-              onOpenCodex={() => {
-                setCodexChar(null);
-                setCodexOpen(true);
-              }}
-              onOpenAuraShowcase={() => setAuraShowcaseOpen(true)}
-              activeSkin={uiSkin}
-              onSelectSkin={setUiSkin}
-              onExportSave={handleExportSave}
-              onImportSave={handleImportSave}
-              onResetProgress={handleResetProgress}
-            />
-          ))}
+              },
+              onOpenAuraShowcase: () => setAuraShowcaseOpen(true),
+              activeSkin: uiSkin,
+              onSelectSkin: setUiSkin,
+              onExportSave: handleExportSave,
+              onImportSave: handleImportSave,
+              onResetProgress: handleResetProgress,
+            };
+            if (uiSkin === 'reflect') return <ReflectStageHub {...hubProps} />;
+            if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} />;
+            if (uiSkin === 'profile3') return <OgProfile3Hub {...hubProps} />;
+            return <OgProfile1Hub {...hubProps} />;
+          })()}
 
         {screen.view === 'mode2_workspace' && (
           <Mode2Workspace

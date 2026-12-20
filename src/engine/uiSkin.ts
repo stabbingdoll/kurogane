@@ -1,4 +1,4 @@
-export type UiSkinId = 'reflect' | 'classic';
+export type UiSkinId = 'profile1' | 'profile2' | 'profile3' | 'reflect';
 
 export interface UiSkinMeta {
   id: UiSkinId;
@@ -8,32 +8,46 @@ export interface UiSkinMeta {
 }
 
 export const UI_SKINS: Record<UiSkinId, UiSkinMeta> = {
+  profile1: {
+    id: 'profile1',
+    name: 'Profile 1 (OG)',
+    shortName: 'Profile 1',
+    tagline: 'Original Kurogane anodized slate layout — ready for Profile 1 customization',
+  },
+  profile2: {
+    id: 'profile2',
+    name: 'Profile 2 (OG)',
+    shortName: 'Profile 2',
+    tagline: 'Original Kurogane anodized slate layout — ready for Profile 2 customization',
+  },
+  profile3: {
+    id: 'profile3',
+    name: 'Profile 3 (OG)',
+    shortName: 'Profile 3',
+    tagline: 'Original Kurogane anodized slate layout — ready for Profile 3 customization',
+  },
   reflect: {
     id: 'reflect',
     name: 'Cosmic Reflect',
     shortName: 'Reflect',
     tagline: 'Deep obsidian canvas, animated black hole horizon & frosted violet glass',
   },
-  classic: {
-    id: 'classic',
-    name: 'Kurogane Classic',
-    shortName: 'Classic',
-    tagline: 'Anodized dark slate workspace with Liquid Glass pills',
-  },
 };
 
-export const UI_SKIN_ORDER: UiSkinId[] = ['reflect', 'classic'];
+export const UI_SKIN_ORDER: UiSkinId[] = ['profile1', 'profile2', 'profile3', 'reflect'];
 
-const UI_SKIN_STORAGE_KEY = 'kurogane_ui_skin_v1';
+const UI_SKIN_STORAGE_KEY = 'kurogane_ui_skin_v2';
 
 export function loadSavedUiSkin(): UiSkinId {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return 'reflect';
+    if (typeof window === 'undefined' || !window.localStorage) return 'profile1';
     const raw = window.localStorage.getItem(UI_SKIN_STORAGE_KEY);
-    if (raw === 'classic' || raw === 'reflect') return raw;
-    return 'reflect';
+    if (raw === 'profile1' || raw === 'profile2' || raw === 'profile3' || raw === 'reflect') {
+      return raw;
+    }
+    return 'profile1';
   } catch {
-    return 'reflect';
+    return 'profile1';
   }
 }
 

@@ -854,6 +854,17 @@
   color: rgba(239, 237, 253, 0.66);
 }
 
+/* =========================================================================
+   OG PROFILE SKIN HOOKS (Profile 1, Profile 2, Profile 3)
+   All three start as the exact original Kurogane anodized dark slate theme
+   and are isolated by data-skin so each profile can be customized independently.
+   ========================================================================= */
+.metallic-canvas[data-skin="profile1"],
+.metallic-canvas[data-skin="profile2"],
+.metallic-canvas[data-skin="profile3"] {
+  /* Inherits exact original .metallic-canvas styling until customized per profile */
+}
+
 .kanji-monolith {
   border-radius: 30px;
   background:
