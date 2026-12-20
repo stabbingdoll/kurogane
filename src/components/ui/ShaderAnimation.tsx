@@ -11,8 +11,12 @@ export interface ShaderTuningParams {
   brightness: number;
   /** Ring line thickness & explosion glow */
   lineWidth: number;
-  /** RGB chromatic channel separation (0 = monochrome silver/white, higher = vivid rainbow) */
+  /** RGB chromatic channel separation (0 = monochrome, higher = vivid prismatic split) */
   chromaSplit: number;
+  /** Custom RGB channel multipliers (0.0 -> 2.0) for full color customization */
+  colorR: number;
+  colorG: number;
+  colorB: number;
   /** Contrast curve */
   contrast: number;
   /** Layer transparency (0.1 -> 1.0) */
@@ -28,13 +32,16 @@ export interface ShaderTuningParams {
 export const DEFAULT_SHADER_TUNING: ShaderTuningParams = {
   zoom: 0.95,
   cellSize: 0.44,
-  speed: 0.65,
+  speed: 0.85,
   brightness: 1.5,
   lineWidth: 0.0085,
   chromaSplit: 0.028,
+  colorR: 1.0,
+  colorG: 1.0,
+  colorB: 1.0,
   contrast: 1.05,
   opacity: 1.0,
-  durationMs: 2200,
+  durationMs: 1800,
   continuousLoop: false,
   blendMode: 'screen',
 };
@@ -45,13 +52,16 @@ export const SHADER_TUNING_PRESETS: Record<string, { label: string; params: Shad
     params: {
       zoom: 0.72,
       cellSize: 0.52,
-      speed: 0.85,
+      speed: 0.95,
       brightness: 1.85,
       lineWidth: 0.012,
       chromaSplit: 0.036,
+      colorR: 1.0,
+      colorG: 1.0,
+      colorB: 1.0,
       contrast: 1.15,
       opacity: 1.0,
-      durationMs: 2200,
+      durationMs: 1800,
       continuousLoop: false,
       blendMode: 'screen',
     },
@@ -61,13 +71,16 @@ export const SHADER_TUNING_PRESETS: Record<string, { label: string; params: Shad
     params: {
       zoom: 1.65,
       cellSize: 0.2,
-      speed: 0.28,
+      speed: 0.45,
       brightness: 1.0,
       lineWidth: 0.003,
       chromaSplit: 0.01,
+      colorR: 1.0,
+      colorG: 1.0,
+      colorB: 1.0,
       contrast: 1.0,
       opacity: 0.95,
-      durationMs: 3200,
+      durationMs: 2400,
       continuousLoop: false,
       blendMode: 'normal',
     },
@@ -77,29 +90,35 @@ export const SHADER_TUNING_PRESETS: Record<string, { label: string; params: Shad
     params: {
       zoom: 0.85,
       cellSize: 0.48,
-      speed: 0.75,
+      speed: 0.85,
       brightness: 1.45,
       lineWidth: 0.009,
       chromaSplit: 0.003,
+      colorR: 0.95,
+      colorG: 0.97,
+      colorB: 1.05,
       contrast: 1.25,
       opacity: 0.92,
-      durationMs: 2000,
+      durationMs: 1600,
       continuousLoop: false,
       blendMode: 'screen',
     },
   },
-  hyperNeon: {
-    label: 'Hyper Prism',
+  violetPulse: {
+    label: 'Cosmic Violet',
     params: {
-      zoom: 0.55,
-      cellSize: 0.62,
-      speed: 1.15,
-      brightness: 2.2,
-      lineWidth: 0.015,
-      chromaSplit: 0.055,
-      contrast: 1.2,
+      zoom: 0.68,
+      cellSize: 0.54,
+      speed: 0.95,
+      brightness: 1.9,
+      lineWidth: 0.013,
+      chromaSplit: 0.03,
+      colorR: 1.15,
+      colorG: 0.55,
+      colorB: 1.65,
+      contrast: 1.15,
       opacity: 1.0,
-      durationMs: 2000,
+      durationMs: 1800,
       continuousLoop: false,
       blendMode: 'screen',
     },
@@ -110,6 +129,11 @@ interface ShaderAnimationProps {
   className?: string;
   variant?: 'default' | 'explosive';
   tuning?: Partial<ShaderTuningParams>;
+  /**
+   * When true, plays STRICTLY ONE single expanding wave from center (no fract() wraparound!)
+   * and fades cleanly to black after the single shockwave clears the button.
+   */
+  oneShot?: boolean;
 }
 
 const VERTEX_SHADER = `
@@ -119,7 +143,7 @@ const VERTEX_SHADER = `
   }
 `;
 
-// Unified parametric GLSL fragment shader — updates all parameters live at 60/120fps with zero recompile!
+// Unified parametric GLSL fragment shader with true one-shot mode & live custom RGB tint
 const FRAGMENT_SHADER_PARAMETRIC = `
   #define TWO_PI 6.2831853072
   #define PI 3.14159265359
@@ -133,6 +157,8 @@ const FRAGMENT_SHADER_PARAMETRIC = `
   uniform float u_chromaSplit;
   uniform float u_brightness;
   uniform float u_contrast;
+  uniform vec3 u_tint;
+  uniform float u_oneShot;
 
   void main(void) {
     float scale = mix(min(resolution.x, resolution.y), max(resolution.x, resolution.y), 0.72);
@@ -142,15 +168,28 @@ const FRAGMENT_SHADER_PARAMETRIC = `
     vec3 color = vec3(0.0);
     for (int j = 0; j < 3; j++) {
       for (int i = 1; i <= 5; i++) {
-        float wave = fract(time - u_chromaSplit * float(j) + float(i) * 0.022) * 3.8;
+        float phase = time - u_chromaSplit * float(j) + float(i) * 0.022;
+        float wave;
+        float energy = 1.0;
+
+        if (u_oneShot > 0.5) {
+          // STRICT SINGLE BURST: expands ONCE from 0 -> outer edge and fades cleanly without ever repeating!
+          if (phase <= 0.0 || phase > 1.15) continue;
+          wave = phase * 3.8;
+          energy = smoothstep(0.0, 0.06, phase) * (1.0 - smoothstep(0.82, 1.12, phase));
+        } else {
+          // Continuous loop mode
+          wave = fract(phase) * 3.8;
+        }
+
         float cells = mod(uv.x + uv.y, max(0.05, u_cellSize));
         float d = max(0.01, abs(wave - length(uv) + cells));
-        color[j] += (u_lineWidth * float(i * i)) / d;
+        color[j] += ((u_lineWidth * float(i * i)) / d) * energy;
       }
     }
 
-    // Apply brightness & contrast curve cleanly
-    color = max(color, 0.0) * u_brightness;
+    // Apply custom RGB tint, brightness, and contrast cleanly
+    color = max(color, 0.0) * u_tint * u_brightness;
     color = color / (1.0 + color * 0.32);
     color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / max(0.25, u_contrast)));
 
@@ -161,12 +200,13 @@ const FRAGMENT_SHADER_PARAMETRIC = `
 /**
  * Saved Chromatic Ripple Shader Animation.
  * Supports real-time uniform tuning (zoom, cell size, speed, brightness, line width,
- * RGB split, contrast) with zero WebGL re-initialization while dragging sliders!
+ * RGB split, custom RGB tint, contrast) and strict single-burst oneShot playback.
  */
 export function ShaderAnimation({
   className = 'w-full h-full',
   variant = 'explosive',
   tuning,
+  oneShot = false,
 }: ShaderAnimationProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -178,6 +218,8 @@ export function ShaderAnimation({
   // Keep latest tuning in a ref so the 60/120fps render loop reads updates live without resetting WebGL
   const tuningRef = useRef<ShaderTuningParams>(resolved);
   tuningRef.current = resolved;
+  const oneShotRef = useRef<boolean>(oneShot);
+  oneShotRef.current = oneShot;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -233,6 +275,8 @@ export function ShaderAnimation({
     const chromaLoc = gl.getUniformLocation(program, 'u_chromaSplit');
     const brightLoc = gl.getUniformLocation(program, 'u_brightness');
     const contrastLoc = gl.getUniformLocation(program, 'u_contrast');
+    const tintLoc = gl.getUniformLocation(program, 'u_tint');
+    const oneShotLoc = gl.getUniformLocation(program, 'u_oneShot');
 
     gl.useProgram(program);
     gl.enableVertexAttribArray(posLoc);
@@ -255,7 +299,8 @@ export function ShaderAnimation({
 
     let rafId = 0;
     let lastMs = performance.now();
-    let accumTime = 0.04;
+    // Start cleanly at 0.0 for strict single burst so wave erupts from center once
+    let accumTime = oneShotRef.current ? 0.0 : 0.04;
 
     const animate = (now: number) => {
       const dt = Math.min(0.1, Math.max(0, (now - lastMs) * 0.001));
@@ -263,7 +308,16 @@ export function ShaderAnimation({
 
       if (!document.hidden) {
         const p = tuningRef.current;
-        accumTime += dt * p.speed;
+        const isOneShot = oneShotRef.current;
+
+        if (isOneShot) {
+          // Scale single-burst phase cleanly across durationMs (and speed multiplier)
+          const secDur = Math.max(0.35, p.durationMs / 1000);
+          accumTime += (dt / secDur) * 1.15 * Math.max(0.3, p.speed);
+        } else {
+          accumTime += dt * p.speed;
+        }
+
         gl.uniform2f(resLoc, canvas.width, canvas.height);
         gl.uniform1f(timeLoc, accumTime);
         gl.uniform1f(zoomLoc, p.zoom);
@@ -272,7 +326,14 @@ export function ShaderAnimation({
         gl.uniform1f(chromaLoc, p.chromaSplit);
         gl.uniform1f(brightLoc, p.brightness);
         gl.uniform1f(contrastLoc, p.contrast);
+        gl.uniform3f(tintLoc, p.colorR, p.colorG, p.colorB);
+        gl.uniform1f(oneShotLoc, isOneShot ? 1.0 : 0.0);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+        // Stop requesting frames once the single burst has completely exited
+        if (isOneShot && accumTime > 1.35) {
+          return;
+        }
       }
       rafId = window.requestAnimationFrame(animate);
     };

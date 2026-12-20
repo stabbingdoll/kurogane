@@ -71,6 +71,9 @@ function loadSavedShaderTuning(): ShaderTuningParams {
       brightness: Number.isFinite(parsed.brightness) ? Number(parsed.brightness) : DEFAULT_SHADER_TUNING.brightness,
       lineWidth: Number.isFinite(parsed.lineWidth) ? Number(parsed.lineWidth) : DEFAULT_SHADER_TUNING.lineWidth,
       chromaSplit: Number.isFinite(parsed.chromaSplit) ? Number(parsed.chromaSplit) : DEFAULT_SHADER_TUNING.chromaSplit,
+      colorR: Number.isFinite(parsed.colorR) ? Number(parsed.colorR) : DEFAULT_SHADER_TUNING.colorR,
+      colorG: Number.isFinite(parsed.colorG) ? Number(parsed.colorG) : DEFAULT_SHADER_TUNING.colorG,
+      colorB: Number.isFinite(parsed.colorB) ? Number(parsed.colorB) : DEFAULT_SHADER_TUNING.colorB,
       contrast: Number.isFinite(parsed.contrast) ? Number(parsed.contrast) : DEFAULT_SHADER_TUNING.contrast,
       opacity: Number.isFinite(parsed.opacity) ? Number(parsed.opacity) : DEFAULT_SHADER_TUNING.opacity,
       durationMs: Number.isFinite(parsed.durationMs) ? Number(parsed.durationMs) : DEFAULT_SHADER_TUNING.durationMs,
@@ -80,6 +83,28 @@ function loadSavedShaderTuning(): ShaderTuningParams {
   } catch {
     return DEFAULT_SHADER_TUNING;
   }
+}
+
+function rgbMultipliersToHex(r: number, g: number, b: number): string {
+  const toByte = (v: number) => Math.max(0, Math.min(255, Math.round((v / 1.5) * 255)));
+  return (
+    '#' +
+    [toByte(r), toByte(g), toByte(b)]
+      .map((n) => n.toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+function hexToRgbMultipliers(hex: string): { colorR: number; colorG: number; colorB: number } {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16) || 0;
+  const g = parseInt(clean.slice(2, 4), 16) || 0;
+  const b = parseInt(clean.slice(4, 6), 16) || 0;
+  return {
+    colorR: Number(((r / 255) * 1.5).toFixed(2)),
+    colorG: Number(((g / 255) * 1.5).toFixed(2)),
+    colorB: Number(((b / 255) * 1.5).toFixed(2)),
+  };
 }
 
 function loadSavedStageRounds(): Partial<Record<StageNumber, number>> {
@@ -124,9 +149,10 @@ export function OgProfile2Hub({
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [shaderTuning, setShaderTuning] = useState<ShaderTuningParams>(() => loadSavedShaderTuning());
   const [tunerOpen, setTunerOpen] = useState(false);
-  const [livePreviewInTuner, setLivePreviewInTuner] = useState(true);
+  const [livePreviewInTuner, setLivePreviewInTuner] = useState(false);
   const [copiedPreset, setCopiedPreset] = useState(false);
   const [shaderBurst, setShaderBurst] = useState<{ stage: StageNumber; key: number } | null>(null);
+  const burstSeqRef = useRef(0);
   const burstTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -150,17 +176,27 @@ export function OgProfile2Hub({
     };
   }, []);
 
-  const handleStagePress = (st: StageNumber) => {
-    onSelectStage(st);
-    setShaderBurst({ stage: st, key: Date.now() });
+  const triggerSingleBurst = (st: StageNumber) => {
+    // Pause continuous preview so the one-shot burst ALWAYS replays visibly from t = 0
+    setLivePreviewInTuner(false);
+    burstSeqRef.current += 1;
+    const nextKey = burstSeqRef.current;
+    setShaderBurst({ stage: st, key: nextKey });
     if (burstTimerRef.current !== null) {
       window.clearTimeout(burstTimerRef.current);
     }
+    // Unmount cleanly right after the single burst finishes
+    const clearAfterMs = Math.max(450, Math.round(shaderTuning.durationMs / Math.max(0.3, shaderTuning.speed)) + 160);
+    burstTimerRef.current = window.setTimeout(() => {
+      setShaderBurst((curr) => (curr?.key === nextKey ? null : curr));
+      burstTimerRef.current = null;
+    }, clearAfterMs);
+  };
+
+  const handleStagePress = (st: StageNumber) => {
+    onSelectStage(st);
     if (!shaderTuning.continuousLoop) {
-      burstTimerRef.current = window.setTimeout(() => {
-        setShaderBurst(null);
-        burstTimerRef.current = null;
-      }, shaderTuning.durationMs);
+      triggerSingleBurst(st);
     }
   };
 
@@ -520,9 +556,10 @@ export function OgProfile2Hub({
             const meta = STAGE_METADATA[st];
             const stats = stageStats[st];
             const isSelected = selectedStage === st;
-            const isContinuous = isSelected && (shaderTuning.continuousLoop || (tunerOpen && livePreviewInTuner));
             const isBursting = shaderBurst?.stage === st;
-            const isShaderPlaying = isContinuous || isBursting;
+            const isContinuous =
+              !isBursting && isSelected && (shaderTuning.continuousLoop || (tunerOpen && livePreviewInTuner));
+            const isShaderPlaying = isBursting || isContinuous;
             const pct = Math.round((stats.acquainted / stats.total) * 100);
 
             return (
@@ -537,22 +574,23 @@ export function OgProfile2Hub({
                   isSelected ? 'opacity-100' : 'opacity-85 hover:opacity-100'
                 }`}
               >
-                {/* Live Tunable Chromatic Cell Shader on Stage Press (or Continuous Live Preview) */}
+                {/* Live Tunable Chromatic Cell Shader: Strict Single One-Shot Burst on Click (or Continuous Loop when enabled) */}
                 {isShaderPlaying && (
                   <span
-                    key={isContinuous ? `continuous-${st}` : (shaderBurst?.key ?? st)}
+                    key={isBursting ? `burst-${shaderBurst.key}` : `continuous-${st}`}
                     data-testid={`profile2-stage-shader-${st}`}
                     aria-hidden="true"
                     className={`pointer-events-none absolute inset-0 z-0 ${
-                      !isContinuous ? 'animate-shader-burst' : ''
-                    } ${shaderTuning.blendMode === 'screen' ? 'mix-blend-screen' : ''}`}
-                    style={{
-                      opacity: isContinuous ? shaderTuning.opacity : undefined,
-                      animationDuration: !isContinuous ? `${shaderTuning.durationMs}ms` : undefined,
-                      ['--shader-peak-opacity' as string]: shaderTuning.opacity,
-                    }}
+                      shaderTuning.blendMode === 'screen' ? 'mix-blend-screen' : ''
+                    }`}
+                    style={{ opacity: shaderTuning.opacity }}
                   >
-                    <ShaderAnimation variant="explosive" tuning={shaderTuning} className="w-full h-full" />
+                    <ShaderAnimation
+                      variant="explosive"
+                      tuning={shaderTuning}
+                      oneShot={isBursting}
+                      className="w-full h-full"
+                    />
                   </span>
                 )}
 
@@ -892,17 +930,93 @@ export function OgProfile2Hub({
             </button>
           </div>
 
-          {/* Live Stage Preview Card inside Tuner + Quick Presets */}
-          <div className="relative h-16 w-full rounded-[12px] overflow-hidden border border-white/15 bg-black flex items-center justify-center">
+          {/* Live Stage Preview Card inside Tuner (Click to Replay Single Burst!) */}
+          <button
+            type="button"
+            onClick={() => triggerSingleBurst(selectedStage)}
+            className="relative h-16 w-full rounded-[12px] overflow-hidden border border-white/15 bg-black flex items-center justify-center cursor-pointer group"
+          >
             <span
+              key={shaderBurst ? `preview-burst-${shaderBurst.key}` : 'preview-loop'}
               className={`absolute inset-0 ${shaderTuning.blendMode === 'screen' ? 'mix-blend-screen' : ''}`}
               style={{ opacity: shaderTuning.opacity }}
             >
-              <ShaderAnimation variant="explosive" tuning={shaderTuning} className="w-full h-full" />
+              <ShaderAnimation
+                variant="explosive"
+                tuning={shaderTuning}
+                oneShot={Boolean(shaderBurst)}
+                className="w-full h-full"
+              />
             </span>
             <span className="relative z-10 text-xs font-semibold text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.95)]">
-              Live Button Preview · Stage {['I', 'II', 'III', 'IV', 'V'][selectedStage - 1]}
+              {shaderBurst
+                ? `Bursting Once · Stage ${['I', 'II', 'III', 'IV', 'V'][selectedStage - 1]}`
+                : `Live Preview · Click to Replay Burst`}
             </span>
+          </button>
+
+          {/* Custom RGB Color Controls + Quick Color Swatches */}
+          <div className="space-y-2 pt-1 pb-2 border-b border-white/[0.08]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-[#a1a1aa]">
+                Custom RGB Tint
+              </span>
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#d4d4d8] cursor-pointer">
+                <span>Pick</span>
+                <input
+                  type="color"
+                  value={rgbMultipliersToHex(shaderTuning.colorR, shaderTuning.colorG, shaderTuning.colorB)}
+                  onChange={(e) => updateTuning(hexToRgbMultipliers(e.target.value))}
+                  className="w-6 h-5 rounded border border-white/20 bg-transparent p-0 cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: 'White', r: 1.0, g: 1.0, b: 1.0, dot: '#ffffff' },
+                { label: 'Violet', r: 1.1, g: 0.45, b: 1.7, dot: '#a855f7' },
+                { label: 'Crimson', r: 1.7, g: 0.35, b: 0.45, dot: '#f43f5e' },
+                { label: 'Cyan', r: 0.35, g: 1.35, b: 1.7, dot: '#22d3ee' },
+                { label: 'Gold', r: 1.6, g: 1.2, b: 0.35, dot: '#f5d076' },
+                { label: 'Sakura', r: 1.6, g: 0.65, b: 1.15, dot: '#f472b6' },
+              ].map((sw) => (
+                <button
+                  key={sw.label}
+                  type="button"
+                  onClick={() => updateTuning({ colorR: sw.r, colorG: sw.g, colorB: sw.b })}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.10] text-[#e4e4e7] cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: sw.dot }} />
+                  {sw.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 pt-0.5">
+              {[
+                { label: 'R', key: 'colorR' as const, accent: '#f87171' },
+                { label: 'G', key: 'colorG' as const, accent: '#4ade80' },
+                { label: 'B', key: 'colorB' as const, accent: '#60a5fa' },
+              ].map((ch) => (
+                <label key={ch.key} className="block space-y-0.5">
+                  <div className="flex items-center justify-between text-[10px] font-mono">
+                    <span style={{ color: ch.accent }}>{ch.label}</span>
+                    <span className="text-white tabular-nums">{shaderTuning[ch.key].toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2.0}
+                    step={0.05}
+                    value={shaderTuning[ch.key]}
+                    onChange={(e) => updateTuning({ [ch.key]: Number(e.target.value) })}
+                    className="w-full h-1.5 rounded-lg cursor-pointer"
+                    style={{ accentColor: ch.accent }}
+                  />
+                </label>
+              ))}
+            </div>
           </div>
 
           {/* 1-Click Presets */}
@@ -1051,10 +1165,10 @@ export function OgProfile2Hub({
             </button>
             <button
               type="button"
-              onClick={() => handleStagePress(selectedStage)}
-              className="px-2.5 py-1.5 rounded-[9px] border bg-white/[0.08] border-white/20 text-white hover:bg-white/15 cursor-pointer font-medium"
+              onClick={() => triggerSingleBurst(selectedStage)}
+              className="px-2.5 py-1.5 rounded-[9px] border bg-white/[0.10] border-white/25 text-white hover:bg-white/20 cursor-pointer font-medium"
             >
-              Replay Burst
+              Replay Burst (1×)
             </button>
           </div>
 
