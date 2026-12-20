@@ -75,9 +75,9 @@ export const HEROINE_SORT_OPTIONS: Array<{
   },
   {
     key: 'cross_character',
-    label: 'Cross-Character Overlap',
-    shortLabel: 'Cross-Heroine',
-    description: 'Kanji shared across 2 or all 3 heroines (ideal for Black Hole Aura)',
+    label: 'Cross-Bishoujo Overlap',
+    shortLabel: 'Cross-Bishoujo',
+    description: 'Kanji shared across 2 or all 3 bishoujo (ideal for Black Hole Aura)',
   },
   {
     key: 'understanding_depth',
@@ -89,7 +89,7 @@ export const HEROINE_SORT_OPTIONS: Array<{
     key: 'pillar_order',
     label: 'Original Catalog Order',
     shortLabel: 'Default Order',
-    description: 'Curated heroine pillar sequence',
+    description: 'Curated bishoujo pillar sequence',
   },
 ];
 
@@ -947,8 +947,11 @@ export function buildMode25Round(
   targetMemory: Mode2WordMemory,
   allEarned: Mode2WordMemory[],
   seed: number,
-  r2LiveKeys?: ReadonlySet<string>
+  r2LiveKeys?: ReadonlySet<string>,
+  optionCount: number = 4,
+  rng?: () => number
 ): Mode25RoundPayload {
+  const desiredOptions = Math.max(4, Math.min(6, Math.round(optionCount || 4)));
   const targetCard = resolveCardForMemory(targetMemory, r2LiveKeys);
   const targetWorld = STARTER_CHARACTER_WORLDS[targetMemory.characterId];
 
@@ -973,8 +976,9 @@ export function buildMode25Round(
   const usedTargetChars = new Set<string>([targetMemory.targetChar]);
 
   // 1. Prefer other earned Mode 2.5 memories with different kanji as distractors
-  for (const cand of allEarned) {
-    if (options.length >= 4) break;
+  const earnedPool = rng ? fisherYatesShuffle(allEarned, rng) : allEarned;
+  for (const cand of earnedPool) {
+    if (options.length >= desiredOptions) break;
     if (usedWords.has(cand.word) || usedTargetChars.has(cand.targetChar)) continue;
     usedWords.add(cand.word);
     usedTargetChars.add(cand.targetChar);
@@ -999,7 +1003,7 @@ export function buildMode25Round(
   // 2. Fill any remaining distractor slots from curated Mode 2 cards with distinct target kanji
   let cursor = Math.abs(seed * 7 + targetMemory.targetChar.charCodeAt(0)) % BETA_MODE2_CARDS.length;
   let guard = 0;
-  while (options.length < 4 && guard < BETA_MODE2_CARDS.length * 2) {
+  while (options.length < desiredOptions && guard < BETA_MODE2_CARDS.length * 2) {
     guard += 1;
     const c = BETA_MODE2_CARDS[cursor % BETA_MODE2_CARDS.length];
     cursor += 3;
@@ -1024,10 +1028,17 @@ export function buildMode25Round(
     });
   }
 
-  // Deterministic shuffle
-  for (let i = options.length - 1; i > 0; i--) {
-    const j = Math.abs(seed * 19 + i * 13 + targetMemory.targetChar.charCodeAt(0)) % (i + 1);
-    [options[i], options[j]] = [options[j], options[i]];
+  // Shuffle (true Fisher-Yates when rng provided; deterministic otherwise)
+  if (rng) {
+    for (let i = options.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [options[i], options[j]] = [options[j], options[i]];
+    }
+  } else {
+    for (let i = options.length - 1; i > 0; i--) {
+      const j = Math.abs(seed * 19 + i * 13 + targetMemory.targetChar.charCodeAt(0)) % (i + 1);
+      [options[i], options[j]] = [options[j], options[i]];
+    }
   }
 
   return {
@@ -1035,6 +1046,54 @@ export function buildMode25Round(
     targetCard,
     options,
   };
+}
+
+/**
+ * Builds a contained Mode 2.5 session queue of length `roundCount` filtered by Bishoujo,
+ * prioritizing failing/shaky kanji and least-recently-played sentences without immediate repeats.
+ */
+export function buildMode25ContainedQueue(
+  save: PlayerSaveData,
+  roundCount: number,
+  bishoujoFilter: Mode2HeroineFilter = 'all',
+  rng: () => number = Math.random
+): Mode2WordMemory[] {
+  const earned = getEligibleMode25Memories(save).filter((m) =>
+    bishoujoFilter === 'all' ? true : m.characterId === bishoujoFilter
+  );
+  if (earned.length === 0) return [];
+
+  const desired = Math.max(1, Math.round(roundCount));
+  // Prioritize failing/shaky kanji first, then least-recently played
+  const ordered = [...earned].sort((a, b) => {
+    const pA = evaluateKanjiPsychometrics(save.progress[a.targetChar]);
+    const pB = evaluateKanjiPsychometrics(save.progress[b.targetChar]);
+    const urgA = pA.status === 'failing' ? 2 : pA.status === 'shaky' ? 1 : 0;
+    const urgB = pB.status === 'failing' ? 2 : pB.status === 'shaky' ? 1 : 0;
+    if (urgB !== urgA) return urgB - urgA;
+    return a.lastPlayedAt - b.lastPlayedAt;
+  });
+
+  if (desired <= ordered.length) {
+    const windowSize = Math.min(ordered.length, Math.max(desired + 3, Math.round(desired * 1.5)));
+    return fisherYatesShuffle(ordered.slice(0, windowSize), rng).slice(0, desired);
+  }
+
+  // If desired > earned.length, cycle cleanly without back-to-back repeats
+  const out: Mode2WordMemory[] = [];
+  let lastKey: string | null = null;
+  while (out.length < desired) {
+    const cycle = fisherYatesShuffle(ordered, rng);
+    if (lastKey && cycle.length > 1 && cycle[0].wordKey === lastKey) {
+      [cycle[0], cycle[1]] = [cycle[1], cycle[0]];
+    }
+    for (const item of cycle) {
+      if (out.length >= desired) break;
+      out.push(item);
+      lastKey = item.wordKey;
+    }
+  }
+  return out;
 }
 
 // =============================================================================

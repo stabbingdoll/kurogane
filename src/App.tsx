@@ -268,6 +268,35 @@ export default function App() {
     [selectedStage]
   );
 
+  const handleMode25SessionComplete = useCallback(
+    (params: {
+      rounds: number;
+      averageScore: number;
+      perfectCount: number;
+      totalPoints: number;
+      xpEarned: number;
+      lostCount?: number;
+      grade?: string;
+      avgMisses?: number;
+    }) => {
+      setSave((prev) =>
+        applySessionCompletion(prev, {
+          stage: selectedStage,
+          mode: 'mode2_5',
+          rounds: params.rounds,
+          averageScore: params.averageScore,
+          perfectCount: params.perfectCount,
+          totalPoints: params.totalPoints,
+          xpEarned: params.xpEarned,
+          lostCount: params.lostCount,
+          grade: params.grade,
+          avgMisses: params.avgMisses,
+        })
+      );
+    },
+    [selectedStage]
+  );
+
   const handleSpecializedOutcome = useCallback(
     (params: {
       char: string;
@@ -373,6 +402,7 @@ export default function App() {
             onRecordMode25Outcome={handleMode25ReverseOutcome}
             onRecordMode2PromotionGate={handleMode2PromotionGate}
             onCompleteMode2Session={handleMode2SessionComplete}
+            onCompleteMode25Session={handleMode25SessionComplete}
             onExit={() => setScreen({ view: 'hub' })}
           />
         )}

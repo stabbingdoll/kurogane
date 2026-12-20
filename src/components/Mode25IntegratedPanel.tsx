@@ -1,70 +1,184 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Flame,
   Languages,
+  Layers,
   Lightbulb,
+  Lock,
+  Play,
   RotateCcw,
+  ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
+  Timer,
+  Trophy,
+  XCircle,
+  Zap,
 } from 'lucide-react';
 import { resolveChibiMood, sanitizeRomajiDisplay } from '../data/betaMode2Mock';
-import { evaluateKanjiAuras, detectAuraEvolution, AuraEvolutionEvent } from '../engine/auras';
+import { STARTER_CHARACTER_WORLDS } from '../data/characterWorlds/characterWorlds';
+import { AuraEvolutionEvent, detectAuraEvolution, evaluateKanjiAuras } from '../engine/auras';
+import { getMasteryRank } from '../engine/masteryXp';
 import {
+  computeMode25DifficultyMultiplier,
+  computeMode25SentenceParMs,
+  evaluateKanjiPsychometrics,
+  evaluateMode25RoundPerformance,
+  getMode25MaxAttempts,
+} from '../engine/mode2Psychometrics';
+import {
+  buildMode25ContainedQueue,
   buildMode25HistoryHint1,
   buildMode25Round,
-  buildMode25SessionQueue,
   buildPersonalityWholeWordHint,
   computeKanjiUnderstanding,
+  computeMode2SessionGrade,
   getEligibleMode25Memories,
   Mode25RoundPayload,
   Mode25SentenceOption,
+  Mode2HeroineFilter,
+  Mode2SessionDifficulty,
+  Mode2SessionRoundResult,
 } from '../engine/mode2SmartEngine';
 import { applyMode25ReverseOutcome } from '../engine/storage';
-import { PlayerSaveData } from '../types/kanji';
+import { Mode2WordMemory, PlayerSaveData } from '../types/kanji';
 import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 import { ChibiOverrideBubble, KurohaChibiMascot } from './KurohaChibiMascot';
+
+type Mode25PlayPhase = 'setup' | 'playing' | 'summary';
+type Mode25SentenceCount = 4 | 6;
+
+interface Mode25SessionConfig {
+  roundCount: number;
+  difficulty: Mode2SessionDifficulty;
+  sentenceCount: Mode25SentenceCount;
+  bishoujoFilter: Mode2HeroineFilter;
+  showRomaji: boolean;
+}
+
+interface Mode25RoundFeedback {
+  baseScore: number;
+  speedBonus: number;
+  score: number;
+  xpEarned: number;
+  lost: boolean;
+  gaveUp: boolean;
+  enhancedBonus: boolean;
+  choiceMultiplier: number;
+  elapsedMs: number;
+  parMs: number;
+  paceRatio: number;
+  ratingLabel: string;
+}
+
+const MODE25_PREFS_KEY = 'kurogane_mode25_session_prefs_v1';
+const MODE25_ROUND_OPTIONS = [5, 8, 10, 15, 20] as const;
+
+const DEFAULT_MODE25_CONFIG: Mode25SessionConfig = {
+  roundCount: 8,
+  difficulty: 'adaptive',
+  sentenceCount: 4,
+  bishoujoFilter: 'all',
+  showRomaji: true,
+};
+
+function loadMode25Prefs(): Mode25SessionConfig {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_MODE25_CONFIG;
+    const raw = window.localStorage.getItem(MODE25_PREFS_KEY);
+    if (!raw) return DEFAULT_MODE25_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<Mode25SessionConfig>;
+    const roundNum = Number(parsed.roundCount);
+    const roundCount = Number.isFinite(roundNum) && roundNum >= 1 && roundNum <= 25 ? Math.round(roundNum) : 8;
+    const difficulty: Mode2SessionDifficulty =
+      parsed.difficulty === 'guided' || parsed.difficulty === 'adaptive' || parsed.difficulty === 'hard'
+        ? parsed.difficulty
+        : 'adaptive';
+    const sentenceCount: Mode25SentenceCount = parsed.sentenceCount === 6 ? 6 : 4;
+    const bishoujoFilter: Mode2HeroineFilter =
+      parsed.bishoujoFilter === 'kuroha' ||
+      parsed.bishoujoFilter === 'hina' ||
+      parsed.bishoujoFilter === 'shiori'
+        ? parsed.bishoujoFilter
+        : 'all';
+    return {
+      roundCount,
+      difficulty,
+      sentenceCount,
+      bishoujoFilter,
+      showRomaji: typeof parsed.showRomaji === 'boolean' ? parsed.showRomaji : true,
+    };
+  } catch {
+    return DEFAULT_MODE25_CONFIG;
+  }
+}
+
+function saveMode25Prefs(cfg: Mode25SessionConfig): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(MODE25_PREFS_KEY, JSON.stringify(cfg));
+    }
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
 
 interface Mode25IntegratedPanelProps {
   save: PlayerSaveData;
   r2LiveKeys: Set<string>;
   onRecordMode25Outcome: (params: Parameters<typeof applyMode25ReverseOutcome>[1]) => void;
+  onCompleteMode25Session?: (params: {
+    rounds: number;
+    averageScore: number;
+    perfectCount: number;
+    totalPoints: number;
+    xpEarned: number;
+    lostCount?: number;
+    grade?: string;
+    avgMisses?: number;
+  }) => void;
   onJumpToMode2: () => void;
   onReviewKanjiInMode2?: (targetChar: string) => void;
+  onExit?: () => void;
 }
 
 /**
- * Merged Mode 2.5 Reverse Match inside Mode 2:
- * - Strictly tailored to sentences the user has already solved with good accuracy in Mode 2.
- * - Active round is snapshotted in state so saving an outcome NEVER mutates or swaps the current
- *   kanji or sentence choices mid-round!
- * - Heroine stays hidden initially (hintStage === 0).
- * - Hint is ALWAYS available with 2 stages:
- *   1) Hint 1: Heroine owning the correct sentence bursts in with her 魔法少女 きらきら animation
- *      and comments on the player's history with that word (rare, frequent, struggled, fast, strong).
- *   2) Hint 2: Heroine switches to her Explaining stance and gives a whole-word clue in her personal slang.
- * - Clean solves evolve the Mode 2.5 Exclusive Resonance Echo aura directly in the live profile.
+ * Upgraded Mode 2.5 Reverse Synthesis Arena:
+ * - Contained, customizable sessions (Setup -> Playing -> Graded S-F Summary)
+ * - Identical psychometric foundation as Mode 2.0:
+ *   * Pretesting gate: Attempt 1 mandatory before "I Don't Know (0 pts)" unlocks
+ *   * Scaled attempt cap (4 sentences -> 2 tries; 6 sentences -> 3 tries) with strict 0 pts / 0 XP loss
+ *   * Sentence-reading Hick-Hyman speed par + Shannon XP multiplier + Hard Zero-Aid (+50% XP)
+ *   * Live Beta-Binomial Bayesian recall, EWMA misses/pace, and FSRS memory stability/lapses
+ *   * 2-stage Bishoujo summon hints (きらきら telemetry entrance -> slang whole-word clue)
  */
 export function Mode25IntegratedPanel({
   save,
   r2LiveKeys,
   onRecordMode25Outcome,
+  onCompleteMode25Session,
   onJumpToMode2,
   onReviewKanjiInMode2,
+  onExit,
 }: Mode25IntegratedPanelProps) {
   const earnedMemories = useMemo(() => getEligibleMode25Memories(save), [save]);
-  const [activeRound, setActiveRound] = useState<Mode25RoundPayload | null>(() => {
-    const initialQueue = buildMode25SessionQueue(getEligibleMode25Memories(save));
-    const first = initialQueue[0];
-    return first ? buildMode25Round(first, initialQueue, 1, r2LiveKeys) : null;
-  });
-  const upcomingQueueRef = useRef<string[]>(
-    buildMode25SessionQueue(earnedMemories)
-      .slice(1)
-      .map((m) => m.wordKey)
-  );
-  const seedRef = useRef<number>(2);
+  const liveRankInfo = useMemo(() => getMasteryRank(save.totalXp), [save.totalXp]);
 
-  const [showRomaji, setShowRomaji] = useState(true);
+  const [config, setConfig] = useState<Mode25SessionConfig>(() => loadMode25Prefs());
+  const [playPhase, setPlayPhase] = useState<Mode25PlayPhase>('setup');
+  const [sessionQueue, setSessionQueue] = useState<Mode2WordMemory[]>([]);
+  const [roundIndex, setRoundIndex] = useState(0);
+  const [activeRound, setActiveRound] = useState<Mode25RoundPayload | null>(null);
+  const [sessionOriginLabel, setSessionOriginLabel] = useState<string>('Reverse Synthesis');
+  const [sessionResults, setSessionResults] = useState<Mode2SessionRoundResult[]>([]);
+  const [sessionStartXp, setSessionStartXp] = useState<number>(save.totalXp);
+  const [lastFeedback, setLastFeedback] = useState<Mode25RoundFeedback | null>(null);
+
+  const seedRef = useRef<number>(101);
+  const [showRomaji, setShowRomaji] = useState<boolean>(() => loadMode25Prefs().showRomaji);
   const [hintStage, setHintStage] = useState<0 | 1 | 2>(0);
   const [wrongOptionIds, setWrongOptionIds] = useState<string[]>([]);
   const [shakeId, setShakeId] = useState<string | null>(null);
@@ -72,9 +186,19 @@ export function Mode25IntegratedPanel({
   const [chibiReactionNonce, setChibiReactionNonce] = useState(0);
   const wrongPulseTimerRef = useRef<number | null>(null);
   const [solved, setSolved] = useState(false);
+  const [roundLost, setRoundLost] = useState(false);
   const [justBrightened, setJustBrightened] = useState(false);
   const [evolutionBanner, setEvolutionBanner] = useState<AuraEvolutionEvent | null>(null);
   const roundStartedAtRef = useRef<number>(Date.now());
+
+  const updateConfig = (patch: Partial<Mode25SessionConfig>) => {
+    setConfig((prev) => {
+      const next = { ...prev, ...patch };
+      saveMode25Prefs(next);
+      return next;
+    });
+    if (typeof patch.showRomaji === 'boolean') setShowRomaji(patch.showRomaji);
+  };
 
   useEffect(() => {
     return () => {
@@ -84,26 +208,54 @@ export function Mode25IntegratedPanel({
     };
   }, []);
 
-  // Initialize a round ONLY if none is active yet and earned sentences just became available
-  useEffect(() => {
-    if (!activeRound && earnedMemories.length > 0) {
-      const queue = buildMode25SessionQueue(earnedMemories);
-      const first = queue[0];
-      if (first) {
-        upcomingQueueRef.current = queue.slice(1).map((m) => m.wordKey);
-        const nextSeed = seedRef.current++;
-        setActiveRound(buildMode25Round(first, earnedMemories, nextSeed, r2LiveKeys));
-        roundStartedAtRef.current = Date.now();
-      }
+  const earnedCountByBishoujo = useMemo(() => {
+    const counts: Record<Mode2HeroineFilter, number> = {
+      all: earnedMemories.length,
+      kuroha: 0,
+      hina: 0,
+      shiori: 0,
+    };
+    for (const m of earnedMemories) {
+      counts[m.characterId] += 1;
     }
-  }, [activeRound, earnedMemories, r2LiveKeys]);
+    return counts;
+  }, [earnedMemories]);
+
+  // If the saved Bishoujo filter currently has 0 earned sentences, fall back cleanly to 'all'
+  const effectiveBishoujoFilter: Mode2HeroineFilter =
+    earnedCountByBishoujo[config.bishoujoFilter] > 0 ? config.bishoujoFilter : 'all';
+
+  const sessionGrade = useMemo(() => computeMode2SessionGrade(sessionResults), [sessionResults]);
+  const sessionStartRankInfo = useMemo(() => getMasteryRank(sessionStartXp), [sessionStartXp]);
+  const currentSessionStreak = useMemo(() => {
+    let s = 0;
+    for (let i = sessionResults.length - 1; i >= 0; i--) {
+      if (!sessionResults[i].lost && sessionResults[i].wrongAttempts === 0) s += 1;
+      else break;
+    }
+    return s;
+  }, [sessionResults]);
 
   const activeMemory = activeRound?.targetMemory ?? null;
   const targetChar = activeMemory?.targetChar ?? '';
   const targetProgress = targetChar ? save.progress[targetChar] : undefined;
   const ownerCharacterId = activeMemory?.characterId ?? 'shiori';
+  const targetPsychometrics = useMemo(
+    () => evaluateKanjiPsychometrics(targetProgress),
+    [targetProgress]
+  );
 
-  // Snapshot Hint 1 & Hint 2 cleanly against the frozen round's memory & card (hooks always run!)
+  const roundEnded = solved || roundLost;
+  const isManualHardMode = config.difficulty === 'hard';
+  const isEnhancedLocked = isManualHardMode && !roundEnded;
+  const effectiveShowRomaji = isEnhancedLocked ? false : showRomaji;
+  const activeSentenceCount = activeRound?.options.length ?? config.sentenceCount;
+  const maxAttempts = getMode25MaxAttempts(activeSentenceCount);
+  const attemptsRemaining = Math.max(0, maxAttempts - wrongOptionIds.length);
+  const activeParMs = computeMode25SentenceParMs(activeSentenceCount);
+  const activeChoiceMultiplier = computeMode25DifficultyMultiplier(activeSentenceCount);
+
+  // Snapshot Hint 1 & Hint 2 cleanly against the frozen round's memory & card
   const hint1Data = useMemo(() => {
     if (!activeMemory) return null;
     return buildMode25HistoryHint1(activeMemory, targetProgress, ownerCharacterId);
@@ -114,7 +266,130 @@ export function Mode25IntegratedPanel({
     return buildPersonalityWholeWordHint(activeRound.targetCard, ownerCharacterId);
   }, [activeRound, ownerCharacterId]);
 
-  if (!activeMemory || !activeRound || !hint1Data || !hint2Data) {
+  const resetRoundInteraction = () => {
+    if (wrongPulseTimerRef.current !== null) {
+      window.clearTimeout(wrongPulseTimerRef.current);
+      wrongPulseTimerRef.current = null;
+    }
+    setHintStage(0);
+    setWrongOptionIds([]);
+    setShakeId(null);
+    setWrongPulseActive(false);
+    setSolved(false);
+    setRoundLost(false);
+    setJustBrightened(false);
+    setEvolutionBanner(null);
+    setLastFeedback(null);
+    roundStartedAtRef.current = Date.now();
+  };
+
+  const launchSessionWithQueue = (
+    queue: Mode2WordMemory[],
+    originLabel: string,
+    sentenceCount: Mode25SentenceCount = config.sentenceCount
+  ) => {
+    if (queue.length === 0) return;
+    const nextSeed = seedRef.current++;
+    const firstRound = buildMode25Round(
+      queue[0],
+      earnedMemories,
+      nextSeed,
+      r2LiveKeys,
+      sentenceCount,
+      Math.random
+    );
+    setSessionQueue(queue);
+    setRoundIndex(0);
+    setActiveRound(firstRound);
+    setSessionOriginLabel(originLabel);
+    setSessionResults([]);
+    setSessionStartXp(save.totalXp);
+    resetRoundInteraction();
+    setPlayPhase('playing');
+  };
+
+  const handleStartConfiguredSession = (overrideRoundCount?: number) => {
+    const targetRounds = overrideRoundCount ?? config.roundCount;
+    const queue = buildMode25ContainedQueue(save, targetRounds, effectiveBishoujoFilter, Math.random);
+    if (queue.length === 0) return;
+    const girlLabel =
+      effectiveBishoujoFilter === 'all'
+        ? 'All Bishoujo'
+        : STARTER_CHARACTER_WORLDS[effectiveBishoujoFilter].name;
+    const diffLabel =
+      config.difficulty === 'hard'
+        ? 'Hard · Zero Aids'
+        : config.difficulty === 'guided'
+          ? 'Guided'
+          : 'Adaptive';
+    launchSessionWithQueue(queue, `${girlLabel} · ${diffLabel}`, config.sentenceCount);
+  };
+
+  const handleRematchLostSentences = (lostKanjiChars: string[]) => {
+    const lostSet = new Set(lostKanjiChars);
+    const matches = earnedMemories.filter((m) => lostSet.has(m.targetChar));
+    if (matches.length === 0) {
+      handleStartConfiguredSession();
+      return;
+    }
+    launchSessionWithQueue(matches, `Lost Reverse Rematch (${matches.length})`, config.sentenceCount);
+  };
+
+  const finishSession = (finalResults: Mode2SessionRoundResult[]) => {
+    const summary = computeMode2SessionGrade(finalResults);
+    setPlayPhase('summary');
+    if (onCompleteMode25Session && finalResults.length > 0) {
+      onCompleteMode25Session({
+        rounds: summary.totalRounds,
+        averageScore: summary.averageScore,
+        perfectCount: summary.cleanCount,
+        totalPoints: summary.totalPoints,
+        xpEarned: summary.totalXpEarned,
+        lostCount: summary.lostCount,
+        grade: summary.grade,
+        avgMisses: summary.avgMissesPerRound,
+      });
+    }
+  };
+
+  const handleNextRound = () => {
+    if (roundIndex + 1 >= sessionQueue.length) {
+      finishSession(sessionResults);
+      return;
+    }
+    const nextIdx = roundIndex + 1;
+    const nextMem = sessionQueue[nextIdx];
+    const nextSeed = seedRef.current++;
+    setRoundIndex(nextIdx);
+    setActiveRound(
+      buildMode25Round(
+        nextMem,
+        earnedMemories,
+        nextSeed,
+        r2LiveKeys,
+        config.sentenceCount,
+        Math.random
+      )
+    );
+    resetRoundInteraction();
+  };
+
+  // Keyboard Enter / Space to advance smoothly once resolved (won or lost)
+  useEffect(() => {
+    if (playPhase !== 'playing' || !roundEnded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        handleNextRound();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  // EMPTY STATE: No Mode 2.0 sentences earned yet
+  if (earnedMemories.length === 0) {
     return (
       <div
         data-testid="mode25-empty-state"
@@ -133,7 +408,7 @@ export function Mode25IntegratedPanel({
           <p className="text-sm text-[#9aa5ba] leading-relaxed">
             Mode 2.5 only pulls sentences you have guessed correctly with solid understanding in
             Mode 2.0. Solve your first sentence to start pairing standalone kanji back to their
-            earned heroine scenes and awaken the{' '}
+            earned bishoujo scenes and awaken the{' '}
             <span className="text-[#22d3ee] font-medium">Resonance Echo</span> aura!
           </p>
         </div>
@@ -150,37 +425,759 @@ export function Mode25IntegratedPanel({
     );
   }
 
+  // PHASE 1: CUSTOMIZABLE MODE 2.5 SESSION SETUP
+  if (playPhase === 'setup') {
+    const availForFilter = earnedCountByBishoujo[effectiveBishoujoFilter];
+    return (
+      <div data-testid="mode25-session-setup" className="mt-5 space-y-5 animate-fade-up">
+        {/* Live Profile & Pool Banner */}
+        <div className="rounded-[18px] bg-[#121620]/95 border border-white/[0.08] px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[10px] bg-[#0c1018] border border-white/[0.08]">
+              <Trophy className="w-3.5 h-3.5 text-[#22d3ee]" />
+              <span className="text-xs font-semibold" style={{ color: liveRankInfo.accentHex }}>
+                Rank {liveRankInfo.rankIndex + 1}/12 · {liveRankInfo.title}
+              </span>
+              <span className="font-mono text-xs text-[#f5d076] tabular-nums">
+                {liveRankInfo.currentXp.toLocaleString()} XP
+              </span>
+            </div>
+            <span className="text-xs text-[#9aa5ba]">
+              <span className="font-mono text-[#22d3ee] tabular-nums font-medium">
+                {earnedMemories.length}
+              </span>{' '}
+              earned Mode 2.0 sentence{earnedMemories.length === 1 ? '' : 's'} unlocked for Reverse Match
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onJumpToMode2}
+            className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#dce3f0] bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#7dd3fc]" />
+            Earn More in Mode 2.0
+          </button>
+        </div>
+
+        {/* Main Mode 2.5 Customization Panel */}
+        <div className="squircle-panel p-5 sm:p-7 space-y-6 border border-[#22d3ee]/25">
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-white/[0.08]">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#22d3ee]">
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Mode 2.5 · Contained Reverse Synthesis</span>
+              </div>
+              <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
+                Configure Your Reverse Match Session
+              </h2>
+              <p className="text-xs sm:text-sm text-[#9aa5ba] max-w-2xl leading-relaxed">
+                Pair standalone kanji back to your earned bishoujo sentences. Uses the same psychometric grading (S–F), strict 0-pt loss cap, sentence-reading speed par, and FSRS lapse tracking as Mode 2.0.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-[10px] bg-[#102027] border border-[#22d3ee]/35 text-[11px] font-mono text-[#22d3ee]">
+              {config.sentenceCount} Sentences · {getMode25MaxAttempts(config.sentenceCount)} Tries/Round
+            </span>
+          </div>
+
+          {/* Row 1: Rounds + Candidate Sentence Count */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-white">Reverse Rounds</span>
+                <span className="font-mono text-[#22d3ee] tabular-nums">
+                  {config.roundCount} rounds ({availForFilter} unique earned)
+                </span>
+              </div>
+              <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="Mode 2.5 round count">
+                {MODE25_ROUND_OPTIONS.map((count) => {
+                  const active = config.roundCount === count;
+                  return (
+                    <button
+                      key={count}
+                      type="button"
+                      data-testid={`mode25-setup-rounds-${count}`}
+                      aria-pressed={active}
+                      onClick={() => updateConfig({ roundCount: count })}
+                      className={`squircle-btn py-2.5 text-xs sm:text-sm font-mono tabular-nums border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#22d3ee]/22 border-[#22d3ee]/65 text-[#cffafe] font-semibold'
+                          : 'bg-[#121620] border-white/[0.08] text-[#9aa5ba] hover:text-white hover:border-white/20'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  data-testid="mode25-setup-rounds-all"
+                  aria-pressed={config.roundCount === availForFilter}
+                  onClick={() => updateConfig({ roundCount: Math.max(1, Math.min(25, availForFilter)) })}
+                  className={`squircle-btn py-2.5 text-[11px] font-mono tabular-nums border transition-all cursor-pointer ${
+                    config.roundCount === availForFilter
+                      ? 'bg-[#68e6b0]/20 border-[#68e6b0]/60 text-[#d1fae5] font-semibold'
+                      : 'bg-[#121620] border-white/[0.08] text-[#9aa5ba] hover:text-white hover:border-white/20'
+                  }`}
+                >
+                  All ({Math.min(25, availForFilter)})
+                </button>
+              </div>
+              <p className="text-[11px] text-[#8994a9]">
+                Prioritizes failing/shaky kanji first and cycles without immediate repeats when rounds exceed unique earned cards.
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-white">Candidate Sentences / Round</span>
+                <span className="font-mono text-[#68e6b0] tabular-nums">
+                  {config.sentenceCount === 4 ? 'Standard (2 tries)' : 'Hardcore (3 tries)'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Candidate sentence count">
+                {([4, 6] as Mode25SentenceCount[]).map((sCount) => {
+                  const active = config.sentenceCount === sCount;
+                  const parSec = (computeMode25SentenceParMs(sCount) / 1000).toFixed(1);
+                  const mult = computeMode25DifficultyMultiplier(sCount).toFixed(2);
+                  const tries = getMode25MaxAttempts(sCount);
+                  return (
+                    <button
+                      key={sCount}
+                      type="button"
+                      data-testid={`mode25-setup-options-${sCount}`}
+                      aria-pressed={active}
+                      onClick={() => updateConfig({ sentenceCount: sCount })}
+                      className={`squircle-btn p-3 text-left border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#22d3ee]/16 border-[#22d3ee]/60 text-white'
+                          : 'bg-[#121620] border-white/[0.08] text-[#9aa5ba] hover:text-white hover:border-white/20'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-sm font-semibold tabular-nums">
+                          {sCount} Sentences
+                        </span>
+                        <span className="text-[10px] font-mono text-[#68e6b0]">
+                          ×{mult} XP · {parSec}s par
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#9aa5ba] mt-0.5">
+                        {tries} tries/round · Give Up unlocks after 1st miss
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Row 2: Difficulty Presets */}
+          <div className="space-y-2.5">
+            <span className="text-xs font-semibold text-white block">Difficulty &amp; Companion Hints</span>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3" role="group" aria-label="Mode 2.5 difficulty preset">
+              {[
+                {
+                  id: 'guided' as Mode2SessionDifficulty,
+                  title: 'Guided Reverse',
+                  badge: '2-Stage Summon',
+                  accent: '#68e6b0',
+                  desc: 'Romaji on and 2-stage Bishoujo summon hints unlocked anytime for chill review.',
+                },
+                {
+                  id: 'adaptive' as Mode2SessionDifficulty,
+                  title: 'Adaptive Smart',
+                  badge: 'Balanced Telemetry',
+                  accent: '#22d3ee',
+                  desc: 'Full Bayesian + FSRS tracking with Bishoujo summon hints ready if you get stuck.',
+                },
+                {
+                  id: 'hard' as Mode2SessionDifficulty,
+                  title: 'Hard · Zero Aids',
+                  badge: '+50% Bonus XP',
+                  accent: '#f5d076',
+                  desc: 'Locks Romaji and Bishoujo Hints OFF from Round 1 for maximum Resonance Echo & Mastery XP.',
+                },
+              ].map((preset) => {
+                const active = config.difficulty === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`mode25-setup-diff-${preset.id}`}
+                    aria-pressed={active}
+                    onClick={() => updateConfig({ difficulty: preset.id })}
+                    style={
+                      active
+                        ? {
+                            borderColor: `${preset.accent}95`,
+                            backgroundColor: `${preset.accent}16`,
+                          }
+                        : undefined
+                    }
+                    className={`squircle-btn p-4 text-left border transition-all cursor-pointer space-y-1.5 ${
+                      active
+                        ? 'text-white'
+                        : 'bg-[#121620] border-white/[0.08] text-[#b4bfd2] hover:border-white/20 hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-white">{preset.title}</span>
+                      <span
+                        className="text-[10px] font-mono px-2 py-0.5 rounded-full border"
+                        style={{
+                          color: preset.accent,
+                          borderColor: `${preset.accent}55`,
+                          backgroundColor: `${preset.accent}18`,
+                        }}
+                      >
+                        {preset.badge}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#9aa5ba] leading-relaxed">{preset.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Row 3: Bishoujo Focus + Romaji Toggle */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="space-y-2.5">
+              <span className="text-xs font-semibold text-white block">Bishoujo (美少女) Pool Focus</span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: 'all', label: 'All Mix', accent: '#22d3ee' },
+                    { id: 'kuroha', label: 'クロハ', accent: '#f43f5e' },
+                    { id: 'hina', label: '陽菜', accent: '#fb923c' },
+                    { id: 'shiori', label: '栞', accent: '#a78bfa' },
+                  ] as Array<{ id: Mode2HeroineFilter; label: string; accent: string }>
+                ).map((b) => {
+                  const count = earnedCountByBishoujo[b.id];
+                  const active = effectiveBishoujoFilter === b.id;
+                  const disabled = count === 0;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      data-testid={`mode25-setup-bishoujo-${b.id}`}
+                      disabled={disabled}
+                      aria-pressed={active}
+                      onClick={() => updateConfig({ bishoujoFilter: b.id })}
+                      style={
+                        active
+                          ? {
+                              borderColor: `${b.accent}90`,
+                              backgroundColor: `${b.accent}1c`,
+                            }
+                          : undefined
+                      }
+                      className={`squircle-btn px-3 py-2 text-left border transition-all ${
+                        disabled
+                          ? 'bg-[#0f131c] border-white/[0.05] text-[#5c6578] opacity-50 cursor-not-allowed'
+                          : active
+                            ? 'text-white cursor-pointer'
+                            : 'bg-[#121620] border-white/[0.08] text-[#9aa5ba] hover:text-white hover:border-white/20 cursor-pointer'
+                      }`}
+                    >
+                      <div
+                        className="text-xs font-semibold font-[var(--font-jp)]"
+                        style={{ color: disabled ? '#6d7688' : active ? '#fff' : b.accent }}
+                      >
+                        {b.label}
+                      </div>
+                      <div className="text-[10px] font-mono text-[#8994a9]">{count} earned</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <span className="text-xs font-semibold text-white block">Reading Display</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={config.difficulty === 'hard'}
+                  onClick={() => updateConfig({ showRomaji: !config.showRomaji })}
+                  className={`squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border ${
+                    config.difficulty === 'hard'
+                      ? 'bg-white/[0.03] border-white/[0.07] text-[#6d7688] opacity-60 cursor-not-allowed'
+                      : config.showRomaji
+                        ? 'bg-[#7e9bc8]/25 border-[#7e9bc8]/55 text-[#d4e5ff] cursor-pointer'
+                        : 'bg-[#121620] border-white/[0.08] text-[#b4bfd2] hover:text-white cursor-pointer'
+                  }`}
+                >
+                  <Languages className="w-3.5 h-3.5" />
+                  {config.difficulty === 'hard'
+                    ? 'Romaji Locked Off (Hard)'
+                    : `Romaji ${config.showRomaji ? 'On' : 'Off'}`}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Primary Launch Row */}
+          <div className="pt-4 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-[#9aa5ba] space-y-0.5">
+              <div className="text-white font-medium">
+                Ready: {config.roundCount} reverse rounds · {config.sentenceCount} sentences/round ·{' '}
+                <span className="text-[#22d3ee]">
+                  {config.difficulty === 'hard'
+                    ? 'Hard (+50% Bonus XP)'
+                    : config.difficulty === 'guided'
+                      ? 'Guided Reverse'
+                      : 'Adaptive Smart'}
+                </span>
+              </div>
+              <div>
+                Graded S–F at completion · Attempt 1 mandatory · Losses record 0 pts / 0 XP &amp; FSRS lapse.
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-testid="mode25-start-session-btn"
+              onClick={() => handleStartConfiguredSession()}
+              className="squircle-btn inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-[#0e1017] bg-gradient-to-r from-[#22d3ee] to-[#68e6b0] hover:brightness-105 shadow-lg shadow-[#22d3ee]/20 cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              <span>Start Mode 2.5 Session ({config.roundCount})</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // PHASE 3: GRADED MODE 2.5 SESSION SUMMARY (S-F)
+  if (playPhase === 'summary') {
+    const rankedUp = liveRankInfo.rankIndex > sessionStartRankInfo.rankIndex;
+    return (
+      <div
+        data-testid="mode25-session-summary"
+        className="mt-6 squircle-panel p-6 sm:p-8 space-y-6 animate-pop border border-[#22d3ee]/25"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.08]">
+          <div className="flex items-center gap-4">
+            <div
+              data-testid="mode25-summary-grade"
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-[18px] border-2 flex flex-col items-center justify-center shrink-0"
+              style={{
+                borderColor: `${sessionGrade.accentHex}99`,
+                background: `radial-gradient(circle at 50% 30%, ${sessionGrade.accentHex}2a, rgba(14,17,24,0.95) 85%)`,
+              }}
+            >
+              <span
+                className="font-[var(--font-display)] text-3xl sm:text-4xl font-bold leading-none"
+                style={{ color: sessionGrade.accentHex }}
+              >
+                {sessionGrade.grade}
+              </span>
+              <span className="text-[10px] font-mono text-[#9aa5ba] mt-0.5">GRADE</span>
+            </div>
+            <div className="space-y-1">
+              <div className="text-xs font-mono text-[#22d3ee] tabular-nums">
+                Mode 2.5 Reverse Graded · {sessionOriginLabel} · {sessionGrade.totalRounds} Rounds
+              </div>
+              <h2 className="font-[var(--font-display)] text-2xl sm:text-3xl font-semibold text-white">
+                {sessionGrade.title}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#9aa5ba]">
+                Reverse synthesis accuracy, Resonance Echo aura progress, and FSRS stability saved to your profile.
+              </p>
+            </div>
+          </div>
+
+          {rankedUp && (
+            <div className="px-4 py-2.5 rounded-[14px] bg-[#f5d076]/15 border border-[#f5d076]/55 text-xs space-y-0.5">
+              <div className="font-mono font-semibold text-[#f5d076] uppercase tracking-wider">
+                Mastery Rank Up!
+              </div>
+              <div className="text-white font-semibold">
+                Rank {liveRankInfo.rankIndex + 1} · {liveRankInfo.title} ({liveRankInfo.japaneseTitle})
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 4 Stat Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1">
+            <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Session Score</div>
+            <div className="font-mono text-2xl font-semibold text-[#f5d076] tabular-nums">
+              {sessionGrade.totalPoints}{' '}
+              <span className="text-xs text-[#8994a9] font-normal">/ {sessionGrade.maxPoints}</span>
+            </div>
+            <div className="text-xs text-[#9aa5ba] font-mono tabular-nums">
+              {sessionGrade.averageScore}% base avg
+              {sessionGrade.totalSpeedBonus > 0 ? ` · +${sessionGrade.totalSpeedBonus} speed` : ''}
+            </div>
+          </div>
+
+          <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1.5">
+            <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Mastery XP Earned</div>
+            <div className="font-mono text-2xl font-semibold text-[#68e6b0] tabular-nums">
+              +{sessionGrade.totalXpEarned} XP
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-mono text-[#9aa5ba] tabular-nums">
+                <span style={{ color: liveRankInfo.accentHex }}>{liveRankInfo.title}</span>
+                <span>{liveRankInfo.currentXp.toLocaleString()} XP</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${liveRankInfo.progressPct}%`,
+                    backgroundColor: liveRankInfo.accentHex,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1">
+            <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Accuracy &amp; Losses</div>
+            <div className="font-mono text-2xl font-semibold text-[#7dd3fc] tabular-nums flex items-baseline gap-2">
+              <span>
+                {sessionGrade.cleanCount}/{sessionGrade.totalRounds}
+              </span>
+              {sessionGrade.lostCount > 0 && (
+                <span data-testid="mode25-summary-lost-count" className="text-sm text-[#f06464]">
+                  ({sessionGrade.lostCount} lost)
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-[#9aa5ba] font-mono tabular-nums">
+              {sessionGrade.accuracyPct}% 1st-try · Best streak {sessionGrade.bestStreak}
+            </div>
+          </div>
+
+          <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1">
+            <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Psychometric Pace</div>
+            <div className="font-mono text-2xl font-semibold text-[#22d3ee] tabular-nums">
+              {sessionGrade.avgMissesPerRound.toFixed(1)}{' '}
+              <span className="text-xs text-[#8994a9] font-normal">avg misses</span>
+            </div>
+            <div className="text-xs text-[#9aa5ba] font-mono tabular-nums">
+              {sessionGrade.avgPaceRatio.toFixed(2)}× par · {sessionGrade.aurasEvolvedCount} aura
+              {sessionGrade.aurasEvolvedCount === 1 ? '' : 's'}
+            </div>
+          </div>
+        </div>
+
+        {/* Lost Sentences Rematch Alert */}
+        {sessionGrade.lostKanjiChars.length > 0 && (
+          <div
+            data-testid="mode25-summary-lost-banner"
+            className="rounded-[16px] bg-[#1f1215] border border-[#f06464]/45 p-4 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-[#f87171] flex items-center gap-1.5">
+                <XCircle className="w-4 h-4" />
+                {sessionGrade.lostCount} Reverse Round{sessionGrade.lostCount === 1 ? '' : 's'} Lost (0 pts · 0 XP)
+              </div>
+              <p className="text-xs text-[#e2b6bc]">
+                FSRS lapses logged for:{' '}
+                <span className="font-[var(--font-kanji)] text-white font-semibold" lang="ja">
+                  {sessionGrade.lostKanjiChars.join('・')}
+                </span>
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="mode25-rematch-lost-btn"
+              onClick={() => handleRematchLostSentences(sessionGrade.lostKanjiChars)}
+              className="squircle-btn px-4 py-2 text-xs font-semibold text-white bg-[#e05246] hover:brightness-110 cursor-pointer whitespace-nowrap"
+            >
+              Rematch Lost Kanji ({sessionGrade.lostKanjiChars.length})
+            </button>
+          </div>
+        )}
+
+        {/* Round-by-Round Graded Recap */}
+        {sessionResults.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-xs text-[#9aa5ba]">
+              <span className="font-semibold text-white">Round-by-Round Breakdown</span>
+              <span className="font-mono tabular-nums">{sessionResults.length} matches</span>
+            </div>
+            <div className="divide-y divide-white/[0.06] rounded-[16px] bg-[#10141e] border border-white/[0.08] max-h-72 overflow-y-auto">
+              {sessionResults.map((res, idx) => {
+                const world = STARTER_CHARACTER_WORLDS[res.characterId];
+                const kPsycho = evaluateKanjiPsychometrics(save.progress[res.targetChar]);
+                return (
+                  <div
+                    key={`${res.cardId}-${idx}`}
+                    className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="font-mono text-[#6d7688] w-5 tabular-nums">{idx + 1}.</span>
+                      <span
+                        className={`font-[var(--font-kanji)] text-xl font-semibold ${
+                          res.lost ? 'text-[#f87171]' : 'text-white'
+                        }`}
+                        lang="ja"
+                      >
+                        {res.targetChar}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-white font-medium truncate flex items-center gap-2">
+                          <span>
+                            <span className="font-[var(--font-jp)]" lang="ja">
+                              {res.featuredWord}
+                            </span>{' '}
+                            <span className="text-[#8fa4c6] font-[var(--font-jp)]" lang="ja">
+                              ({res.reading})
+                            </span>{' '}
+                            — {res.meaning}
+                          </span>
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[10px] font-mono border shrink-0"
+                            style={{
+                              color: kPsycho.accentHex,
+                              borderColor: `${kPsycho.accentHex}55`,
+                              backgroundColor: `${kPsycho.accentHex}16`,
+                            }}
+                          >
+                            {kPsycho.statusLabel} · {kPsycho.recallPct}%
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#8994a9] flex flex-wrap items-center gap-2">
+                          <span style={{ color: world.accentHex }}>{world.name}</span>
+                          <span>·</span>
+                          <span className={res.lost ? 'text-[#f87171] font-medium' : undefined}>
+                            {res.ratingLabel}
+                          </span>
+                          <span>·</span>
+                          <span className="font-mono tabular-nums">
+                            {(res.elapsedMs / 1000).toFixed(1)}s ({res.paceRatio.toFixed(2)}× par)
+                          </span>
+                          {res.auraEvolvedLabel && (
+                            <span className="text-[#c4b5fd]">{res.auraEvolvedLabel}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5 font-mono tabular-nums shrink-0">
+                      {res.lost ? (
+                        <>
+                          <span className="text-[#f06464] font-semibold">0 pts</span>
+                          <span className="text-[#7c869b]">0 XP</span>
+                        </>
+                      ) : (
+                        <>
+                          <span
+                            className={
+                              res.baseScore >= 95
+                                ? 'text-[#f5d076] font-semibold'
+                                : res.baseScore >= 60
+                                  ? 'text-[#68e6b0]'
+                                  : 'text-[#fb923c]'
+                            }
+                          >
+                            +{res.baseScore}
+                            {res.speedBonus > 0 ? `+${res.speedBonus}⚡` : ''} pts
+                          </span>
+                          <span className="text-[#68e6b0]">+{res.xpEarned} XP</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Summary Action Buttons */}
+        <div className="flex flex-wrap items-center gap-3 pt-2">
+          <button
+            type="button"
+            data-testid="mode25-summary-replay-btn"
+            onClick={() => handleStartConfiguredSession()}
+            className="squircle-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#0e1017] bg-gradient-to-r from-[#22d3ee] to-[#68e6b0] hover:brightness-105 cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" />
+            Play Another Session ({config.roundCount})
+          </button>
+          <button
+            type="button"
+            data-testid="mode25-summary-configure-btn"
+            onClick={() => setPlayPhase('setup')}
+            className="squircle-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 cursor-pointer"
+          >
+            <SlidersHorizontal className="w-4 h-4 text-[#22d3ee]" />
+            Customize Session
+          </button>
+          <button
+            type="button"
+            onClick={onJumpToMode2}
+            className="squircle-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-[#fef3c7] bg-[#f5d076]/14 hover:bg-[#f5d076]/24 border border-[#f5d076]/40 cursor-pointer"
+          >
+            <Layers className="w-4 h-4 text-[#f5d076]" />
+            Go to Mode 2.0
+          </button>
+          {onExit && (
+            <button
+              type="button"
+              onClick={onExit}
+              className="squircle-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Main Menu
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Guard fallback if somehow playing without activeRound
+  if (!activeMemory || !activeRound || !hint1Data || !hint2Data) {
+    return null;
+  }
+
   const round = activeRound;
   const understanding = computeKanjiUnderstanding(targetProgress);
 
   const handleRequestHint = () => {
+    if (isEnhancedLocked || roundEnded) return;
     setHintStage((prev) => (prev === 0 ? 1 : 2));
   };
 
-  const handlePickOption = (opt: Mode25SentenceOption) => {
-    if (solved || wrongOptionIds.includes(opt.id)) return;
-    if (opt.isTarget) {
-      const elapsedMs = Math.max(400, Date.now() - roundStartedAtRef.current);
-      const beforeAura = evaluateKanjiAuras(targetProgress);
-      const params = {
-        targetChar,
-        wordKey: activeMemory.wordKey,
-        wrongAttempts: wrongOptionIds.length,
-        hintsUsed: hintStage,
-        elapsedMs,
-      };
-      const projected = applyMode25ReverseOutcome(save, params);
-      const afterAura = evaluateKanjiAuras(projected.progress[targetChar]);
-      const ev = detectAuraEvolution(beforeAura, afterAura);
+  const finalizeReverseRound = (params: {
+    wrongCount: number;
+    lost: boolean;
+    gaveUp: boolean;
+  }) => {
+    if (wrongPulseTimerRef.current !== null) {
+      window.clearTimeout(wrongPulseTimerRef.current);
+      wrongPulseTimerRef.current = null;
+    }
+    setWrongPulseActive(false);
 
-      setSolved(true);
-      setJustBrightened(true);
-      setEvolutionBanner(ev);
-      onRecordMode25Outcome(params);
-      window.setTimeout(() => setJustBrightened(false), 950);
+    const elapsedMs = Math.max(400, Date.now() - roundStartedAtRef.current);
+    const effectiveHints = isEnhancedLocked ? 0 : hintStage;
+    const perf = evaluateMode25RoundPerformance({
+      wrongAttempts: params.wrongCount,
+      lost: params.lost,
+      gaveUp: params.gaveUp,
+      hintsUsed: effectiveHints,
+      sentenceCount: activeSentenceCount,
+      elapsedMs,
+    });
+
+    const beforeAura = evaluateKanjiAuras(targetProgress);
+    const outcomeParams = {
+      targetChar,
+      wordKey: activeMemory.wordKey,
+      wrongAttempts: params.wrongCount,
+      hintsUsed: effectiveHints,
+      elapsedMs,
+      lost: perf.lost,
+      gaveUp: perf.gaveUp,
+      sentenceCount: activeSentenceCount,
+      enhancedChallenge: isEnhancedLocked,
+    };
+    const projected = applyMode25ReverseOutcome(save, outcomeParams);
+    const afterAura = evaluateKanjiAuras(projected.progress[targetChar]);
+    const ev = perf.lost ? null : detectAuraEvolution(beforeAura, afterAura);
+    const xpDelta = perf.lost ? 0 : Math.max(0, projected.totalXp - save.totalXp);
+    const enhancedBonus = !perf.lost && isEnhancedLocked && params.wrongCount === 0;
+
+    if (perf.lost) {
+      setRoundLost(true);
+      setSolved(false);
+      setJustBrightened(false);
+      // Summon the bishoujo companion on a loss to deliver her supportive comeback line
+      if (hintStage === 0) setHintStage(1);
     } else {
-      setWrongOptionIds((prev) => [...prev, opt.id]);
+      setSolved(true);
+      setRoundLost(false);
+      setJustBrightened(true);
+      window.setTimeout(() => setJustBrightened(false), 950);
+    }
+
+    setEvolutionBanner(ev);
+    setLastFeedback({
+      baseScore: perf.baseScore,
+      speedBonus: perf.speedBonus,
+      score: perf.totalScore,
+      xpEarned: xpDelta,
+      lost: perf.lost,
+      gaveUp: perf.gaveUp,
+      enhancedBonus,
+      choiceMultiplier: perf.choiceDifficultyMultiplier,
+      elapsedMs,
+      parMs: perf.parMs,
+      paceRatio: perf.paceRatio,
+      ratingLabel: perf.ratingLabel,
+    });
+
+    const entry: Mode2SessionRoundResult = {
+      cardId: activeRound.targetCard.id,
+      targetChar,
+      featuredWord: activeMemory.word,
+      reading: activeMemory.reading,
+      meaning: activeMemory.meaning,
+      characterId: ownerCharacterId,
+      baseScore: perf.baseScore,
+      speedBonus: perf.speedBonus,
+      score: perf.totalScore,
+      xpEarned: xpDelta,
+      wrongAttempts: params.wrongCount,
+      lost: perf.lost,
+      gaveUp: perf.gaveUp,
+      usedHint: effectiveHints > 0,
+      usedRomaji: effectiveShowRomaji,
+      enhancedChallenge: isEnhancedLocked,
+      optionCount: activeSentenceCount,
+      parMs: perf.parMs,
+      paceRatio: perf.paceRatio,
+      elapsedMs,
+      ratingLabel: perf.ratingLabel,
+      auraEvolvedLabel: ev ? `${ev.symbol} ${ev.headline}` : null,
+    };
+    setSessionResults((prev) => [...prev, entry]);
+    onRecordMode25Outcome(outcomeParams);
+  };
+
+  const handleGiveUp = () => {
+    // Pretesting gate: strictly unlocked after >= 1 genuine attempt
+    if (roundEnded || wrongOptionIds.length < 1) return;
+    finalizeReverseRound({
+      wrongCount: wrongOptionIds.length,
+      lost: true,
+      gaveUp: true,
+    });
+  };
+
+  const handlePickOption = (opt: Mode25SentenceOption) => {
+    if (roundEnded || wrongOptionIds.includes(opt.id)) return;
+    if (opt.isTarget) {
+      finalizeReverseRound({
+        wrongCount: wrongOptionIds.length,
+        lost: false,
+        gaveUp: false,
+      });
+    } else {
+      const nextWrong = [...wrongOptionIds, opt.id];
+      setWrongOptionIds(nextWrong);
       setShakeId(opt.id);
+      window.setTimeout(() => setShakeId(null), 320);
+
+      if (nextWrong.length >= maxAttempts) {
+        finalizeReverseRound({
+          wrongCount: nextWrong.length,
+          lost: true,
+          gaveUp: false,
+        });
+        return;
+      }
+
       setWrongPulseActive(true);
       setChibiReactionNonce((n) => n + 1);
       if (wrongPulseTimerRef.current !== null) {
@@ -190,50 +1187,7 @@ export function Mode25IntegratedPanel({
         setWrongPulseActive(false);
         wrongPulseTimerRef.current = null;
       }, 1800);
-      window.setTimeout(() => setShakeId(null), 320);
     }
-  };
-
-  const handleNextRound = () => {
-    const byKey = new Map(earnedMemories.map((m) => [m.wordKey, m]));
-    let nextMem = null;
-
-    // Pop next valid memory from current cycle queue (avoiding immediate back-to-back repeats)
-    while (upcomingQueueRef.current.length > 0 && !nextMem) {
-      const key = upcomingQueueRef.current.shift()!;
-      const found = byKey.get(key);
-      if (found && (earnedMemories.length <= 1 || found.wordKey !== activeMemory.wordKey)) {
-        nextMem = found;
-      }
-    }
-
-    // If cycle completed, build a fresh full cycle excluding the word/kanji just played
-    if (!nextMem && earnedMemories.length > 0) {
-      const freshCycle = buildMode25SessionQueue(
-        earnedMemories,
-        activeMemory.wordKey,
-        activeMemory.targetChar
-      );
-      nextMem = freshCycle[0] ?? null;
-      upcomingQueueRef.current = freshCycle.slice(1).map((m) => m.wordKey);
-    }
-
-    const nextSeed = seedRef.current++;
-    if (nextMem) {
-      setActiveRound(buildMode25Round(nextMem, earnedMemories, nextSeed, r2LiveKeys));
-    }
-    if (wrongPulseTimerRef.current !== null) {
-      window.clearTimeout(wrongPulseTimerRef.current);
-      wrongPulseTimerRef.current = null;
-    }
-    setHintStage(0);
-    setWrongOptionIds([]);
-    setShakeId(null);
-    setWrongPulseActive(false);
-    setSolved(false);
-    setJustBrightened(false);
-    setEvolutionBanner(null);
-    roundStartedAtRef.current = Date.now();
   };
 
   const liveMode25ChibiMood = resolveChibiMood({
@@ -241,14 +1195,30 @@ export function Mode25IntegratedPanel({
     wrongCount: wrongOptionIds.length,
     targetChar,
     sameKanjiStreak: null,
-    showHint: hintStage > 0,
+    showHint: !roundLost && hintStage > 0,
     hintMode: hintStage === 1 ? 'kirakira' : 'explain',
     wrongPulseActive,
   });
 
-  // On solve or wrong-pulse, clear hint override so the heroine immediately displays her authentic reaction line
-  const activeBubble: ChibiOverrideBubble | null =
-    solved || wrongPulseActive
+  const activeBubble: ChibiOverrideBubble | null = roundLost
+    ? ownerCharacterId === 'kuroha'
+      ? {
+          jp: `お気になさらず。「${activeMemory.word}」の文ですわ——次で取り返しましょう♪`,
+          en: `Do not fret — 「${targetChar}」 belonged to 「${activeMemory.word}」 (${activeMemory.meaning}). We'll reclaim it cleanly next round.`,
+          tag: 'Round Lost · 0 pts · FSRS Lapse',
+        }
+      : ownerCharacterId === 'hina'
+        ? {
+            jp: `どんまい！「${activeMemory.word}」の文だったよ〜次リベンジしよっ！`,
+            en: `No worries! 「${targetChar}」 matched 「${activeMemory.word}」 (${activeMemory.meaning}) — crush it on the rematch!`,
+            tag: 'Round Lost · 0 pts · FSRS Lapse',
+          }
+        : {
+            jp: `えっと…正解は「${activeMemory.word}」。失敗ログは定着効率を上げるから大丈夫…！`,
+            en: `U-um, it belonged to 「${activeMemory.word}」 (${activeMemory.meaning}). Logging the lapse sharpens your next recall.`,
+            tag: 'Round Lost · 0 pts · FSRS Lapse',
+          }
+    : solved || wrongPulseActive
       ? null
       : hintStage === 1
         ? {
@@ -265,367 +1235,137 @@ export function Mode25IntegratedPanel({
           : null;
 
   return (
-    <div
-      data-testid="mode25-integrated-panel"
-      className="mt-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_235px] gap-5 items-start"
-    >
-      {/* Main Reverse Match Arena */}
-      <div className="space-y-4 min-w-0">
-        {/* Compact Mobile Chibi Banner when summoned in Mode 2.5 */}
-        {hintStage > 0 && (
-          <KurohaChibiMascot
-            layout="mobile-banner"
-            skin={ownerCharacterId}
-            mood={liveMode25ChibiMood}
-            isManualOverride={false}
-            sameKanjiStreak={null}
-            overrideBubble={activeBubble}
-            reactionNonce={chibiReactionNonce}
-            compactControls
-            onSelectManualMood={() => {}}
-            onResetAuto={() => {}}
-          />
-        )}
-
-        {/* Top Monolith & Smart Understanding Card */}
-        <div className="squircle-panel p-5 sm:p-6 border border-white/[0.11] space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
-            <div className="text-xs text-[#c5cedf]">
-              <span className="font-mono text-[#22d3ee] font-semibold">MODE 2.5 · REVERSE</span>
-              <span aria-hidden="true" className="mx-2 text-white/25">
-                ·
-              </span>
-              <span className="tabular-nums">
-                {earnedMemories.length} earned sentence{earnedMemories.length > 1 ? 's' : ''} in
-                your smart pool
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowRomaji((v) => !v)}
-                aria-pressed={showRomaji}
-                className={`squircle-btn inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium border whitespace-nowrap cursor-pointer ${
-                  showRomaji
-                    ? 'bg-[#7e9bc8]/30 border-[#7e9bc8]/60 text-white'
-                    : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/12 text-[#dce3f0]'
-                }`}
-              >
-                <Languages className="w-3.5 h-3.5" />
-                Romaji {showRomaji ? 'On' : 'Off'}
-              </button>
-
-              {!solved && (
-                <button
-                  type="button"
-                  data-testid="mode25-hint-btn"
-                  disabled={hintStage >= 2}
-                  onClick={handleRequestHint}
-                  className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold border bg-gradient-to-r from-[#f472b6]/20 to-[#f5d076]/20 hover:from-[#f472b6]/32 hover:to-[#f5d076]/32 border-[#f5d076]/55 text-[#fef3c7] disabled:opacity-45 whitespace-nowrap cursor-pointer disabled:cursor-default"
-                >
-                  <Lightbulb className="w-3.5 h-3.5 text-[#f5d076]" />
-                  {hintStage === 0
-                    ? 'Hint 1/2 · Summon Heroine ✨'
-                    : hintStage === 1
-                      ? 'Hint 2/2 · Whole-Word Slang Clue'
-                      : 'All 2 Hints Active'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Centerpiece Kanji Monolith */}
-          <div className="flex flex-col sm:flex-row items-center gap-5">
-            <KanjiAuraFrame
-              progress={targetProgress}
-              size="lg"
-              interactiveBadge
-              className={`kanji-monolith w-36 h-36 sm:w-40 sm:h-40 shrink-0 flex items-center justify-center ${
-                justBrightened ? 'kanji-brighten-burst' : ''
+    <div data-testid="mode25-integrated-panel" className="mt-4 space-y-4">
+      {/* LIVE SESSION HUD (Matching Mode 2.0) */}
+      <div
+        data-testid="mode25-session-hud"
+        className="rounded-[18px] bg-[#10141f] border border-[#22d3ee]/22 px-4 py-3 space-y-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-mono font-semibold text-white tabular-nums">
+              Round {roundIndex + 1} / {sessionQueue.length}
+            </span>
+            <span aria-hidden="true" className="text-white/25">
+              ·
+            </span>
+            <span className="text-[#b4bfd2]">{sessionOriginLabel}</span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-mono border ${
+                config.difficulty === 'hard'
+                  ? 'bg-[#f5d076]/15 border-[#f5d076]/45 text-[#f5d076]'
+                  : config.difficulty === 'guided'
+                    ? 'bg-[#68e6b0]/14 border-[#68e6b0]/40 text-[#9bf0c9]'
+                    : 'bg-[#22d3ee]/14 border-[#22d3ee]/40 text-[#cffafe]'
               }`}
             >
-              <LivingKanjiGlyph
-                char={targetChar}
-                progress={targetProgress}
-                justEvolved={justBrightened}
-                className="font-[var(--font-kanji)] text-7xl leading-none select-none"
-              />
-            </KanjiAuraFrame>
+              {config.difficulty === 'hard'
+                ? 'Hard · +50% XP'
+                : config.difficulty === 'guided'
+                  ? 'Guided'
+                  : 'Adaptive'}
+            </span>
+          </div>
 
-            <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
-              <div className="text-xs font-mono uppercase tracking-wider text-[#9bb0d4]">
-                Match this Kanji back to its earned Mode 2 sentence
-              </div>
-              <h3 className="font-[var(--font-display)] text-lg sm:text-xl font-semibold text-white">
-                Which sentence belongs with 「
-                <span className="font-[var(--font-kanji)] text-[#f5d076]" lang="ja">
-                  {targetChar}
-                </span>
-                」?
-              </h3>
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2.5 gap-y-1 text-xs text-[#9aa5ba] font-mono tabular-nums">
-                <span className="text-[#22d3ee]">
-                  Understanding Lv.{understanding.level}/10 ({understanding.label})
-                </span>
-                <span aria-hidden="true" className="text-white/25">
-                  ·
-                </span>
-                <span>
-                  {understanding.distinctWordsAcquainted} words acq /{' '}
-                  {understanding.distinctWordsMastered} mastered
-                </span>
-                <span aria-hidden="true" className="text-white/25">
-                  ·
-                </span>
-                <span>{understanding.accuracyPct}% accuracy</span>
-              </div>
-
-              {evolutionBanner && (
-                <div
-                  data-testid="mode25-evolution-banner"
-                  className="mt-2 rounded-[12px] px-3 py-2 bg-[#111928] border text-xs flex items-center gap-2 animate-pop"
-                  style={{ borderColor: `${evolutionBanner.accentHex}70` }}
-                >
-                  <span style={{ color: evolutionBanner.accentHex }} className="text-sm">
-                    {evolutionBanner.symbol}
-                  </span>
-                  <div className="min-w-0">
-                    <span className="font-semibold text-white">{evolutionBanner.headline}</span>
-                    <span className="text-[#9aa5ba] ml-2">{evolutionBanner.detail}</span>
-                  </div>
-                </div>
-              )}
-            </div>
+          <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono tabular-nums">
+            <span
+              data-testid="mode25-hud-points"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#1a1711] border border-[#f5d076]/35 text-[#f5d076] font-semibold"
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              {sessionGrade.totalPoints} pts
+            </span>
+            <span
+              data-testid="mode25-hud-xp"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#101e19] border border-[#68e6b0]/35 text-[#68e6b0] font-semibold"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              +{sessionGrade.totalXpEarned} XP
+            </span>
+            {sessionGrade.lostCount > 0 && (
+              <span
+                data-testid="mode25-hud-lost"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#241216] border border-[#f06464]/45 text-[#f87171] font-semibold"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                Lost {sessionGrade.lostCount}
+              </span>
+            )}
+            {currentSessionStreak >= 1 && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[8px] bg-[#211512] border border-[#fb923c]/40 text-[#fb923c]">
+                <Flame className="w-3.5 h-3.5" />
+                {currentSessionStreak}
+              </span>
+            )}
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-[#9aa5ba]">
+              <span style={{ color: liveRankInfo.accentHex }}>{liveRankInfo.title}</span>
+              <span>({liveRankInfo.currentXp.toLocaleString()} XP)</span>
+            </span>
+            <button
+              type="button"
+              data-testid="mode25-reconfigure-btn"
+              onClick={() => setPlayPhase('setup')}
+              className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1 font-sans text-xs text-[#c5cedf] hover:text-white bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              Setup
+            </button>
           </div>
         </div>
 
-        {/* 4 Candidate Sentences */}
-        <div
-          className="grid grid-cols-1 gap-2.5"
-          role="group"
-          aria-label="Mode 2.5 candidate sentences"
-        >
-          {round.options.map((opt, idx) => {
-            const isWrong = wrongOptionIds.includes(opt.id);
-            const isSolvedTarget = solved && opt.isTarget;
-            const isShaking = shakeId === opt.id;
-            const v = opt.card.variants.casual;
-            const maskedTokens = v.tokens;
-
-            let cardCls =
-              'bg-[#131824] hover:bg-[#1a2132] border-white/[0.09] hover:border-white/25';
-            if (isSolvedTarget) {
-              cardCls = 'bg-[#122622] border-[#68e6b0]/70 shadow-[0_0_24px_-8px_rgba(104,230,176,0.4)]';
-            } else if (isWrong) {
-              cardCls = 'bg-[#261419] border-[#f06464]/45 opacity-50';
-            } else if (solved) {
-              cardCls = 'bg-[#0e121a] border-white/[0.05] opacity-45';
-            }
-
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                data-testid={`mode25-option-${idx}`}
-                data-is-target={opt.isTarget ? 'true' : 'false'}
-                disabled={solved || isWrong}
-                onClick={() => handlePickOption(opt)}
-                className={`squircle-btn w-full text-left p-4 border transition-all cursor-pointer disabled:cursor-default ${cardCls} ${
-                  isShaking ? 'animate-shake' : ''
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div
-                      className="flex flex-wrap items-start gap-x-0.5 gap-y-1 text-lg sm:text-xl font-[var(--font-jp)] text-white leading-snug"
-                      lang="ja"
-                    >
-                      {maskedTokens.map((tok, tIdx) => {
-                        const cleanRomaji = sanitizeRomajiDisplay(tok.romaji);
-                        if (tok.isPunct) {
-                          return (
-                            <span key={tIdx} className="inline-flex flex-col items-center py-0.5 text-white/80">
-                              <span>{tok.kanjiForm}</span>
-                              {showRomaji && (
-                                <span
-                                  aria-hidden="true"
-                                  className="text-[10px] font-mono leading-none mt-0.5 select-none opacity-0"
-                                >
-                                  &nbsp;
-                                </span>
-                              )}
-                            </span>
-                          );
-                        }
-                        if (tok.isBlank) {
-                          return (
-                            <span
-                              key={tIdx}
-                              className={`inline-flex flex-col items-center mx-1 px-2 py-0.5 rounded-[8px] border font-[var(--font-kanji)] ${
-                                isSolvedTarget
-                                  ? 'bg-[#2ec486]/25 border-[#68e6b0]/70 text-[#a7f3d0]'
-                                  : 'bg-[#0b0e15] border-[#f5d076]/50 text-[#f5d076]'
-                              }`}
-                            >
-                              <span>{isSolvedTarget ? opt.targetChar : '　'}</span>
-                              {showRomaji && (
-                                <span className="text-[10px] font-mono text-[#f5d076]/80 leading-none mt-0.5">
-                                  {solved ? cleanRomaji : '···'}
-                                </span>
-                              )}
-                            </span>
-                          );
-                        }
-                        return (
-                          <span key={tIdx} className="inline-flex flex-col items-center py-0.5">
-                            <span>{tok.kanjiForm}</span>
-                            {showRomaji && (
-                              <span className="text-[10px] font-mono text-[#8fa2c2] leading-none mt-0.5">
-                                {cleanRomaji || '\u00A0'}
-                              </span>
-                            )}
-                          </span>
-                        );
-                      })}
-                    </div>
-
-                    {solved && (
-                      <div className="text-xs text-[#c5cedf] pt-1">
-                        <span style={{ color: opt.characterAccent }} className="font-semibold">
-                          {opt.characterName}
-                        </span>
-                        <span className="text-white/30 mx-1.5">·</span>
-                        <span className="text-[#f5d076] font-[var(--font-jp)]" lang="ja">
-                          {opt.word} ({opt.reading})
-                        </span>
-                        <span className="text-white/30 mx-1.5">—</span>
-                        <span>{v.english}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <span className="font-mono text-xs text-[#7c869b] shrink-0 pt-1">
-                    {isSolvedTarget ? (
-                      <CheckCircle2 className="w-5 h-5 text-[#68e6b0]" />
-                    ) : isWrong ? (
-                      <span className="text-[#f06464]">Miss</span>
-                    ) : (
-                      `0${idx + 1}`
-                    )}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Post-Solve Action Bar */}
-        {solved && (
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1 animate-fade-up">
-            <div data-testid="mode25-solved-summary" className="text-xs text-[#9bf0c9]">
-              {wrongOptionIds.length === 0 && hintStage === 0 ? (
-                <>
-                  Paired 「{targetChar}」 cleanly into{' '}
-                  <strong className="text-white font-[var(--font-jp)]" lang="ja">
-                    {activeMemory.word}
-                  </strong>{' '}
-                  ({activeMemory.meaning})!
-                </>
-              ) : wrongOptionIds.length > 0 && hintStage > 0 ? (
-                <>
-                  Paired 「{targetChar}」 into{' '}
-                  <strong className="text-white font-[var(--font-jp)]" lang="ja">
-                    {activeMemory.word}
-                  </strong>{' '}
-                  ({activeMemory.meaning}) after retry &amp; hints.
-                </>
-              ) : hintStage > 0 ? (
-                <>
-                  Paired 「{targetChar}」 into{' '}
-                  <strong className="text-white font-[var(--font-jp)]" lang="ja">
-                    {activeMemory.word}
-                  </strong>{' '}
-                  ({activeMemory.meaning}) (with hints).
-                </>
-              ) : (
-                <>
-                  Paired 「{targetChar}」 into{' '}
-                  <strong className="text-white font-[var(--font-jp)]" lang="ja">
-                    {activeMemory.word}
-                  </strong>{' '}
-                  ({activeMemory.meaning}) after retry.
-                </>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {wrongOptionIds.length > 0 && onReviewKanjiInMode2 && (
-                <button
-                  type="button"
-                  data-testid="mode25-review-in-mode2-btn"
-                  onClick={() => onReviewKanjiInMode2(targetChar)}
-                  className="squircle-btn inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium text-[#fef3c7] bg-[#f5d076]/14 hover:bg-[#f5d076]/24 border border-[#f5d076]/40 cursor-pointer"
-                >
-                  <span>Review 「{targetChar}」 in Mode 2.0</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleNextRound}
-                data-testid="mode25-next-btn"
-                className="squircle-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#0e1017] bg-gradient-to-r from-[#22d3ee] to-[#68e6b0] hover:brightness-105 cursor-pointer"
-              >
-                <span>Next Reverse Match</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
+        {/* Progress Bar + 3-Color Round Dots */}
+        <div className="space-y-1.5">
+          <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300 ease-out"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round(((roundIndex + (roundEnded ? 1 : 0)) / Math.max(1, sessionQueue.length)) * 100)
+                )}%`,
+                background: 'linear-gradient(90deg, #22d3ee, #68e6b0)',
+              }}
+            />
           </div>
-        )}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8994a9]">
+            <div className="flex items-center gap-1 flex-wrap" aria-label="Mode 2.5 round progress">
+              {Array.from({ length: sessionQueue.length }).map((_, idx) => {
+                const res = sessionResults[idx];
+                const isCurrent = idx === roundIndex;
+                let dotCls = 'bg-white/15';
+                if (res) {
+                  dotCls = res.lost
+                    ? 'bg-[#f06464]'
+                    : res.wrongAttempts === 0
+                      ? 'bg-[#68e6b0]'
+                      : 'bg-[#fb923c]';
+                } else if (isCurrent) {
+                  dotCls = 'bg-[#22d3ee] ring-2 ring-[#22d3ee]/40';
+                }
+                return (
+                  <span
+                    key={`m25-dot-${idx}`}
+                    className={`h-2 rounded-full transition-all ${isCurrent ? 'w-5' : 'w-2'} ${dotCls}`}
+                  />
+                );
+              })}
+            </div>
+            <span className="font-mono tabular-nums">
+              {sessionResults.length > 0
+                ? `${sessionGrade.accuracyPct}% 1st-try · ${sessionGrade.avgMissesPerRound.toFixed(1)} avg misses · ${sessionGrade.averageScore}% base`
+                : `${activeSentenceCount} sentences · ${(activeParMs / 1000).toFixed(1)}s par · ×${activeChoiceMultiplier.toFixed(2)} XP`}
+            </span>
+          </div>
+        </div>
       </div>
 
-      {/* Right Column: Heroine Hidden Until Hint Requested -> きらきら Entrance on Hint 1, Explain on Hint 2 */}
-      <div className="hidden lg:flex flex-col items-center">
-        {hintStage === 0 ? (
-          <div
-            data-testid="mode25-chibi-hidden"
-            className="w-full max-w-[220px] rounded-[20px] border border-dashed border-white/[0.12] bg-[#0e121c]/70 p-5 text-center space-y-3 lg:sticky lg:top-20"
-          >
-            <div className="w-12 h-12 mx-auto rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-[#f5d076]/75">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div className="space-y-1">
-              <div className="text-xs font-semibold text-white">Heroine Standing By</div>
-              <p className="text-[11px] text-[#8994a9] leading-relaxed">
-                No heroine is shown right away in Mode 2.5. Tap{' '}
-                <strong className="text-[#f5d076]">Hint 1/2</strong> anytime to summon the heroine
-                behind the right sentence!
-              </p>
-            </div>
-            {!solved && (
-              <button
-                type="button"
-                onClick={handleRequestHint}
-                className="squircle-btn w-full py-2 px-3 text-xs font-semibold text-[#fef3c7] bg-[#f472b6]/18 hover:bg-[#f472b6]/30 border border-[#f472b6]/40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Lightbulb className="w-3.5 h-3.5 text-[#f5d076]" />
-                Summon Hint ✨
-              </button>
-            )}
-            {solved && (
-              <button
-                type="button"
-                onClick={() => setHintStage(1)}
-                className="squircle-btn w-full py-1.5 px-3 text-xs text-[#9bb0d4] hover:text-white bg-white/[0.04] border border-white/10 inline-flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" />
-                See Heroine Telemetry
-              </button>
-            )}
-          </div>
-        ) : (
-          <div data-testid="mode25-chibi-summoned" className="w-full flex flex-col items-center">
+      {/* Main Arena + Bishoujo Summon Sidebar */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_235px] gap-5 items-start">
+        <div className="space-y-4 min-w-0">
+          {/* Compact Mobile Chibi Banner when summoned */}
+          {(hintStage > 0 || roundLost) && (
             <KurohaChibiMascot
+              layout="mobile-banner"
               skin={ownerCharacterId}
               mood={liveMode25ChibiMood}
               isManualOverride={false}
@@ -636,19 +1376,546 @@ export function Mode25IntegratedPanel({
               onSelectManualMood={() => {}}
               onResetAuto={() => {}}
             />
-            {hintStage === 1 && !solved && (
-              <button
-                type="button"
-                data-testid="mode25-hint2-btn"
-                onClick={() => setHintStage(2)}
-                className="mt-3 squircle-btn px-3.5 py-1.5 text-xs font-semibold text-[#fef3c7] bg-[#f5d076]/18 hover:bg-[#f5d076]/30 border border-[#f5d076]/45 inline-flex items-center gap-1.5 cursor-pointer"
+          )}
+
+          {/* Top Monolith & Smart Understanding Card */}
+          <div className="squircle-panel p-5 sm:p-6 border border-white/[0.11] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#c5cedf]">
+                <span className="font-mono text-[#22d3ee] font-semibold">MODE 2.5 · REVERSE</span>
+                {/* Attempts Indicator */}
+                <span
+                  data-testid="mode25-attempts-indicator"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[11px] border ${
+                    roundLost
+                      ? 'bg-[#f06464]/16 border-[#f06464]/50 text-[#fca5a5]'
+                      : attemptsRemaining === 1
+                        ? 'bg-[#fb923c]/16 border-[#fb923c]/50 text-[#fdba74]'
+                        : 'bg-[#121620] border-white/10 text-[#dce3f0]'
+                  }`}
+                >
+                  <span className="tracking-widest" aria-hidden="true">
+                    {Array.from({ length: maxAttempts }).map((_, i) => (
+                      <span
+                        key={i}
+                        className={
+                          i < attemptsRemaining && !roundLost
+                            ? attemptsRemaining === 1
+                              ? 'text-[#fb923c]'
+                              : 'text-[#22d3ee]'
+                            : 'text-white/20'
+                        }
+                      >
+                        ♦
+                      </span>
+                    ))}
+                  </span>
+                  <span>
+                    {roundLost
+                      ? `Lost (0/${maxAttempts})`
+                      : attemptsRemaining === 1
+                        ? 'Last Try!'
+                        : `${attemptsRemaining}/${maxAttempts} tries`}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#8994a9]">
+                  <Timer className="w-3 h-3 text-[#22d3ee]" />
+                  {(activeParMs / 1000).toFixed(1)}s par
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isEnhancedLocked}
+                  onClick={() => updateConfig({ showRomaji: !showRomaji })}
+                  aria-pressed={effectiveShowRomaji}
+                  className={`squircle-btn inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium border whitespace-nowrap ${
+                    isEnhancedLocked
+                      ? 'bg-white/[0.03] border-white/[0.08] text-[#7c869b] opacity-65 cursor-not-allowed'
+                      : effectiveShowRomaji
+                        ? 'bg-[#7e9bc8]/30 border-[#7e9bc8]/60 text-white cursor-pointer'
+                        : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/12 text-[#dce3f0] cursor-pointer'
+                  }`}
+                >
+                  {isEnhancedLocked ? <Lock className="w-3.5 h-3.5" /> : <Languages className="w-3.5 h-3.5" />}
+                  {isEnhancedLocked ? 'No Romaji' : `Romaji ${effectiveShowRomaji ? 'On' : 'Off'}`}
+                </button>
+
+                {!roundEnded && (
+                  <button
+                    type="button"
+                    data-testid="mode25-hint-btn"
+                    disabled={isEnhancedLocked || hintStage >= 2}
+                    onClick={handleRequestHint}
+                    className={`squircle-btn inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold border whitespace-nowrap ${
+                      isEnhancedLocked
+                        ? 'bg-white/[0.03] border-white/[0.08] text-[#7c869b] opacity-65 cursor-not-allowed'
+                        : 'bg-gradient-to-r from-[#f472b6]/20 to-[#f5d076]/20 hover:from-[#f472b6]/32 hover:to-[#f5d076]/32 border-[#f5d076]/55 text-[#fef3c7] disabled:opacity-45 cursor-pointer disabled:cursor-default'
+                    }`}
+                  >
+                    {isEnhancedLocked ? (
+                      <Lock className="w-3.5 h-3.5" />
+                    ) : (
+                      <Lightbulb className="w-3.5 h-3.5 text-[#f5d076]" />
+                    )}
+                    {isEnhancedLocked
+                      ? 'Hard · No Aids'
+                      : hintStage === 0
+                        ? 'Hint 1/2 · Summon Bishoujo ✨'
+                        : hintStage === 1
+                          ? 'Hint 2/2 · Whole-Word Slang Clue'
+                          : 'All 2 Hints Active'}
+                  </button>
+                )}
+
+                {/* Gated "I Don't Know (0 pts)" — strictly unlocks ONLY after >= 1 genuine attempt */}
+                {!roundEnded && wrongOptionIds.length >= 1 && (
+                  <button
+                    type="button"
+                    data-testid="mode25-give-up-btn"
+                    onClick={handleGiveUp}
+                    className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium border border-[#f06464]/50 bg-[#f06464]/12 hover:bg-[#f06464]/22 text-[#fca5a5] hover:text-white whitespace-nowrap cursor-pointer animate-fade-up"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    <span>I Don&apos;t Know (0 pts)</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {isEnhancedLocked && (
+              <div
+                data-testid="mode25-hard-banner"
+                className="rounded-[12px] px-3.5 py-2 bg-[#11192a] border border-[#f5d076]/35 flex flex-wrap items-center justify-between gap-2 text-xs text-[#fde68a]"
               >
-                <Lightbulb className="w-3.5 h-3.5 text-[#f5d076]" />
-                Ask Hint 2/2 · Slang Clue
-              </button>
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="w-3.5 h-3.5 text-[#f5d076] shrink-0" />
+                  <span className="font-semibold text-white">Hard Mode Active</span>
+                  <span className="text-white/25">·</span>
+                  <span>No Romaji or Bishoujo Hints · Clean 1st-try solve awards +50% Bonus XP</span>
+                </div>
+              </div>
             )}
+
+            {/* Centerpiece Kanji Monolith */}
+            <div className="flex flex-col sm:flex-row items-center gap-5">
+              <KanjiAuraFrame
+                progress={targetProgress}
+                size="lg"
+                interactiveBadge
+                className={`kanji-monolith w-36 h-36 sm:w-40 sm:h-40 shrink-0 flex items-center justify-center ${
+                  justBrightened ? 'kanji-brighten-burst' : ''
+                }`}
+              >
+                <LivingKanjiGlyph
+                  char={targetChar}
+                  progress={targetProgress}
+                  justEvolved={justBrightened}
+                  className="font-[var(--font-kanji)] text-7xl leading-none select-none"
+                />
+              </KanjiAuraFrame>
+
+              <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
+                <div className="text-xs font-mono uppercase tracking-wider text-[#9bb0d4]">
+                  Match this Kanji back to its earned Mode 2.0 sentence
+                </div>
+                <h3 className="font-[var(--font-display)] text-lg sm:text-xl font-semibold text-white">
+                  Which sentence belongs with 「
+                  <span className="font-[var(--font-kanji)] text-[#f5d076]" lang="ja">
+                    {targetChar}
+                  </span>
+                  」?
+                </h3>
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-[#9aa5ba] font-mono tabular-nums">
+                  <span className="text-[#22d3ee]">
+                    Understanding Lv.{understanding.level}/10 ({understanding.label})
+                  </span>
+                  {targetPsychometrics.attempts > 0 && (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] border"
+                      style={{
+                        color: targetPsychometrics.accentHex,
+                        borderColor: `${targetPsychometrics.accentHex}55`,
+                        backgroundColor: `${targetPsychometrics.accentHex}16`,
+                      }}
+                    >
+                      {targetPsychometrics.statusLabel} · {targetPsychometrics.recallPct}% · S=
+                      {targetPsychometrics.stabilityDays}d
+                    </span>
+                  )}
+                </div>
+
+                {evolutionBanner && (
+                  <div
+                    data-testid="mode25-evolution-banner"
+                    className="mt-2 rounded-[12px] px-3 py-2 bg-[#111928] border text-xs flex items-center gap-2 animate-pop"
+                    style={{ borderColor: `${evolutionBanner.accentHex}70` }}
+                  >
+                    <span style={{ color: evolutionBanner.accentHex }} className="text-sm">
+                      {evolutionBanner.symbol}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="font-semibold text-white">{evolutionBanner.headline}</span>
+                      <span className="text-[#9aa5ba] ml-2">{evolutionBanner.detail}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-        )}
+
+          {/* Candidate Sentences (4 or 6) */}
+          <div
+            data-testid="mode25-options-list"
+            className="grid grid-cols-1 gap-2.5"
+            role="group"
+            aria-label="Mode 2.5 candidate sentences"
+          >
+            {round.options.map((opt, idx) => {
+              const isWrong = wrongOptionIds.includes(opt.id);
+              const isSolvedTarget = solved && opt.isTarget;
+              const isLostTarget = roundLost && opt.isTarget;
+              const isShaking = shakeId === opt.id;
+              const v = opt.card.variants.casual;
+              const maskedTokens = v.tokens;
+
+              let cardCls =
+                'bg-[#131824] hover:bg-[#1a2132] border-white/[0.09] hover:border-white/25';
+              if (isSolvedTarget) {
+                cardCls =
+                  'bg-[#122622] border-[#68e6b0]/70 shadow-[0_0_24px_-8px_rgba(104,230,176,0.4)]';
+              } else if (isLostTarget) {
+                cardCls = 'bg-[#261318] border-[#f06464]/75 ring-2 ring-[#f06464]/35';
+              } else if (isWrong) {
+                cardCls = 'bg-[#261419] border-[#f06464]/45 opacity-50';
+              } else if (roundEnded) {
+                cardCls = 'bg-[#0e121a] border-white/[0.05] opacity-45';
+              }
+
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`mode25-option-${idx}`}
+                  data-is-target={opt.isTarget ? 'true' : 'false'}
+                  disabled={roundEnded || isWrong}
+                  onClick={() => handlePickOption(opt)}
+                  className={`squircle-btn w-full text-left p-4 border transition-all cursor-pointer disabled:cursor-default ${cardCls} ${
+                    isShaking ? 'animate-shake' : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div
+                        className="flex flex-wrap items-start gap-x-0.5 gap-y-1 text-lg sm:text-xl font-[var(--font-jp)] text-white leading-snug"
+                        lang="ja"
+                      >
+                        {maskedTokens.map((tok, tIdx) => {
+                          const cleanRomaji = sanitizeRomajiDisplay(tok.romaji);
+                          if (tok.isPunct) {
+                            return (
+                              <span key={tIdx} className="inline-flex flex-col items-center py-0.5 text-white/80">
+                                <span>{tok.kanjiForm}</span>
+                                {effectiveShowRomaji && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-[10px] font-mono leading-none mt-0.5 select-none opacity-0"
+                                  >
+                                    &nbsp;
+                                  </span>
+                                )}
+                              </span>
+                            );
+                          }
+                          if (tok.isBlank) {
+                            return (
+                              <span
+                                key={tIdx}
+                                className={`inline-flex flex-col items-center mx-1 px-2 py-0.5 rounded-[8px] border font-[var(--font-kanji)] ${
+                                  isSolvedTarget
+                                    ? 'bg-[#2ec486]/25 border-[#68e6b0]/70 text-[#a7f3d0]'
+                                    : isLostTarget
+                                      ? 'bg-[#f06464]/25 border-[#f06464]/75 text-[#fecaca]'
+                                      : 'bg-[#0b0e15] border-[#f5d076]/50 text-[#f5d076]'
+                                }`}
+                              >
+                                <span>{isSolvedTarget || isLostTarget ? opt.targetChar : '　'}</span>
+                                {effectiveShowRomaji && (
+                                  <span className="text-[10px] font-mono text-[#f5d076]/80 leading-none mt-0.5">
+                                    {roundEnded ? cleanRomaji : '···'}
+                                  </span>
+                                )}
+                              </span>
+                            );
+                          }
+                          return (
+                            <span key={tIdx} className="inline-flex flex-col items-center py-0.5">
+                              <span>{tok.kanjiForm}</span>
+                              {effectiveShowRomaji && (
+                                <span className="text-[10px] font-mono text-[#8fa2c2] leading-none mt-0.5">
+                                  {cleanRomaji || '\u00A0'}
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+
+                      {roundEnded && (
+                        <div className="text-xs text-[#c5cedf] pt-1">
+                          <span style={{ color: opt.characterAccent }} className="font-semibold">
+                            {opt.characterName}
+                          </span>
+                          <span className="text-white/30 mx-1.5">·</span>
+                          <span className="text-[#f5d076] font-[var(--font-jp)]" lang="ja">
+                            {opt.word} ({opt.reading})
+                          </span>
+                          <span className="text-white/30 mx-1.5">—</span>
+                          <span>{v.english}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <span className="font-mono text-xs text-[#7c869b] shrink-0 pt-1">
+                      {isSolvedTarget ? (
+                        <CheckCircle2 className="w-5 h-5 text-[#68e6b0]" />
+                      ) : isLostTarget ? (
+                        <span className="text-[#fca5a5] font-semibold">Answer</span>
+                      ) : isWrong ? (
+                        <span className="text-[#f06464]">Miss</span>
+                      ) : (
+                        `0${idx + 1}`
+                      )}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Post-Round Outcome Banner (Win OR Loss) + Next Round / View Grade CTA */}
+          {roundEnded && (
+            <div
+              data-testid="mode25-round-reveal"
+              data-round-outcome={roundLost ? 'lost' : 'won'}
+              className={`squircle-panel p-4 sm:p-5 space-y-3 animate-fade-up ${
+                roundLost ? 'border-[#f06464]/50 bg-[#171117]' : 'border-[#22d3ee]/35'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  data-testid="mode25-solved-summary"
+                  className={`text-xs font-medium ${roundLost ? 'text-[#fca5a5]' : 'text-[#9bf0c9]'}`}
+                >
+                  {roundLost ? (
+                    <>
+                      Round Lost — 「{targetChar}」 belonged to{' '}
+                      <strong className="text-white font-[var(--font-jp)]" lang="ja">
+                        {activeMemory.word}
+                      </strong>{' '}
+                      ({activeMemory.meaning}).
+                    </>
+                  ) : wrongOptionIds.length === 0 && hintStage === 0 ? (
+                    <>
+                      Paired 「{targetChar}」 cleanly into{' '}
+                      <strong className="text-white font-[var(--font-jp)]" lang="ja">
+                        {activeMemory.word}
+                      </strong>{' '}
+                      ({activeMemory.meaning})!
+                    </>
+                  ) : wrongOptionIds.length > 0 && hintStage > 0 ? (
+                    <>
+                      Paired 「{targetChar}」 into{' '}
+                      <strong className="text-white font-[var(--font-jp)]" lang="ja">
+                        {activeMemory.word}
+                      </strong>{' '}
+                      ({activeMemory.meaning}) after retry &amp; hints.
+                    </>
+                  ) : hintStage > 0 ? (
+                    <>
+                      Paired 「{targetChar}」 into{' '}
+                      <strong className="text-white font-[var(--font-jp)]" lang="ja">
+                        {activeMemory.word}
+                      </strong>{' '}
+                      ({activeMemory.meaning}) (with hints).
+                    </>
+                  ) : (
+                    <>
+                      Paired 「{targetChar}」 into{' '}
+                      <strong className="text-white font-[var(--font-jp)]" lang="ja">
+                        {activeMemory.word}
+                      </strong>{' '}
+                      ({activeMemory.meaning}) after retry.
+                    </>
+                  )}
+                </div>
+
+                {/* Visible Points, Speed Bonus, XP & Bayesian Status */}
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+                  {lastFeedback?.lost ? (
+                    <>
+                      <span
+                        data-testid="mode25-solve-points-badge"
+                        className="px-2.5 py-1 rounded-[8px] bg-[#f06464]/18 border border-[#f06464]/55 text-[#fca5a5] font-semibold"
+                      >
+                        {lastFeedback.ratingLabel} · 0 pts
+                      </span>
+                      <span
+                        data-testid="mode25-solve-xp-badge"
+                        className="px-2.5 py-1 rounded-[8px] bg-white/[0.04] border border-white/10 text-[#9aa5ba] font-semibold"
+                      >
+                        0 XP
+                      </span>
+                    </>
+                  ) : (
+                    lastFeedback && (
+                      <>
+                        <span
+                          data-testid="mode25-solve-points-badge"
+                          className="px-2.5 py-1 rounded-[8px] bg-[#f5d076]/16 border border-[#f5d076]/45 text-[#f5d076] font-semibold"
+                        >
+                          +{lastFeedback.baseScore} pts
+                        </span>
+                        {lastFeedback.speedBonus > 0 && (
+                          <span
+                            data-testid="mode25-solve-speed-badge"
+                            className="px-2.5 py-1 rounded-[8px] bg-[#38bdf8]/16 border border-[#38bdf8]/45 text-[#7dd3fc] font-semibold"
+                          >
+                            +{lastFeedback.speedBonus} Speed ({(lastFeedback.elapsedMs / 1000).toFixed(1)}s)
+                          </span>
+                        )}
+                        <span
+                          data-testid="mode25-solve-xp-badge"
+                          className="px-2.5 py-1 rounded-[8px] bg-[#2ec486]/16 border border-[#2ec486]/45 text-[#68e6b0] font-semibold"
+                        >
+                          +{lastFeedback.xpEarned} XP
+                          {lastFeedback.enhancedBonus ? ' · Hard +50%' : ''}
+                          {lastFeedback.choiceMultiplier > 1
+                            ? ` · ×${lastFeedback.choiceMultiplier.toFixed(2)}`
+                            : ''}
+                        </span>
+                      </>
+                    )
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.07]">
+                <span
+                  data-testid="mode25-kanji-psycho-badge"
+                  className="px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold border"
+                  style={{
+                    color: targetPsychometrics.accentHex,
+                    borderColor: `${targetPsychometrics.accentHex}55`,
+                    backgroundColor: `${targetPsychometrics.accentHex}18`,
+                  }}
+                >
+                  {targetPsychometrics.summaryLine}
+                </span>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {(wrongOptionIds.length > 0 || roundLost) && onReviewKanjiInMode2 && (
+                    <button
+                      type="button"
+                      data-testid="mode25-review-in-mode2-btn"
+                      onClick={() => onReviewKanjiInMode2(targetChar)}
+                      className="squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#fef3c7] bg-[#f5d076]/14 hover:bg-[#f5d076]/24 border border-[#f5d076]/40 cursor-pointer"
+                    >
+                      <span>Review 「{targetChar}」 in Mode 2.0</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleNextRound}
+                    data-testid="mode25-next-btn"
+                    className="squircle-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#0e1017] bg-gradient-to-r from-[#22d3ee] to-[#68e6b0] hover:brightness-105 cursor-pointer"
+                  >
+                    <span>
+                      {roundIndex + 1 >= sessionQueue.length
+                        ? 'View Graded Session Summary'
+                        : `Next Match (${roundIndex + 2} / ${sessionQueue.length})`}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right Column: Bishoujo Companion Hidden Until Hint Summoned or Loss Comeback */}
+        <div className="hidden lg:flex flex-col items-center">
+          {hintStage === 0 && !roundLost ? (
+            <div
+              data-testid="mode25-chibi-hidden"
+              className="w-full max-w-[220px] rounded-[20px] border border-dashed border-white/[0.12] bg-[#0e121c]/70 p-5 text-center space-y-3 lg:sticky lg:top-20"
+            >
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-[#f5d076]/75">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-xs font-semibold text-white">Bishoujo Standing By</div>
+                <p className="text-[11px] text-[#8994a9] leading-relaxed">
+                  {isEnhancedLocked ? (
+                    <>Hard Mode locks companion summons off until you clear the round.</>
+                  ) : (
+                    <>
+                      No bishoujo is shown at first in Mode 2.5. Tap{' '}
+                      <strong className="text-[#f5d076]">Hint 1/2</strong> to summon the girl behind
+                      the right sentence!
+                    </>
+                  )}
+                </p>
+              </div>
+              {!roundEnded && !isEnhancedLocked && (
+                <button
+                  type="button"
+                  onClick={handleRequestHint}
+                  className="squircle-btn w-full py-2 px-3 text-xs font-semibold text-[#fef3c7] bg-[#f472b6]/18 hover:bg-[#f472b6]/30 border border-[#f472b6]/40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Lightbulb className="w-3.5 h-3.5 text-[#f5d076]" />
+                  Summon Hint ✨
+                </button>
+              )}
+              {solved && (
+                <button
+                  type="button"
+                  onClick={() => setHintStage(1)}
+                  className="squircle-btn w-full py-1.5 px-3 text-xs text-[#9bb0d4] hover:text-white bg-white/[0.04] border border-white/10 inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  See Bishoujo Telemetry
+                </button>
+              )}
+            </div>
+          ) : (
+            <div data-testid="mode25-chibi-summoned" className="w-full flex flex-col items-center">
+              <KurohaChibiMascot
+                skin={ownerCharacterId}
+                mood={liveMode25ChibiMood}
+                isManualOverride={false}
+                sameKanjiStreak={null}
+                overrideBubble={activeBubble}
+                reactionNonce={chibiReactionNonce}
+                compactControls
+                onSelectManualMood={() => {}}
+                onResetAuto={() => {}}
+              />
+              {hintStage === 1 && !roundEnded && !isEnhancedLocked && (
+                <button
+                  type="button"
+                  data-testid="mode25-hint2-btn"
+                  onClick={() => setHintStage(2)}
+                  className="mt-3 squircle-btn px-3.5 py-1.5 text-xs font-semibold text-[#fef3c7] bg-[#f5d076]/18 hover:bg-[#f5d076]/30 border border-[#f5d076]/45 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Lightbulb className="w-3.5 h-3.5 text-[#f5d076]" />
+                  Ask Hint 2/2 · Slang Clue
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

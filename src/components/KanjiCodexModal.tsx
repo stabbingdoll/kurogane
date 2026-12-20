@@ -386,7 +386,7 @@ export function KanjiCodexModal({
                 <div className="squircle-card p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div className="text-xs text-[#8994a9]">
-                      Manuscript &amp; Heroine Compounds ({selectedLexiconWords.length} words)
+                      Manuscript &amp; Bishoujo Compounds ({selectedLexiconWords.length} words)
                     </div>
                     <span className="text-[11px] font-mono text-[#f5d076] tabular-nums">
                       {

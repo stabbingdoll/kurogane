@@ -204,6 +204,16 @@ interface Mode2WorkspaceProps {
     grade?: string;
     avgMisses?: number;
   }) => void;
+  onCompleteMode25Session?: (params: {
+    rounds: number;
+    averageScore: number;
+    perfectCount: number;
+    totalPoints: number;
+    xpEarned: number;
+    lostCount?: number;
+    grade?: string;
+    avgMisses?: number;
+  }) => void;
   onExit: () => void;
 }
 
@@ -223,6 +233,7 @@ export function Mode2Workspace({
   onRecordMode25Outcome,
   onRecordMode2PromotionGate,
   onCompleteMode2Session,
+  onCompleteMode25Session,
   onExit,
 }: Mode2WorkspaceProps) {
   const [activeTab, setActiveTab] = useState<Mode2WorkspaceTab>(initialTab);
@@ -616,7 +627,7 @@ export function Mode2Workspace({
     }
     const heroineLabel =
       cfg.heroineFilter === 'all'
-        ? 'All Heroines'
+        ? 'All Bishoujo'
         : STARTER_CHARACTER_WORLDS[cfg.heroineFilter].name;
     const diffLabel =
       cfg.difficulty === 'hard'
@@ -1106,7 +1117,7 @@ export function Mode2Workspace({
           <button
             type="button"
             data-testid="mode2-tab-worlds"
-            aria-label={`Worlds · ${ALL_STARTER_WORDS.length.toLocaleString()} Words`}
+            aria-label={`Bishoujo Worlds · ${ALL_STARTER_WORDS.length.toLocaleString()} Words`}
             onClick={() => setActiveTab('worlds')}
             className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
               activeTab === 'worlds'
@@ -1115,8 +1126,8 @@ export function Mode2Workspace({
             }`}
           >
             <Compass className="w-3.5 h-3.5 shrink-0" />
-            <span className="sm:hidden truncate">Worlds</span>
-            <span className="hidden sm:inline">{`Worlds · ${ALL_STARTER_WORDS.length.toLocaleString()} Words`}</span>
+            <span className="sm:hidden truncate">Bishoujo</span>
+            <span className="hidden sm:inline">{`Bishoujo Worlds · ${ALL_STARTER_WORDS.length.toLocaleString()} Words`}</span>
           </button>
           <button
             type="button"
@@ -1184,8 +1195,10 @@ export function Mode2Workspace({
           save={save}
           r2LiveKeys={r2LiveKeys}
           onRecordMode25Outcome={onRecordMode25Outcome}
+          onCompleteMode25Session={onCompleteMode25Session}
           onJumpToMode2={() => setActiveTab('play')}
           onReviewKanjiInMode2={handleReviewKanjiInMode2}
+          onExit={onExit}
         />
       ) : (
         <>
@@ -1244,7 +1257,7 @@ export function Mode2Workspace({
                       Configure Your Living Context Run
                     </h2>
                     <p className="text-xs sm:text-sm text-[#9aa5ba] max-w-2xl leading-relaxed">
-                      Pick your round count, difficulty, heroine focus, and randomized option grid. Every sentence tracks live points, Mastery XP, streaks, and finishes with a graded session report.
+                      Pick your round count, difficulty, Bishoujo focus, and randomized option grid. Every sentence tracks live points, Mastery XP, streaks, and finishes with a graded session report.
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-[10px] bg-[#141a27] border border-[#f5d076]/30 text-[11px] font-mono text-[#f5d076]">
@@ -1409,8 +1422,8 @@ export function Mode2Workspace({
                 {/* Row 3: Heroine Focus + Reading Preferences */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-1">
                   <div className="space-y-2.5">
-                    <span className="text-xs font-semibold text-white block">Heroine World Focus</span>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Heroine focus">
+                    <span className="text-xs font-semibold text-white block">Bishoujo World Focus (美少女)</span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Bishoujo focus">
                       {(
                         [
                           { id: 'all', label: 'All Mix', sub: `${curatedCountByHeroine.all} scenes`, accent: '#f5d076' },

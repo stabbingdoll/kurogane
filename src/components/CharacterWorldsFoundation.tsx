@@ -291,13 +291,13 @@ export function CharacterWorldsFoundation({
           <div className="space-y-1.5 max-w-2xl">
             <div className="flex items-center gap-2 text-xs font-mono text-[#f5d076]">
               <Compass className="w-3.5 h-3.5" />
-              <span>MODE 2 · PHASE 1 FOUNDATION · STARTER TRIO &amp; 2,500+ KANJI FRONTIER</span>
+              <span>MODE 2 · BISHOUJO CAST (美少女) · 2,500+ KANJI FRONTIER</span>
             </div>
             <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white tracking-tight">
-              Living Character Worlds — {frontier.totalStarterWords.toLocaleString()} High-Usage Words &amp; {frontier.totalStarterScenes} Scenes
+              Living Bishoujo Worlds (美少女) — {frontier.totalStarterWords.toLocaleString()} High-Usage Words &amp; {frontier.totalStarterScenes} Scenes
             </h2>
             <p className="text-xs sm:text-sm text-[#9aa5ba] leading-relaxed">
-              Every heroine anchors a distinct Japanese subculture with natural kanji overlap and
+              Every bishoujo anchors a distinct Japanese subculture with natural kanji overlap and
               early expansion kanji beyond the Base 1,000 core. Built as the first 3 of 30+ planned
               cast members — future characters will deepen shared themes and cover the remaining
               vocab frontier.
@@ -383,7 +383,7 @@ export function CharacterWorldsFoundation({
       {/* STARTER TRIO SELECTOR CARDS */}
       <div
         role="tablist"
-        aria-label="Starter Heroine Worlds"
+        aria-label="Starter Bishoujo Worlds"
         className="grid grid-cols-1 md:grid-cols-3 gap-3.5"
       >
         {STARTER_CHARACTER_ORDER.map((id) => {
@@ -594,7 +594,7 @@ export function CharacterWorldsFoundation({
                 );
               })}
               <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                <span className="text-[#9aa5ba]">Shared across all 3 heroines</span>
+                <span className="text-[#9aa5ba]">Shared across all 3 bishoujo</span>
                 <span className="font-mono text-[#68e6b0] tabular-nums">
                   {stats.allThreeOverlapCount} kanji
                 </span>
@@ -711,7 +711,7 @@ export function CharacterWorldsFoundation({
                 <span className="text-[11px] text-[#9aa5ba] whitespace-nowrap">Sort by</span>
                 <select
                   data-testid="world-word-sort"
-                  aria-label="Sort heroine words by kanji knowledge"
+                  aria-label="Sort bishoujo words by kanji knowledge"
                   value={sortBy}
                   onChange={(e) => {
                     setSortBy(e.target.value as HeroineWordSortKey);
@@ -910,7 +910,7 @@ export function CharacterWorldsFoundation({
                               st.understanding.level > 1
                                 ? `Understanding Lv.${st.understanding.level} (${st.understanding.label})`
                                 : null,
-                              crossCount >= 2 ? `Shared across ${crossCount}/3 heroines` : null,
+                              crossCount >= 2 ? `Shared across ${crossCount}/3 bishoujo` : null,
                               isBase ? 'Base 1,000 Core' : '2,500+ Expansion Kanji',
                             ].filter(Boolean);
 

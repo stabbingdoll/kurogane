@@ -22,6 +22,7 @@ import {
   computeMode2PromotionStatus,
 } from './mode2AdaptiveEngine';
 import {
+  evaluateMode25RoundPerformance,
   evaluateMode2RoundPerformance,
   MODE2_PSYCHOMETRIC_CONFIG,
   updateKanjiPsychometrics,
@@ -1153,6 +1154,10 @@ export function applyMode25ReverseOutcome(
     wrongAttempts: number;
     hintsUsed: number;
     elapsedMs: number;
+    lost?: boolean;
+    gaveUp?: boolean;
+    sentenceCount?: number;
+    enhancedChallenge?: boolean;
     nowMs?: number;
   }
 ): PlayerSaveData {
@@ -1161,9 +1166,22 @@ export function applyMode25ReverseOutcome(
   const cfg = getActiveAuraConfig();
   const prevKanji = normalizeKanjiProgress(params.targetChar, save.progress[params.targetChar]);
   const prevMem = save.mode2WordMemory?.[params.wordKey];
-  const isClean = params.wrongAttempts === 0;
+
+  const isLost = Boolean(params.lost || params.gaveUp);
+  const isGaveUp = Boolean(params.gaveUp);
+  const sentenceCount = params.sentenceCount ?? 4;
+  const evalPerf = evaluateMode25RoundPerformance({
+    wrongAttempts: params.wrongAttempts,
+    lost: isLost,
+    gaveUp: isGaveUp,
+    hintsUsed: params.hintsUsed,
+    sentenceCount,
+    elapsedMs: params.elapsedMs,
+  });
+
+  const isClean = !isLost && params.wrongAttempts === 0;
   const usedHint = params.hintsUsed > 0;
-  const failedAfterHint = usedHint && params.wrongAttempts > 0;
+  const failedAfterHint = usedHint && (params.wrongAttempts > 0 || isLost);
 
   const { dailyStreak, activeDate } = computeNextDailyStreak(
     save.lastActiveDate,
@@ -1180,18 +1198,34 @@ export function applyMode25ReverseOutcome(
     usedHint,
     usedRomaji: false,
     sameDayRepeats,
-    isEnhancedNoAidClean: isClean && !usedHint,
+    isEnhancedNoAidClean:
+      !isLost && Boolean(params.enhancedChallenge || (isClean && !usedHint)) && isClean && !usedHint,
+    choiceDifficultyMultiplier: evalPerf.choiceDifficultyMultiplier,
     globalPointModifier: cfg.globalMode2PointModifier,
+    lost: isLost,
   });
 
   const promoBefore = computeMode2PromotionStatus(prevKanji, cfg);
   const prevStageXp = prevKanji.mode2StageXp ?? 0;
-  const nextStageXp =
-    promoBefore.currentStage >= 5
+  const nextStageXp = isLost
+    ? prevStageXp
+    : promoBefore.currentStage >= 5
       ? promoBefore.stageXpCap
       : Math.min(promoBefore.stageXpCap, prevStageXp + xpResult.totalXp);
-  const appliedXpDelta =
-    promoBefore.currentStage >= 5 ? xpResult.totalXp : Math.max(0, nextStageXp - prevStageXp);
+  const appliedXpDelta = isLost
+    ? 0
+    : promoBefore.currentStage >= 5
+      ? xpResult.totalXp
+      : Math.max(0, nextStageXp - prevStageXp);
+
+  const psychoNext = updateKanjiPsychometrics({
+    prev: prevKanji,
+    wrongAttempts: params.wrongAttempts,
+    lost: isLost,
+    gaveUp: isGaveUp,
+    usedHint,
+    paceRatio: evalPerf.paceRatio,
+  });
 
   const snapshot: Mode2AttemptSnapshot = {
     clean: isClean,
@@ -1200,24 +1234,47 @@ export function applyMode25ReverseOutcome(
     elapsedMs: Math.max(400, Math.min(30000, Math.round(params.elapsedMs || 0))),
     timestamp: now,
     mode: 'mode2_5',
+    lost: isLost,
+    gaveUp: isGaveUp,
+    optionCount: sentenceCount,
+    paceRatio: evalPerf.paceRatio,
   };
   const nextHistory = [...(prevKanji.mode2RecentHistory ?? []), snapshot].slice(-8);
-  const nextAvgResponseMs = updateRollingResponseMs(prevKanji.mode2AvgResponseMs, params.elapsedMs);
+  const nextAvgResponseMs = isLost
+    ? prevKanji.mode2AvgResponseMs ?? null
+    : updateRollingResponseMs(prevKanji.mode2AvgResponseMs, params.elapsedMs);
   const nextConsecutiveClean = isClean ? (prevKanji.mode2ConsecutiveClean ?? 0) + 1 : 0;
-  const nextConsecutiveFailures = isClean ? 0 : (prevKanji.mode2ConsecutiveFailures ?? 0) + 1;
+  const nextConsecutiveFailures = isClean
+    ? 0
+    : (prevKanji.mode2ConsecutiveFailures ?? 0) + (isLost ? 2 : 1);
+  const nextConsecutiveLosses = isLost ? (prevKanji.mode2ConsecutiveLosses ?? 0) + 1 : 0;
   const nextFailedAfterHint = failedAfterHint
     ? (prevKanji.mode2FailedAfterHintCount ?? 0) + 1
     : isClean && !usedHint && nextConsecutiveClean >= 2
       ? Math.max(0, (prevKanji.mode2FailedAfterHintCount ?? 0) - 1)
       : prevKanji.mode2FailedAfterHintCount ?? 0;
 
+  const nextGlobalConsecutiveFailures = isLost
+    ? prevKanji.consecutiveFailures + 1
+    : isClean
+      ? 0
+      : prevKanji.consecutiveFailures;
+  const nextGlobalStrugglePeak = Math.max(
+    prevKanji.historicalStrugglePeak,
+    nextGlobalConsecutiveFailures,
+    isLost ? 2 : 0
+  );
+
   const draftKanji: KanjiProgress = {
     ...prevKanji,
     mode25Attempts: (prevKanji.mode25Attempts ?? 0) + 1,
     mode25CleanSolves: (prevKanji.mode25CleanSolves ?? 0) + (isClean ? 1 : 0),
+    consecutiveFailures: nextGlobalConsecutiveFailures,
+    historicalStrugglePeak: nextGlobalStrugglePeak,
     mode2TotalResponseMs:
-      (prevKanji.mode2TotalResponseMs ?? 0) + (params.elapsedMs > 0 ? Math.min(30000, params.elapsedMs) : 0),
-    mode2TimedSolves: (prevKanji.mode2TimedSolves ?? 0) + (params.elapsedMs > 0 ? 1 : 0),
+      (prevKanji.mode2TotalResponseMs ?? 0) +
+      (!isLost && params.elapsedMs > 0 ? Math.min(30000, params.elapsedMs) : 0),
+    mode2TimedSolves: (prevKanji.mode2TimedSolves ?? 0) + (!isLost && params.elapsedMs > 0 ? 1 : 0),
     mode2WrongAttempts: (prevKanji.mode2WrongAttempts ?? 0) + params.wrongAttempts,
     mode2HintsUsed: (prevKanji.mode2HintsUsed ?? 0) + (usedHint ? 1 : 0),
     mode2FailedAfterHintCount: nextFailedAfterHint,
@@ -1226,10 +1283,25 @@ export function applyMode25ReverseOutcome(
     mode2AvgResponseMs: nextAvgResponseMs,
     mode2RecentHistory: nextHistory,
     mode2StageXp: nextStageXp,
-    mode2SameDayRepeatCount: prevKanji.mode2LastRepeatDate === today ? sameDayRepeats + 1 : 1,
-    mode2LastRepeatDate: today,
+    mode2SameDayRepeatCount: isLost
+      ? prevKanji.mode2SameDayRepeatCount ?? 0
+      : prevKanji.mode2LastRepeatDate === today
+        ? sameDayRepeats + 1
+        : 1,
+    mode2LastRepeatDate: isLost ? prevKanji.mode2LastRepeatDate ?? '' : today,
     lastSeenAt: now,
     kanjiXp: prevKanji.kanjiXp + appliedXpDelta,
+    mode2LossCount: (prevKanji.mode2LossCount ?? 0) + (isLost ? 1 : 0),
+    mode2GiveUpCount: (prevKanji.mode2GiveUpCount ?? 0) + (isGaveUp ? 1 : 0),
+    mode2ConsecutiveLosses: nextConsecutiveLosses,
+    mode2FirstTryCorrect: (prevKanji.mode2FirstTryCorrect ?? 0) + (isClean ? 1 : 0),
+    mode2BetaAlpha: psychoNext.alpha,
+    mode2BetaBeta: psychoNext.beta,
+    mode2EwmaMisses: psychoNext.ewmaMisses,
+    mode2EwmaPaceRatio: psychoNext.ewmaPaceRatio,
+    mode2FsrsStabilityDays: psychoNext.stabilityDays,
+    mode2FsrsDifficulty: psychoNext.difficulty,
+    mode2LastLossAt: isLost ? now : prevKanji.mode2LastLossAt ?? 0,
   };
 
   const promoAfter = computeMode2PromotionStatus(draftKanji, cfg);
@@ -1245,12 +1317,14 @@ export function applyMode25ReverseOutcome(
     nextWordMemory[params.wordKey] = {
       ...prevMem,
       attempts: prevMem.attempts + 1,
-      correctCount: prevMem.correctCount + 1,
+      correctCount: prevMem.correctCount + (isLost ? 0 : 1),
       cleanSolves: prevMem.cleanSolves + (isClean ? 1 : 0),
       wrongCount: prevMem.wrongCount + params.wrongAttempts,
+      lossCount: (prevMem.lossCount ?? 0) + (isLost ? 1 : 0),
       hintUsedCount: prevMem.hintUsedCount + params.hintsUsed,
+      hintState: isLost ? 'reenabled_after_miss' : prevMem.hintState,
       fastestMs:
-        params.elapsedMs > 0
+        !isLost && params.elapsedMs > 0
           ? prevMem.fastestMs != null
             ? Math.min(prevMem.fastestMs, params.elapsedMs)
             : params.elapsedMs

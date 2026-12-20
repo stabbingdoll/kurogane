@@ -192,9 +192,9 @@ export const AURA_META: Record<AuraType, AuraVisualMeta> = {
     symbol: '◉',
     accentHex: '#c084fc',
     secondaryHex: '#fbbf24',
-    tagline: 'Gravitational singularity forged across multiple heroines',
+    tagline: 'Gravitational singularity forged across multiple bishoujo',
     requirementSummary:
-      'Mode 2 Exclusive · Practice and improve this kanji across 2 or all 3 heroines’ worlds (Shiori, Kuroha, Hina).',
+      'Mode 2 Exclusive · Practice and improve this kanji across 2 or all 3 bishoujo worlds (Shiori, Kuroha, Hina).',
     mode2Exclusive: true,
     customTierNames: BLACK_HOLE_STAGE_NAMES,
   },
@@ -913,7 +913,7 @@ export function evaluateKanjiAuras(
     const scale = globalGrind * (ov?.grindScale ?? 1);
     const m5WordsReq = Math.max(3, Math.round(3 * scale));
     let rawTier: AuraTier = 1;
-    let rawHint: string | null = 'Improve cleanly across 2 heroines’ worlds for Accretion Arc (II)';
+    let rawHint: string | null = 'Improve cleanly across 2 bishoujo worlds for Accretion Arc (II)';
     let pct = 25;
 
     if (heroinesImproved >= 3 && m2MasteredWords >= m5WordsReq) {
@@ -925,15 +925,15 @@ export function evaluateKanjiAuras(
       (heroinesPracticed >= 3 && heroinesImproved >= 2 && m2MasteredWords >= Math.max(2, Math.round(2 * scale)))
     ) {
       rawTier = 4;
-      rawHint = `Master ${m5WordsReq}+ words across all 3 heroines’ worlds for Sovereign Singularity (V)`;
+      rawHint = `Master ${m5WordsReq}+ words across all 3 bishoujo worlds for Sovereign Singularity (V)`;
       pct = 80;
     } else if (heroinesPracticed >= 3) {
       rawTier = 3;
-      rawHint = 'Log clean improvements across all 3 heroines for Twin-Jet Quasar (IV)';
+      rawHint = 'Log clean improvements across all 3 bishoujo for Twin-Jet Quasar (IV)';
       pct = 62;
     } else if (heroinesImproved >= 2) {
       rawTier = 2;
-      rawHint = 'Practice this kanji in the 3rd heroine’s world for Singularity Core (III)';
+      rawHint = 'Practice this kanji in the 3rd bishoujo’s world for Singularity Core (III)';
       pct = 44;
     }
 
@@ -942,7 +942,7 @@ export function evaluateKanjiAuras(
       makeAura(
         'black_hole',
         gated.tier,
-        `Cross-Heroine ${BLACK_HOLE_STAGE_NAMES[gated.tier]}: practiced across ${heroinesPracticed}/3 heroines (${heroinesImproved} improved)`,
+        `Cross-Bishoujo ${BLACK_HOLE_STAGE_NAMES[gated.tier]}: practiced across ${heroinesPracticed}/3 bishoujo (${heroinesImproved} improved)`,
         gated.nextHint,
         gated.gated ? Math.min(95, pct) : pct,
         cfg
@@ -1114,7 +1114,7 @@ export function evaluateKanjiAuras(
       makeAura(
         'worldweaver',
         gated.tier,
-        `Woven across ${pillars} life pillars in heroine stories`,
+        `Woven across ${pillars} life pillars in bishoujo stories`,
         gated.nextHint,
         gated.tier * 20,
         cfg
@@ -1189,7 +1189,7 @@ function detectAuraFusion(auras: ActiveAura[]): AuraFusion | null {
     return {
       id: 'prismatic_singularity',
       title: 'Prismatic Singularity',
-      subtitle: 'Mode 2 Apex Fusion: refracted Glasscraft bending around a cross-heroine Black Hole',
+      subtitle: 'Mode 2 Apex Fusion: refracted Glasscraft bending around a cross-bishoujo Black Hole',
       symbol: '❂',
       primaryHex: '#c084fc',
       secondaryHex: '#7dd3fc',

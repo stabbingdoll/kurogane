@@ -26,6 +26,7 @@ import {
   SPECIALIZED_UNLOCK_THRESHOLD,
 } from '../engine/scoring';
 import { GameMode, PlayerSaveData, StageNumber } from '../types/kanji';
+import { HeroineCircleAvatar } from './HeroineAvatarBadge';
 import { Mode2WorkspaceTab } from './Mode2Workspace';
 
 interface StageHubProps {
@@ -392,19 +393,33 @@ export function StageHub({
         </div>
       )}
 
-      {/* Main Split Workspace: Stage Selector (Left) + Stage Mode Deck (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Left: 5 Freely Selectable Difficulty Stages */}
-        <div className="lg:col-span-5 flex flex-col gap-2.5" role="tablist" aria-label="Difficulty stages">
-          <div className="text-xs text-[#8f99ad]">
-            Choose any difficulty stage freely ({ALL_KANJI.length.toLocaleString()} Kanji total)
+      {/* FULL-WIDTH 5-STAGE SELECTOR RAIL */}
+      <section className="space-y-2.5 mb-5" aria-label="Difficulty stage selection">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-medium text-[#9aa5ba]">
+            Difficulty Stage for Mode 1 &amp; Mode 3 ·{' '}
+            <span className="text-white font-semibold">{stageMeta.title}</span>{' '}
+            <span className="font-[var(--font-jp)] text-[#8d98ad]" lang="ja">
+              {stageMeta.japaneseTitle}
+            </span>
           </div>
+          <div className="text-[11px] font-mono tabular-nums text-[#8994a9]">
+            {ALL_KANJI.length.toLocaleString()} Kanji across 5 freely selectable stages
+          </div>
+        </div>
 
+        <div
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
+          role="tablist"
+          aria-label="Difficulty stages"
+        >
           {([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
             const meta = STAGE_METADATA[st];
             const stats = stageStats[st];
             const isSelected = selectedStage === st;
             const pct = Math.round((stats.acquainted / stats.total) * 100);
+            const shortTitle = meta.title.replace(/^Stage\s+[IVX]+\s*·\s*/i, '');
+            const numeral = ['I', 'II', 'III', 'IV', 'V'][st - 1];
 
             return (
               <button
@@ -413,42 +428,48 @@ export function StageHub({
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => onSelectStage(st)}
-                className={`squircle-card squircle-card-interactive w-full p-4 text-left cursor-pointer ${
+                style={
                   isSelected
-                    ? 'border-[#e05246]/55 bg-gradient-to-br from-[#232837] to-[#161a24]'
-                    : 'opacity-85 hover:opacity-100'
+                    ? {
+                        borderColor: `${meta.accentHex}99`,
+                        boxShadow: `0 0 20px -6px ${meta.accentHex}55`,
+                      }
+                    : undefined
+                }
+                className={`squircle-card squircle-card-interactive p-3 text-left cursor-pointer transition-all ${
+                  isSelected
+                    ? 'bg-gradient-to-br from-[#23293a] to-[#151924]'
+                    : 'opacity-80 hover:opacity-100 bg-[#121620]'
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-[var(--font-display)] text-base font-semibold text-white whitespace-nowrap">
-                        {meta.title}
-                      </span>
-                      <span className="font-[var(--font-jp)] text-xs text-[#8d98ad] whitespace-nowrap" lang="ja">
-                        {meta.japaneseTitle}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#9aa5ba] mt-0.5 leading-snug">{meta.subtitle}</p>
-                  </div>
-
-                  <span className="font-mono tabular-nums text-xs text-[#cfd6e3] shrink-0">
-                    {stats.total} kanji
+                <div className="flex items-center justify-between gap-1.5">
+                  <span
+                    className="text-[10px] font-mono uppercase tracking-[0.12em] font-semibold"
+                    style={{ color: meta.accentHex }}
+                  >
+                    Stage {numeral}
+                  </span>
+                  <span className="font-mono tabular-nums text-[10px] text-[#9aa5ba]">
+                    {stats.total}字
                   </span>
                 </div>
 
-                <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#8994a9]">
-                  <span>{meta.strokeProfile}</span>
-                  <span className="font-mono tabular-nums text-[#cfd6e3]">
-                    {stats.acquainted}/{stats.total} acq · {meta.mode1ChoiceCount} opt
-                  </span>
+                <div className="font-[var(--font-display)] text-sm font-semibold text-white truncate mt-0.5">
+                  {shortTitle}
                 </div>
 
-                <div className="mt-2 h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#8994a9] mt-1.5">
+                  <span>
+                    {stats.acquainted}/{stats.total} acq
+                  </span>
+                  <span>{meta.mode1ChoiceCount} opt</span>
+                </div>
+
+                <div className="mt-1.5 h-1 w-full rounded-full bg-white/[0.07] overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-300"
                     style={{
-                      width: `${Math.max(pct, stats.seen > 0 ? 4 : 0)}%`,
+                      width: `${Math.max(pct, stats.seen > 0 ? 5 : 0)}%`,
                       backgroundColor: meta.accentHex,
                     }}
                   />
@@ -457,187 +478,307 @@ export function StageHub({
             );
           })}
         </div>
+      </section>
 
-        {/* Right: Selected Stage Training Deck (Modes 1, 2, 2.5, 3) */}
-        <div className="lg:col-span-7 squircle-panel p-5 sm:p-6 flex flex-col justify-between gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08]">
+      {/* FULL-WIDTH 2×2 TRAINING MODE ARENA GRID */}
+      <section
+        data-testid="stagehub-mode-grid"
+        aria-label="Training modes"
+        className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 items-stretch"
+      >
+        {/* MODE 1: MEANING CHALLENGE */}
+        <div className="squircle-panel p-5 sm:p-6 border border-[#e05246]/35 bg-gradient-to-br from-[#1f151b] via-[#151924] to-[#111520] flex flex-col justify-between gap-4 shadow-xl shadow-black/25">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#e05246]/18 text-[#ff8e84] border border-[#e05246]/35">
+                  <Flame className="w-3.5 h-3.5" />
+                  Mode 1
+                </span>
+                <span className="text-[11px] font-mono text-[#a7b2c6] px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08]">
+                  {stageMeta.title}
+                </span>
+              </div>
+
+              {/* Compact Mode 1 Round Selector */}
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-[#8994a9]">Rounds</span>
+                <div className="flex items-center gap-0.5 p-0.5 rounded-[10px] bg-[#0c0f16] border border-white/[0.08]">
+                  {roundOptions.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-pressed={activeRoundCount === n}
+                      onClick={() => handleSelectRounds(selectedStage, n)}
+                      className={`px-2 py-0.5 text-[11px] font-mono tabular-nums rounded-[7px] transition-colors cursor-pointer ${
+                        activeRoundCount === n
+                          ? 'bg-[#e05246]/25 text-white font-semibold'
+                          : 'text-[#8994a9] hover:text-white'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             <div>
-              <div className="text-xs text-[#9aa5ba]">
-                {stageMeta.strokeProfile} · {activeStats.total} Kanji
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
+                  Meaning Challenge
+                </h2>
+                <span className="font-[var(--font-jp)] text-xs text-[#d68c85]" lang="ja">
+                  意味鍛錬
+                </span>
               </div>
-              <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white mt-0.5">
-                {stageMeta.title}
-              </h2>
+              <p className="text-xs sm:text-sm text-[#aeb8cc] leading-relaxed mt-1.5">
+                {stageMeta.mode1ChoiceCount} scaled choices mixing rotating nuances &amp; Select-All multi-meaning rounds, plus the{' '}
+                <span className="text-[#f5d076] font-medium">Golden Active Recall Forge</span> on zero-hint first guesses.
+              </p>
             </div>
 
-            {/* Round Length Selector */}
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-[#8994a9]">Rounds</span>
-              <div className="flex items-center gap-1 p-1 rounded-[12px] bg-[#0e1118] border border-white/[0.08]">
-                {roundOptions.map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    aria-pressed={activeRoundCount === n}
-                    onClick={() => handleSelectRounds(selectedStage, n)}
-                    className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-[8px] transition-colors cursor-pointer ${
-                      activeRoundCount === n
-                        ? 'bg-white/14 text-white font-semibold'
-                        : 'text-[#8994a9] hover:text-white'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#9aa5ba]">
+              <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.07]">
+                {activeStats.seen}/{activeStats.total} seen
+              </span>
+              <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.07]">
+                {activeStats.acquainted} acquainted
+              </span>
+              <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.07]">
+                {stageMeta.mode1ChoiceCount} choices
+              </span>
             </div>
           </div>
 
-          {/* MODE 1: Primary Entry CTA */}
-          <div className="rounded-[18px] bg-[#131722] border border-[#e05246]/30 p-4 sm:p-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Flame className="w-4 h-4 text-[#e05246] shrink-0" />
-                  <h3 className="font-[var(--font-display)] text-base sm:text-lg font-semibold text-white whitespace-nowrap">
-                    Mode 1 · Meaning Challenge
-                  </h3>
-                </div>
-                <p className="text-xs sm:text-sm text-[#9aa5ba] leading-relaxed">
-                  {stageMeta.mode1ChoiceCount} scaled choices mixing rotating nuances &amp; Select-All multi-meaning rounds, plus the{' '}
-                  <span className="text-[#f5d076] font-medium">Golden Active Recall Forge</span> on zero-hint first guesses.
-                </p>
-                <div className="text-xs text-[#7c869b] pt-0.5 font-mono tabular-nums">
-                  {activeStats.seen} / {activeStats.total} seen · {activeRoundCount} rounds · {stageMeta.mode1ChoiceCount} choices
-                </div>
+          <button
+            type="button"
+            data-start="true"
+            onClick={() => onStartMode(selectedStage, 'mode1', activeRoundCount)}
+            className="squircle-btn w-full px-5 py-3 text-sm font-semibold text-white bg-gradient-to-r from-[#d4473c] to-[#e05b46] hover:brightness-110 shadow-lg shadow-[#e05246]/25 inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Play className="w-4 h-4 fill-current" />
+            Start Mode 1 · {activeRoundCount} Rounds
+          </button>
+        </div>
+
+        {/* MODE 2.0: LIVING CONTEXT (BISHOUJO VN SESSIONS) */}
+        <div className="squircle-panel p-5 sm:p-6 border border-[#38bdf8]/40 bg-gradient-to-br from-[#101e33] via-[#151a2a] to-[#1c1528] flex flex-col justify-between gap-4 shadow-xl shadow-[#38bdf8]/10">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#38bdf8]/18 text-[#7dd3fc] border border-[#38bdf8]/40">
+                  <Layers className="w-3.5 h-3.5" />
+                  Mode 2.0
+                </span>
+                <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#f5d076]/14 text-[#f5d076] border border-[#f5d076]/30">
+                  S–F Graded
+                </span>
               </div>
 
-              <button
-                type="button"
-                data-start="true"
-                onClick={() => onStartMode(selectedStage, 'mode1', activeRoundCount)}
-                className="squircle-btn px-5 py-3 text-sm font-semibold text-white bg-gradient-to-r from-[#d4473c] to-[#e05b46] hover:brightness-110 shadow-lg shadow-[#e05246]/25 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                Start Mode 1
-              </button>
+              <div className="flex items-center gap-1.5" aria-label="Bishoujo cast: Kuroha, Hina, and Shiori">
+                <span className="inline-flex items-center -space-x-1.5">
+                  <HeroineCircleAvatar heroineId="kuroha" size="md" title="Kuroha (クロハ)" />
+                  <HeroineCircleAvatar heroineId="hina" size="md" title="Hina (陽菜)" />
+                  <HeroineCircleAvatar heroineId="shiori" size="md" title="Shiori (栞)" />
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
+                  Living Context
+                </h2>
+                <span className="font-[var(--font-jp)] text-xs text-[#7dd3fc]" lang="ja">
+                  美少女ストーリー
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-[#b8c6de] leading-relaxed mt-1.5">
+                Customizable Bishoujo story sessions with <span className="text-white font-medium">12 or 18 randomized kanji</span>, speed par bonuses, strict loss tracking, Type-Bar Promotion Trials, and Mode-2 Auras.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#9ec4e6]">
+              <span className="px-2.5 py-1 rounded-[10px] bg-[#38bdf8]/10 border border-[#38bdf8]/20">
+                {mode2SolvedWordCount} solved
+              </span>
+              <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08]">
+                {ALL_STARTER_WORDS.length.toLocaleString()} Bishoujo words
+              </span>
+              <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08]">
+                {globalStats.acquainted} Mode 1 synced
+              </span>
             </div>
           </div>
 
-          {/* MODE 2.0 & MODE 2.5 (LIVE MAINFRAME) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="rounded-[18px] bg-[#121620] border border-[#7dd3fc]/22 p-4 flex flex-col justify-between gap-3.5">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
-                    <Layers className="w-4 h-4 text-[#7dd3fc] shrink-0" />
-                    Mode 2.0 · Living Context
-                  </h3>
-                </div>
-                <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  Heroine story sentences with adaptive difficulty, baseline-to-VN scaling, Type-Bar Promotion Trials, and Mode-2-exclusive Auras.
-                </p>
-                <div className="text-[11px] text-[#8fa4c6] mt-2 font-mono tabular-nums">
-                  {mode2SolvedWordCount} solved · {ALL_STARTER_WORDS.length.toLocaleString()} heroine words · {globalStats.acquainted} Mode 1 kanji synced
-                </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <button
+              type="button"
+              data-testid="launch-mode2-play-btn"
+              onClick={() => onOpenMode2Workspace('play')}
+              className="squircle-btn flex-1 py-3 px-4 text-sm font-semibold bg-gradient-to-r from-[#0ea5e9] to-[#38bdf8] text-[#08101c] hover:brightness-110 shadow-lg shadow-[#38bdf8]/25 inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              Play Mode 2.0
+            </button>
+            <button
+              type="button"
+              data-testid="launch-mode2-worlds-btn"
+              onClick={() => onOpenMode2Workspace('worlds')}
+              className="squircle-btn inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold bg-white/[0.06] hover:bg-white/[0.12] border border-[#f5d076]/30 text-[#f5e7be] whitespace-nowrap cursor-pointer"
+            >
+              <Compass className="w-4 h-4 text-[#f5d076]" />
+              Bishoujo Worlds
+            </button>
+          </div>
+        </div>
+
+        {/* MODE 2.5: REVERSE MATCH (RESONANCE SESSIONS) */}
+        <div className="squircle-panel p-5 sm:p-6 border border-[#22d3ee]/40 bg-gradient-to-br from-[#0e222a] via-[#131a26] to-[#171628] flex flex-col justify-between gap-4 shadow-xl shadow-[#22d3ee]/10">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#22d3ee]/18 text-[#67e8f9] border border-[#22d3ee]/40">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Mode 2.5
+                </span>
+                <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#f5d076]/14 text-[#f5d076] border border-[#f5d076]/30">
+                  S–F Graded
+                </span>
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  data-testid="launch-mode2-play-btn"
-                  onClick={() => onOpenMode2Workspace('play')}
-                  className="squircle-btn flex-1 py-2.5 px-3.5 text-xs font-semibold bg-[#222c40] hover:bg-[#2b3852] border border-[#7dd3fc]/30 text-white whitespace-nowrap cursor-pointer"
+                <span className="inline-flex items-center -space-x-1.5">
+                  <HeroineCircleAvatar heroineId="kuroha" size="sm" title="Kuroha (クロハ)" />
+                  <HeroineCircleAvatar heroineId="hina" size="sm" title="Hina (陽菜)" />
+                  <HeroineCircleAvatar heroineId="shiori" size="sm" title="Shiori (栞)" />
+                </span>
+                <span
+                  className={`text-[11px] font-mono tabular-nums px-2.5 py-0.5 rounded-full border ${
+                    earnedMode25Count > 0
+                      ? 'bg-[#22d3ee]/14 text-[#67e8f9] border-[#22d3ee]/35'
+                      : 'bg-white/[0.05] text-[#9aa5ba] border-white/[0.08]'
+                  }`}
                 >
-                  Play Mode 2.0
-                </button>
-                <button
-                  type="button"
-                  data-testid="launch-mode2-worlds-btn"
-                  onClick={() => onOpenMode2Workspace('worlds')}
-                  className="squircle-btn inline-flex items-center gap-1.5 py-2.5 px-3 text-xs font-medium bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 text-[#dce3f0] whitespace-nowrap cursor-pointer"
-                >
-                  <Compass className="w-3.5 h-3.5 text-[#f5d076]" />
-                  Worlds
-                </button>
+                  {earnedMode25Count > 0 ? `${earnedMode25Count} Ready` : '0 Earned'}
+                </span>
               </div>
             </div>
 
-            <div className="rounded-[18px] bg-[#121620] border border-[#22d3ee]/22 p-4 flex flex-col justify-between gap-3.5">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
-                    <Sparkles className="w-4 h-4 text-[#22d3ee] shrink-0" />
-                    Mode 2.5 · Reverse Match
-                  </h3>
-                </div>
-                <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  Match a standalone kanji back to your earned heroine sentences, summon companion hints, and awaken Resonance Echo.
-                </p>
-                <div className="text-[11px] text-[#7bc7d4] mt-2 font-mono tabular-nums">
-                  {earnedMode25Count > 0
-                    ? `${earnedMode25Count} earned sentence${earnedMode25Count === 1 ? '' : 's'} ready`
-                    : 'Solve a Mode 2.0 sentence to start earning reverse cards'}
-                </div>
+            <div>
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
+                  Reverse Match
+                </h2>
+                <span className="font-[var(--font-jp)] text-xs text-[#67e8f9]" lang="ja">
+                  逆引き共鳴
+                </span>
               </div>
+              <p className="text-xs sm:text-sm text-[#b5cfda] leading-relaxed mt-1.5">
+                Match a standalone kanji back to your earned Bishoujo sentences across <span className="text-white font-medium">4 or 6 sentence grids</span> — with speed par, Bishoujo hints, loss rematches, and Resonance Echo.
+              </p>
+            </div>
 
-              <button
-                type="button"
-                data-testid="launch-mode25-btn"
-                onClick={() => onOpenMode2Workspace('mode25')}
-                className="squircle-btn w-full py-2.5 px-4 text-xs font-semibold bg-[#182c32] hover:bg-[#203b44] border border-[#22d3ee]/30 text-[#d7f7fb] whitespace-nowrap cursor-pointer"
-              >
-                Play Mode 2.5
-              </button>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#8ad8e4]">
+              {earnedMode25Count > 0 ? (
+                <>
+                  <span className="px-2.5 py-1 rounded-[10px] bg-[#22d3ee]/10 border border-[#22d3ee]/20">
+                    {earnedMode25Count} earned sentence{earnedMode25Count === 1 ? '' : 's'} ready
+                  </span>
+                  <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08]">
+                    4 / 6 sentence decks
+                  </span>
+                </>
+              ) : (
+                <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08] text-[#9aa5ba]">
+                  Win a Mode 2.0 sentence to start earning reverse cards
+                </span>
+              )}
             </div>
           </div>
 
-          {/* MODE 3: KIWAMI MASTERY CRUCIBLE */}
-          <div className="rounded-[18px] bg-[#131722] border border-[#d9a441]/30 p-4 sm:p-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Award className="w-4 h-4 text-[#d9a441] shrink-0" />
-                  <h3 className="font-[var(--font-display)] text-[15px] sm:text-base font-semibold text-[#f3cf7c] whitespace-nowrap">
-                    Mode 3 · Kiwami Mastery Trial 「極」
-                  </h3>
-                  {!mode3Unlocked && <Lock className="w-3.5 h-3.5 text-[#8d98ad] shrink-0" />}
-                </div>
-                <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  3-phase crucible testing multi-pronunciation Reading Shifts, Stroke Craft accuracy, and Zero-Aid Synthesis. Triggers after ≥85% in Mode 1 &amp; ≥80% across Mode 2 sentences.
-                </p>
-                <div data-testid="mode3-eligibility-summary" className="text-[11px] text-[#9a8d6b] pt-0.5 font-mono tabular-nums">
-                  {allEligibleSealed
-                    ? `All eligible kanji sealed · ${activeStats.mastered} mastered`
-                    : mode3Unlocked
-                      ? `${activeStats.unsealedEligible} unsealed eligible · ${activeStats.mastered} mastered`
-                      : 'Reach ≥85% avg (3× right) in Mode 1 & ≥80% across 2 sentences in Mode 2'}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                data-testid="enter-mode3-btn"
-                disabled={!mode3Unlocked}
-                onClick={() =>
-                  onStartMode(
-                    selectedStage,
-                    'mode3',
-                    Math.min(5, allEligibleSealed ? activeStats.mode3Ready : activeStats.unsealedEligible)
-                  )
-                }
-                className="squircle-btn px-5 py-2.5 text-xs font-semibold bg-gradient-to-r from-[#c49234] to-[#e0b254] text-[#0c0e14] hover:brightness-105 disabled:opacity-30 disabled:text-[#c7d0e0] disabled:from-[#232836] disabled:to-[#232836] whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-default"
-              >
-                {!mode3Unlocked
-                  ? 'Locked'
-                  : allEligibleSealed
-                    ? 'Replay Mastered Trial'
-                    : 'Enter Kiwami Trial'}
-              </button>
-            </div>
-          </div>
+          <button
+            type="button"
+            data-testid="launch-mode25-btn"
+            onClick={() => onOpenMode2Workspace('mode25')}
+            className="squircle-btn w-full py-3 px-4 text-sm font-semibold bg-gradient-to-r from-[#0891b2] to-[#22d3ee] text-[#051318] hover:brightness-110 shadow-lg shadow-[#22d3ee]/25 inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            Play Mode 2.5
+          </button>
         </div>
-      </div>
+
+        {/* MODE 3: KIWAMI MASTERY CRUCIBLE */}
+        <div className="squircle-panel p-5 sm:p-6 border border-[#d9a441]/35 bg-gradient-to-br from-[#1f1a11] via-[#151822] to-[#111520] flex flex-col justify-between gap-4 shadow-xl shadow-black/25">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#d9a441]/18 text-[#f5d076] border border-[#d9a441]/35">
+                  <Award className="w-3.5 h-3.5" />
+                  Mode 3
+                </span>
+                <span className="text-[11px] font-mono text-[#a7b2c6] px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08]">
+                  {stageMeta.title}
+                </span>
+              </div>
+
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-mono px-2.5 py-0.5 rounded-full border ${
+                  mode3Unlocked
+                    ? 'bg-[#d9a441]/15 text-[#f5d076] border-[#d9a441]/35'
+                    : 'bg-white/[0.05] text-[#8d98ad] border-white/[0.08]'
+                }`}
+              >
+                {!mode3Unlocked && <Lock className="w-3 h-3" />}
+                {mode3Unlocked ? 'Crucible Ready' : 'Locked'}
+              </span>
+            </div>
+
+            <div>
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-[#f3cf7c]">
+                  Kiwami Mastery Trial 「極」
+                </h2>
+              </div>
+              <p className="text-xs sm:text-sm text-[#aeb8cc] leading-relaxed mt-1.5">
+                3-phase crucible testing multi-pronunciation Reading Shifts, Stroke Craft accuracy, and Zero-Aid Synthesis. Triggers after ≥85% in Mode 1 &amp; ≥80% across Mode 2 sentences.
+              </p>
+            </div>
+
+            <div
+              data-testid="mode3-eligibility-summary"
+              className="text-[11px] text-[#cbb686] font-mono tabular-nums px-2.5 py-1.5 rounded-[10px] bg-white/[0.04] border border-white/[0.07]"
+            >
+              {allEligibleSealed
+                ? `All eligible kanji sealed · ${activeStats.mastered} mastered`
+                : mode3Unlocked
+                  ? `${activeStats.unsealedEligible} unsealed eligible · ${activeStats.mastered} mastered`
+                  : 'Reach ≥85% avg (3× right) in Mode 1 & ≥80% across 2 sentences in Mode 2'}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="enter-mode3-btn"
+            disabled={!mode3Unlocked}
+            onClick={() =>
+              onStartMode(
+                selectedStage,
+                'mode3',
+                Math.min(5, allEligibleSealed ? activeStats.mode3Ready : activeStats.unsealedEligible)
+              )
+            }
+            className="squircle-btn w-full px-5 py-3 text-sm font-semibold bg-gradient-to-r from-[#c49234] to-[#e0b254] text-[#0c0e14] hover:brightness-105 disabled:opacity-35 disabled:text-[#c7d0e0] disabled:from-[#232836] disabled:to-[#232836] whitespace-nowrap cursor-pointer disabled:cursor-default"
+          >
+            {!mode3Unlocked
+              ? 'Locked — Earn Mode 1 & Mode 2 Mastery'
+              : allEligibleSealed
+                ? 'Replay Mastered Trial'
+                : 'Enter Kiwami Trial 「極」'}
+          </button>
+        </div>
+      </section>
 
       {/* Quiet Local Data Footer */}
       <footer className="mt-6 pt-4 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-4 text-xs text-[#7c869b]">

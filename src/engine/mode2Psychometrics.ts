@@ -232,6 +232,125 @@ export function evaluateMode2RoundPerformance(params: {
 }
 
 /**
+ * Mode 2.5 Reverse Match expected sentence-reading par time in milliseconds.
+ * Scanning full Japanese sentences scales linearly per candidate sentence:
+ * 4 sentences -> 7.0s par | 6 sentences -> 9.3s par
+ */
+export function computeMode25SentenceParMs(sentenceCount: number): number {
+  const m = Math.max(2, Math.min(8, Math.round(sentenceCount || 4)));
+  return Math.round((2.4 + 1.15 * m) * 1000);
+}
+
+/**
+ * Mode 2.5 Shannon information difficulty multiplier relative to 4-sentence standard:
+ * 4 sentences -> 1.00x | 6 sentences -> 1.28x
+ */
+export function computeMode25DifficultyMultiplier(sentenceCount: number): number {
+  const m = Math.max(4, Math.min(8, Math.round(sentenceCount || 4)));
+  const entropyRatio = Math.log2(m) / Math.log2(4);
+  const raw = 1 + 0.96 * Math.max(0, entropyRatio - 1);
+  return Number(Math.max(1.0, Math.min(1.5, raw)).toFixed(2));
+}
+
+/**
+ * Attempt cap for Mode 2.5 scaled to sentence count so learners can never brute-force
+ * down to a free guess: 4 sentences -> 2 attempts (1 miss max) | 6 sentences -> 3 attempts (2 misses max).
+ */
+export function getMode25MaxAttempts(sentenceCount: number): number {
+  return sentenceCount >= 6 ? 3 : 2;
+}
+
+/**
+ * Evaluates a Mode 2.5 Reverse Match round's score, sentence-par speed bonus,
+ * choice multiplier, and strict 0-pt loss state.
+ */
+export function evaluateMode25RoundPerformance(params: {
+  wrongAttempts: number;
+  lost: boolean;
+  gaveUp?: boolean;
+  hintsUsed: number;
+  sentenceCount: number;
+  elapsedMs: number;
+}): Mode2RoundEvaluation {
+  const sentenceCount = Math.max(4, Math.round(params.sentenceCount || 4));
+  const maxAttempts = getMode25MaxAttempts(sentenceCount);
+  const parMs = computeMode25SentenceParMs(sentenceCount);
+  const safeElapsed = Math.max(400, Math.min(60000, Math.round(params.elapsedMs || parMs)));
+  const paceRatio = Number((safeElapsed / Math.max(1, parMs)).toFixed(2));
+  const choiceDifficultyMultiplier = computeMode25DifficultyMultiplier(sentenceCount);
+
+  if (params.lost || params.gaveUp || params.wrongAttempts >= maxAttempts) {
+    const gaveUp = Boolean(params.gaveUp);
+    return {
+      baseScore: 0,
+      speedBonus: 0,
+      totalScore: 0,
+      maxBaseScore: 100,
+      parMs,
+      paceRatio,
+      choiceDifficultyMultiplier,
+      lost: true,
+      gaveUp,
+      outcomeKind: gaveUp ? 'lost_giveup' : 'lost_attempts',
+      ratingLabel: gaveUp ? 'Lost · Gave Up' : `Lost · ${maxAttempts} Misses`,
+    };
+  }
+
+  const misses = Math.max(0, params.wrongAttempts);
+  let baseScore =
+    maxAttempts === 2
+      ? misses === 0
+        ? 100
+        : 60
+      : misses === 0
+        ? 100
+        : misses === 1
+          ? 65
+          : 35;
+
+  if (misses === 0 && params.hintsUsed > 0) {
+    baseScore = Math.max(60, baseScore - (params.hintsUsed >= 2 ? 15 : 8));
+  }
+
+  let speedBonus = 0;
+  if (misses === 0 && params.hintsUsed === 0) {
+    const zeroMs = parMs * MODE2_PSYCHOMETRIC_CONFIG.speedZeroMultiplier;
+    if (safeElapsed <= parMs) {
+      speedBonus = MODE2_PSYCHOMETRIC_CONFIG.maxSpeedBonus;
+    } else if (safeElapsed < zeroMs) {
+      const ratio = (zeroMs - safeElapsed) / Math.max(1, zeroMs - parMs);
+      speedBonus = Math.round(MODE2_PSYCHOMETRIC_CONFIG.maxSpeedBonus * Math.max(0, Math.min(1, ratio)));
+    }
+  }
+
+  let outcomeKind: Mode2RoundOutcomeKind = 'recovered';
+  let ratingLabel = misses === 1 ? 'Recovered (2nd Try)' : 'Clutch Save (3rd Try)';
+  if (misses === 0) {
+    if (speedBonus >= 14) {
+      outcomeKind = 'flawless_fast';
+      ratingLabel = 'Lightning Reverse';
+    } else {
+      outcomeKind = 'flawless';
+      ratingLabel = params.hintsUsed > 0 ? 'Guided Reverse' : 'Clean First Try';
+    }
+  }
+
+  return {
+    baseScore,
+    speedBonus,
+    totalScore: baseScore + speedBonus,
+    maxBaseScore: 100,
+    parMs,
+    paceRatio,
+    choiceDifficultyMultiplier,
+    lost: false,
+    gaveUp: false,
+    outcomeKind,
+    ratingLabel,
+  };
+}
+
+/**
  * FSRS power-law forgetting curve: R(t) = (1 + t / (9 * S))^-1
  * where t is elapsed days since last review and S is memory stability in days.
  */

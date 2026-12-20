@@ -90,6 +90,7 @@ import {
 } from './mode2AdaptiveEngine';
 import { BETA_MODE2_CARDS, BETA_STYLE_REVIEW_ITEMS } from '../data/betaMode2Mock';
 import {
+  buildMode25ContainedQueue,
   buildMode25HistoryHint1,
   buildMode25Round,
   buildMode25SessionQueue,
@@ -117,8 +118,12 @@ import {
   computeChoiceDifficultyMultiplier,
   computeChoiceParMs,
   computeFsrsRetrievability,
+  computeMode25DifficultyMultiplier,
+  computeMode25SentenceParMs,
   evaluateKanjiPsychometrics,
+  evaluateMode25RoundPerformance,
   evaluateMode2RoundPerformance,
+  getMode25MaxAttempts,
 } from './mode2Psychometrics';
 import {
   computeStruggleIndex,
@@ -2632,6 +2637,145 @@ test('Mode 2.0 Psychometric Math: Hick-Hyman speed par, Shannon grid multiplier,
   // Adaptive profile immediately routes failing kanji to Recovery Coaching
   const adaptiveFail = computeMode2AdaptiveProfile(save.progress['荷']);
   assert.equal(adaptiveFail.isStruggling, true);
+});
+
+test('Mode 2.5 Reverse Match v6 contained sessions: 4/6 sentence par, Shannon XP, strict 0-pts/0-XP loss & prioritized queue', () => {
+  // 1. Sentence par, Shannon multiplier, and attempt caps scale strictly from 4 -> 6 sentences
+  const par4 = computeMode25SentenceParMs(4);
+  const par6 = computeMode25SentenceParMs(6);
+  assert.ok(par4 >= 6500 && par4 <= 7500, `Expected 4-sentence par ~7.0s (got ${par4})`);
+  assert.ok(par6 > par4 && par6 >= 8800 && par6 <= 9800, `Expected 6-sentence par ~9.3s (got ${par6})`);
+
+  assert.equal(computeMode25DifficultyMultiplier(4), 1.0);
+  const mult6 = computeMode25DifficultyMultiplier(6);
+  assert.ok(mult6 >= 1.25 && mult6 <= 1.32, `Expected 6-sentence Shannon multiplier ~1.28x (got ${mult6})`);
+  assert.equal(getMode25MaxAttempts(4), 2);
+  assert.equal(getMode25MaxAttempts(6), 3);
+
+  // 2. Round performance: fast 1st-try clean gives 100 + 20 speed bonus; 2nd try gives 65 + 0 speed; loss/give-up strictly 0
+  const cleanFast = evaluateMode25RoundPerformance({
+    wrongAttempts: 0,
+    lost: false,
+    gaveUp: false,
+    hintsUsed: 0,
+    sentenceCount: 6,
+    elapsedMs: 5000,
+  });
+  assert.equal(cleanFast.baseScore, 100);
+  assert.equal(cleanFast.speedBonus, 20);
+  assert.equal(cleanFast.totalScore, 120);
+
+  const hint1Clean = evaluateMode25RoundPerformance({
+    wrongAttempts: 0,
+    lost: false,
+    gaveUp: false,
+    hintsUsed: 1,
+    sentenceCount: 4,
+    elapsedMs: 3000,
+  });
+  assert.equal(hint1Clean.baseScore, 92);
+  assert.equal(hint1Clean.speedBonus, 0, 'Speed bonus requires hintless clean recall');
+
+  const recovered2nd = evaluateMode25RoundPerformance({
+    wrongAttempts: 1,
+    lost: false,
+    gaveUp: false,
+    hintsUsed: 0,
+    sentenceCount: 4,
+    elapsedMs: 4000,
+  });
+  assert.equal(recovered2nd.baseScore, 60);
+  assert.equal(recovered2nd.speedBonus, 0);
+
+  const lostMax = evaluateMode25RoundPerformance({
+    wrongAttempts: 2,
+    lost: true,
+    gaveUp: false,
+    hintsUsed: 0,
+    sentenceCount: 4,
+    elapsedMs: 4000,
+  });
+  assert.equal(lostMax.totalScore, 0);
+  assert.equal(lostMax.lost, true);
+
+  const lostGiveUp = evaluateMode25RoundPerformance({
+    wrongAttempts: 1,
+    lost: true,
+    gaveUp: true,
+    hintsUsed: 1,
+    sentenceCount: 6,
+    elapsedMs: 4000,
+  });
+  assert.equal(lostGiveUp.totalScore, 0);
+  assert.equal(lostGiveUp.gaveUp, true);
+
+  // 3. Seed 3 earned Mode 2.5 memories across different Bishoujo worlds
+  let save = createEmptySaveData();
+  const seeds = [
+    { wordKey: 'kuroha:抹茶', word: '抹茶', reading: 'まっちゃ', meaning: 'matcha', targetChar: '茶', characterId: 'kuroha' as const, pillar: 'tea' },
+    { wordKey: 'hina:珈琲', word: '珈琲', reading: 'こーひー', meaning: 'coffee', targetChar: '珈', characterId: 'hina' as const, pillar: 'cafe' },
+    { wordKey: 'shiori:写真', word: '写真', reading: 'しゃしん', meaning: 'photograph', targetChar: '写', characterId: 'shiori' as const, pillar: 'otaku' },
+  ];
+  for (const s of seeds) {
+    save = applyBetaMode2WordOutcome(save, {
+      ...s,
+      register: 'casual',
+      wrongAttempts: 0,
+      usedHint: false,
+      usedRomaji: false,
+      elapsedMs: 3200,
+    });
+  }
+
+  // 4. Contained queue respects Bishoujo filter & requested round count, and buildMode25Round supports 4 or 6 options
+  const allQueue = buildMode25ContainedQueue(save, 3, 'all');
+  assert.equal(allQueue.length, 3);
+  const kurohaQueue = buildMode25ContainedQueue(save, 5, 'kuroha');
+  assert.equal(kurohaQueue.length, 5);
+  assert.ok(kurohaQueue.every((m) => m.characterId === 'kuroha'));
+
+  const round4 = buildMode25Round(allQueue[0], allQueue, 1, undefined, 4, Math.random);
+  assert.equal(round4.options.length, 4);
+  assert.equal(round4.options.filter((o) => o.isTarget).length, 1);
+
+  const round6 = buildMode25Round(allQueue[0], allQueue, 2, undefined, 6, Math.random);
+  assert.equal(round6.options.length, 6);
+  assert.equal(round6.options.filter((o) => o.isTarget).length, 1);
+
+  // 5. Storage integration: Mode 2.5 loss grants 0 XP, increments loss/lapse counters, and re-enables hints
+  const xpBeforeLoss = save.totalXp;
+  const targetMem = allQueue[0];
+  save = applyMode25ReverseOutcome(save, {
+    wordKey: targetMem.wordKey,
+    targetChar: targetMem.targetChar,
+    wrongAttempts: 2,
+    hintsUsed: 0,
+    elapsedMs: 8500,
+    lost: true,
+    gaveUp: false,
+    sentenceCount: 4,
+    enhancedChallenge: false,
+  });
+  assert.equal(save.totalXp, xpBeforeLoss, 'Mode 2.5 loss must grant strictly 0 global XP');
+  assert.equal(save.progress[targetMem.targetChar].mode2LossCount, 1);
+  assert.equal(save.progress[targetMem.targetChar].mode2ConsecutiveLosses, 1);
+  assert.equal(save.mode2WordMemory?.[targetMem.wordKey]?.hintState, 'reenabled_after_miss');
+
+  // 6. Mode 2.5 6-sentence Hard clean win awards scaled XP > 4-sentence win & clears consecutive loss streak
+  const xpBeforeWin = save.totalXp;
+  save = applyMode25ReverseOutcome(save, {
+    wordKey: targetMem.wordKey,
+    targetChar: targetMem.targetChar,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    elapsedMs: 5200,
+    lost: false,
+    gaveUp: false,
+    sentenceCount: 6,
+    enhancedChallenge: true,
+  });
+  assert.ok(save.totalXp > xpBeforeWin, 'Mode 2.5 clean win must award positive Mastery XP');
+  assert.equal(save.progress[targetMem.targetChar].mode2ConsecutiveLosses, 0);
 });
 
 
