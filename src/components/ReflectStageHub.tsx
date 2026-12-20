@@ -31,6 +31,7 @@ import { UI_SKIN_ORDER, UI_SKINS, UiSkinId } from '../engine/uiSkin';
 import { GameMode, PlayerSaveData, StageNumber } from '../types/kanji';
 import { HeroineCircleAvatar } from './HeroineAvatarBadge';
 import { Mode2WorkspaceTab } from './Mode2Workspace';
+import { ShaderButton } from './ui/ShaderAnimation';
 
 export interface ReflectStageHubProps {
   save: PlayerSaveData;
@@ -352,14 +353,12 @@ export function ReflectStageHub({
 
           {/* Primary Quick-Launch Dual CTA Row */}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-            <button
-              type="button"
+            <ShaderButton
               onClick={() => onStartMode(selectedStage, 'mode1', activeRoundCount)}
-              className="reflect-btn-primary px-5 py-2.5 text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>Start Kanji Forge · {activeRoundCount}</span>
-            </button>
+            </ShaderButton>
             <button
               type="button"
               onClick={() => onOpenMode2Workspace('play')}
