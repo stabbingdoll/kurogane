@@ -655,61 +655,203 @@
 
 /* =========================================================================
    GLOBAL [data-skin="reflect"] APPLICATION OVERRIDES
-   Applies Reflect's Cosmic Obsidian + Violet Glass aesthetic to ALL arenas,
-   Story Context, Reverse Recall, Bishoujo Worlds, Kiwami Trial, & Modals!
+   Applies Reflect's Cosmic Obsidian + Frosted Violet Glass aesthetic to ALL
+   arenas, Story Context, Reverse Recall, Bishoujo Worlds, Kiwami Trial,
+   Session Summaries, and Modals — letting the live Black Hole shine through!
    ========================================================================= */
 .metallic-canvas[data-skin="reflect"] {
   background-color: #030014;
   color: #f4f0ff;
-  background-image:
-    radial-gradient(ellipse 85% 55% at 50% -10%, rgba(148, 101, 255, 0.17), transparent 64%),
-    radial-gradient(ellipse 52% 42% at 86% 20%, rgba(113, 47, 255, 0.10), transparent 60%),
-    radial-gradient(ellipse 58% 48% at 14% 86%, rgba(186, 156, 255, 0.07), transparent 62%),
-    linear-gradient(165deg, #05011c 0%, #030014 52%, #070221 100%);
+  background-image: none;
 }
 
+.metallic-canvas[data-skin="reflect"]::before {
+  opacity: 0.018;
+}
+
+/* Double-Bezel Translucent Reflect Outer Panels */
 [data-skin="reflect"] .squircle-panel {
   border-radius: 22px;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
   background:
-    radial-gradient(72% 48% at 50% 0%, rgba(168, 127, 255, 0.08), rgba(168, 127, 255, 0)),
-    rgba(6, 2, 26, 0.86);
-  border-color: rgba(207, 184, 255, 0.13);
+    radial-gradient(72% 46% at 50% 0%, rgba(186, 156, 255, 0.11), rgba(168, 127, 255, 0)),
+    rgba(6, 2, 26, 0.58) !important;
+  border-color: rgba(207, 184, 255, 0.16) !important;
   box-shadow:
-    inset 0 1px 0 rgba(207, 184, 255, 0.14),
-    0 24px 56px -24px rgba(0, 0, 0, 0.88);
+    inset 0 1px 0 rgba(233, 213, 255, 0.28),
+    inset 0 0 0 6px rgba(255, 255, 255, 0.024),
+    0 24px 60px -24px rgba(0, 0, 0, 0.85),
+    0 0 40px -22px rgba(148, 101, 255, 0.24);
 }
 
+/* Frosted Translucent Reflect Cards */
 [data-skin="reflect"] .squircle-card {
   border-radius: 18px;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
   background:
-    radial-gradient(60% 115% at 65% -28%, rgba(120, 123, 255, 0.10), rgba(120, 123, 255, 0)),
-    linear-gradient(180deg, rgba(255, 255, 255, 0) 52%, rgba(186, 156, 255, 0.04)),
-    rgba(8, 3, 30, 0.80);
-  border-color: rgba(243, 238, 255, 0.095);
+    radial-gradient(62% 115% at 65% -28%, rgba(148, 101, 255, 0.11), rgba(120, 123, 255, 0)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0) 50%, rgba(186, 156, 255, 0.045)),
+    rgba(8, 3, 30, 0.56) !important;
+  border-color: rgba(243, 238, 255, 0.11);
   box-shadow:
-    inset 0 1px 0 rgba(207, 184, 255, 0.10),
-    0 14px 32px -18px rgba(0, 0, 0, 0.82);
+    inset 0 1px 0 rgba(207, 184, 255, 0.16),
+    0 14px 34px -18px rgba(0, 0, 0, 0.78);
 }
 
 [data-skin="reflect"] .squircle-card-interactive:hover:not(:disabled) {
-  border-color: rgba(186, 156, 255, 0.34);
+  border-color: rgba(207, 184, 255, 0.38) !important;
+  background:
+    radial-gradient(65% 120% at 65% -22%, rgba(168, 127, 255, 0.18), rgba(120, 123, 255, 0)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0) 44%, rgba(186, 156, 255, 0.07)),
+    rgba(13, 6, 44, 0.66) !important;
   box-shadow:
-    inset 0 1px 0 rgba(207, 184, 255, 0.22),
-    0 18px 38px -18px rgba(113, 47, 255, 0.32);
+    inset 0 1px 0 rgba(233, 213, 255, 0.28),
+    0 18px 40px -16px rgba(113, 47, 255, 0.38);
 }
 
+/* Frosted Cosmic Kanji Monolith (Mode 1, Mode 3, Codex, Reverse Recall) */
 [data-skin="reflect"] .kanji-monolith {
+  border-radius: 26px;
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
   background:
-    radial-gradient(circle at 50% 0%, rgba(186, 156, 255, 0.14), transparent 62%),
-    linear-gradient(170deg, #0c0529 0%, #040116 100%);
-  border-color: rgba(207, 184, 255, 0.16);
+    radial-gradient(68% 55% at 50% 0%, rgba(186, 156, 255, 0.18), transparent 66%),
+    linear-gradient(170deg, rgba(14, 6, 44, 0.62) 0%, rgba(5, 2, 22, 0.72) 100%) !important;
+  border-color: rgba(207, 184, 255, 0.20) !important;
   box-shadow:
-    inset 0 1px 0 rgba(207, 184, 255, 0.18),
-    0 24px 64px -24px rgba(113, 47, 255, 0.35);
+    inset 0 1px 0 rgba(233, 213, 255, 0.30),
+    inset 0 0 28px rgba(148, 101, 255, 0.08),
+    0 24px 64px -22px rgba(113, 47, 255, 0.36);
+}
+
+/* Convert Hardcoded Opaque Dark-Slate Utility Surfaces into Frosted Reflect Glass */
+[data-skin="reflect"] :is(
+  [class*="bg-[#070"],
+  [class*="bg-[#080"],
+  [class*="bg-[#0a0"],
+  [class*="bg-[#0b0"],
+  [class*="bg-[#0c0"],
+  [class*="bg-[#0c1"],
+  [class*="bg-[#0d1"],
+  [class*="bg-[#0e1"],
+  [class*="bg-[#0f1"],
+  [class*="bg-[#101"],
+  [class*="bg-[#111"],
+  [class*="bg-[#121"],
+  [class*="bg-[#131"],
+  [class*="bg-[#141"],
+  [class*="bg-[#151"],
+  [class*="bg-[#161"],
+  [class*="bg-[#171"],
+  [class*="bg-[#181"],
+  [class*="bg-[#1a1"],
+  [class*="bg-[#1a2"],
+  [class*="bg-[#1b2"],
+  [class*="bg-[#1e2"],
+  [class*="bg-[#1f2"],
+  [class*="bg-[#202"],
+  [class*="bg-[#222"],
+  [class*="bg-[#242"],
+  [class*="bg-[#252"],
+  [class*="bg-[#2a3"],
+  [class*="bg-[#2f3"]
+):not(.reflect-canvas):not([class*="bg-[#101e19"]):not([class*="bg-[#122622"]):not([class*="bg-[#0e1f19"]):not([class*="bg-[#1f1215"]):not([class*="bg-[#1a1711"]):not([class*="bg-[#1a1812"]):not([class*="bg-[#1b1414"]) {
+  background-color: rgba(9, 4, 34, 0.54) !important;
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  border-color: rgba(207, 184, 255, 0.13);
+}
+
+/* Deeper Glass Inputs & Select Controls inside Reflect Skin */
+[data-skin="reflect"] :is(input, select, textarea) {
+  background-color: rgba(6, 2, 24, 0.62);
+  border-color: rgba(207, 184, 255, 0.16);
+  color: #f4f0ff;
+}
+
+[data-skin="reflect"] :is(input, select, textarea):focus {
+  border-color: rgba(186, 156, 255, 0.52);
+  box-shadow: 0 0 0 2px rgba(113, 47, 255, 0.25);
+}
+
+/* Frosted Glass Hover & Specular Polish on All Interactive Buttons in Reflect Skin */
+[data-skin="reflect"] .squircle-btn {
+  border-radius: 12px;
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgba(233, 213, 255, 0.14);
+}
+
+[data-skin="reflect"] .squircle-btn:hover:not(:disabled) {
+  border-color: rgba(207, 184, 255, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(233, 213, 255, 0.28),
+    0 0 20px -6px rgba(148, 101, 255, 0.42);
+}
+
+/* Harmonize Legacy Red / Sky / Cyan Primary Action Buttons into Reflect Violet Glow */
+[data-skin="reflect"] button[class*="from-[#d4473c]"],
+[data-skin="reflect"] button[class*="from-[#0ea5e9]"],
+[data-skin="reflect"] button[class*="from-[#0891b2]"],
+[data-skin="reflect"] button[class*="from-[#22d3ee]"] {
+  color: #f4f0ff !important;
+  background-image: linear-gradient(180deg, rgba(60, 8, 126, 0), rgba(60, 8, 126, 0.42)) !important;
+  background-color: rgba(113, 47, 255, 0.24) !important;
+  border: 1px solid rgba(207, 184, 255, 0.42) !important;
+  box-shadow:
+    inset 0 0 14px rgba(191, 151, 255, 0.34),
+    0 8px 24px -8px rgba(113, 47, 255, 0.48) !important;
+}
+
+[data-skin="reflect"] button[class*="from-[#d4473c]"]:hover:not(:disabled),
+[data-skin="reflect"] button[class*="from-[#0ea5e9]"]:hover:not(:disabled),
+[data-skin="reflect"] button[class*="from-[#0891b2]"]:hover:not(:disabled),
+[data-skin="reflect"] button[class*="from-[#22d3ee]"]:hover:not(:disabled) {
+  background-color: rgba(113, 47, 255, 0.36) !important;
+  border-color: rgba(233, 213, 255, 0.62) !important;
+  box-shadow:
+    inset 0 0 16px rgba(191, 151, 255, 0.54),
+    0 10px 28px -6px rgba(148, 101, 255, 0.62) !important;
+}
+
+/* Harmonize Selected Toggle / Pill Highlight States in Setup Screens */
+[data-skin="reflect"] button[aria-pressed="true"]:not([class*="bg-[#2ec486]"]):not([class*="bg-[#f06464]"]) {
+  border-color: rgba(207, 184, 255, 0.55);
+  box-shadow: inset 0 0 14px rgba(186, 156, 255, 0.22);
+}
+
+/* Cosmic Frosted Modal Backdrops & Dark Gradient Headers */
+[data-skin="reflect"] .fixed[class*="bg-black/"] {
+  background-color: rgba(3, 0, 20, 0.66) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+[data-skin="reflect"] [class*="from-[#131826]"],
+[data-skin="reflect"] [class*="from-[#151426]"] {
+  background-image: linear-gradient(90deg, rgba(16, 7, 46, 0.68), rgba(8, 3, 30, 0.62), rgba(20, 9, 52, 0.68)) !important;
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+}
+
+/* Luminous Reflect Top Rim Accent on Primary Panels */
+[data-skin="reflect"] .squircle-panel {
+  position: relative;
+}
+
+/* Lavender-Tinted Hairline Dividers & Crisp Typography inside Reflect Skin */
+[data-skin="reflect"] [class*="border-white/[0.06]"],
+[data-skin="reflect"] [class*="border-white/[0.07]"],
+[data-skin="reflect"] [class*="border-white/[0.08]"] {
+  border-color: rgba(207, 184, 255, 0.12);
+}
+
+[data-skin="reflect"] .text-\[\#8994a9\],
+[data-skin="reflect"] .text-\[\#8f99ad\],
+[data-skin="reflect"] .text-\[\#9aa5ba\] {
+  color: rgba(239, 237, 253, 0.66);
 }
 
 .kanji-monolith {

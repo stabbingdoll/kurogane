@@ -217,26 +217,8 @@ export function ReflectStageHub({
   return (
     <div
       data-testid="reflect-stage-hub"
-      className="reflect-canvas min-h-screen text-[#f4f0ff] pb-14 selection:bg-[#9465ff]/35"
+      className="relative min-h-screen text-[#f4f0ff] pb-14 selection:bg-[#9465ff]/35"
     >
-      {/* Rising Starfield & Top Hero Nebula */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden opacity-65"
-        style={{
-          maskImage:
-            'linear-gradient(180deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.4) 65%, transparent 100%)',
-          WebkitMaskImage:
-            'linear-gradient(180deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.4) 65%, transparent 100%)',
-        }}
-      >
-        <div className="reflect-rising-stars absolute inset-x-0 -top-10 h-[180vh]" />
-      </div>
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 h-[760px] reflect-hero-nebula"
-      />
-
       {/* Floating Reflect Glass Header */}
       <header className="sticky top-0 z-30 bg-[#030014]/60 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">

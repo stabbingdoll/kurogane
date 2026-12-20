@@ -457,7 +457,7 @@ export function Mode1Arena({
           <span className="font-medium text-[#e5eaf4] truncate">{stageMeta.title}</span>
           <span aria-hidden="true" className="hidden sm:inline shrink-0">·</span>
           <span className="hidden sm:inline whitespace-nowrap">
-            Mode 1 · {isSelectAll ? 'Select-All Bonus' : `${choices.length} Options`}
+            Kanji Forge · {isSelectAll ? 'Select-All Bonus' : `${choices.length} Options`}
           </span>
           <span aria-hidden="true" className="hidden sm:inline shrink-0">
             ·
@@ -475,13 +475,14 @@ export function Mode1Arena({
         </div>
       </div>
 
-      {/* Slim Metallic Progress Rail */}
-      <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden mb-7">
+      {/* Slim Metallic / Cosmic Progress Rail */}
+      <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden mb-7">
         <div
           className="h-full rounded-full transition-all duration-300 ease-out"
           style={{
             width: `${progressPct}%`,
-            background: `linear-gradient(90deg, ${stageMeta.accentHex}, #f5d076)`,
+            background: `linear-gradient(90deg, #712fff, #ba9cff, #e59cff)`,
+            boxShadow: '0 0 12px rgba(186, 156, 255, 0.55)',
           }}
         />
       </div>

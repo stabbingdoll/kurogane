@@ -1102,28 +1102,28 @@ export function Mode2Workspace({
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-              <Layers className="w-4 h-4 text-[#7dd3fc] shrink-0" />
+              <Layers className="w-4 h-4 text-[#ba9cff] shrink-0" />
               <h1 className="font-[var(--font-display)] text-sm sm:text-lg font-semibold text-white leading-snug truncate">
-                Mode 2 · Living Worlds &amp; Context
+                Living Bishoujo Worlds &amp; Context
               </h1>
             </div>
             <p className="text-[11px] sm:text-xs text-[#8f99ad] leading-snug line-clamp-2 sm:line-clamp-none">
-              Synced live with your Mode 1 profile · Adaptive Context Sentences &amp; Mode 2.5 Reverse Synthesis
+              Synced live with Kanji Forge · Story Context Sessions &amp; Reverse Recall
             </p>
           </div>
         </div>
 
-        {/* Mode Switcher: Heroine Worlds | Mode 2.0 Context | Mode 2.5 Reverse */}
-        <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-[12px] bg-[#0d1017] border border-white/[0.08] w-full sm:w-auto shrink-0">
+        {/* Mode Switcher: Bishoujo Worlds | Story Context | Reverse Recall */}
+        <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.04] backdrop-blur-xl border border-white/[0.10] w-full sm:w-auto shrink-0">
           <button
             type="button"
             data-testid="mode2-tab-worlds"
             aria-label={`Bishoujo Worlds · ${ALL_STARTER_WORDS.length.toLocaleString()} Words`}
             onClick={() => setActiveTab('worlds')}
-            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
+            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs rounded-full transition-all whitespace-nowrap cursor-pointer min-w-0 ${
               activeTab === 'worlds'
-                ? 'bg-[#f5d076]/22 text-[#fef3c7] font-semibold'
-                : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05]'
+                ? 'bg-[#712fff]/40 text-white border border-[#cfb8ff]/45 font-semibold shadow-[inset_0_0_10px_rgba(207,184,255,0.22)]'
+                : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05] border border-transparent'
             }`}
           >
             <Compass className="w-3.5 h-3.5 shrink-0" />
@@ -1139,10 +1139,10 @@ export function Mode2Workspace({
                 : `Story Context (${sessionConfig.roundCount} rounds)`
             }
             onClick={() => setActiveTab('play')}
-            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
+            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs rounded-full transition-all whitespace-nowrap cursor-pointer min-w-0 ${
               activeTab === 'play'
-                ? 'bg-[#818cf8]/25 text-[#e0e7ff] font-semibold'
-                : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05]'
+                ? 'bg-[#712fff]/40 text-white border border-[#cfb8ff]/45 font-semibold shadow-[inset_0_0_10px_rgba(207,184,255,0.22)]'
+                : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05] border border-transparent'
             }`}
           >
             <Layers className="w-3.5 h-3.5 shrink-0" />
@@ -1162,10 +1162,10 @@ export function Mode2Workspace({
             data-testid="mode2-tab-mode25"
             aria-label={`Reverse Recall (${earnedMode25Count})`}
             onClick={() => setActiveTab('mode25')}
-            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
+            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs rounded-full transition-all whitespace-nowrap cursor-pointer min-w-0 ${
               activeTab === 'mode25'
-                ? 'bg-[#c084fc]/24 text-[#f3e8ff] font-semibold'
-                : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05]'
+                ? 'bg-[#712fff]/40 text-white border border-[#cfb8ff]/45 font-semibold shadow-[inset_0_0_10px_rgba(207,184,255,0.22)]'
+                : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05] border border-transparent'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BookOpen, Sparkles } from 'lucide-react';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from './data/kanjiCatalog';
 import {
   getStrugglingKanji,
@@ -24,7 +25,7 @@ import {
   normalizePlayerSave,
   savePlayerSave,
 } from './engine/storage';
-import { loadSavedUiSkin, saveUiSkin, UiSkinId } from './engine/uiSkin';
+import { loadSavedUiSkin, saveUiSkin, UI_SKIN_ORDER, UI_SKINS, UiSkinId } from './engine/uiSkin';
 import {
   ContextSentence,
   GameMode,
@@ -39,6 +40,7 @@ import { Mode1Arena } from './components/Mode1Arena';
 import { Mode2Arena } from './components/Mode2Arena';
 import { Mode2Workspace, Mode2WorkspaceTab } from './components/Mode2Workspace';
 import { Mode3Arena } from './components/Mode3Arena';
+import { ReflectCosmicBackdrop } from './components/ReflectCosmicBackdrop';
 import { ReflectStageHub } from './components/ReflectStageHub';
 import { RoundSummary } from './components/RoundSummary';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
@@ -377,9 +379,107 @@ export default function App() {
     savePlayerSave(empty);
   };
 
+  const activeScreenLabel =
+    screen.view === 'mode1'
+      ? `Kanji Forge · Stage ${['I', 'II', 'III', 'IV', 'V'][screen.stage - 1]}`
+      : screen.view === 'mode2_workspace'
+        ? 'Bishoujo Studio · Story & Reverse'
+        : screen.view === 'mode3'
+          ? `Kiwami Mastery Trial 「極」`
+          : screen.view === 'specialized'
+            ? 'Specialized Rescue Sprint'
+            : screen.view === 'summary'
+              ? 'Session Report'
+              : 'Training Studio';
+
   return (
     <div data-skin={uiSkin} className="metallic-canvas min-h-screen text-[#e8ecf2]">
       <LiquidGlassFilterDefs />
+      {uiSkin === 'reflect' && (
+        <ReflectCosmicBackdrop variant={screen.view === 'hub' ? 'hub' : 'arena'} />
+      )}
+
+      {/* Persistent Floating Reflect Glass Chrome Bar Across ALL Inner Screens */}
+      {uiSkin === 'reflect' && screen.view !== 'hub' && (
+        <header
+          data-testid="reflect-arena-topbar"
+          className="sticky top-0 z-30 bg-[#030014]/55 backdrop-blur-xl"
+        >
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setScreen({ view: 'hub' })}
+                title="Return to Main Menu"
+                className="inline-flex items-center gap-2.5 cursor-pointer group shrink-0"
+              >
+                <span className="w-7 h-7 rounded-[8px] bg-gradient-to-br from-[#9465ff]/55 via-[#4c1d95]/75 to-[#030014] border border-[#cfb8ff]/45 shadow-[inset_0_0_10px_rgba(207,184,255,0.45)] flex items-center justify-center group-hover:brightness-110 transition">
+                  <span className="font-[var(--font-kanji)] text-sm font-semibold text-white">鉄</span>
+                </span>
+                <span className="hidden sm:inline text-sm font-medium text-[#f4f0ff] tracking-tight">
+                  Kurogane Kanji
+                </span>
+              </button>
+
+              <span className="reflect-badge inline-flex items-center gap-1.5 px-3 py-0.5 text-[11px] font-medium truncate">
+                <Sparkles className="w-3 h-3 text-[#cfb8ff] shrink-0" />
+                <span className="reflect-badge-text truncate">{activeScreenLabel}</span>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAuraShowcaseOpen(true)}
+                className="reflect-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" />
+                <span className="hidden sm:inline">Auras</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCodexChar(null);
+                  setCodexOpen(true);
+                }}
+                className="reflect-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#f5d076]" />
+                <span className="hidden sm:inline">Codex</span>
+              </button>
+
+              <div
+                role="group"
+                aria-label="Select UI skin"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-white/[0.04] border border-white/[0.10]"
+              >
+                {UI_SKIN_ORDER.map((skinId) => {
+                  const skin = UI_SKINS[skinId];
+                  const isSelected = uiSkin === skinId;
+                  return (
+                    <button
+                      key={skinId}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => setUiSkin(skinId)}
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-all cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#712fff]/45 text-white border border-[#cfb8ff]/45'
+                          : 'text-[#efedfd]/60 hover:text-white border border-transparent'
+                      }`}
+                    >
+                      {skin.shortName}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+          <div className="reflect-hairline-x max-w-6xl mx-auto" />
+        </header>
+      )}
+
       <main className="relative z-10 min-h-screen">
         {screen.view === 'hub' &&
           (uiSkin === 'reflect' ? (
