@@ -25,7 +25,7 @@ import {
   normalizePlayerSave,
   savePlayerSave,
 } from './engine/storage';
-import { loadSavedUiSkin, saveUiSkin, UI_SKIN_ORDER, UI_SKINS, UiSkinId } from './engine/uiSkin';
+import { loadSavedUiSkin, saveUiSkin, UiSkinId } from './engine/uiSkin';
 import {
   ContextSentence,
   GameMode,
@@ -43,9 +43,15 @@ import { Mode3Arena } from './components/Mode3Arena';
 import { ReflectCosmicBackdrop } from './components/ReflectCosmicBackdrop';
 import { ReflectStageHub } from './components/ReflectStageHub';
 import { RoundSummary } from './components/RoundSummary';
+import { SkinSwitcherBar } from './components/SkinSwitcherBar';
 import { OgProfile1Hub } from './components/skins/OgProfile1Hub';
 import { OgProfile2Hub } from './components/skins/OgProfile2Hub';
 import { OgProfile3Hub } from './components/skins/OgProfile3Hub';
+import { Profile2BlackShader1Hub } from './components/skins/checkpoints/Profile2BlackShader1Hub';
+import { Profile2BlackShader2Hub } from './components/skins/checkpoints/Profile2BlackShader2Hub';
+import { Profile2BlackShader3Hub } from './components/skins/checkpoints/Profile2BlackShader3Hub';
+import { Profile2BlackShader4Hub } from './components/skins/checkpoints/Profile2BlackShader4Hub';
+import { Profile2BlackShader5Hub } from './components/skins/checkpoints/Profile2BlackShader5Hub';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
 import { LiquidGlassFilterDefs } from './components/ui/LiquidButton';
 
@@ -451,31 +457,7 @@ export default function App() {
                 <span className="hidden sm:inline">Codex</span>
               </button>
 
-              <div
-                role="group"
-                aria-label="Select UI skin"
-                className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-white/[0.04] border border-white/[0.10]"
-              >
-                {UI_SKIN_ORDER.map((skinId) => {
-                  const skin = UI_SKINS[skinId];
-                  const isSelected = uiSkin === skinId;
-                  return (
-                    <button
-                      key={skinId}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => setUiSkin(skinId)}
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#712fff]/45 text-white border border-[#cfb8ff]/45'
-                          : 'text-[#efedfd]/60 hover:text-white border border-transparent'
-                      }`}
-                    >
-                      {skin.shortName}
-                    </button>
-                  );
-                })}
-              </div>
+              <SkinSwitcherBar activeSkin={uiSkin} onSelectSkin={setUiSkin} variant="reflect" />
             </div>
           </div>
           <div className="reflect-hairline-x max-w-6xl mx-auto" />
@@ -507,6 +489,11 @@ export default function App() {
             if (uiSkin === 'reflect') return <ReflectStageHub {...hubProps} />;
             if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} />;
             if (uiSkin === 'profile3') return <OgProfile3Hub {...hubProps} />;
+            if (uiSkin === 'profile2_bs1') return <Profile2BlackShader1Hub {...hubProps} />;
+            if (uiSkin === 'profile2_bs2') return <Profile2BlackShader2Hub {...hubProps} />;
+            if (uiSkin === 'profile2_bs3') return <Profile2BlackShader3Hub {...hubProps} />;
+            if (uiSkin === 'profile2_bs4') return <Profile2BlackShader4Hub {...hubProps} />;
+            if (uiSkin === 'profile2_bs5') return <Profile2BlackShader5Hub {...hubProps} />;
             return <OgProfile1Hub {...hubProps} />;
           })()}
 

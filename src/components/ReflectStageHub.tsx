@@ -31,6 +31,7 @@ import { UI_SKIN_ORDER, UI_SKINS, UiSkinId } from '../engine/uiSkin';
 import { GameMode, PlayerSaveData, StageNumber } from '../types/kanji';
 import { HeroineCircleAvatar } from './HeroineAvatarBadge';
 import { Mode2WorkspaceTab } from './Mode2Workspace';
+import { SkinSwitcherBar } from './SkinSwitcherBar';
 import { ShaderButton } from './ui/ShaderAnimation';
 
 export interface ReflectStageHubProps {
@@ -300,34 +301,7 @@ export function ReflectStageHub({
             </button>
 
             {/* Live Skin Switcher Pill */}
-            <div
-              data-testid="skin-switcher"
-              role="group"
-              aria-label="Select UI skin"
-              className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-white/[0.04] border border-white/[0.10]"
-            >
-              {UI_SKIN_ORDER.map((skinId) => {
-                const skin = UI_SKINS[skinId];
-                const isSelected = activeSkin === skinId;
-                return (
-                  <button
-                    key={skinId}
-                    type="button"
-                    data-testid={`skin-option-${skinId}`}
-                    aria-pressed={isSelected}
-                    title={skin.tagline}
-                    onClick={() => onSelectSkin(skinId)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#712fff]/45 text-white border border-[#cfb8ff]/45'
-                        : 'text-[#efedfd]/60 hover:text-white border border-transparent'
-                    }`}
-                  >
-                    {skin.shortName}
-                  </button>
-                );
-              })}
-            </div>
+            <SkinSwitcherBar activeSkin={activeSkin} onSelectSkin={onSelectSkin} variant="reflect" />
           </div>
         </div>
         <div className="reflect-hairline-x max-w-6xl mx-auto" />

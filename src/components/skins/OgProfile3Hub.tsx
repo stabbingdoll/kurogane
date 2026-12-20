@@ -25,9 +25,10 @@ import {
   isKanjiMode3Eligible,
   SPECIALIZED_UNLOCK_THRESHOLD,
 } from '../../engine/scoring';
-import { UI_SKIN_ORDER, UI_SKINS, UiSkinId } from '../../engine/uiSkin';
+import { UiSkinId } from '../../engine/uiSkin';
 import { GameMode, PlayerSaveData, StageNumber } from '../../types/kanji';
 import { Mode2WorkspaceTab } from '../Mode2Workspace';
+import { SkinSwitcherBar } from '../SkinSwitcherBar';
 
 interface OgProfile3HubProps {
   save: PlayerSaveData;
@@ -265,32 +266,7 @@ export function OgProfile3Hub({
             Codex &amp; {LEXICON_TOTAL_COUNT.toLocaleString()} Lexicon
           </button>
 
-          <div
-            data-testid="skin-switcher"
-            role="group"
-            aria-label="Select UI profile skin"
-            className="inline-flex items-center gap-0.5 p-1 rounded-[12px] bg-[#0e1118] border border-white/[0.08]"
-          >
-            {UI_SKIN_ORDER.map((skinId) => {
-              const skin = UI_SKINS[skinId];
-              const isSelected = activeSkin === skinId;
-              return (
-                <button
-                  key={skinId}
-                  type="button"
-                  data-testid={`skin-option-${skinId}`}
-                  aria-pressed={isSelected}
-                  title={skin.tagline}
-                  onClick={() => onSelectSkin(skinId)}
-                  className={`px-2.5 py-1 rounded-[8px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    isSelected ? 'bg-white/14 text-white font-semibold' : 'text-[#8994a9] hover:text-white'
-                  }`}
-                >
-                  {skin.shortName}
-                </button>
-              );
-            })}
-          </div>
+          <SkinSwitcherBar activeSkin={activeSkin} onSelectSkin={onSelectSkin} />
         </div>
       </div>
 
