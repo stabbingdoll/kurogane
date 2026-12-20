@@ -38,7 +38,7 @@ import { Mode1Arena } from './components/Mode1Arena';
 import { Mode2Arena } from './components/Mode2Arena';
 import { Mode2Workspace, Mode2WorkspaceTab } from './components/Mode2Workspace';
 import { Mode3Arena } from './components/Mode3Arena';
-import { ReflectMockHub } from './components/ReflectMockHub';
+import { DesignLabStudio } from './components/DesignLabStudio';
 import { RoundSummary } from './components/RoundSummary';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
 import { StageHub } from './components/StageHub';
@@ -413,7 +413,7 @@ export default function App() {
         )}
 
         {screen.view === 'reflect_preview' && (
-          <ReflectMockHub
+          <DesignLabStudio
             save={save}
             initialStage={selectedStage}
             onExit={() => setScreen({ view: 'hub' })}

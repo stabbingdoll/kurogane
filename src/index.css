@@ -521,6 +521,138 @@
     inset 0 8px 32px rgba(186, 156, 255, 0.55);
 }
 
+/* =========================================================================
+   PROFILE 2: EXACT REFLECT.APP FULL-SCALE BRIGHT BLACK HOLE + LIGHT BLEED
+   ========================================================================= */
+@keyframes reflectExactSpin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes reflectExactPulse {
+  0%, 100% {
+    opacity: 0.94;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.035);
+  }
+}
+
+@keyframes reflectRisingStars {
+  from {
+    transform: translateY(0px);
+  }
+  to {
+    transform: translateY(-420px);
+  }
+}
+
+.reflect-rising-stars {
+  background-image:
+    radial-gradient(1.5px 1.5px at 8% 12%, rgba(255, 255, 255, 0.75), transparent),
+    radial-gradient(1px 1px at 19% 48%, rgba(207, 184, 255, 0.65), transparent),
+    radial-gradient(1.5px 1.5px at 31% 22%, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 44% 74%, rgba(229, 156, 255, 0.6), transparent),
+    radial-gradient(1.5px 1.5px at 56% 18%, rgba(255, 255, 255, 0.75), transparent),
+    radial-gradient(1px 1px at 67% 61%, rgba(186, 156, 255, 0.65), transparent),
+    radial-gradient(1.5px 1.5px at 78% 29%, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 89% 54%, rgba(207, 184, 255, 0.65), transparent),
+    radial-gradient(1.2px 1.2px at 24% 88%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1.2px 1.2px at 72% 86%, rgba(229, 156, 255, 0.55), transparent);
+  background-size: 640px 420px;
+  animation: reflectRisingStars 55s linear infinite;
+}
+
+.reflect-bh-exact-bloom {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(243, 224, 255, 0.82) 18%,
+    rgba(192, 132, 252, 0.72) 32%,
+    rgba(139, 92, 246, 0.52) 48%,
+    rgba(113, 47, 255, 0.24) 64%,
+    rgba(3, 0, 20, 0) 80%
+  );
+  animation: reflectExactPulse 6.5s ease-in-out infinite;
+}
+
+.reflect-bh-exact-swirl {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 0deg,
+    rgba(255, 255, 255, 1) 0deg,
+    rgba(245, 208, 254, 0.96) 45deg,
+    rgba(168, 85, 247, 0.92) 110deg,
+    rgba(113, 47, 255, 0.68) 175deg,
+    rgba(233, 213, 255, 0.98) 245deg,
+    rgba(255, 255, 255, 1) 315deg,
+    rgba(255, 255, 255, 1) 360deg
+  );
+  animation: reflectExactSpin 18s linear infinite;
+}
+
+.reflect-bh-exact-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 50% 50%,
+    #060118 0%,
+    #0e042c 36%,
+    rgba(148, 101, 255, 0.55) 48%,
+    rgba(255, 255, 255, 0.98) 54%,
+    rgba(255, 255, 255, 1) 60%,
+    rgba(229, 156, 255, 0.95) 68%,
+    rgba(148, 101, 255, 0.78) 78%,
+    rgba(113, 47, 255, 0.28) 90%,
+    rgba(3, 0, 20, 0) 100%
+  );
+  box-shadow:
+    0 0 42px 12px rgba(255, 255, 255, 0.45),
+    0 0 95px 28px rgba(186, 156, 255, 0.65),
+    0 0 180px 55px rgba(124, 58, 237, 0.48);
+}
+
+.reflect-bh-exact-core-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  border: 10px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 18px 4px rgba(255, 255, 255, 0.92),
+    0 0 44px 12px rgba(229, 156, 255, 0.88),
+    0 0 90px 24px rgba(148, 101, 255, 0.78),
+    inset 0 0 22px 6px rgba(216, 180, 254, 0.85);
+}
+
+.reflect-bh-glass-bleed {
+  background: radial-gradient(
+    46% 72% at 50% 0%,
+    rgba(245, 224, 255, 0.44) 0%,
+    rgba(186, 156, 255, 0.34) 24%,
+    rgba(139, 92, 246, 0.22) 48%,
+    rgba(88, 28, 135, 0.08) 70%,
+    rgba(3, 0, 20, 0) 100%
+  );
+}
+
 .kanji-monolith {
   border-radius: 30px;
   background:
