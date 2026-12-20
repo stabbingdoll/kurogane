@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -28,6 +28,7 @@ import {
 import { UI_SKIN_ORDER, UI_SKINS, UiSkinId } from '../../engine/uiSkin';
 import { GameMode, PlayerSaveData, StageNumber } from '../../types/kanji';
 import { Mode2WorkspaceTab } from '../Mode2Workspace';
+import { ShaderAnimation } from '../ui/ShaderAnimation';
 
 interface OgProfile2HubProps {
   save: PlayerSaveData;
@@ -87,7 +88,29 @@ export function OgProfile2Hub({
   );
   const [confirmReset, setConfirmReset] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [shaderBurst, setShaderBurst] = useState<{ stage: StageNumber; key: number } | null>(null);
+  const burstTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (burstTimerRef.current !== null) {
+        window.clearTimeout(burstTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleStagePress = (st: StageNumber) => {
+    onSelectStage(st);
+    setShaderBurst({ stage: st, key: Date.now() });
+    if (burstTimerRef.current !== null) {
+      window.clearTimeout(burstTimerRef.current);
+    }
+    burstTimerRef.current = window.setTimeout(() => {
+      setShaderBurst(null);
+      burstTimerRef.current = null;
+    }, 2200);
+  };
 
   const handleSelectRounds = (stage: StageNumber, count: number) => {
     setCustomRounds((prev) => {
@@ -436,6 +459,7 @@ export function OgProfile2Hub({
             const meta = STAGE_METADATA[st];
             const stats = stageStats[st];
             const isSelected = selectedStage === st;
+            const isShaderPlaying = shaderBurst?.stage === st;
             const pct = Math.round((stats.acquainted / stats.total) * 100);
 
             return (
@@ -444,46 +468,60 @@ export function OgProfile2Hub({
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
-                onClick={() => onSelectStage(st)}
-                className={`squircle-card squircle-card-interactive w-full p-4 text-left cursor-pointer ${
-                  isSelected
-                    ? 'border-[#e05246]/55 bg-gradient-to-br from-[#232837] to-[#161a24]'
-                    : 'opacity-85 hover:opacity-100'
+                data-testid={`profile2-stage-btn-${st}`}
+                onClick={() => handleStagePress(st)}
+                className={`squircle-card squircle-card-interactive relative overflow-hidden w-full p-4 text-left cursor-pointer ${
+                  isSelected ? 'opacity-100' : 'opacity-85 hover:opacity-100'
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-[var(--font-display)] text-base font-semibold text-white whitespace-nowrap">
-                        {meta.title}
-                      </span>
-                      <span className="font-[var(--font-jp)] text-xs text-[#8d98ad] whitespace-nowrap" lang="ja">
-                        {meta.japaneseTitle}
-                      </span>
+                {/* Live Chromatic Ripple Shader Burst on Stage Press */}
+                {isShaderPlaying && shaderBurst && (
+                  <span
+                    key={shaderBurst.key}
+                    data-testid={`profile2-stage-shader-${st}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-0 animate-shader-burst"
+                  >
+                    <ShaderAnimation className="w-full h-full" />
+                    <span className="absolute inset-0 bg-black/45" />
+                  </span>
+                )}
+
+                <div className="relative z-10">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-[var(--font-display)] text-base font-semibold text-white whitespace-nowrap">
+                          {meta.title}
+                        </span>
+                        <span className="font-[var(--font-jp)] text-xs text-[#8d98ad] whitespace-nowrap" lang="ja">
+                          {meta.japaneseTitle}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#9aa5ba] mt-0.5 leading-snug">{meta.subtitle}</p>
                     </div>
-                    <p className="text-xs text-[#9aa5ba] mt-0.5 leading-snug">{meta.subtitle}</p>
+
+                    <span className="font-mono tabular-nums text-xs text-[#cfd6e3] shrink-0">
+                      {stats.total} kanji
+                    </span>
                   </div>
 
-                  <span className="font-mono tabular-nums text-xs text-[#cfd6e3] shrink-0">
-                    {stats.total} kanji
-                  </span>
-                </div>
+                  <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#8994a9]">
+                    <span>{meta.strokeProfile}</span>
+                    <span className="font-mono tabular-nums text-[#cfd6e3]">
+                      {stats.acquainted}/{stats.total} acq · {meta.mode1ChoiceCount} opt
+                    </span>
+                  </div>
 
-                <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#8994a9]">
-                  <span>{meta.strokeProfile}</span>
-                  <span className="font-mono tabular-nums text-[#cfd6e3]">
-                    {stats.acquainted}/{stats.total} acq · {meta.mode1ChoiceCount} opt
-                  </span>
-                </div>
-
-                <div className="mt-2 h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.max(pct, stats.seen > 0 ? 4 : 0)}%`,
-                      backgroundColor: meta.accentHex,
-                    }}
-                  />
+                  <div className="mt-2 h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(pct, stats.seen > 0 ? 4 : 0)}%`,
+                        backgroundColor: meta.accentHex,
+                      }}
+                    />
+                  </div>
                 </div>
               </button>
             );
@@ -526,7 +564,7 @@ export function OgProfile2Hub({
           </div>
 
           {/* MODE 1: Primary Entry CTA */}
-          <div className="rounded-[18px] bg-[#131722] border border-[#e05246]/30 p-4 sm:p-5">
+          <div className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#e05246]/30 p-4 sm:p-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
@@ -558,7 +596,7 @@ export function OgProfile2Hub({
 
           {/* MODE 2.0 & MODE 2.5 (LIVE MAINFRAME) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="rounded-[18px] bg-[#121620] border border-[#7dd3fc]/22 p-4 flex flex-col justify-between gap-3.5">
+            <div className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#7dd3fc]/22 p-4 flex flex-col justify-between gap-3.5">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
@@ -595,7 +633,7 @@ export function OgProfile2Hub({
               </div>
             </div>
 
-            <div className="rounded-[18px] bg-[#121620] border border-[#22d3ee]/22 p-4 flex flex-col justify-between gap-3.5">
+            <div className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#22d3ee]/22 p-4 flex flex-col justify-between gap-3.5">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
@@ -625,7 +663,7 @@ export function OgProfile2Hub({
           </div>
 
           {/* MODE 3: KIWAMI MASTERY CRUCIBLE */}
-          <div className="rounded-[18px] bg-[#131722] border border-[#d9a441]/30 p-4 sm:p-5">
+          <div className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#d9a441]/30 p-4 sm:p-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">

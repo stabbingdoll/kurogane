@@ -856,13 +856,190 @@
 
 /* =========================================================================
    OG PROFILE SKIN HOOKS (Profile 1, Profile 2, Profile 3)
-   All three start as the exact original Kurogane anodized dark slate theme
-   and are isolated by data-skin so each profile can be customized independently.
+   Profile 1 & Profile 3 keep exact original Kurogane anodized slate theme.
+   Profile 2 = Pitch-Black Obsidian with subtle white-gray gradient outlines
+   across ALL UIs + Stage-Click Chromatic Ripple Shader Burst!
    ========================================================================= */
 .metallic-canvas[data-skin="profile1"],
-.metallic-canvas[data-skin="profile2"],
 .metallic-canvas[data-skin="profile3"] {
-  /* Inherits exact original .metallic-canvas styling until customized per profile */
+  /* Inherits exact original .metallic-canvas styling */
+}
+
+@keyframes shaderStageBurst {
+  0% {
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.92;
+  }
+  72% {
+    opacity: 0.86;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-shader-burst {
+  animation: shaderStageBurst 2200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* PROFILE 2: PITCH-BLACK CANVAS + FAINT WHITE-GRAY GRADIENT OUTLINES EVERYWHERE */
+.metallic-canvas[data-skin="profile2"] {
+  background-color: #050505;
+  background-image: radial-gradient(
+    ellipse 80% 45% at 50% -10%,
+    rgba(255, 255, 255, 0.03),
+    transparent 65%
+  );
+  color: #f4f4f5;
+}
+
+.metallic-canvas[data-skin="profile2"]::before {
+  opacity: 0.015;
+}
+
+/* Masked 1px Faint White-Gray Vertical Gradient Border Helper */
+[data-skin="profile2"] .squircle-panel,
+[data-skin="profile2"] .squircle-card,
+[data-skin="profile2"] .kanji-monolith,
+[data-skin="profile2"] .profile2-outline-box {
+  position: relative;
+  border-color: transparent !important;
+  background: linear-gradient(180deg, #0b0b0c 0%, #070708 100%) !important;
+  box-shadow: 0 18px 44px -24px rgba(0, 0, 0, 0.92) !important;
+}
+
+[data-skin="profile2"] .squircle-panel::before,
+[data-skin="profile2"] .squircle-card::before,
+[data-skin="profile2"] .kanji-monolith::before,
+[data-skin="profile2"] .profile2-outline-box::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.19) 0%,
+    rgba(255, 255, 255, 0.085) 45%,
+    rgba(255, 255, 255, 0.035) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  transition: background 200ms ease, opacity 200ms ease;
+}
+
+[data-skin="profile2"] .squircle-card-interactive:hover:not(:disabled) {
+  background: linear-gradient(180deg, #101012 0%, #09090b 100%) !important;
+}
+
+[data-skin="profile2"] .squircle-card-interactive:hover:not(:disabled)::before {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.30) 0%,
+    rgba(255, 255, 255, 0.12) 48%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+}
+
+[data-skin="profile2"] .squircle-card[aria-selected="true"] {
+  background: linear-gradient(180deg, #121215 0%, #09090b 100%) !important;
+  opacity: 1 !important;
+}
+
+[data-skin="profile2"] .squircle-card[aria-selected="true"]::before {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.16) 50%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+}
+
+/* Convert ALL Inner Dark-Slate Surfaces Across Every Arena & Modal to Pure Pitch-Black + Faint Gradient Border */
+[data-skin="profile2"] :is(
+  [class*="bg-[#070"],
+  [class*="bg-[#080"],
+  [class*="bg-[#0a0"],
+  [class*="bg-[#0b0"],
+  [class*="bg-[#0c0"],
+  [class*="bg-[#0c1"],
+  [class*="bg-[#0d1"],
+  [class*="bg-[#0e1"],
+  [class*="bg-[#0f1"],
+  [class*="bg-[#101"],
+  [class*="bg-[#111"],
+  [class*="bg-[#121"],
+  [class*="bg-[#131"],
+  [class*="bg-[#141"],
+  [class*="bg-[#151"],
+  [class*="bg-[#161"],
+  [class*="bg-[#171"],
+  [class*="bg-[#181"],
+  [class*="bg-[#1a1"],
+  [class*="bg-[#1a2"],
+  [class*="bg-[#1b2"],
+  [class*="bg-[#1e2"],
+  [class*="bg-[#1f2"],
+  [class*="bg-[#202"],
+  [class*="bg-[#222"],
+  [class*="bg-[#242"],
+  [class*="bg-[#252"],
+  [class*="bg-[#2a3"],
+  [class*="bg-[#2f3"]
+):not([class*="bg-[#101e19"]):not([class*="bg-[#122622"]):not([class*="bg-[#0e1f19"]):not([class*="bg-[#1f1215"]):not([class*="bg-[#1a1711"]):not([class*="bg-[#1a1812"]):not([class*="bg-[#1b1414"]) {
+  background-color: #09090b !important;
+  border-color: rgba(255, 255, 255, 0.11) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Pitch-Black Gradient-Bordered Buttons & Controls Across All UIs */
+[data-skin="profile2"] .squircle-btn:not([class*="from-[#d4473c]"]):not([class*="from-[#c49234]"]):not([class*="from-[#eab308]"]):not([class*="from-[#f5d076]"]):not([class*="bg-[#2ec486]"]):not([class*="bg-[#f06464]"]) {
+  background: linear-gradient(180deg, #111113 0%, #0a0a0c 100%);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+[data-skin="profile2"] .squircle-btn:not([class*="from-[#d4473c]"]):not([class*="from-[#c49234]"]):not([class*="from-[#eab308]"]):not([class*="from-[#f5d076]"]):not([class*="bg-[#2ec486]"]):not([class*="bg-[#f06464]"]):hover:not(:disabled) {
+  background: linear-gradient(180deg, #18181b 0%, #0f0f11 100%);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+[data-skin="profile2"] :is(input, select, textarea) {
+  background-color: #08080a !important;
+  border-color: rgba(255, 255, 255, 0.13) !important;
+  color: #f4f4f5;
+}
+
+[data-skin="profile2"] [class*="from-[#131826]"],
+[data-skin="profile2"] [class*="from-[#151426]"],
+[data-skin="profile2"] [class*="from-[#121724]"] {
+  background-image: linear-gradient(180deg, #0b0b0c 0%, #070708 100%) !important;
+}
+
+[data-skin="profile2"] .fixed[class*="bg-black/"] {
+  background-color: rgba(0, 0, 0, 0.82) !important;
+  backdrop-filter: blur(8px);
+}
+
+/* Crisp Neutral Grays for Profile 2 Typography & Hairline Dividers */
+[data-skin="profile2"] [class*="border-white/[0.06]"],
+[data-skin="profile2"] [class*="border-white/[0.07]"],
+[data-skin="profile2"] [class*="border-white/[0.08]"] {
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+[data-skin="profile2"] .text-\[\#8994a9\],
+[data-skin="profile2"] .text-\[\#8f99ad\],
+[data-skin="profile2"] .text-\[\#9aa5ba\] {
+  color: #a1a1aa;
 }
 
 .kanji-monolith {

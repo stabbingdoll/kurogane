@@ -16,9 +16,9 @@ export const UI_SKINS: Record<UiSkinId, UiSkinMeta> = {
   },
   profile2: {
     id: 'profile2',
-    name: 'Profile 2 (OG)',
+    name: 'Profile 2 (Noir)',
     shortName: 'Profile 2',
-    tagline: 'Original Kurogane anodized slate layout — ready for Profile 2 customization',
+    tagline: 'Pitch-black surfaces, subtle white-gray gradient outlines & stage-click shader animation',
   },
   profile3: {
     id: 'profile3',
