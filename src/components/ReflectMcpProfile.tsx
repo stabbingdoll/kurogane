@@ -233,57 +233,57 @@ export function ReflectMcpProfile({ save, initialStage, onExit }: ReflectMcpProf
         </section>
 
         {/* =================================================================
-            EXACT FULL-SCALE REFLECT.APP BRIGHT BLACK HOLE PORTAL (1440×810)
+            MAINFRAME WRAPPER WITH ANIMATED .WEBM BLACK HOLE EQUATOR ALIGNED
+            PIXEL-PERFECTLY TO THE EXACT TOP EDGE OF THE MAINFRAME
             ================================================================= */}
-        <div
-          data-testid="reflect-exact-black-hole"
-          aria-hidden="true"
-          className="pointer-events-none relative -mt-8 -mb-32 sm:-mb-40 h-[310px] sm:h-[370px] w-full flex items-end justify-center overflow-visible select-none"
-        >
-          {/* Full-Scale 1440×810 Masked Orbital Field (Exact Reflect Proportions: 808 / 608 / 416px) */}
+        <div className="relative mt-44 sm:mt-56">
+          {/* Animated Copyright-Free Purple Black Hole (.webm) — Exact 50% Middle Lined Up With Mainframe Top Edge */}
           <div
-            className="absolute left-1/2 top-[62%] -translate-x-1/2 -translate-y-1/2 w-[1240px] max-w-[155vw] h-[680px]"
-            style={{
-              maskImage: 'radial-gradient(50% 50% at 50% 50%, #fff 58%, transparent 100%)',
-              WebkitMaskImage: 'radial-gradient(50% 50% at 50% 50%, #fff 58%, transparent 100%)',
-            }}
+            data-testid="reflect-exact-black-hole"
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2 w-[1040px] sm:w-[1316px] max-w-[145vw] aspect-[1316/582] z-10 select-none overflow-visible"
           >
-            {/* Exact Reflect 3 Concentric Orbital Rings (808px, 608px, 416px) */}
+            {/* Subtle Concentric Orbital Rings Centered on the Exact Same Black Hole Equator */}
             <div
-              className="reflect-orbit-ring w-[808px] h-[808px] !border-[#ba9cff]/28"
+              className="reflect-orbit-ring w-[808px] h-[808px] !border-[#ba9cff]/24"
               style={{ animationDuration: '100s' }}
             >
               <span className="absolute top-[12%] left-[25%] w-[6px] h-[6px] rounded-full bg-[#ba9cff]/40 border border-[#ba9cff]/60 backdrop-blur-sm shadow-[0_0_10px_#ba9cff]" />
               <span className="absolute top-[20%] right-[18%] w-[6px] h-[6px] rounded-full bg-white/80 shadow-[0_0_12px_#fff]" />
             </div>
             <div
-              className="reflect-orbit-ring w-[608px] h-[608px] !border-[#ba9cff]/32"
+              className="reflect-orbit-ring w-[608px] h-[608px] !border-[#ba9cff]/28"
               style={{ animationDuration: '78s', animationDirection: 'reverse' }}
             >
               <span className="absolute top-[16%] right-[28%] w-[6px] h-[6px] rounded-full bg-[#e59cff]/85 shadow-[0_0_12px_#e59cff]" />
             </div>
             <div
-              className="reflect-orbit-ring w-[416px] h-[416px] !border-[#cfb8ff]/35"
+              className="reflect-orbit-ring w-[416px] h-[416px] !border-[#cfb8ff]/30"
               style={{ animationDuration: '58s' }}
             />
 
-            {/* Blazing Electric-Violet Wide Corona Bloom */}
-            <div className="reflect-bh-exact-bloom w-[620px] h-[420px] blur-[32px]" />
-
-            {/* Swirling Incandescent White-Violet Plasma Accretion Disk */}
-            <div className="reflect-bh-exact-swirl w-[360px] h-[360px] blur-[22px] opacity-95" />
-
-            {/* Blazing White-Hot Concentric Solar-Eclipse Ring (Matches Reflect media_0.jpg!) */}
-            <div className="reflect-bh-exact-ring w-[350px] h-[350px]" />
-            <div className="reflect-bh-exact-core-ring w-[205px] h-[205px] bg-[#040014]" />
+            {/* Looping Animated Black Hole WebM Video */}
+            <video
+              data-testid="reflect-black-hole-video"
+              src={`${import.meta.env.BASE_URL}assets/purple_black_hole_full.webm`}
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="auto"
+              className="relative z-10 w-full h-full object-contain mix-blend-screen"
+              style={{
+                maskImage: 'radial-gradient(52% 50% at 50% 50%, #fff 60%, transparent 98%)',
+                WebkitMaskImage: 'radial-gradient(52% 50% at 50% 50%, #fff 60%, transparent 98%)',
+              }}
+            />
           </div>
-        </div>
 
-        {/* =================================================================
-            REFLECT 3-COLUMN FROSTED DOUBLE-BEZEL KUROGANE APP SHELL
-            (With Bright Violet-White Black Hole Light Bleed Shining Through!)
-            ================================================================= */}
-        <section className="reflect-bezel relative z-20 overflow-hidden">
+          {/* =================================================================
+              REFLECT 3-COLUMN FROSTED DOUBLE-BEZEL KUROGANE MAINFRAME
+              (Lower half of the animated black hole glows live through the frosted glass!)
+              ================================================================= */}
+          <section className="reflect-bezel relative z-20 overflow-hidden">
           {/* Razor-Bright White-Violet Horizon Seam Kissing Top of Frame */}
           <div
             aria-hidden="true"
@@ -572,6 +572,7 @@ export function ReflectMcpProfile({ save, initialStage, onExit }: ReflectMcpProf
             </div>
           </div>
         </section>
+        </div>
 
         {/* Tucked-in Liquid Glass Pseudo-Button Lab */}
         <section className="mt-10 reflect-bezel">
