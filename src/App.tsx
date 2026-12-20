@@ -38,6 +38,7 @@ import { Mode1Arena } from './components/Mode1Arena';
 import { Mode2Arena } from './components/Mode2Arena';
 import { Mode2Workspace, Mode2WorkspaceTab } from './components/Mode2Workspace';
 import { Mode3Arena } from './components/Mode3Arena';
+import { ReflectMockHub } from './components/ReflectMockHub';
 import { RoundSummary } from './components/RoundSummary';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
 import { StageHub } from './components/StageHub';
@@ -61,7 +62,8 @@ type ActiveScreen =
       mode: GameMode;
       results: RoundResultItem[];
       roundCount: number;
-    };
+    }
+  | { view: 'reflect_preview' };
 
 export default function App() {
   const [save, setSave] = useState<PlayerSaveData>(() => loadPlayerSave());
@@ -389,6 +391,7 @@ export default function App() {
               setCodexOpen(true);
             }}
             onOpenAuraShowcase={() => setAuraShowcaseOpen(true)}
+            onOpenReflectPreview={() => setScreen({ view: 'reflect_preview' })}
             onExportSave={handleExportSave}
             onImportSave={handleImportSave}
             onResetProgress={handleResetProgress}
@@ -405,6 +408,14 @@ export default function App() {
             onRecordMode2PromotionGate={handleMode2PromotionGate}
             onCompleteMode2Session={handleMode2SessionComplete}
             onCompleteMode25Session={handleMode25SessionComplete}
+            onExit={() => setScreen({ view: 'hub' })}
+          />
+        )}
+
+        {screen.view === 'reflect_preview' && (
+          <ReflectMockHub
+            save={save}
+            initialStage={selectedStage}
             onExit={() => setScreen({ view: 'hub' })}
           />
         )}

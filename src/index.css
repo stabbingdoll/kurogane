@@ -243,6 +243,204 @@
   --lg-caustic: rgba(221, 214, 254, 0.20);
 }
 
+/* =========================================================================
+   REFLECT.APP COSMIC OBSIDIAN DESIGN SYSTEM (Mock Preview / UI Lab)
+   ========================================================================= */
+.reflect-canvas {
+  background-color: #030014;
+  color: #f4f0ff;
+  position: relative;
+  overflow-x: hidden;
+}
+
+.reflect-hero-nebula {
+  background: radial-gradient(
+    42% 76% at 50% 18%,
+    rgba(148, 101, 255, 0.18) 0%,
+    rgba(113, 47, 255, 0.08) 42%,
+    rgba(3, 0, 20, 0) 76%
+  );
+}
+
+.reflect-horizon-arc {
+  background: radial-gradient(
+    55% 42% at 50% 0%,
+    rgba(186, 156, 255, 0.24) 0%,
+    rgba(113, 47, 255, 0.11) 42%,
+    rgba(3, 0, 20, 0) 78%
+  );
+}
+
+@keyframes reflectOrbitSpin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.reflect-orbit-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 9999px;
+  border: 1px solid rgba(186, 156, 255, 0.18);
+  background: rgba(186, 156, 255, 0.02);
+  mask-image: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 6%, rgba(255, 255, 255, 0) 58%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 6%, rgba(255, 255, 255, 0) 58%);
+  animation: reflectOrbitSpin 90s linear infinite;
+  pointer-events: none;
+}
+
+.reflect-starfield {
+  background-image:
+    radial-gradient(1.2px 1.2px at 12% 18%, rgba(244, 240, 255, 0.65), transparent),
+    radial-gradient(1px 1px at 26% 62%, rgba(207, 184, 255, 0.5), transparent),
+    radial-gradient(1.5px 1.5px at 41% 24%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(1px 1px at 58% 14%, rgba(186, 156, 255, 0.55), transparent),
+    radial-gradient(1.2px 1.2px at 73% 36%, rgba(255, 255, 255, 0.6), transparent),
+    radial-gradient(1px 1px at 84% 20%, rgba(229, 156, 255, 0.5), transparent),
+    radial-gradient(1.4px 1.4px at 91% 58%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 18% 82%, rgba(156, 178, 255, 0.45), transparent),
+    radial-gradient(1.2px 1.2px at 64% 76%, rgba(244, 240, 255, 0.45), transparent);
+  background-size: 640px 420px;
+}
+
+.reflect-title-gradient {
+  background: linear-gradient(180deg, #ffffff 0%, rgba(255, 255, 255, 0.72) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.reflect-badge {
+  position: relative;
+  border-radius: 32px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  background: rgba(164, 143, 255, 0.04);
+  box-shadow: inset 0 -7px 11px rgba(164, 143, 255, 0.14);
+  border: 1px solid rgba(186, 156, 255, 0.24);
+  transition: box-shadow 250ms ease, border-color 250ms ease;
+}
+
+.reflect-badge:hover {
+  box-shadow: inset 0 -7px 11px rgba(164, 143, 255, 0.26);
+  border-color: rgba(207, 184, 255, 0.38);
+}
+
+.reflect-badge-text {
+  background: linear-gradient(90deg, #e59cff 0%, #ba9cff 50%, #9cb2ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.reflect-bezel {
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 24px;
+  box-shadow:
+    inset 0 0 0 8px rgba(255, 255, 255, 0.028),
+    0 24px 64px -24px rgba(0, 0, 0, 0.85);
+  padding: 8px;
+}
+
+.reflect-bezel-inner {
+  backdrop-filter: blur(15px);
+  -webkit-backdrop-filter: blur(15px);
+  background:
+    radial-gradient(72% 48% at 50% 0%, rgba(168, 127, 255, 0.08), rgba(168, 127, 255, 0)),
+    rgba(4, 1, 21, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+}
+
+.reflect-card {
+  position: relative;
+  border-radius: 16px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  background:
+    radial-gradient(60% 120% at 65% -30%, rgba(120, 123, 255, 0.09), rgba(120, 123, 255, 0)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0) 54%, rgba(255, 255, 255, 0.035)),
+    rgba(255, 255, 255, 0.018);
+  border: 1px solid rgba(243, 238, 255, 0.08);
+  transition: border-color 300ms cubic-bezier(0.6, 0.6, 0, 1), background-color 300ms ease, transform 240ms ease;
+}
+
+.reflect-card:hover {
+  border-color: rgba(186, 156, 255, 0.28);
+  background:
+    radial-gradient(65% 120% at 65% -25%, rgba(148, 101, 255, 0.14), rgba(120, 123, 255, 0)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0) 48%, rgba(255, 255, 255, 0.05)),
+    rgba(255, 255, 255, 0.025);
+}
+
+.reflect-btn-primary {
+  position: relative;
+  border-radius: 10px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f4f0ff;
+  background:
+    linear-gradient(180deg, rgba(60, 8, 126, 0), rgba(60, 8, 126, 0.36)),
+    rgba(113, 47, 255, 0.16);
+  border: 1px solid rgba(207, 184, 255, 0.34);
+  box-shadow: inset 0 0 12px rgba(191, 151, 255, 0.26);
+  transition: all 240ms cubic-bezier(0.6, 0.6, 0, 1);
+}
+
+.reflect-btn-primary:hover:not(:disabled) {
+  background:
+    linear-gradient(180deg, rgba(60, 8, 126, 0), rgba(60, 8, 126, 0.48)),
+    rgba(113, 47, 255, 0.28);
+  border-color: rgba(207, 184, 255, 0.56);
+  box-shadow:
+    inset 0 0 14px rgba(191, 151, 255, 0.48),
+    0 0 22px -6px rgba(148, 101, 255, 0.5);
+}
+
+.reflect-btn-primary:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.reflect-btn-secondary {
+  position: relative;
+  border-radius: 10px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f4f0ff;
+  background:
+    linear-gradient(180deg, rgba(243, 238, 255, 0), rgba(243, 238, 255, 0.05)),
+    rgba(147, 130, 255, 0.03);
+  border: 1px solid rgba(243, 238, 255, 0.10);
+  box-shadow: inset 0 0 12px rgba(255, 255, 255, 0.08);
+  transition: all 240ms cubic-bezier(0.6, 0.6, 0, 1);
+}
+
+.reflect-btn-secondary:hover:not(:disabled) {
+  background:
+    linear-gradient(180deg, rgba(243, 238, 255, 0), rgba(243, 238, 255, 0.08)),
+    rgba(147, 130, 255, 0.08);
+  border-color: rgba(207, 184, 255, 0.28);
+}
+
+.reflect-btn-secondary:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.reflect-hairline-x {
+  height: 1px;
+  background: radial-gradient(62.87% 100% at 50% 100%, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0));
+}
+
+.reflect-starlight-top {
+  height: 1px;
+  background: linear-gradient(90deg, rgba(201, 177, 255, 0), rgba(201, 177, 255, 0.65), rgba(201, 177, 255, 0));
+}
+
 .kanji-monolith {
   border-radius: 30px;
   background:
