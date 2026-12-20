@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import kurohaAvatarImg from '../assets/images/chibi_cel_kuroha_doya.png';
-import hinaAvatarImg from '../assets/images/chibi_cel_hina_hype.png';
-import shioriAvatarImg from '../assets/images/chibi_cel_shiori_doya.png';
+import { R2_CDN_BASE_URL } from '../data/characterWorlds/sceneManifest';
 import { HeroineId } from '../types/kanji';
+
+const kurohaAvatarImg = `${R2_CDN_BASE_URL}/chibis/chibi_cel_kuroha_doya.png`;
+const hinaAvatarImg = `${R2_CDN_BASE_URL}/chibis/chibi_cel_hina_hype.png`;
+const shioriAvatarImg = `${R2_CDN_BASE_URL}/chibis/chibi_cel_shiori_doya.png`;
 import { getHeroinesForKanji } from '../data/lexiconIndex';
 
 export interface HeroineAvatarConfig {

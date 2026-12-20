@@ -4,25 +4,29 @@ import {
   ChibiMood,
   SameKanjiStreak,
 } from '../data/betaMode2Mock';
-import chibiThinkingImg from '../assets/images/chibi_cel_kuroha_thinking.png';
-import chibiMoyamoyaImg from '../assets/images/chibi_cel_kuroha_moyamoya.png';
-import chibiYoyuuImg from '../assets/images/chibi_cel_kuroha_yoyuu.png';
-import chibiDoyaImg from '../assets/images/chibi_cel_kuroha_doya.png';
-import chibiSparkleImg from '../assets/images/chibi_cel_kuroha_sparkle.png';
-import chibiKurohaExplainImg from '../assets/images/chibi_cel_kuroha_explain.png';
-import chibiKurohaKirakiraImg from '../assets/images/chibi_cel_kuroha_kirakira.png';
-import shioriThinkingImg from '../assets/images/chibi_cel_shiori_thinking.png';
-import shioriPanicImg from '../assets/images/chibi_cel_shiori_panic.png';
-import shioriDoyaImg from '../assets/images/chibi_cel_shiori_doya.png';
-import shioriBlushImg from '../assets/images/chibi_cel_shiori_blush.png';
-import shioriExplainImg from '../assets/images/chibi_cel_shiori_explain.png';
-import shioriKirakiraImg from '../assets/images/chibi_cel_shiori_kirakira.png';
-import hinaThinkingImg from '../assets/images/chibi_cel_hina_thinking.png';
-import hinaFlusteredImg from '../assets/images/chibi_cel_hina_flustered.png';
-import hinaPeaceImg from '../assets/images/chibi_cel_hina_peace.png';
-import hinaHypeImg from '../assets/images/chibi_cel_hina_hype.png';
-import hinaExplainImg from '../assets/images/chibi_cel_hina_explain.png';
-import hinaKirakiraImg from '../assets/images/chibi_cel_hina_kirakira.png';
+import { R2_CDN_BASE_URL } from '../data/characterWorlds/sceneManifest';
+
+const chibiAssetUrl = (fileName: string) => `${R2_CDN_BASE_URL}/chibis/${fileName}`;
+
+const chibiThinkingImg = chibiAssetUrl('chibi_cel_kuroha_thinking.png');
+const chibiMoyamoyaImg = chibiAssetUrl('chibi_cel_kuroha_moyamoya.png');
+const chibiYoyuuImg = chibiAssetUrl('chibi_cel_kuroha_yoyuu.png');
+const chibiDoyaImg = chibiAssetUrl('chibi_cel_kuroha_doya.png');
+const chibiSparkleImg = chibiAssetUrl('chibi_cel_kuroha_sparkle.png');
+const chibiKurohaExplainImg = chibiAssetUrl('chibi_cel_kuroha_explain.png');
+const chibiKurohaKirakiraImg = chibiAssetUrl('chibi_cel_kuroha_kirakira.png');
+const shioriThinkingImg = chibiAssetUrl('chibi_cel_shiori_thinking.png');
+const shioriPanicImg = chibiAssetUrl('chibi_cel_shiori_panic.png');
+const shioriDoyaImg = chibiAssetUrl('chibi_cel_shiori_doya.png');
+const shioriBlushImg = chibiAssetUrl('chibi_cel_shiori_blush.png');
+const shioriExplainImg = chibiAssetUrl('chibi_cel_shiori_explain.png');
+const shioriKirakiraImg = chibiAssetUrl('chibi_cel_shiori_kirakira.png');
+const hinaThinkingImg = chibiAssetUrl('chibi_cel_hina_thinking.png');
+const hinaFlusteredImg = chibiAssetUrl('chibi_cel_hina_flustered.png');
+const hinaPeaceImg = chibiAssetUrl('chibi_cel_hina_peace.png');
+const hinaHypeImg = chibiAssetUrl('chibi_cel_hina_hype.png');
+const hinaExplainImg = chibiAssetUrl('chibi_cel_hina_explain.png');
+const hinaKirakiraImg = chibiAssetUrl('chibi_cel_hina_kirakira.png');
 
 export type { ChibiMood };
 export type ChibiSkin = 'kuroha' | 'hina' | 'shiori';

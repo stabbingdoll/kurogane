@@ -26,6 +26,28 @@ export interface AllowlistedLocalSceneUpload {
 
 export const R2_MANIFEST_KEY = 'scenes/manifest.json';
 
+export const ALLOWLISTED_CHIBI_FILENAMES = [
+  'chibi_cel_kuroha_thinking.png',
+  'chibi_cel_kuroha_moyamoya.png',
+  'chibi_cel_kuroha_yoyuu.png',
+  'chibi_cel_kuroha_doya.png',
+  'chibi_cel_kuroha_sparkle.png',
+  'chibi_cel_kuroha_explain.png',
+  'chibi_cel_kuroha_kirakira.png',
+  'chibi_cel_shiori_thinking.png',
+  'chibi_cel_shiori_panic.png',
+  'chibi_cel_shiori_doya.png',
+  'chibi_cel_shiori_blush.png',
+  'chibi_cel_shiori_explain.png',
+  'chibi_cel_shiori_kirakira.png',
+  'chibi_cel_hina_thinking.png',
+  'chibi_cel_hina_flustered.png',
+  'chibi_cel_hina_peace.png',
+  'chibi_cel_hina_hype.png',
+  'chibi_cel_hina_explain.png',
+  'chibi_cel_hina_kirakira.png',
+] as const;
+
 /**
  * Strict static allowlist mapping every local bundled scene key to its exact
  * image filename under src/assets/images/. Prevents any user-controlled path input.
@@ -464,11 +486,19 @@ export async function uploadLocalScenesToR2(
     ) {
       throw new Error(`Refused unsafe file path for ${item.id}`);
     }
-    let bytes: Buffer;
+    let bytes: Buffer | null = null;
     try {
       bytes = await fs.readFile(primaryFile);
     } catch {
-      bytes = await fs.readFile(secondaryFile);
+      try {
+        bytes = await fs.readFile(secondaryFile);
+      } catch {
+        // Already migrated to R2 and removed locally
+        if (liveKeys.has(item.r2ObjectKey)) {
+          continue;
+        }
+        throw new Error(`Missing local scene file ${item.fileName} for ${item.id}`);
+      }
     }
     const contentType = item.fileName.endsWith('.png')
       ? 'image/png'
@@ -740,4 +770,46 @@ export async function rebuildR2ManifestFromBucketServer(
 
   return { ok: true, keys: allowlistedKeys, status: 200 };
 }
+
+export async function uploadLocalChibisToR2(
+  config: R2ServerConfig,
+  imagesDir = path.resolve(process.cwd(), 'src/assets/images')
+): Promise<{
+  ok: boolean;
+  uploadedCount: number;
+  keys: string[];
+  error?: string;
+}> {
+  const baseDirResolved = path.resolve(imagesDir);
+  const uploadedKeys: string[] = [];
+  let uploadedCount = 0;
+
+  for (const fileName of ALLOWLISTED_CHIBI_FILENAMES) {
+    const filePath = path.resolve(baseDirResolved, fileName);
+    if (!filePath.startsWith(baseDirResolved + path.sep)) {
+      throw new Error(`Refused unsafe chibi path for ${fileName}`);
+    }
+    const bytes = await fs.readFile(filePath);
+    const objectKey = `chibis/${fileName}`;
+    const putRes = await r2Fetch('PUT', config, {
+      objectKey,
+      body: bytes,
+      contentType: 'image/png',
+      cacheControl: 'public, max-age=31536000, immutable',
+    });
+    if (!putRes.ok) {
+      return {
+        ok: false,
+        uploadedCount,
+        keys: uploadedKeys,
+        error: `Failed uploading ${objectKey} (HTTP ${putRes.status}).`,
+      };
+    }
+    uploadedKeys.push(objectKey);
+    uploadedCount += 1;
+  }
+
+  return { ok: true, uploadedCount, keys: uploadedKeys };
+}
+
 

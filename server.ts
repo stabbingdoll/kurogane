@@ -11,6 +11,7 @@ import {
   listR2ObjectsServer,
   rebuildR2ManifestFromBucketServer,
   renameR2SceneObjectServer,
+  uploadLocalChibisToR2,
   uploadLocalScenesToR2,
   verifyR2Connection,
 } from './src/server/r2Client';
@@ -246,6 +247,25 @@ async function startServer() {
       res.status(result.ok ? 200 : 502).json(result);
     } catch {
       res.status(500).json({ ok: false, error: 'Unexpected error rebuilding R2 manifest.' });
+    }
+  });
+
+  // 8. Upload allowlisted Chibi PNG sprites -> chibis/*.png on R2
+  app.post('/api/r2/upload-chibis', async (req, res) => {
+    if (req.header('x-requested-with') !== 'KuroganeR2Sync') {
+      res.status(403).json({ ok: false, error: 'Missing required sync header.' });
+      return;
+    }
+    const envCheck = getR2ConfigFromEnv();
+    if (!envCheck.configured) {
+      res.status(503).json({ ok: false, error: 'R2 secrets not configured.' });
+      return;
+    }
+    try {
+      const result = await uploadLocalChibisToR2(envCheck.config, IMAGES_DIR);
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Unexpected error uploading chibis to R2.' });
     }
   });
 
