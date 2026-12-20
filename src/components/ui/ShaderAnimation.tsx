@@ -1,12 +1,115 @@
 import React, { useEffect, useRef } from 'react';
 
+export interface ShaderTuningParams {
+  /** UV zoom multiplier (lower = HUGE zoomed-in cells, higher = smaller cells) */
+  zoom: number;
+  /** Diagonal cell spacing in mod(uv.x + uv.y, cellSize) */
+  cellSize: number;
+  /** Shockwave expansion speed */
+  speed: number;
+  /** Overall brightness / exposure */
+  brightness: number;
+  /** Ring line thickness & explosion glow */
+  lineWidth: number;
+  /** RGB chromatic channel separation (0 = monochrome silver/white, higher = vivid rainbow) */
+  chromaSplit: number;
+  /** Contrast curve */
+  contrast: number;
+  /** Layer transparency (0.1 -> 1.0) */
+  opacity: number;
+  /** One-shot burst duration in ms when not looping */
+  durationMs: number;
+  /** Keep looping continuously on selected stage */
+  continuousLoop: boolean;
+  /** Blend mode over dark card */
+  blendMode: 'screen' | 'normal';
+}
+
+export const DEFAULT_SHADER_TUNING: ShaderTuningParams = {
+  zoom: 0.95,
+  cellSize: 0.44,
+  speed: 0.65,
+  brightness: 1.5,
+  lineWidth: 0.0085,
+  chromaSplit: 0.028,
+  contrast: 1.05,
+  opacity: 1.0,
+  durationMs: 2200,
+  continuousLoop: false,
+  blendMode: 'screen',
+};
+
+export const SHADER_TUNING_PRESETS: Record<string, { label: string; params: ShaderTuningParams }> = {
+  explosive: {
+    label: 'Mega Explosive',
+    params: {
+      zoom: 0.72,
+      cellSize: 0.52,
+      speed: 0.85,
+      brightness: 1.85,
+      lineWidth: 0.012,
+      chromaSplit: 0.036,
+      contrast: 1.15,
+      opacity: 1.0,
+      durationMs: 2200,
+      continuousLoop: false,
+      blendMode: 'screen',
+    },
+  },
+  original: {
+    label: 'Original 21st.dev',
+    params: {
+      zoom: 1.65,
+      cellSize: 0.2,
+      speed: 0.28,
+      brightness: 1.0,
+      lineWidth: 0.003,
+      chromaSplit: 0.01,
+      contrast: 1.0,
+      opacity: 0.95,
+      durationMs: 3200,
+      continuousLoop: false,
+      blendMode: 'normal',
+    },
+  },
+  chrome: {
+    label: 'Chrome Silver',
+    params: {
+      zoom: 0.85,
+      cellSize: 0.48,
+      speed: 0.75,
+      brightness: 1.45,
+      lineWidth: 0.009,
+      chromaSplit: 0.003,
+      contrast: 1.25,
+      opacity: 0.92,
+      durationMs: 2000,
+      continuousLoop: false,
+      blendMode: 'screen',
+    },
+  },
+  hyperNeon: {
+    label: 'Hyper Prism',
+    params: {
+      zoom: 0.55,
+      cellSize: 0.62,
+      speed: 1.15,
+      brightness: 2.2,
+      lineWidth: 0.015,
+      chromaSplit: 0.055,
+      contrast: 1.2,
+      opacity: 1.0,
+      durationMs: 2000,
+      continuousLoop: false,
+      blendMode: 'screen',
+    },
+  },
+};
+
 interface ShaderAnimationProps {
   className?: string;
-  /**
-   * 'default'   = original subtle chromatic ripples
-   * 'explosive' = larger bold cells, ~3.8x faster shockwave from center, much brighter & vivid RGB split
-   */
   variant?: 'default' | 'explosive';
+  tuning?: Partial<ShaderTuningParams>;
 }
 
 const VERTEX_SHADER = `
@@ -16,63 +119,40 @@ const VERTEX_SHADER = `
   }
 `;
 
-// Exact saved GLSL fragment shader (default mode)
-const FRAGMENT_SHADER_DEFAULT = `
+// Unified parametric GLSL fragment shader — updates all parameters live at 60/120fps with zero recompile!
+const FRAGMENT_SHADER_PARAMETRIC = `
   #define TWO_PI 6.2831853072
   #define PI 3.14159265359
 
   precision highp float;
   uniform vec2 resolution;
   uniform float time;
+  uniform float u_zoom;
+  uniform float u_cellSize;
+  uniform float u_lineWidth;
+  uniform float u_chromaSplit;
+  uniform float u_brightness;
+  uniform float u_contrast;
 
   void main(void) {
-    vec2 uv = (gl_FragCoord.xy * 2.0 - resolution.xy) / min(resolution.x, resolution.y);
-    float t = time * 0.05;
-    float lineWidth = 0.002;
-
-    vec3 color = vec3(0.0);
-    for (int j = 0; j < 3; j++) {
-      for (int i = 0; i < 5; i++) {
-        color[j] += lineWidth * float(i * i) / abs(fract(t - 0.01 * float(j) + float(i) * 0.01) * 5.0 - length(uv) + mod(uv.x + uv.y, 0.2));
-      }
-    }
-
-    gl_FragColor = vec4(color[0], color[1], color[2], 1.0);
-  }
-`;
-
-// Explosive high-energy cell shader: much larger cells, faster full shockwave from center, vivid bright RGB flare
-const FRAGMENT_SHADER_EXPLOSIVE = `
-  #define TWO_PI 6.2831853072
-  #define PI 3.14159265359
-
-  precision highp float;
-  uniform vec2 resolution;
-  uniform float time;
-
-  void main(void) {
-    // Normalize by a blended wide scale so cells stay HUGE and bold inside wide horizontal stage buttons
     float scale = mix(min(resolution.x, resolution.y), max(resolution.x, resolution.y), 0.72);
     vec2 uv = (gl_FragCoord.xy * 2.0 - resolution.xy) / scale;
-    uv *= 1.35;
-
-    // Fast explosive radial expansion starting right from the center core
-    float t = time * 0.52;
-    float lineWidth = 0.0085;
+    uv *= u_zoom;
 
     vec3 color = vec3(0.0);
     for (int j = 0; j < 3; j++) {
       for (int i = 1; i <= 5; i++) {
-        float wave = fract(t - 0.028 * float(j) + float(i) * 0.022) * 3.4;
-        float cells = mod(uv.x + uv.y, 0.44);
-        float d = max(0.012, abs(wave - length(uv) + cells));
-        color[j] += (lineWidth * float(i * i)) / d;
+        float wave = fract(time - u_chromaSplit * float(j) + float(i) * 0.022) * 3.8;
+        float cells = mod(uv.x + uv.y, max(0.05, u_cellSize));
+        float d = max(0.01, abs(wave - length(uv) + cells));
+        color[j] += (u_lineWidth * float(i * i)) / d;
       }
     }
 
-    // Boost brilliance & chromatic pop with clean soft-shoulder highlight clamping
-    color = pow(max(color, 0.0), vec3(0.88)) * 1.45;
-    color = color / (1.0 + color * 0.35);
+    // Apply brightness & contrast curve cleanly
+    color = max(color, 0.0) * u_brightness;
+    color = color / (1.0 + color * 0.32);
+    color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / max(0.25, u_contrast)));
 
     gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
   }
@@ -80,13 +160,24 @@ const FRAGMENT_SHADER_EXPLOSIVE = `
 
 /**
  * Saved Chromatic Ripple Shader Animation.
- * Runs natively via WebGL with high-FPS performance.now() timing and ResizeObserver.
+ * Supports real-time uniform tuning (zoom, cell size, speed, brightness, line width,
+ * RGB split, contrast) with zero WebGL re-initialization while dragging sliders!
  */
 export function ShaderAnimation({
   className = 'w-full h-full',
-  variant = 'default',
+  variant = 'explosive',
+  tuning,
 }: ShaderAnimationProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const resolved: ShaderTuningParams = {
+    ...(variant === 'default' ? SHADER_TUNING_PRESETS.original.params : DEFAULT_SHADER_TUNING),
+    ...tuning,
+  };
+
+  // Keep latest tuning in a ref so the 60/120fps render loop reads updates live without resetting WebGL
+  const tuningRef = useRef<ShaderTuningParams>(resolved);
+  tuningRef.current = resolved;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -112,10 +203,7 @@ export function ShaderAnimation({
     };
 
     const vs = compileShader(gl.VERTEX_SHADER, VERTEX_SHADER);
-    const fs = compileShader(
-      gl.FRAGMENT_SHADER,
-      variant === 'explosive' ? FRAGMENT_SHADER_EXPLOSIVE : FRAGMENT_SHADER_DEFAULT
-    );
+    const fs = compileShader(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_PARAMETRIC);
     if (!vs || !fs) return;
 
     const program = gl.createProgram();
@@ -139,6 +227,12 @@ export function ShaderAnimation({
     const posLoc = gl.getAttribLocation(program, 'a_position');
     const resLoc = gl.getUniformLocation(program, 'resolution');
     const timeLoc = gl.getUniformLocation(program, 'time');
+    const zoomLoc = gl.getUniformLocation(program, 'u_zoom');
+    const cellSizeLoc = gl.getUniformLocation(program, 'u_cellSize');
+    const lineWidthLoc = gl.getUniformLocation(program, 'u_lineWidth');
+    const chromaLoc = gl.getUniformLocation(program, 'u_chromaSplit');
+    const brightLoc = gl.getUniformLocation(program, 'u_brightness');
+    const contrastLoc = gl.getUniformLocation(program, 'u_contrast');
 
     gl.useProgram(program);
     gl.enableVertexAttribArray(posLoc);
@@ -160,15 +254,24 @@ export function ShaderAnimation({
     ro.observe(canvas);
 
     let rafId = 0;
-    const startMs = performance.now();
+    let lastMs = performance.now();
+    let accumTime = 0.04;
 
     const animate = (now: number) => {
+      const dt = Math.min(0.1, Math.max(0, (now - lastMs) * 0.001));
+      lastMs = now;
+
       if (!document.hidden) {
-        const elapsedSec = (now - startMs) * 0.001;
-        // Explosive mode starts right at the center detonation (0.04s) and scales cleanly at any refresh rate (60/120/144/240Hz)
-        const timeVal = variant === 'explosive' ? 0.04 + elapsedSec * 1.15 : 1.0 + elapsedSec * 3.0;
+        const p = tuningRef.current;
+        accumTime += dt * p.speed;
         gl.uniform2f(resLoc, canvas.width, canvas.height);
-        gl.uniform1f(timeLoc, timeVal);
+        gl.uniform1f(timeLoc, accumTime);
+        gl.uniform1f(zoomLoc, p.zoom);
+        gl.uniform1f(cellSizeLoc, p.cellSize);
+        gl.uniform1f(lineWidthLoc, p.lineWidth);
+        gl.uniform1f(chromaLoc, p.chromaSplit);
+        gl.uniform1f(brightLoc, p.brightness);
+        gl.uniform1f(contrastLoc, p.contrast);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
       rafId = window.requestAnimationFrame(animate);
@@ -184,7 +287,7 @@ export function ShaderAnimation({
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
-  }, [variant]);
+  }, []);
 
   return (
     <canvas
@@ -199,6 +302,7 @@ export function ShaderAnimation({
 export interface ShaderButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   children: React.ReactNode;
   shaderVariant?: 'default' | 'explosive';
+  tuning?: Partial<ShaderTuningParams>;
 }
 
 /**
@@ -209,6 +313,7 @@ export function ShaderButton({
   className = '',
   type = 'button',
   shaderVariant = 'explosive',
+  tuning,
   ...rest
 }: ShaderButtonProps) {
   return (
@@ -220,7 +325,7 @@ export function ShaderButton({
     >
       {/* Live Chromatic Ripple Shader Layer */}
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20">
-        <ShaderAnimation variant={shaderVariant} className="w-full h-full" />
+        <ShaderAnimation variant={shaderVariant} tuning={tuning} className="w-full h-full" />
       </span>
 
       {/* Subtle Readability Edge Vignette */}

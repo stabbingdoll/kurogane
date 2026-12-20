@@ -2,15 +2,19 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
+  Check,
   Compass,
+  Copy,
   Download,
   Flame,
   Layers,
   Lock,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Upload,
+  X,
   Zap,
 } from 'lucide-react';
 import { ALL_STARTER_WORDS } from '../../data/characterWorlds/characterWorlds';
@@ -28,7 +32,12 @@ import {
 import { UI_SKIN_ORDER, UI_SKINS, UiSkinId } from '../../engine/uiSkin';
 import { GameMode, PlayerSaveData, StageNumber } from '../../types/kanji';
 import { Mode2WorkspaceTab } from '../Mode2Workspace';
-import { ShaderAnimation } from '../ui/ShaderAnimation';
+import {
+  DEFAULT_SHADER_TUNING,
+  SHADER_TUNING_PRESETS,
+  ShaderAnimation,
+  ShaderTuningParams,
+} from '../ui/ShaderAnimation';
 
 interface OgProfile2HubProps {
   save: PlayerSaveData;
@@ -47,6 +56,31 @@ interface OgProfile2HubProps {
 }
 
 const ROUNDS_STORAGE_KEY = 'kurogane_stage_rounds_v1';
+const SHADER_TUNING_STORAGE_KEY = 'kurogane_profile2_shader_tuning_v1';
+
+function loadSavedShaderTuning(): ShaderTuningParams {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_SHADER_TUNING;
+    const raw = window.localStorage.getItem(SHADER_TUNING_STORAGE_KEY);
+    if (!raw) return DEFAULT_SHADER_TUNING;
+    const parsed = JSON.parse(raw) as Partial<ShaderTuningParams>;
+    return {
+      zoom: Number.isFinite(parsed.zoom) ? Number(parsed.zoom) : DEFAULT_SHADER_TUNING.zoom,
+      cellSize: Number.isFinite(parsed.cellSize) ? Number(parsed.cellSize) : DEFAULT_SHADER_TUNING.cellSize,
+      speed: Number.isFinite(parsed.speed) ? Number(parsed.speed) : DEFAULT_SHADER_TUNING.speed,
+      brightness: Number.isFinite(parsed.brightness) ? Number(parsed.brightness) : DEFAULT_SHADER_TUNING.brightness,
+      lineWidth: Number.isFinite(parsed.lineWidth) ? Number(parsed.lineWidth) : DEFAULT_SHADER_TUNING.lineWidth,
+      chromaSplit: Number.isFinite(parsed.chromaSplit) ? Number(parsed.chromaSplit) : DEFAULT_SHADER_TUNING.chromaSplit,
+      contrast: Number.isFinite(parsed.contrast) ? Number(parsed.contrast) : DEFAULT_SHADER_TUNING.contrast,
+      opacity: Number.isFinite(parsed.opacity) ? Number(parsed.opacity) : DEFAULT_SHADER_TUNING.opacity,
+      durationMs: Number.isFinite(parsed.durationMs) ? Number(parsed.durationMs) : DEFAULT_SHADER_TUNING.durationMs,
+      continuousLoop: typeof parsed.continuousLoop === 'boolean' ? parsed.continuousLoop : DEFAULT_SHADER_TUNING.continuousLoop,
+      blendMode: parsed.blendMode === 'normal' ? 'normal' : 'screen',
+    };
+  } catch {
+    return DEFAULT_SHADER_TUNING;
+  }
+}
 
 function loadSavedStageRounds(): Partial<Record<StageNumber, number>> {
   try {
@@ -88,9 +122,25 @@ export function OgProfile2Hub({
   );
   const [confirmReset, setConfirmReset] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [shaderTuning, setShaderTuning] = useState<ShaderTuningParams>(() => loadSavedShaderTuning());
+  const [tunerOpen, setTunerOpen] = useState(false);
+  const [livePreviewInTuner, setLivePreviewInTuner] = useState(true);
+  const [copiedPreset, setCopiedPreset] = useState(false);
   const [shaderBurst, setShaderBurst] = useState<{ stage: StageNumber; key: number } | null>(null);
   const burstTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const updateTuning = (patch: Partial<ShaderTuningParams>) => {
+    setShaderTuning((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(SHADER_TUNING_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     return () => {
@@ -106,10 +156,21 @@ export function OgProfile2Hub({
     if (burstTimerRef.current !== null) {
       window.clearTimeout(burstTimerRef.current);
     }
-    burstTimerRef.current = window.setTimeout(() => {
-      setShaderBurst(null);
-      burstTimerRef.current = null;
-    }, 1900);
+    if (!shaderTuning.continuousLoop) {
+      burstTimerRef.current = window.setTimeout(() => {
+        setShaderBurst(null);
+        burstTimerRef.current = null;
+      }, shaderTuning.durationMs);
+    }
+  };
+
+  const handleCopyTuning = () => {
+    const payload = JSON.stringify(shaderTuning, null, 2);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(payload).catch(() => {});
+    }
+    setCopiedPreset(true);
+    window.setTimeout(() => setCopiedPreset(false), 1800);
   };
 
   const handleSelectRounds = (stage: StageNumber, count: number) => {
@@ -459,7 +520,9 @@ export function OgProfile2Hub({
             const meta = STAGE_METADATA[st];
             const stats = stageStats[st];
             const isSelected = selectedStage === st;
-            const isShaderPlaying = shaderBurst?.stage === st;
+            const isContinuous = isSelected && (shaderTuning.continuousLoop || (tunerOpen && livePreviewInTuner));
+            const isBursting = shaderBurst?.stage === st;
+            const isShaderPlaying = isContinuous || isBursting;
             const pct = Math.round((stats.acquainted / stats.total) * 100);
 
             return (
@@ -474,15 +537,22 @@ export function OgProfile2Hub({
                   isSelected ? 'opacity-100' : 'opacity-85 hover:opacity-100'
                 }`}
               >
-                {/* Live Explosive Chromatic Cell Shader Burst on Stage Press */}
-                {isShaderPlaying && shaderBurst && (
+                {/* Live Tunable Chromatic Cell Shader on Stage Press (or Continuous Live Preview) */}
+                {isShaderPlaying && (
                   <span
-                    key={shaderBurst.key}
+                    key={isContinuous ? `continuous-${st}` : (shaderBurst?.key ?? st)}
                     data-testid={`profile2-stage-shader-${st}`}
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 z-0 animate-shader-burst mix-blend-screen"
+                    className={`pointer-events-none absolute inset-0 z-0 ${
+                      !isContinuous ? 'animate-shader-burst' : ''
+                    } ${shaderTuning.blendMode === 'screen' ? 'mix-blend-screen' : ''}`}
+                    style={{
+                      opacity: isContinuous ? shaderTuning.opacity : undefined,
+                      animationDuration: !isContinuous ? `${shaderTuning.durationMs}ms` : undefined,
+                      ['--shader-peak-opacity' as string]: shaderTuning.opacity,
+                    }}
                   >
-                    <ShaderAnimation variant="explosive" className="w-full h-full" />
+                    <ShaderAnimation variant="explosive" tuning={shaderTuning} className="w-full h-full" />
                   </span>
                 )}
 
@@ -723,6 +793,20 @@ export function OgProfile2Hub({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            data-testid="open-shader-tuner-btn"
+            onClick={() => setTunerOpen((o) => !o)}
+            className={`squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border whitespace-nowrap cursor-pointer ${
+              tunerOpen
+                ? 'bg-white/15 border-white/35 text-white font-semibold'
+                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-[#e4e4e7] hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            {tunerOpen ? 'Close Shader Tuner' : 'Tune Shader Animation'}
+          </button>
+
+          <button
+            type="button"
             onClick={onExportSave}
             className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[#a7b2c6] hover:text-white whitespace-nowrap"
           >
@@ -780,6 +864,220 @@ export function OgProfile2Hub({
           )}
         </div>
       </footer>
+
+      {/* FLOATING LIVE SHADER TUNER PANEL (Bottom-Right so Left Stage Buttons Stay 100% Visible Live!) */}
+      {tunerOpen && (
+        <aside
+          data-testid="profile2-shader-tuner"
+          aria-label="Live Shader Animation Tuner"
+          className="fixed bottom-4 right-4 z-50 w-[340px] max-w-[calc(100vw-2rem)] max-h-[84vh] overflow-y-auto rounded-[18px] profile2-outline-box bg-[#08080a]/96 backdrop-blur-xl p-4 shadow-2xl space-y-3.5"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.09]">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-white" />
+              <div>
+                <div className="text-xs font-semibold text-white">Shader Animation Tuner</div>
+                <div className="text-[10px] text-[#a1a1aa]">
+                  Changes apply live on the Stage buttons
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTunerOpen(false)}
+              aria-label="Close Shader Tuner"
+              className="p-1 rounded-lg hover:bg-white/10 text-[#a1a1aa] hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Live Stage Preview Card inside Tuner + Quick Presets */}
+          <div className="relative h-16 w-full rounded-[12px] overflow-hidden border border-white/15 bg-black flex items-center justify-center">
+            <span
+              className={`absolute inset-0 ${shaderTuning.blendMode === 'screen' ? 'mix-blend-screen' : ''}`}
+              style={{ opacity: shaderTuning.opacity }}
+            >
+              <ShaderAnimation variant="explosive" tuning={shaderTuning} className="w-full h-full" />
+            </span>
+            <span className="relative z-10 text-xs font-semibold text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.95)]">
+              Live Button Preview · Stage {['I', 'II', 'III', 'IV', 'V'][selectedStage - 1]}
+            </span>
+          </div>
+
+          {/* 1-Click Presets */}
+          <div className="space-y-1.5">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-[#a1a1aa]">Quick Presets</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {Object.entries(SHADER_TUNING_PRESETS).map(([key, preset]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => updateTuning(preset.params)}
+                  className="px-2.5 py-1.5 rounded-[9px] text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.11] border border-white/[0.10] text-[#e4e4e7] hover:text-white transition-colors cursor-pointer text-left truncate"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Sliders */}
+          <div className="space-y-2.5 pt-1">
+            {[
+              {
+                label: 'Zoom (Lower = Bigger)',
+                key: 'zoom' as const,
+                min: 0.2,
+                max: 2.6,
+                step: 0.05,
+                fmt: (v: number) => `${v.toFixed(2)}×`,
+              },
+              {
+                label: 'Cell Size / Spacing',
+                key: 'cellSize' as const,
+                min: 0.1,
+                max: 1.4,
+                step: 0.02,
+                fmt: (v: number) => v.toFixed(2),
+              },
+              {
+                label: 'Speed',
+                key: 'speed' as const,
+                min: 0.1,
+                max: 2.5,
+                step: 0.05,
+                fmt: (v: number) => `${v.toFixed(2)}×`,
+              },
+              {
+                label: 'Brightness',
+                key: 'brightness' as const,
+                min: 0.3,
+                max: 3.5,
+                step: 0.05,
+                fmt: (v: number) => `${Math.round(v * 100)}%`,
+              },
+              {
+                label: 'Line Glow Thickness',
+                key: 'lineWidth' as const,
+                min: 0.001,
+                max: 0.03,
+                step: 0.0005,
+                fmt: (v: number) => v.toFixed(4),
+              },
+              {
+                label: 'RGB Color Split',
+                key: 'chromaSplit' as const,
+                min: 0,
+                max: 0.09,
+                step: 0.002,
+                fmt: (v: number) => v.toFixed(3),
+              },
+              {
+                label: 'Contrast',
+                key: 'contrast' as const,
+                min: 0.4,
+                max: 2.2,
+                step: 0.05,
+                fmt: (v: number) => `${v.toFixed(2)}`,
+              },
+              {
+                label: 'Transparency (Opacity)',
+                key: 'opacity' as const,
+                min: 0.1,
+                max: 1.0,
+                step: 0.05,
+                fmt: (v: number) => `${Math.round(v * 100)}%`,
+              },
+              {
+                label: 'Burst Duration',
+                key: 'durationMs' as const,
+                min: 600,
+                max: 5000,
+                step: 100,
+                fmt: (v: number) => `${(v / 1000).toFixed(1)}s`,
+              },
+            ].map((s) => (
+              <label key={s.key} className="block space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[#d4d4d8]">{s.label}</span>
+                  <span className="font-mono tabular-nums text-white">{s.fmt(shaderTuning[s.key])}</span>
+                </div>
+                <input
+                  type="range"
+                  min={s.min}
+                  max={s.max}
+                  step={s.step}
+                  value={shaderTuning[s.key]}
+                  onChange={(e) => updateTuning({ [s.key]: Number(e.target.value) })}
+                  className="w-full accent-white h-1.5 rounded-lg cursor-pointer"
+                />
+              </label>
+            ))}
+          </div>
+
+          {/* Toggles: Live Preview, Always Loop, Blend Mode */}
+          <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setLivePreviewInTuner((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-[9px] border cursor-pointer transition-colors ${
+                livePreviewInTuner
+                  ? 'bg-white/15 border-white/35 text-white font-medium'
+                  : 'bg-white/[0.03] border-white/[0.09] text-[#a1a1aa]'
+              }`}
+            >
+              Live on Stage: {livePreviewInTuner ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              onClick={() => updateTuning({ continuousLoop: !shaderTuning.continuousLoop })}
+              className={`px-2.5 py-1.5 rounded-[9px] border cursor-pointer transition-colors ${
+                shaderTuning.continuousLoop
+                  ? 'bg-white/15 border-white/35 text-white font-medium'
+                  : 'bg-white/[0.03] border-white/[0.09] text-[#a1a1aa]'
+              }`}
+            >
+              Always Loop: {shaderTuning.continuousLoop ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateTuning({ blendMode: shaderTuning.blendMode === 'screen' ? 'normal' : 'screen' })
+              }
+              className="px-2.5 py-1.5 rounded-[9px] border bg-white/[0.04] border-white/[0.10] text-[#e4e4e7] hover:text-white cursor-pointer"
+            >
+              Blend: {shaderTuning.blendMode}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleStagePress(selectedStage)}
+              className="px-2.5 py-1.5 rounded-[9px] border bg-white/[0.08] border-white/20 text-white hover:bg-white/15 cursor-pointer font-medium"
+            >
+              Replay Burst
+            </button>
+          </div>
+
+          {/* Footer: Copy Values & Reset */}
+          <div className="flex items-center gap-2 pt-2 border-t border-white/[0.09]">
+            <button
+              type="button"
+              onClick={handleCopyTuning}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] bg-white text-black hover:bg-white/90 text-xs font-semibold cursor-pointer"
+            >
+              {copiedPreset ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedPreset ? 'Copied JSON!' : 'Copy Preset Values'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => updateTuning(DEFAULT_SHADER_TUNING)}
+              className="px-3 py-2 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs text-[#d4d4d8] cursor-pointer"
+            >
+              Reset
+            </button>
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

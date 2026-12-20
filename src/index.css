@@ -870,10 +870,10 @@
     opacity: 0;
   }
   5% {
-    opacity: 1;
+    opacity: var(--shader-peak-opacity, 1);
   }
   78% {
-    opacity: 1;
+    opacity: var(--shader-peak-opacity, 1);
   }
   100% {
     opacity: 0;
