@@ -82,7 +82,10 @@ export function GoldenTypingBar({
           : '';
 
   useEffect(() => {
-    inputRef.current?.focus();
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [kanji.id]);
 
   const handleSubmit = (e?: React.FormEvent) => {
@@ -159,33 +162,15 @@ export function GoldenTypingBar({
       {/* Animated Champagne-Gold Top Glint Bar */}
       <div className="h-[3px] w-full golden-forge-shimmer-bar" aria-hidden="true" />
 
-      {/* Bubbly Golden Floating +XP Pop */}
-      {floatingPop && (
-        <div
-          key={floatingPop.id}
-          data-testid="forge-xp-pop"
-          aria-live="polite"
-          className="animate-bubbly-xp pointer-events-none absolute right-4 sm:right-6 top-4 z-30 flex items-center gap-2 rounded-2xl bg-gradient-to-r from-[#f5d076] via-[#fef08a] to-[#eab308] px-3.5 py-1.5 text-[#171207] shadow-xl shadow-[#f5d076]/40"
-        >
-          <Sparkles className="w-4 h-4 shrink-0" />
-          <div className="leading-tight">
-            <div className="font-mono text-sm font-bold tabular-nums">+{floatingPop.xp} XP</div>
-            <div className="text-[10px] font-semibold tracking-wide uppercase opacity-85">
-              {floatingPop.headline} · {floatingPop.sublabel}
-            </div>
-          </div>
-        </div>
-      )}
-
       <div className="p-4 sm:p-5 space-y-4">
         {/* Header & Purpose Note */}
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#f5d076]">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#f5d076]">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span>Golden Active Recall Forge</span>
               <span className="text-[#8e7d55]">·</span>
-              <span className="font-mono text-[#fef3c7] tabular-nums">
+              <span className="font-mono text-[#fef3c7] tabular-nums whitespace-nowrap">
                 +{totalForgeXp} XP
               </span>
             </div>
@@ -201,7 +186,7 @@ export function GoldenTypingBar({
           </div>
 
           {/* Slot Counters (zero static pills — crisp inline typography) */}
-          <div className="flex items-center gap-4 text-xs font-mono tabular-nums shrink-0 pt-0.5">
+          <div className="flex items-center gap-4 text-xs font-mono tabular-nums shrink-0 pt-0.5 whitespace-nowrap">
             <div className="flex items-center gap-1.5">
               <span className="text-[#a89a7a]">Readings</span>
               <span
@@ -231,6 +216,28 @@ export function GoldenTypingBar({
             </div>
           </div>
         </div>
+
+        {/* Non-overlapping Golden +XP Reward Toast positioned cleanly below counters */}
+        {floatingPop && (
+          <div className="flex justify-end">
+            <div
+              key={floatingPop.id}
+              data-testid="forge-xp-pop"
+              aria-live="polite"
+              className="animate-bubbly-xp inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-[#f5d076] via-[#fef08a] to-[#eab308] px-3.5 py-1.5 text-[#171207] shadow-lg shadow-[#f5d076]/30"
+            >
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <div className="leading-tight flex items-center gap-2">
+                <span className="font-mono text-sm font-bold tabular-nums whitespace-nowrap">
+                  +{floatingPop.xp} XP
+                </span>
+                <span className="text-[10px] font-semibold tracking-wide uppercase opacity-85">
+                  {floatingPop.headline} · {floatingPop.sublabel}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Input Row */}
         <form

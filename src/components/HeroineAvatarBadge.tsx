@@ -190,7 +190,7 @@ export function Mode1HeroineSidebar({ char }: { char: string }) {
                 role="tooltip"
                 data-testid={`mode1-heroine-tooltip-${id}`}
                 style={{ borderColor: `${meta.ringHex}66` }}
-                className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-2 lg:bottom-auto lg:left-full lg:translate-x-0 lg:top-1/2 lg:-translate-y-1/2 lg:ml-2.5 z-40 w-max max-w-[230px] rounded-[12px] bg-[#0e131f]/95 backdrop-blur-md border px-3 py-2 text-left shadow-2xl animate-fade-up"
+                className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 lg:bottom-auto lg:left-auto lg:right-full lg:translate-x-0 lg:top-1/2 lg:-translate-y-1/2 lg:mr-2.5 z-50 w-max max-w-[230px] rounded-[12px] bg-[#0e131f]/95 backdrop-blur-md border px-3 py-2 text-left shadow-2xl animate-fade-up"
               >
                 <div className="text-[11px] leading-snug text-[#d7dfec]">
                   This kanji appears in words used by:{' '}

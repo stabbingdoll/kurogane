@@ -27,9 +27,11 @@ import {
   CHIBI_STREAK_TARGET,
   ChibiMood,
   extractRealKnownKanji,
+  findAtomicBlankCompoundIndices,
   resolveBetaTokenDisplay,
   resolveChibiMood,
   SameKanjiStreak,
+  sanitizeRomajiDisplay,
   updateSameKanjiStreak,
 } from '../data/betaMode2Mock';
 import {
@@ -68,6 +70,7 @@ import {
   getEligibleMode25Memories,
   getKanjiVisualStatus,
   getSmartOrderedCuratedCards,
+  hasTypedWordInMode1Forge,
   resolveCardCharacterId,
   resolveWordHintEligibility,
   sortHeroineWords,
@@ -294,12 +297,28 @@ export function Mode2Workspace({
     return null;
   }, [wrongPulseActive, showHint, solved, isEnhancedLocked, manualChibiMood, personalityHint]);
 
+  const atomicCompoundIndices = useMemo(
+    () => findAtomicBlankCompoundIndices(variant.tokens, card.featuredWord),
+    [variant.tokens, card.featuredWord]
+  );
+
+  const isVerifiedForgedWord = useMemo(
+    () => hasTypedWordInMode1Forge(card.featuredWord, card.targetChar, save),
+    [card.featuredWord, card.targetChar, save]
+  );
+
   const softenedCount = useMemo(() => {
-    return variant.tokens.filter((t) => {
-      const res = resolveBetaTokenDisplay(t, knownKanji, autoHiragana, null);
+    return variant.tokens.filter((t, idx) => {
+      const res = resolveBetaTokenDisplay(
+        t,
+        knownKanji,
+        autoHiragana,
+        null,
+        atomicCompoundIndices.has(idx)
+      );
       return res.softenedFromKanji;
     }).length;
-  }, [variant.tokens, knownKanji, autoHiragana]);
+  }, [variant.tokens, knownKanji, autoHiragana, atomicCompoundIndices]);
 
   const resetCardState = () => {
     if (wrongPulseTimerRef.current !== null) {
@@ -578,17 +597,17 @@ export function Mode2Workspace({
     }
   };
 
-  // Group tokens by phrase chunk when Smart Chunking is toggled on
+  // Group tokens by phrase chunk when Smart Chunking is toggled on (preserving flat token index)
   const tokenChunks = useMemo(() => {
-    const groups: BetaSentenceToken[][] = [];
-    for (const tok of variant.tokens) {
+    const groups: Array<Array<{ tok: BetaSentenceToken; flatIdx: number }>> = [];
+    variant.tokens.forEach((tok, flatIdx) => {
       const prevGroup = groups[groups.length - 1];
-      if (!prevGroup || prevGroup[0].chunk !== tok.chunk) {
-        groups.push([tok]);
+      if (!prevGroup || prevGroup[0].tok.chunk !== tok.chunk) {
+        groups.push([{ tok, flatIdx }]);
       } else {
-        prevGroup.push(tok);
+        prevGroup.push({ tok, flatIdx });
       }
-    }
+    });
     return groups;
   }, [variant.tokens]);
 
@@ -598,71 +617,77 @@ export function Mode2Workspace({
       className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7 animate-fade-up"
     >
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.08]">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3 pb-4 border-b border-white/[0.08] min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             type="button"
             data-testid="mode2-exit-btn"
             onClick={onExit}
-            className="squircle-btn inline-flex items-center gap-2 px-3.5 py-2 text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap shrink-0 cursor-pointer"
+            className="squircle-btn inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 text-xs sm:text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            Main Menu
+            <span>Main Menu</span>
           </button>
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
               <Layers className="w-4 h-4 text-[#7dd3fc] shrink-0" />
-              <h1 className="font-[var(--font-display)] text-base sm:text-lg font-semibold text-white leading-snug whitespace-nowrap">
+              <h1 className="font-[var(--font-display)] text-sm sm:text-lg font-semibold text-white leading-snug truncate">
                 Mode 2 · Living Worlds &amp; Context
               </h1>
             </div>
-            <p className="text-xs text-[#8f99ad] leading-snug">
+            <p className="text-[11px] sm:text-xs text-[#8f99ad] leading-snug line-clamp-2 sm:line-clamp-none">
               Synced live with your Mode 1 profile · Adaptive Context Sentences &amp; Mode 2.5 Reverse Synthesis
             </p>
           </div>
         </div>
 
         {/* Mode Switcher: Heroine Worlds | Mode 2.0 Context | Mode 2.5 Reverse */}
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-[12px] bg-[#0d1017] border border-white/[0.08] shrink-0">
+        <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-[12px] bg-[#0d1017] border border-white/[0.08] w-full sm:w-auto shrink-0">
           <button
             type="button"
             data-testid="mode2-tab-worlds"
+            aria-label={`Worlds · ${ALL_STARTER_WORDS.length.toLocaleString()} Words`}
             onClick={() => setActiveTab('worlds')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
               activeTab === 'worlds'
                 ? 'bg-[#f5d076]/22 text-[#fef3c7] font-semibold'
                 : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05]'
             }`}
           >
-            <Compass className="w-3.5 h-3.5" />
-            Worlds · {ALL_STARTER_WORDS.length.toLocaleString()} Words
+            <Compass className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden truncate">Worlds</span>
+            <span className="hidden sm:inline">{`Worlds · ${ALL_STARTER_WORDS.length.toLocaleString()} Words`}</span>
           </button>
           <button
             type="button"
             data-testid="mode2-tab-play"
+            aria-label={`Mode 2.0 Context (${dynamicQueue ? `${dynamicIndex + 1}/${dynamicQueue.length}` : curatedOrder.length})`}
             onClick={() => setActiveTab('play')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
               activeTab === 'play'
                 ? 'bg-[#f5d076]/22 text-[#fef3c7] font-semibold'
                 : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05]'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
-            Mode 2.0 · Context ({dynamicQueue ? `${dynamicIndex + 1}/${dynamicQueue.length}` : curatedOrder.length})
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden truncate">2.0 Context</span>
+            <span className="hidden sm:inline">{`Mode 2.0 · Context (${dynamicQueue ? `${dynamicIndex + 1}/${dynamicQueue.length}` : curatedOrder.length})`}</span>
           </button>
           <button
             type="button"
             data-testid="mode2-tab-mode25"
+            aria-label={`Mode 2.5 Reverse (${earnedMode25Count})`}
             onClick={() => setActiveTab('mode25')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
               activeTab === 'mode25'
                 ? 'bg-[#22d3ee]/22 text-[#cffafe] font-semibold'
                 : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05]'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            Mode 2.5 · Reverse ({earnedMode25Count})
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden truncate">{`2.5 (${earnedMode25Count})`}</span>
+            <span className="hidden sm:inline">{`Mode 2.5 · Reverse (${earnedMode25Count})`}</span>
           </button>
         </div>
       </div>
@@ -915,7 +940,21 @@ export function Mode2Workspace({
           ) : (
             /* ACTIVE VISUAL NOVEL SCENE + FRAMELESS FLOATING CHIBI MASCOT */
             <div className="mt-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_220px] gap-5 items-start">
-              <div className="space-y-5 min-w-0">
+              <div className="space-y-4 sm:space-y-5 min-w-0">
+                {/* Compact Mobile Chibi Banner (visible < lg right above the sentence card) */}
+                <KurohaChibiMascot
+                  layout="mobile-banner"
+                  skin={chibiSkin}
+                  mood={activeChibiMood}
+                  isManualOverride={manualChibiMood !== null}
+                  sameKanjiStreak={sameKanjiStreak}
+                  overrideBubble={chibiOverrideBubble}
+                  reactionNonce={chibiReactionNonce}
+                  onSelectSkin={setChibiSkin}
+                  onSelectManualMood={(m) => setManualChibiMood(m)}
+                  onResetAuto={() => setManualChibiMood(null)}
+                />
+
                 {/* Unobstructed Scene Card + Sentence Bar Below Image */}
                 <div className="squircle-panel overflow-hidden border border-white/[0.12]">
                   {/* Slim Scene Header Bar ABOVE Image (zero overlap on artwork) */}
@@ -1199,26 +1238,32 @@ export function Mode2Workspace({
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        {card.forgedHookDemo ? (
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {isVerifiedForgedWord ? (
                           <Sparkles className="w-3.5 h-3.5 text-[#f5d076] shrink-0" />
                         ) : (
                           <CheckCircle2 className="w-3.5 h-3.5 text-[#68e6b0] shrink-0" />
                         )}
                         <span
                           className={
-                            card.forgedHookDemo
+                            isVerifiedForgedWord
                               ? 'text-[#f5d076] font-medium'
                               : 'text-[#a8e6cf] font-medium'
                           }
                         >
                           {!solved
-                            ? card.forgedHookDemo
+                            ? isVerifiedForgedWord
                               ? 'Forged Word Hook (Golden Typing Bar)'
-                              : card.hookBannerText
-                                  .replaceAll(card.featuredWord, '「　」')
-                                  .replaceAll(card.targetChar, '　')
-                            : card.hookBannerText}
+                              : card.forgedHookDemo
+                                ? 'Mode 1 Kanji Sync · Practice in living context'
+                                : card.hookBannerText
+                                    .replaceAll(card.featuredWord, '「　」')
+                                    .replaceAll(card.targetChar, '　')
+                            : isVerifiedForgedWord
+                              ? `Built from your Forged Word 「${card.featuredWord}」 (verified in Golden Typing Bar)`
+                              : card.forgedHookDemo
+                                ? `Context mastery for 「${card.featuredWord}」 · synced with Mode 1`
+                                : card.hookBannerText}
                         </span>
                       </div>
                     </div>
@@ -1249,28 +1294,42 @@ export function Mode2Workspace({
                     <div
                       data-testid="mode2-sentence-display"
                       lang="ja"
-                      className="flex flex-wrap items-end leading-tight text-2xl sm:text-3xl font-[var(--font-jp)] text-white"
+                      className="flex flex-wrap items-start gap-y-2 leading-tight text-2xl sm:text-3xl font-[var(--font-jp)] text-white"
                     >
                       {tokenChunks.map((group, gIdx) => (
                         <span
                           key={`chunk-${gIdx}`}
-                          className={`inline-flex flex-wrap items-end transition-all ${
+                          className={`inline-flex flex-wrap items-start transition-all ${
                             smartChunking && gIdx > 0 ? 'ml-3 sm:ml-4' : ''
                           }`}
                         >
-                          {group.map((tok, tIdx) => {
+                          {group.map(({ tok, flatIdx }, tIdx) => {
+                            const isAtomicPartner = atomicCompoundIndices.has(flatIdx) && !tok.isBlank;
                             const resolved = resolveBetaTokenDisplay(
                               tok,
                               knownKanji,
                               autoHiragana,
-                              solved ? card.targetChar : null
+                              solved ? card.targetChar : null,
+                              isAtomicPartner
                             );
+                            const cleanRomaji = sanitizeRomajiDisplay(tok.romaji);
                             const isPeeked = peekedToken === tok;
 
                             if (tok.isPunct) {
                               return (
-                                <span key={`${gIdx}-${tIdx}`} className="text-white/80">
-                                  {tok.kanjiForm}
+                                <span
+                                  key={`${gIdx}-${tIdx}`}
+                                  className="inline-flex flex-col items-center py-0.5 text-white/80"
+                                >
+                                  <span>{tok.kanjiForm}</span>
+                                  {effectiveShowRomaji && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="text-[11px] font-mono mt-0.5 leading-none select-none opacity-0"
+                                    >
+                                      &nbsp;
+                                    </span>
+                                  )}
                                 </span>
                               );
                             }
@@ -1312,7 +1371,7 @@ export function Mode2Workspace({
                                       data-testid="mode2-blank-romaji"
                                       className="text-[11px] font-mono text-[#f5d076]/85 mt-0.5 leading-none"
                                     >
-                                      {solved ? tok.romaji : '···'}
+                                      {solved ? cleanRomaji : '···'}
                                     </span>
                                   )}
                                 </span>
@@ -1328,7 +1387,7 @@ export function Mode2Workspace({
                                   setPeekedToken((prev) => (prev === tok ? null : tok))
                                 }
                                 title={`Tap to peek: ${tok.kanjiForm}`}
-                                className={`inline-flex flex-col items-center rounded-[8px] px-0.5 transition-colors cursor-pointer ${
+                                className={`inline-flex flex-col items-center rounded-[8px] px-0.5 py-0.5 transition-colors cursor-pointer ${
                                   isPeeked
                                     ? 'bg-[#f5d076]/22 text-[#fef3c7]'
                                     : smartChunking && tok.isParticle
@@ -1338,10 +1397,19 @@ export function Mode2Workspace({
                                         : 'text-white hover:bg-white/10'
                                 }`}
                               >
-                                <span>{resolved.text}</span>
-                                {effectiveShowRomaji && tok.romaji && (
+                                {resolved.furigana ? (
+                                  <ruby>
+                                    {resolved.text}
+                                    <rt className="text-[10px] text-[#9bf0c9] font-normal">
+                                      {resolved.furigana}
+                                    </rt>
+                                  </ruby>
+                                ) : (
+                                  <span>{resolved.text}</span>
+                                )}
+                                {effectiveShowRomaji && (
                                   <span className="text-[11px] font-mono text-[#a9bad6] mt-0.5 leading-none">
-                                    {tok.romaji}
+                                    {cleanRomaji || '\u00A0'}
                                   </span>
                                 )}
                               </button>
@@ -1626,18 +1694,20 @@ export function Mode2Workspace({
                 )}
               </div>
 
-              {/* Frameless Floating Chibi Companion Mascot */}
-              <KurohaChibiMascot
-                skin={chibiSkin}
-                mood={activeChibiMood}
-                isManualOverride={manualChibiMood !== null}
-                sameKanjiStreak={sameKanjiStreak}
-                overrideBubble={chibiOverrideBubble}
-                reactionNonce={chibiReactionNonce}
-                onSelectSkin={setChibiSkin}
-                onSelectManualMood={(m) => setManualChibiMood(m)}
-                onResetAuto={() => setManualChibiMood(null)}
-              />
+              {/* Frameless Floating Chibi Companion Mascot (Desktop sidebar) */}
+              <div className="hidden lg:block">
+                <KurohaChibiMascot
+                  skin={chibiSkin}
+                  mood={activeChibiMood}
+                  isManualOverride={manualChibiMood !== null}
+                  sameKanjiStreak={sameKanjiStreak}
+                  overrideBubble={chibiOverrideBubble}
+                  reactionNonce={chibiReactionNonce}
+                  onSelectSkin={setChibiSkin}
+                  onSelectManualMood={(m) => setManualChibiMood(m)}
+                  onResetAuto={() => setManualChibiMood(null)}
+                />
+              </div>
             </div>
           )}
         </>

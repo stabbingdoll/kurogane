@@ -210,7 +210,7 @@ export const STAGE_3_RAW = `
 召|summon, call|め.す|ショウ|5|1|F|召喚|しょうかん|summoning|召集|しょうしゅう|convocation
 喚|call out, summon|わめ.く|カン|12|1|F|召喚|しょうかん|summon|喚起|かんき|arousal
 翼|wing|つばさ|ヨク|17|1|F|銀翼|ぎんよく|silver wings|右翼|うよく|right wing
-牙|fang, tusk|きば|ガ・ゲ|4|1|F|牙城|がじょう|stronghold|毒牙|どくが|venomous fang
+牙|fang, tusk|きば|ガ・ゲ|5|1|F|牙城|がじょう|stronghold|毒牙|どくが|venomous fang
 爪|claw, nail|つめ|ソウ|4|1|F|爪痕|つめあと|claw mark|爪切り|つめきり|nail clipper
 毒|poison, venom|どく|ドク|8|2|A|毒薬|どくやく|poison|中毒|ちゅうどく|addiction, poisoning
 骨|bone, frame|ほね|コツ|10|2|P|骨折|こっせつ|bone fracture|骸骨|がいこつ|skeleton

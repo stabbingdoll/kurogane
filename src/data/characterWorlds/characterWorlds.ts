@@ -188,7 +188,7 @@ export const STARTER_CHARACTER_WORLDS: Record<StarterCharacterId, CharacterWorld
   },
 };
 
-export const STARTER_CHARACTER_ORDER: StarterCharacterId[] = ['shiori', 'kuroha', 'hina'];
+export const STARTER_CHARACTER_ORDER: StarterCharacterId[] = ['kuroha', 'hina', 'shiori'];
 
 function parseCharacterWords(
   characterId: StarterCharacterId,

@@ -653,7 +653,7 @@ export const LEXICON_SHINTO_RAW = `
 一刀両断|いっとうりょうだん|cleaving cleanly in a single stroke
 電光石火|でんこうせっか|lightning-flash speed
 疾風迅雷|しっぷうじんらい|swift as gale and thunder
-風林火山|ふうりんかざん|wind forest fire mountain war banner
+風林火山|ふうりんかざん|wind forest fire mountain war banner|a
 背水の陣|はいすいのじん|last stand with backs to the river
 捲土重来|けんどちょうらい|staging a fierce comeback
 臥薪嘗胆|がしんしょうたん|enduring hardship to triumph later

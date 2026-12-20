@@ -149,8 +149,8 @@ export function Mode1Arena({
 
   const hints = useMemo(() => {
     if (!currentKanji) return ['', ''] as [string, string];
-    return buildMode1Hints(currentKanji);
-  }, [currentKanji]);
+    return buildMode1Hints(currentKanji, targetMeanings);
+  }, [currentKanji, targetMeanings]);
 
   const unifiedReadings = useMemo(() => {
     if (!currentKanji) return [];
@@ -422,9 +422,11 @@ export function Mode1Arena({
       if (e.key >= '1' && e.key <= '9') {
         const idx = Number(e.key) - 1;
         if (choices[idx]) {
+          e.preventDefault();
           handleSelectChoice(choices[idx]);
         }
       } else if (e.key === '0' && choices[9]) {
+        e.preventDefault();
         handleSelectChoice(choices[9]);
       }
     };
@@ -441,33 +443,33 @@ export function Mode1Arena({
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
       {/* Compact Session HUD */}
-      <div className="flex items-center justify-between gap-4 mb-5">
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2 mb-5 min-w-0">
         <button
           type="button"
           onClick={onExitToMenu}
-          className="squircle-btn inline-flex items-center gap-2 px-3.5 py-2 text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap shrink-0 cursor-pointer"
+          className="squircle-btn inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 text-xs sm:text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           Main Menu
         </button>
 
-        <div className="flex items-center gap-3 text-xs sm:text-sm text-[#9aa5ba] whitespace-nowrap overflow-hidden">
-          <span className="font-medium text-[#e5eaf4]">{stageMeta.title}</span>
-          <span aria-hidden="true">·</span>
-          <span className="hidden sm:inline">
+        <div className="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-between sm:justify-center gap-2 sm:gap-3 text-xs sm:text-sm text-[#9aa5ba] min-w-0">
+          <span className="font-medium text-[#e5eaf4] truncate">{stageMeta.title}</span>
+          <span aria-hidden="true" className="hidden sm:inline shrink-0">·</span>
+          <span className="hidden sm:inline whitespace-nowrap">
             Mode 1 · {isSelectAll ? 'Select-All Bonus' : `${choices.length} Options`}
           </span>
-          <span aria-hidden="true" className="hidden sm:inline">
+          <span aria-hidden="true" className="hidden sm:inline shrink-0">
             ·
           </span>
-          <span className="font-mono tabular-nums text-white">
+          <span className="font-mono tabular-nums text-white whitespace-nowrap shrink-0">
             {index + 1} / {queue.length}
           </span>
         </div>
 
         <div
           data-testid="session-xp-hud"
-          className="text-right font-mono tabular-nums text-sm text-[#f5d076] font-semibold whitespace-nowrap shrink-0"
+          className="order-2 sm:order-3 text-right font-mono tabular-nums text-sm text-[#f5d076] font-semibold whitespace-nowrap shrink-0"
         >
           +{totalSessionXp} XP
         </div>

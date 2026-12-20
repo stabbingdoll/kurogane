@@ -118,7 +118,13 @@ export interface R2UploadResult {
  */
 export async function fetchR2LiveManifest(baseUrl = getR2BaseUrl()): Promise<R2SyncResult> {
   const manifestUrl = buildR2SceneUrl(R2_MANIFEST_OBJECT_KEY, baseUrl);
-  if (typeof window !== 'undefined') {
+  const env =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as { env?: Record<string, unknown> }).env
+      : undefined;
+  const allowLocalApi = Boolean(env?.DEV || env?.VITE_ENABLE_R2_API === 'true');
+
+  if (typeof window !== 'undefined' && allowLocalApi) {
     try {
       const apiRes = await fetch('/api/r2/manifest', { cache: 'no-store' });
       if (apiRes.ok) {

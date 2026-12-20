@@ -1,5 +1,18 @@
-import { buildContextSentence } from '../data/sentenceEngine';
-import { ContextSentence, KanjiEntry, KanjiProgress, Mode1Question } from '../types/kanji';
+import { getLexiconForKanji } from '../data/lexiconIndex';
+import {
+  buildContextSentence,
+  buildContextSentenceForExample,
+  deriveTargetPronunciation,
+  getUnifiedReadings,
+  tokenizeWordWithBlank,
+} from '../data/sentenceEngine';
+import {
+  ContextSentence,
+  KanjiEntry,
+  KanjiProgress,
+  KanjiWordExample,
+  Mode1Question,
+} from '../types/kanji';
 import { cleanReading, katakanaToHiragana } from '../utils/japanese';
 import {
   computeStruggleIndex,
@@ -549,18 +562,111 @@ export function selectMode3Queue(
 }
 
 /**
- * Constructs a 3-phase Mode 3 Mastery Trial for a single kanji.
+ * Constructs a 3-phase Mode 3 Mastery Trial for a single kanji:
+ * - Phase 1 Q1 & Q2 test 2 distinct pronunciations (whenever the kanji has >1 reading) across 2 distinct sentence frames.
+ * - Phase 3 (Zero-Aid Synthesis) draws a fresh 3rd compound & frame not shown in Phase 1, with thematically related distractors.
  */
 export function buildMode3Trial(
   kanji: KanjiEntry,
   stagePool: KanjiEntry[],
   rng: () => number = Math.random
 ): Mode3TrialData {
-  const s0 = buildContextSentence(kanji, 0);
-  const s1 = buildContextSentence(kanji, 1);
+  // Gather candidate compounds: primary examples first, then authentic lexicon entries
+  const seenWords = new Set<string>();
+  const candidates: Array<{ example: KanjiWordExample; resolvedReading: string }> = [];
 
-  const buildReadingOptions = (correct: string): string[] => {
+  const pushCandidate = (example: KanjiWordExample) => {
+    const cleanWord = example.word.trim();
+    if (!cleanWord || seenWords.has(cleanWord) || !cleanWord.includes(kanji.char)) return;
+    // Skip words that repeat the target kanji twice so blanking stays unambiguous
+    if (cleanWord.indexOf(kanji.char) !== cleanWord.lastIndexOf(kanji.char)) return;
+    seenWords.add(cleanWord);
+    const { targetReading } = tokenizeWordWithBlank(kanji.char, example);
+    const resolved = katakanaToHiragana(cleanReading(targetReading || example.targetPronunciation));
+    if (!resolved) return;
+    candidates.push({
+      example: {
+        ...example,
+        targetPronunciation: resolved,
+      },
+      resolvedReading: resolved,
+    });
+  };
+
+  for (const ex of kanji.examples) {
+    pushCandidate(ex);
+  }
+
+  const lexiconWords = getLexiconForKanji(kanji.char);
+  for (const lex of lexiconWords) {
+    if (lex.word.length < 2 || lex.word.length > 4) continue;
+    const derived = deriveTargetPronunciation(kanji, lex.word, lex.reading);
+    if (!derived) continue;
+    const isKun = kanji.kun.some((k) => cleanReading(katakanaToHiragana(k)) === derived);
+    pushCandidate({
+      word: lex.word,
+      reading: katakanaToHiragana(lex.reading),
+      english: lex.meaning.split(/[;/]/)[0].trim(),
+      readingType: isKun ? 'kun' : 'on',
+      targetPronunciation: derived,
+    });
+  }
+
+  const primary = candidates[0] ?? {
+    example: kanji.examples[0],
+    resolvedReading: katakanaToHiragana(cleanReading(kanji.examples[0].targetPronunciation)),
+  };
+
+  const s0Meta = buildContextSentenceForExample(kanji, primary.example, {
+    variantTag: 'm3q1',
+    seedOffset: 0,
+  });
+
+  // Phase 1 Q2: require distinct reading whenever the kanji has >1 reading AND a distinct compound exists
+  const unifiedReadings = getUnifiedReadings(kanji, 4);
+  const distinctReadingCandidate =
+    unifiedReadings.length > 1
+      ? candidates.find(
+          (c) =>
+            c.example.word !== primary.example.word &&
+            c.resolvedReading !== s0Meta.targetReading &&
+            c.resolvedReading.length > 0
+        )
+      : undefined;
+
+  const secondary =
+    distinctReadingCandidate ??
+    candidates.find((c) => c.example.word !== primary.example.word) ??
+    primary;
+
+  const s1Meta = buildContextSentenceForExample(kanji, secondary.example, {
+    variantTag: 'm3q2',
+    excludeFrameSuffixes: [s0Meta.frameSuffix],
+    seedOffset: 3,
+  });
+
+  // Phase 3: strictly prefer a 3rd distinct word never shown in Phase 1 + distinct sentence frame
+  const usedPhase1Words = new Set([primary.example.word, secondary.example.word]);
+  const thirdCandidate =
+    candidates.find((c) => !usedPhase1Words.has(c.example.word)) ??
+    (rng() > 0.5 ? secondary : primary);
+
+  const synthMeta = buildContextSentenceForExample(kanji, thirdCandidate.example, {
+    variantTag: 'm3synth',
+    excludeFrameSuffixes: [s0Meta.frameSuffix, s1Meta.frameSuffix],
+    seedOffset: 5,
+  });
+
+  const stripMeta = ({ frameSuffix: _f, ...sentence }: typeof s0Meta): ContextSentence => sentence;
+  const s0 = stripMeta(s0Meta);
+  const s1 = stripMeta(s1Meta);
+  const synthesisSentence = stripMeta(synthMeta);
+
+  const buildReadingOptions = (correct: string, otherPromptReading?: string): string[] => {
     const pool = new Set<string>([correct]);
+    if (otherPromptReading && otherPromptReading !== correct) {
+      pool.add(otherPromptReading);
+    }
     for (const k of kanji.kun) {
       const c = katakanaToHiragana(cleanReading(k));
       if (c && c !== correct) pool.add(c);
@@ -572,7 +678,7 @@ export function buildMode3Trial(
     for (const other of shuffleArray(stagePool, rng)) {
       if (pool.size >= 4) break;
       const cand =
-        other.examples[0].targetPronunciation ||
+        katakanaToHiragana(cleanReading(other.examples[0].targetPronunciation)) ||
         katakanaToHiragana(cleanReading(other.on[0] ?? other.kun[0] ?? ''));
       if (cand && cand !== correct) pool.add(cand);
     }
@@ -584,26 +690,54 @@ export function buildMode3Trial(
       id: `${kanji.char}_r0`,
       sentence: s0,
       correctReading: s0.targetReading,
-      options: buildReadingOptions(s0.targetReading),
+      options: buildReadingOptions(s0.targetReading, s1.targetReading),
     },
     {
       id: `${kanji.char}_r1`,
       sentence: s1,
       correctReading: s1.targetReading,
-      options: buildReadingOptions(s1.targetReading),
+      options: buildReadingOptions(s1.targetReading, s0.targetReading),
     },
   ];
 
-  const synthesisSentence = rng() > 0.5 ? s0 : s1;
-  const wrongMeanings = shuffleArray(
-    stagePool.filter((k) => k.char !== kanji.char && k.meaning !== kanji.meaning),
+  // Phase 3 distractors: prioritize same-category kanji, then same JLPT, then remaining stagePool
+  const targetMeaningsLower = new Set(kanji.allMeanings.map((m) => m.toLowerCase().trim()));
+  targetMeaningsLower.add(kanji.meaning.toLowerCase().trim());
+
+  const validDistractorPool = stagePool.filter(
+    (k) =>
+      k.char !== kanji.char &&
+      !targetMeaningsLower.has(k.meaning.toLowerCase().trim()) &&
+      k.examples[0].english.toLowerCase().trim() !==
+        synthesisSentence.featuredWordEnglish.toLowerCase().trim()
+  );
+
+  const sameCategory = shuffleArray(
+    validDistractorPool.filter((k) => k.category === kanji.category),
     rng
-  )
-    .slice(0, 3)
-    .map((k) => ({
-      label: `"${k.examples[0].english}" (${k.meaning})`,
-      isCorrect: false,
-    }));
+  );
+  const sameJlptOtherCat = shuffleArray(
+    validDistractorPool.filter((k) => k.category !== kanji.category && k.jlpt === kanji.jlpt),
+    rng
+  );
+  const otherPool = shuffleArray(
+    validDistractorPool.filter((k) => k.category !== kanji.category && k.jlpt !== kanji.jlpt),
+    rng
+  );
+
+  const orderedDistractors = [...sameCategory, ...sameJlptOtherCat, ...otherPool];
+  const seenLabels = new Set<string>([
+    `"${synthesisSentence.featuredWordEnglish}" (${kanji.meaning})`.toLowerCase(),
+  ]);
+  const wrongMeanings: Array<{ label: string; isCorrect: boolean }> = [];
+
+  for (const k of orderedDistractors) {
+    if (wrongMeanings.length >= 3) break;
+    const label = `"${k.examples[0].english}" (${k.meaning})`;
+    if (seenLabels.has(label.toLowerCase())) continue;
+    seenLabels.add(label.toLowerCase());
+    wrongMeanings.push({ label, isCorrect: false });
+  }
 
   const synthesisChoices = shuffleArray(
     [

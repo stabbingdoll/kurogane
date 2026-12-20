@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveChibiMood, updateSameKanjiStreak } from '../data/betaMode2Mock';
+import {
+  findAtomicBlankCompoundIndices,
+  resolveBetaTokenDisplay,
+  resolveChibiMood,
+  sanitizeRomajiDisplay,
+  updateSameKanjiStreak,
+} from '../data/betaMode2Mock';
 import {
   alignCompoundWordReadings,
   ALL_STARTER_WORDS,
@@ -9,6 +15,7 @@ import {
   getFrontierCatalogSummary,
   getHeroineSentenceVisualMapping,
   getWordEntryByKey,
+  STARTER_CHARACTER_ORDER,
   STARTER_WORLD_STATS,
 } from '../data/characterWorlds/characterWorlds';
 import {
@@ -2339,5 +2346,98 @@ test('Mainframe Integration Overhaul: Adaptive analytics routing, Tier 1 baselin
   assert.equal(legacyMode1.progress['光'].mode2MasteryStage, 0);
   assert.equal(legacyMode1.progress['光'].mode2StageXp, 0);
 });
+
+test('WP-1/3/5 QA hardening: authoritative strokes, zero Mode 1 hint leakage, content hygiene, atomic Mode 2 compounds, and distinct Mode 3 trials', () => {
+  // WP-1A: Authoritative KANJIDIC2 strokes & JLPT tiers
+  assert.equal(getKanjiByChar('汁')?.strokes, 5);
+  assert.equal(getKanjiByChar('容')?.strokes, 10);
+  assert.equal(getKanjiByChar('容')?.jlpt, 'N3');
+  assert.equal(getKanjiByChar('逆')?.strokes, 9);
+  assert.equal(getKanjiByChar('逆')?.jlpt, 'N2');
+  assert.equal(getKanjiByChar('荷')?.strokes, 10);
+  assert.equal(getKanjiByChar('荷')?.jlpt, 'N2');
+  assert.equal(getKanjiByChar('歓')?.strokes, 15);
+  assert.equal(getKanjiByChar('歓')?.jlpt, 'N2');
+  assert.equal(getKanjiByChar('牙')?.strokes, 5);
+  assert.equal(getKanjiByChar('焔')?.strokes, 11);
+
+  // WP-1B: Zero Mode 1 hint leakage across ALL 1,410 kanji and ALL active meanings
+  const stopWords = new Set([
+    'the', 'and', 'for', 'with', 'into', 'from', 'over', 'under', 'out', 'off',
+    'one', 'two', 'act', 'way', 'use', 'set', 'get', 'put', 'per', 'via',
+    'not', 'non', 'all', 'own', 'new', 'old', 'big', 'top', 'end', 'etc',
+  ]);
+  for (const k of ALL_KANJI) {
+    for (const activeMeaning of k.allMeanings) {
+      const [h1, h2] = buildMode1Hints(k, [activeMeaning]);
+      const combined = `${h1} ${h2}`.toLowerCase();
+      const normMeaning = activeMeaning.toLowerCase().trim();
+      if (normMeaning.length >= 3 && !stopWords.has(normMeaning)) {
+        const escaped = normMeaning.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        assert.ok(
+          !new RegExp(`\\b${escaped}\\b`, 'i').test(combined),
+          `Mode 1 hint leaked "${activeMeaning}" for ${k.char}:\nH1: ${h1}\nH2: ${h2}`
+        );
+      }
+    }
+  }
+
+  // WP-1C: Heroine order, domain tag hygiene, and zero repetitive anime template
+  assert.deepEqual(STARTER_CHARACTER_ORDER, ['kuroha', 'hina', 'shiori']);
+  const furinkazan = ALL_LEXICON_ENTRIES.find((e) => e.word === '風林火山');
+  assert.ok(furinkazan, 'Expected 風林火山 in lexicon');
+  assert.equal(furinkazan.domain, 'anime');
+  for (const k of ALL_KANJI.slice(0, 120)) {
+    const s0 = buildContextSentence(k, 0);
+    const s1 = buildContextSentence(k, 1);
+    assert.ok(!s0.fullJapanese.includes('最新のアニメで'), `Old anime frame leaked on ${k.char}`);
+    assert.ok(!s1.fullJapanese.includes('最新のアニメで'), `Old anime frame leaked on ${k.char}`);
+  }
+
+  // WP-3B & WP-3D: Atomic blank-compound integrity + punctuation-free romaji
+  const jinjaCard = BETA_MODE2_CARDS.find((c) => c.featuredWord === '神社')!;
+  const jinjaTokens = jinjaCard.variants.casual.tokens;
+  const atomicIndices = findAtomicBlankCompoundIndices(jinjaTokens, '神社');
+  const partnerIndices = Array.from(atomicIndices).filter((idx) => !jinjaTokens[idx].isBlank);
+  assert.ok(partnerIndices.length >= 1, 'Expected 社 in 神社 to be flagged as an atomic compound partner');
+  for (const idx of partnerIndices) {
+    const resolved = resolveBetaTokenDisplay(jinjaTokens[idx], new Set<string>(), true, null, true);
+    assert.equal(
+      resolved.text,
+      jinjaTokens[idx].kanjiForm,
+      'Atomic partner kanji must stay in kanji rather than softening to hiragana'
+    );
+    assert.ok(resolved.furigana, 'Atomic partner kanji should expose furigana for i+1 learners');
+  }
+  assert.equal(sanitizeRomajiDisplay('koko...'), 'koko');
+  assert.equal(sanitizeRomajiDisplay('koko, desu!'), 'koko desu');
+
+  // WP-5A: Mode 3 trial uses distinct readings, distinct frames, and a fresh non-Phase-1 Phase 3 word
+  const saku = getKanjiByChar('作')!;
+  const trial = buildMode3Trial(saku, KANJI_BY_STAGE[saku.stage], () => 0.37);
+  assert.equal(trial.readingPrompts.length, 2);
+  assert.notEqual(
+    trial.readingPrompts[0].correctReading,
+    trial.readingPrompts[1].correctReading,
+    'Multi-reading kanji 作 must test 2 distinct readings in Phase 1'
+  );
+  const frame0 = trial.readingPrompts[0].sentence.id.split('_').slice(2).join('_');
+  const frame1 = trial.readingPrompts[1].sentence.id.split('_').slice(2).join('_');
+  const frameSynth = trial.synthesisSentence.id.split('_').slice(2).join('_');
+  assert.notEqual(frame0, frame1, 'Phase 1 Q1 and Q2 must use distinct sentence frames');
+  assert.notEqual(frameSynth, frame0, 'Phase 3 must not repeat Phase 1 Q1 frame');
+  assert.notEqual(frameSynth, frame1, 'Phase 3 must not repeat Phase 1 Q2 frame');
+  assert.notEqual(
+    trial.synthesisSentence.featuredWord,
+    trial.readingPrompts[0].sentence.featuredWord,
+    'Phase 3 must not reuse Phase 1 Q1 word'
+  );
+  assert.notEqual(
+    trial.synthesisSentence.featuredWord,
+    trial.readingPrompts[1].sentence.featuredWord,
+    'Phase 3 must not reuse Phase 1 Q2 word'
+  );
+});
+
 
 

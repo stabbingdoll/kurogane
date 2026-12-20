@@ -225,18 +225,112 @@ export function extractRealKnownKanji(progress: Record<string, KanjiProgress>): 
 }
 
 /**
+ * Strips leading/trailing ASCII or Japanese punctuation from per-token romaji annotations
+ * (e.g. "etto..." -> "etto", "ano," -> "ano", "fufu..." -> "fufu").
+ */
+export function sanitizeRomajiDisplay(romaji: string): string {
+  if (!romaji) return '';
+  return romaji
+    .replace(/[.,!?;:…・、。！？「」『』（）()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Identifies the contiguous token indices belonging to the target compound containing
+ * the blanked kanji (e.g. 「神」+「社」 for 神社, 「動」+「画」 for 動画, 「電」+「池」 for 電池).
+ * Partner kanji inside this atomic span are exempt from Auto Hiragana (i+1) softening
+ * so compound words never break into mismatched kana/kanji fragments.
+ */
+export function findAtomicBlankCompoundIndices(
+  tokens: BetaSentenceToken[],
+  featuredWord: string
+): Set<number> {
+  const result = new Set<number>();
+  const blankIdx = tokens.findIndex((t) => t.isBlank);
+  if (blankIdx < 0) return result;
+  result.add(blankIdx);
+
+  const cleanFeatured = featuredWord.trim();
+  if (!cleanFeatured || cleanFeatured.length <= 1) return result;
+
+  // 1. Prefer exact contiguous span containing blankIdx whose joined kanjiForm === cleanFeatured
+  for (let start = Math.max(0, blankIdx - 4); start <= blankIdx; start++) {
+    let joined = '';
+    for (let end = start; end < Math.min(tokens.length, blankIdx + 5); end++) {
+      const tok = tokens[end];
+      if (tok.isPunct) break;
+      joined += tok.kanjiForm;
+      if (end >= blankIdx && joined === cleanFeatured) {
+        for (let k = start; k <= end; k++) {
+          result.add(k);
+        }
+        return result;
+      }
+      if (joined.length > cleanFeatured.length) break;
+    }
+  }
+
+  // 2. Otherwise pick the shortest contiguous span containing cleanFeatured (e.g. verb stem + okurigana)
+  let bestSpan: [number, number] | null = null;
+  for (let start = Math.max(0, blankIdx - 4); start <= blankIdx; start++) {
+    let joined = '';
+    for (let end = start; end < Math.min(tokens.length, blankIdx + 5); end++) {
+      const tok = tokens[end];
+      if (tok.isPunct) break;
+      joined += tok.kanjiForm;
+      if (end >= blankIdx && joined.includes(cleanFeatured)) {
+        if (!bestSpan || end - start < bestSpan[1] - bestSpan[0]) {
+          bestSpan = [start, end];
+        }
+        break;
+      }
+      if (joined.length > cleanFeatured.length + 3) break;
+    }
+  }
+  if (bestSpan) {
+    for (let k = bestSpan[0]; k <= bestSpan[1]; k++) {
+      result.add(k);
+    }
+    return result;
+  }
+
+  // Fallback: protect immediately adjacent non-particle kanji partner in the same chunk
+  const blankChunk = tokens[blankIdx].chunk;
+  for (const neighborIdx of [blankIdx - 1, blankIdx + 1]) {
+    const neighbor = tokens[neighborIdx];
+    if (
+      neighbor &&
+      !neighbor.isPunct &&
+      !neighbor.isParticle &&
+      neighbor.chunk === blankChunk &&
+      containsKanji(neighbor.kanjiForm) &&
+      cleanFeatured.includes(neighbor.kanjiForm)
+    ) {
+      result.add(neighborIdx);
+    }
+  }
+
+  return result;
+}
+
+/**
  * Pure helper for Progressive Kanji Reveal (i+1):
  * If autoHiragana is enabled and a non-blank token contains any kanji NOT yet in knownKanji,
  * it softens cleanly into hiragana so unseen surrounding kanji never wall off the learner.
+ * Partner kanji inside the blanked target compound (`isAtomicCompoundPartner = true`) stay
+ * intact in kanji with optional ruby furigana so compounds like 動画/神社/電池 never fragment.
  */
 export function resolveBetaTokenDisplay(
   token: BetaSentenceToken,
   knownKanji: Set<string>,
   autoHiragana: boolean,
-  revealedChar: string | null
+  revealedChar: string | null,
+  isAtomicCompoundPartner: boolean = false
 ): {
   text: string;
   softenedFromKanji: boolean;
+  furigana?: string;
 } {
   if (token.isBlank) {
     return {
@@ -255,6 +349,14 @@ export function resolveBetaTokenDisplay(
 
   if (allKnown) {
     return { text: token.kanjiForm, softenedFromKanji: false };
+  }
+
+  if (isAtomicCompoundPartner) {
+    return {
+      text: token.kanjiForm,
+      softenedFromKanji: false,
+      furigana: token.hiragana && token.hiragana !== token.kanjiForm ? token.hiragana : undefined,
+    };
   }
 
   return {

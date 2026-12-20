@@ -121,7 +121,7 @@ export function CharacterWorldsFoundation({
   onPreviewR2Scene,
   onOpenPromotionTrial,
 }: CharacterWorldsFoundationProps) {
-  const [selectedChar, setSelectedChar] = useState<StarterCharacterId>('shiori');
+  const [selectedChar, setSelectedChar] = useState<StarterCharacterId>('kuroha');
   const [subView, setSubView] = useState<'words' | 'scenes'>('words');
 
   // Word bank filters & live Matchup sorting

@@ -42,6 +42,27 @@ interface StageHubProps {
   onResetProgress: () => void;
 }
 
+const ROUNDS_STORAGE_KEY = 'kurogane_stage_rounds_v1';
+
+function loadSavedStageRounds(): Partial<Record<StageNumber, number>> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(ROUNDS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const allowed = new Set([5, 10, 12, 15, 20]);
+    const clean: Partial<Record<StageNumber, number>> = {};
+    for (const st of [1, 2, 3, 4, 5] as StageNumber[]) {
+      const val = Number((parsed as Record<string, unknown>)[String(st)]);
+      if (allowed.has(val)) clean[st] = val;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
 export function StageHub({
   save,
   selectedStage,
@@ -56,10 +77,24 @@ export function StageHub({
   onResetProgress,
 }: StageHubProps) {
   const stageMeta = STAGE_METADATA[selectedStage];
-  const [customRounds, setCustomRounds] = useState<Partial<Record<StageNumber, number>>>({});
+  const [customRounds, setCustomRounds] = useState<Partial<Record<StageNumber, number>>>(() =>
+    loadSavedStageRounds()
+  );
   const [confirmReset, setConfirmReset] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleSelectRounds = (stage: StageNumber, count: number) => {
+    setCustomRounds((prev) => {
+      const next = { ...prev, [stage]: count };
+      try {
+        window.localStorage.setItem(ROUNDS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore private-mode storage errors
+      }
+      return next;
+    });
+  };
 
   const activeRoundCount = customRounds[selectedStage] ?? stageMeta.defaultRounds;
 
@@ -95,29 +130,41 @@ export function StageHub({
   const stageStats = useMemo(() => {
     const map = {} as Record<
       StageNumber,
-      { total: number; seen: number; acquainted: number; mode3Ready: number; mastered: number }
+      {
+        total: number;
+        seen: number;
+        acquainted: number;
+        mode3Ready: number;
+        unsealedEligible: number;
+        mastered: number;
+      }
     >;
     ([1, 2, 3, 4, 5] as StageNumber[]).forEach((st) => {
       const list = KANJI_BY_STAGE[st];
       let seen = 0;
       let acquainted = 0;
       let mode3Ready = 0;
+      let unsealedEligible = 0;
       let mastered = 0;
       for (const k of list) {
         const p = save.progress[k.char];
         if (!p) continue;
         if (p.seenCount > 0) seen++;
         if (isKanjiAcquainted(p)) acquainted++;
-        if (isKanjiMode3Eligible(p)) mode3Ready++;
+        if (isKanjiMode3Eligible(p)) {
+          mode3Ready++;
+          if (!p.mastered) unsealedEligible++;
+        }
         if (p.mastered) mastered++;
       }
-      map[st] = { total: list.length, seen, acquainted, mode3Ready, mastered };
+      map[st] = { total: list.length, seen, acquainted, mode3Ready, unsealedEligible, mastered };
     });
     return map;
   }, [save.progress]);
 
   const activeStats = stageStats[selectedStage];
   const mode3Unlocked = activeStats.mode3Ready >= 1;
+  const allEligibleSealed = activeStats.unsealedEligible === 0 && activeStats.mastered > 0;
   const mode2SolvedWordCount = useMemo(
     () => Object.values(save.mode2WordMemory ?? {}).filter((m) => m.correctCount > 0).length,
     [save.mode2WordMemory]
@@ -431,8 +478,9 @@ export function StageHub({
                   <button
                     key={n}
                     type="button"
-                    onClick={() => setCustomRounds((prev) => ({ ...prev, [selectedStage]: n }))}
-                    className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-[8px] transition-colors ${
+                    aria-pressed={activeRoundCount === n}
+                    onClick={() => handleSelectRounds(selectedStage, n)}
+                    className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-[8px] transition-colors cursor-pointer ${
                       activeRoundCount === n
                         ? 'bg-white/14 text-white font-semibold'
                         : 'text-[#8994a9] hover:text-white'
@@ -558,20 +606,33 @@ export function StageHub({
                 <p className="text-xs text-[#9aa5ba] leading-relaxed">
                   3-phase crucible testing multi-pronunciation Reading Shifts, Stroke Craft accuracy, and Zero-Aid Synthesis. Triggers after ≥85% in Mode 1 &amp; ≥80% across Mode 2 sentences.
                 </p>
-                <div className="text-[11px] text-[#9a8d6b] pt-0.5 font-mono tabular-nums">
-                  {mode3Unlocked
-                    ? `${activeStats.mode3Ready} kanji eligible · ${activeStats.mastered} mastered`
-                    : 'Reach ≥85% avg (3× right) in Mode 1 & ≥80% across 2 sentences in Mode 2'}
+                <div data-testid="mode3-eligibility-summary" className="text-[11px] text-[#9a8d6b] pt-0.5 font-mono tabular-nums">
+                  {allEligibleSealed
+                    ? `All eligible kanji sealed · ${activeStats.mastered} mastered`
+                    : mode3Unlocked
+                      ? `${activeStats.unsealedEligible} unsealed eligible · ${activeStats.mastered} mastered`
+                      : 'Reach ≥85% avg (3× right) in Mode 1 & ≥80% across 2 sentences in Mode 2'}
                 </div>
               </div>
 
               <button
                 type="button"
+                data-testid="enter-mode3-btn"
                 disabled={!mode3Unlocked}
-                onClick={() => onStartMode(selectedStage, 'mode3', Math.min(5, activeStats.mode3Ready))}
-                className="squircle-btn px-5 py-2.5 text-xs font-semibold bg-gradient-to-r from-[#c49234] to-[#e0b254] text-[#0c0e14] hover:brightness-105 disabled:opacity-30 disabled:text-[#c7d0e0] disabled:from-[#232836] disabled:to-[#232836] whitespace-nowrap shrink-0"
+                onClick={() =>
+                  onStartMode(
+                    selectedStage,
+                    'mode3',
+                    Math.min(5, allEligibleSealed ? activeStats.mode3Ready : activeStats.unsealedEligible)
+                  )
+                }
+                className="squircle-btn px-5 py-2.5 text-xs font-semibold bg-gradient-to-r from-[#c49234] to-[#e0b254] text-[#0c0e14] hover:brightness-105 disabled:opacity-30 disabled:text-[#c7d0e0] disabled:from-[#232836] disabled:to-[#232836] whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-default"
               >
-                {mode3Unlocked ? 'Enter Kiwami Trial' : 'Locked'}
+                {!mode3Unlocked
+                  ? 'Locked'
+                  : allEligibleSealed
+                    ? 'Replay Mastered Trial'
+                    : 'Enter Kiwami Trial'}
               </button>
             </div>
           </div>

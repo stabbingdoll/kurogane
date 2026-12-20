@@ -210,7 +210,7 @@ export const STAGE_4_RAW = `
 壇|podium, altar|だん|ダン・タン|16|1|F|祭壇|さいだん|altar|文壇|ぶんだん|literary world
 鐘|bell|かね|ショウ|20|2|N|除夜の鐘|じょやのかね|New Year's bell|警鐘|けいしょう|alarm bell
 灯|lamp, light|ひ・ともしび|トウ|6|2|N|街灯|がいとう|streetlight|灯台|とうだい|lighthouse
-焔|flame, blaze|ほのお|エン|12|1|F|火焔|かえん|raging flame|気焔|きえん|high spirits
+焔|flame, blaze|ほのお|エン|11|1|F|火焔|かえん|raging flame|気焔|きえん|high spirits
 燭|candle, illumination|ともしび|ショク|17|1|F|蝋燭|ろうそく|candle|燭台|しょくだい|candlestick
 炉|furnace, hearth|いろり|ロ|8|1|F|溶鉱炉|ようこうろ|blast furnace|原子炉|げんしろ|nuclear reactor
 鍛|forge, temper|きた.える|タン|17|1|A|鍛錬|たんれん|rigorous training|鍛冶|かじ|blacksmithing

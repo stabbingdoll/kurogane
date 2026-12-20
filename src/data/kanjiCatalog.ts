@@ -111,7 +111,7 @@ export const STAGE_METADATA: Record<StageNumber, StageMetadata> = {
     title: 'Stage V · Heroine Frontier',
     japaneseTitle: '物語・拡張',
     subtitle: 'Every heroine-path kanji from Kuroha, Hina & Shiori — tea, cafés, retro tech & subculture',
-    strokeProfile: '4–24 strokes · Heroine expansion library',
+    strokeProfile: '2–23 strokes · Heroine expansion library',
     defaultRounds: 15,
     mode1ChoiceCount: 10,
     mode2OptionCount: 10,
@@ -360,17 +360,6 @@ function buildExpansionWordIndex(): Map<string, Array<[string, string, string]>>
   return byKanji;
 }
 
-function estimateExpansionStrokes(char: string, domain: ExpansionDomain): number {
-  const code = char.charCodeAt(0);
-  const base =
-    domain === 'Etiquette & Classic' || domain === 'Fashion & Craft'
-      ? 11
-      : domain === 'STEM & Logic' || domain === 'Tech & Transit'
-        ? 10
-        : 9;
-  return base + (code % 7);
-}
-
 function parseStage5Expansion(baseCharSet: Set<string>, startId: number): KanjiEntry[] {
   const wordIndex = buildExpansionWordIndex();
   const seen = new Set<string>();
@@ -379,7 +368,7 @@ function parseStage5Expansion(baseCharSet: Set<string>, startId: number): KanjiE
   for (const rawLine of EXPANSION_KANJI_RAW.split('\n')) {
     const line = rawLine.trim();
     if (!line) continue;
-    const [char, rawReading, rawMeaning, code] = line.split('|');
+    const [char, rawReading, rawMeaning, code, rawStrokes, rawJlpt] = line.split('|');
     if (!char || baseCharSet.has(char) || seen.has(char)) continue;
     seen.add(char);
 
@@ -458,10 +447,9 @@ function parseStage5Expansion(baseCharSet: Set<string>, startId: number): KanjiE
     };
 
     const id = startId + out.length;
-    const jlpt: JlptLevel =
-      domain === 'Daily & Dining' || domain === 'Nature & Seasons' || domain === 'Tech & Transit'
-        ? 'N2'
-        : 'N1';
+    const parsedStrokes = Number.parseInt(rawStrokes ?? '', 10);
+    const strokes = Number.isFinite(parsedStrokes) && parsedStrokes > 0 ? parsedStrokes : 10;
+    const jlpt: JlptLevel = JLPT_MAP[rawJlpt?.trim() ?? ''] ?? 'N1';
 
     out.push({
       id,
@@ -471,7 +459,7 @@ function parseStage5Expansion(baseCharSet: Set<string>, startId: number): KanjiE
       allMeanings,
       kun,
       on,
-      strokes: estimateExpansionStrokes(char, domain),
+      strokes,
       stage: 5,
       jlpt,
       category,

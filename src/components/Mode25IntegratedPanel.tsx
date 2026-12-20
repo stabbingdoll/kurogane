@@ -7,7 +7,7 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import { resolveChibiMood } from '../data/betaMode2Mock';
+import { resolveChibiMood, sanitizeRomajiDisplay } from '../data/betaMode2Mock';
 import { evaluateKanjiAuras, detectAuraEvolution, AuraEvolutionEvent } from '../engine/auras';
 import {
   buildMode25HistoryHint1,
@@ -246,21 +246,23 @@ export function Mode25IntegratedPanel({
     wrongPulseActive,
   });
 
-  const activeBubble: ChibiOverrideBubble | null = wrongPulseActive
-    ? null
-    : hintStage === 1
-      ? {
-          jp: hint1Data.jpLine,
-          en: hint1Data.enLine,
-          tag: hint1Data.statPill,
-        }
-      : hintStage === 2
+  // On solve or wrong-pulse, clear hint override so the heroine immediately displays her authentic reaction line
+  const activeBubble: ChibiOverrideBubble | null =
+    solved || wrongPulseActive
+      ? null
+      : hintStage === 1
         ? {
-            jp: hint2Data.jpIntro,
-            en: hint2Data.clueEn,
-            tag: `${hint2Data.slangTag} · Hint 2/2`,
+            jp: hint1Data.jpLine,
+            en: hint1Data.enLine,
+            tag: hint1Data.statPill,
           }
-        : null;
+        : hintStage === 2
+          ? {
+              jp: hint2Data.jpIntro,
+              en: hint2Data.clueEn,
+              tag: `${hint2Data.slangTag} · Hint 2/2`,
+            }
+          : null;
 
   return (
     <div
@@ -269,6 +271,22 @@ export function Mode25IntegratedPanel({
     >
       {/* Main Reverse Match Arena */}
       <div className="space-y-4 min-w-0">
+        {/* Compact Mobile Chibi Banner when summoned in Mode 2.5 */}
+        {hintStage > 0 && (
+          <KurohaChibiMascot
+            layout="mobile-banner"
+            skin={ownerCharacterId}
+            mood={liveMode25ChibiMood}
+            isManualOverride={false}
+            sameKanjiStreak={null}
+            overrideBubble={activeBubble}
+            reactionNonce={chibiReactionNonce}
+            compactControls
+            onSelectManualMood={() => {}}
+            onResetAuto={() => {}}
+          />
+        )}
+
         {/* Top Monolith & Smart Understanding Card */}
         <div className="squircle-panel p-5 sm:p-6 border border-white/[0.11] space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
@@ -420,10 +438,26 @@ export function Mode25IntegratedPanel({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div
-                      className="flex flex-wrap items-end gap-x-0.5 text-lg sm:text-xl font-[var(--font-jp)] text-white leading-snug"
+                      className="flex flex-wrap items-start gap-x-0.5 gap-y-1 text-lg sm:text-xl font-[var(--font-jp)] text-white leading-snug"
                       lang="ja"
                     >
                       {maskedTokens.map((tok, tIdx) => {
+                        const cleanRomaji = sanitizeRomajiDisplay(tok.romaji);
+                        if (tok.isPunct) {
+                          return (
+                            <span key={tIdx} className="inline-flex flex-col items-center py-0.5 text-white/80">
+                              <span>{tok.kanjiForm}</span>
+                              {showRomaji && (
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[10px] font-mono leading-none mt-0.5 select-none opacity-0"
+                                >
+                                  &nbsp;
+                                </span>
+                              )}
+                            </span>
+                          );
+                        }
                         if (tok.isBlank) {
                           return (
                             <span
@@ -437,18 +471,18 @@ export function Mode25IntegratedPanel({
                               <span>{isSolvedTarget ? opt.targetChar : '　'}</span>
                               {showRomaji && (
                                 <span className="text-[10px] font-mono text-[#f5d076]/80 leading-none mt-0.5">
-                                  {solved ? tok.romaji : '···'}
+                                  {solved ? cleanRomaji : '···'}
                                 </span>
                               )}
                             </span>
                           );
                         }
                         return (
-                          <span key={tIdx} className="inline-flex flex-col items-center">
+                          <span key={tIdx} className="inline-flex flex-col items-center py-0.5">
                             <span>{tok.kanjiForm}</span>
-                            {showRomaji && tok.romaji && !tok.isPunct && (
+                            {showRomaji && (
                               <span className="text-[10px] font-mono text-[#8fa2c2] leading-none mt-0.5">
-                                {tok.romaji}
+                                {cleanRomaji || '\u00A0'}
                               </span>
                             )}
                           </span>
@@ -489,12 +523,40 @@ export function Mode25IntegratedPanel({
         {/* Post-Solve Action Bar */}
         {solved && (
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1 animate-fade-up">
-            <div className="text-xs text-[#9bf0c9]">
-              Paired 「{targetChar}」 cleanly into{' '}
-              <strong className="text-white font-[var(--font-jp)]" lang="ja">
-                {activeMemory.word}
-              </strong>{' '}
-              ({activeMemory.meaning})!
+            <div data-testid="mode25-solved-summary" className="text-xs text-[#9bf0c9]">
+              {wrongOptionIds.length === 0 && hintStage === 0 ? (
+                <>
+                  Paired 「{targetChar}」 cleanly into{' '}
+                  <strong className="text-white font-[var(--font-jp)]" lang="ja">
+                    {activeMemory.word}
+                  </strong>{' '}
+                  ({activeMemory.meaning})!
+                </>
+              ) : wrongOptionIds.length > 0 && hintStage > 0 ? (
+                <>
+                  Paired 「{targetChar}」 into{' '}
+                  <strong className="text-white font-[var(--font-jp)]" lang="ja">
+                    {activeMemory.word}
+                  </strong>{' '}
+                  ({activeMemory.meaning}) after retry &amp; hints.
+                </>
+              ) : hintStage > 0 ? (
+                <>
+                  Paired 「{targetChar}」 into{' '}
+                  <strong className="text-white font-[var(--font-jp)]" lang="ja">
+                    {activeMemory.word}
+                  </strong>{' '}
+                  ({activeMemory.meaning}) (with hints).
+                </>
+              ) : (
+                <>
+                  Paired 「{targetChar}」 into{' '}
+                  <strong className="text-white font-[var(--font-jp)]" lang="ja">
+                    {activeMemory.word}
+                  </strong>{' '}
+                  ({activeMemory.meaning}) after retry.
+                </>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -523,7 +585,7 @@ export function Mode25IntegratedPanel({
       </div>
 
       {/* Right Column: Heroine Hidden Until Hint Requested -> きらきら Entrance on Hint 1, Explain on Hint 2 */}
-      <div className="flex flex-col items-center">
+      <div className="hidden lg:flex flex-col items-center">
         {hintStage === 0 ? (
           <div
             data-testid="mode25-chibi-hidden"

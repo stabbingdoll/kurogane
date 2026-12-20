@@ -95,6 +95,12 @@ export function Mode3Arena({
 
   const activeReadingPrompt = trial.readingPrompts[readingIdx];
 
+  const clearActiveFocus = () => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
+
   const handleSelectReading = (option: string) => {
     if (readingWrongIds.includes(option)) return;
     if (option === activeReadingPrompt.correctReading) {
@@ -102,6 +108,7 @@ export function Mode3Arena({
       const nextFirstTry = readingFirstTryCount + (wasFirstTry ? 1 : 0);
       setReadingFirstTryCount(nextFirstTry);
       setReadingWrongIds([]);
+      clearActiveFocus();
 
       if (readingIdx + 1 < trial.readingPrompts.length) {
         setReadingIdx((prev) => prev + 1);
@@ -115,6 +122,7 @@ export function Mode3Arena({
   };
 
   const handleConfirmStrokes = () => {
+    clearActiveFocus();
     setPhase('synthesis');
   };
 
@@ -132,6 +140,7 @@ export function Mode3Arena({
         synthesisCorrect: synthesisFirstTry,
       });
 
+      clearActiveFocus();
       setEvaluation(evalResult);
       setPhase('result');
 
@@ -160,6 +169,7 @@ export function Mode3Arena({
   };
 
   const handleNextKanji = () => {
+    clearActiveFocus();
     if (index + 1 >= queue.length) {
       onFinishSession(results);
     } else {
@@ -168,10 +178,10 @@ export function Mode3Arena({
     }
   };
 
-  const phases: Array<{ id: TrialPhase; label: string }> = [
-    { id: 'reading', label: '1. Reading Shift' },
-    { id: 'stroke', label: '2. Stroke Craft' },
-    { id: 'synthesis', label: '3. Zero-Aid Synthesis' },
+  const phases: Array<{ id: TrialPhase; label: string; shortLabel: string }> = [
+    { id: 'reading', label: '1. Reading Shift', shortLabel: '1. Reading' },
+    { id: 'stroke', label: '2. Stroke Craft', shortLabel: '2. Strokes' },
+    { id: 'synthesis', label: '3. Zero-Aid Synthesis', shortLabel: '3. Synthesis' },
   ];
 
   const currentPhaseRank =
@@ -180,40 +190,40 @@ export function Mode3Arena({
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
       {/* Top HUD */}
-      <div className="flex items-center justify-between gap-4 mb-5">
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-4 mb-5">
         <button
           type="button"
           onClick={onExitToMenu}
-          className="squircle-btn inline-flex items-center gap-2 px-3.5 py-2 text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap shrink-0"
+          className="squircle-btn inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 text-xs sm:text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
           Main Menu
         </button>
 
-        <div className="flex items-center gap-3 text-xs sm:text-sm text-[#9aa5ba] whitespace-nowrap">
-          <span className="font-medium text-[#d9a441]">{stageMeta.title}</span>
-          <span aria-hidden="true">·</span>
-          <span>Mode 3: Kiwami Mastery</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums text-white">
+        <div className="order-3 sm:order-2 w-full sm:w-auto min-w-0 flex items-center justify-center gap-2 sm:gap-3 text-xs sm:text-sm text-[#9aa5ba]">
+          <span className="font-medium text-[#d9a441] truncate">{stageMeta.title}</span>
+          <span aria-hidden="true" className="hidden sm:inline shrink-0">·</span>
+          <span className="hidden sm:inline shrink-0">Mode 3: Kiwami Mastery</span>
+          <span aria-hidden="true" className="shrink-0">·</span>
+          <span className="font-mono tabular-nums text-white whitespace-nowrap shrink-0">
             Trial {index + 1} / {queue.length}
           </span>
         </div>
 
-        <div className="font-mono text-xs text-[#d9a441] whitespace-nowrap shrink-0">
+        <div className="order-2 sm:order-3 font-mono text-xs text-[#d9a441] whitespace-nowrap shrink-0">
           極・MASTER
         </div>
       </div>
 
       {/* 3-Phase Step Rail */}
-      <div className="grid grid-cols-3 gap-2.5 mb-7">
+      <div className="grid grid-cols-3 gap-2 sm:gap-2.5 mb-7">
         {phases.map((p, idx) => {
           const isActive = idx === currentPhaseRank;
           const isDone = idx < currentPhaseRank;
           return (
             <div
               key={p.id}
-              className={`rounded-[14px] px-3.5 py-2.5 border text-xs font-medium flex items-center justify-between transition-colors ${
+              className={`rounded-[14px] px-2.5 sm:px-3.5 py-2.5 border text-[11px] sm:text-xs font-medium flex items-center justify-between gap-1 transition-colors min-w-0 ${
                 isActive
                   ? 'bg-[#d9a441]/14 border-[#d9a441]/50 text-[#f2cf7c]'
                   : isDone
@@ -221,7 +231,8 @@ export function Mode3Arena({
                     : 'bg-white/[0.03] border-white/[0.07] text-[#7c869b]'
               }`}
             >
-              <span className="truncate">{p.label}</span>
+              <span className="sm:hidden truncate">{p.shortLabel}</span>
+              <span className="hidden sm:inline truncate">{p.label}</span>
               {isDone && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
             </div>
           );
@@ -269,7 +280,7 @@ export function Mode3Arena({
               const isWrong = readingWrongIds.includes(opt);
               return (
                 <button
-                  key={opt}
+                  key={`${phase}-${index}-${readingIdx}-${opt}`}
                   type="button"
                   disabled={isWrong}
                   onClick={() => handleSelectReading(opt)}
@@ -355,7 +366,7 @@ export function Mode3Arena({
               const isWrong = synthesisWrongIdx.includes(cIdx);
               return (
                 <button
-                  key={cIdx}
+                  key={`${phase}-${index}-${cIdx}-${choice.label}`}
                   type="button"
                   disabled={isWrong}
                   onClick={() => handleSelectSynthesis(cIdx, choice.isCorrect)}
@@ -382,7 +393,7 @@ export function Mode3Arena({
               progress={progressMap[currentKanji.char]}
               size="md"
               interactiveBadge
-              className={`w-32 h-32 rounded-[26px] flex flex-col items-center justify-center border-2 mb-3 ${
+              className={`min-w-[230px] min-h-[168px] px-6 pt-12 pb-5 rounded-[26px] flex flex-col items-center justify-center border-2 mb-3 ${
                 evaluation.masteryEarned
                   ? 'bg-[#d9a441]/15 border-[#d9a441] text-[#f4cf7a] shadow-[0_0_36px_rgba(217,164,65,0.22)]'
                   : 'bg-white/[0.04] border-white/15 text-[#9aa5ba]'

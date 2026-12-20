@@ -1,4 +1,5 @@
-import { Flame, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, ChevronUp, Flame, Sparkles } from 'lucide-react';
 import {
   CHIBI_STREAK_TARGET,
   ChibiMood,
@@ -351,6 +352,7 @@ interface KurohaChibiMascotProps {
   sameKanjiStreak: SameKanjiStreak | null;
   overrideBubble?: ChibiOverrideBubble | null;
   compactControls?: boolean;
+  layout?: 'sidebar' | 'mobile-banner';
   onSelectSkin?: (skin: ChibiSkin) => void;
   onSelectManualMood: (mood: ChibiMood) => void;
   onResetAuto: () => void;
@@ -369,10 +371,12 @@ export function KurohaChibiMascot({
   sameKanjiStreak,
   overrideBubble = null,
   compactControls = false,
+  layout = 'sidebar',
   onSelectSkin,
   onSelectManualMood,
   onResetAuto,
 }: KurohaChibiMascotProps) {
+  const [mobileExpanded, setMobileExpanded] = useState(false);
   const moodMap =
     skin === 'shiori'
       ? SHIORI_CHIBI_MOODS
@@ -388,6 +392,117 @@ export function KurohaChibiMascot({
   const skinMeta = SKIN_META[skin];
   const spec = moodMap[mood];
   const isHotStreak = (sameKanjiStreak?.count ?? 0) >= CHIBI_STREAK_TARGET;
+
+  if (layout === 'mobile-banner') {
+    const bubbleJp = overrideBubble ? overrideBubble.jp : `「${spec.lineJp}」`;
+    const bubbleEn = overrideBubble ? overrideBubble.en : spec.lineEn;
+    return (
+      <div
+        data-testid="mobile-chibi-banner"
+        data-chibi-skin={skin}
+        data-chibi-mood={mood}
+        className={`lg:hidden w-full rounded-[16px] bg-[#121622]/92 border px-3 py-2.5 shadow-lg shadow-black/35 transition-colors duration-300 ${spec.bubbleBorder}`}
+      >
+        <button
+          type="button"
+          onClick={() => setMobileExpanded((v) => !v)}
+          aria-expanded={mobileExpanded}
+          className="w-full flex items-center gap-3 text-left cursor-pointer"
+        >
+          <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0.5 rounded-full blur-md opacity-70"
+              style={{ background: spec.auraColor }}
+            />
+            <img
+              key={`mob-${skin}-${mood}-${reactionNonce}`}
+              src={spec.image}
+              alt={`${skinMeta.enName} chibi — ${spec.jpLabel}`}
+              referrerPolicy="no-referrer"
+              className={`relative z-10 w-full h-full object-contain ${spec.animClass}`}
+            />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className="font-[var(--font-jp)] text-[11px] font-bold shrink-0"
+                  style={{ color: skinMeta.nameColor }}
+                  lang="ja"
+                >
+                  {skinMeta.jpName}
+                </span>
+                <span aria-hidden="true" className="text-white/25 text-[10px]">
+                  ·
+                </span>
+                <span
+                  className="font-[var(--font-jp)] text-[11px] font-semibold truncate"
+                  style={{ color: spec.accentHex }}
+                  lang="ja"
+                >
+                  {spec.jpLabel}
+                </span>
+              </div>
+              {mobileExpanded ? (
+                <ChevronUp className="w-3.5 h-3.5 text-[#8f99ad] shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-[#8f99ad] shrink-0" />
+              )}
+            </div>
+            <div
+              className={`font-[var(--font-jp)] text-xs text-white leading-snug mt-0.5 ${
+                mobileExpanded ? '' : 'line-clamp-1'
+              }`}
+              lang="ja"
+            >
+              {bubbleJp}
+            </div>
+            <div
+              className={`text-[11px] text-[#c5cedf] leading-snug mt-0.5 ${
+                mobileExpanded ? '' : 'line-clamp-1'
+              }`}
+            >
+              {bubbleEn}
+            </div>
+            {mobileExpanded && overrideBubble?.tag && (
+              <div className="mt-1 text-[10px] font-mono text-[#f5d076]">{overrideBubble.tag}</div>
+            )}
+          </div>
+        </button>
+
+        {mobileExpanded && !compactControls && onSelectSkin && (
+          <div className="mt-2.5 pt-2 border-t border-white/[0.07] flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-[#7c869b]">
+              Companion
+            </span>
+            <div className="inline-flex items-center gap-1 p-0.5 rounded-[9px] bg-white/[0.04] border border-white/[0.08]">
+              {(['kuroha', 'hina', 'shiori'] as ChibiSkin[]).map((s) => {
+                const active = skin === s;
+                const meta = SKIN_META[s];
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectSkin(s)}
+                    className={`py-0.5 px-2 rounded-[7px] text-[11px] font-[var(--font-jp)] font-semibold transition-colors cursor-pointer ${
+                      active ? 'bg-white/14 text-white' : 'text-[#8f99ad] hover:text-white'
+                    }`}
+                    style={active ? { color: meta.nameColor } : undefined}
+                    lang="ja"
+                  >
+                    {meta.jpName}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <aside

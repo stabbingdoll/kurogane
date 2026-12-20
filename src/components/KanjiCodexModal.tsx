@@ -142,7 +142,7 @@ export function KanjiCodexModal({
       className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Kurogane Kanji Codex and 5,000+ Lexicon"
+      aria-label={`Kurogane Kanji Codex and ${LEXICON_TOTAL_COUNT.toLocaleString()}-Word Lexicon`}
     >
       <div className="squircle-panel w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden animate-pop">
         {/* Top Modal Header + Atlas / Lexicon Tab Switcher */}
@@ -617,7 +617,23 @@ export function KanjiCodexModal({
                             <div className="flex items-center gap-1 shrink-0">
                               {entry.kanjiChars.slice(0, 4).map((ch) => {
                                 const inAtlas = Boolean(getKanjiByChar(ch));
-                                if (!inAtlas) return null;
+                                if (!inAtlas) {
+                                  return (
+                                    <span
+                                      key={ch}
+                                      title={`「${ch}」 — Out-of-Atlas Frontier kanji`}
+                                      aria-label={`Frontier kanji ${ch} (not yet in Atlas)`}
+                                      className="h-8 px-2 rounded-[10px] bg-white/[0.03] border border-dashed border-white/15 inline-flex items-center gap-1 text-[#7c869b] select-none cursor-default"
+                                    >
+                                      <span className="font-[var(--font-kanji)] text-sm leading-none text-[#8f99ad]" lang="ja">
+                                        {ch}
+                                      </span>
+                                      <span className="text-[9px] uppercase tracking-wider text-[#6d7688]">
+                                        Frontier
+                                      </span>
+                                    </span>
+                                  );
+                                }
                                 return (
                                   <button
                                     key={ch}
@@ -670,7 +686,7 @@ export function KanjiCodexModal({
                     setQuery(e.target.value);
                     setVisibleLimit(120);
                   }}
-                  placeholder="Search kanji, meaning, reading, or romaji..."
+                  placeholder="Search kanji, reading, meaning..."
                   aria-label={`Search ${ALL_KANJI.length.toLocaleString()} Kanji`}
                   className="w-full pl-10 pr-4 py-2 rounded-[14px] bg-[#0c0f15] border border-white/10 text-sm text-white placeholder:text-[#6d7688] focus:outline-none focus:border-[#d9a441]/55"
                 />
