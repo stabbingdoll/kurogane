@@ -1,6 +1,8 @@
 import {
   BETA_MODE2_CARDS,
+  BetaChoiceOption,
   BetaMode2Card,
+  BetaTone,
 } from '../data/betaMode2Mock';
 import {
   ALL_STARTER_WORDS,
@@ -9,6 +11,8 @@ import {
   getWordEntryByKey,
   STARTER_CHARACTER_WORLDS,
 } from '../data/characterWorlds/characterWorlds';
+import { EXPANSION_KANJI_LIST, getUnifiedKanjiSummary } from '../data/expansionKanji';
+import { ALL_KANJI } from '../data/kanjiCatalog';
 import { StarterCharacterId } from '../data/characterWorlds/sceneManifest';
 import {
   KanjiAuraProfile,
@@ -1017,5 +1021,250 @@ export function buildMode25Round(
     targetMemory,
     targetCard,
     options,
+  };
+}
+
+// =============================================================================
+// MODE 2.0 CUSTOMIZABLE SESSIONS, RANDOMIZED DOUBLED CHOICES & GRADING
+// =============================================================================
+
+export type Mode2SessionDifficulty = 'guided' | 'adaptive' | 'hard';
+export type Mode2HeroineFilter = 'all' | StarterCharacterId;
+export type Mode2OptionCount = 12 | 18;
+
+export interface Mode2SessionConfig {
+  roundCount: number;
+  difficulty: Mode2SessionDifficulty;
+  optionCount: Mode2OptionCount;
+  heroineFilter: Mode2HeroineFilter;
+  tone: BetaTone;
+  autoHiragana: boolean;
+  smartChunking: boolean;
+  showRomaji: boolean;
+}
+
+export interface Mode2SessionRoundResult {
+  cardId: string;
+  targetChar: string;
+  featuredWord: string;
+  reading: string;
+  meaning: string;
+  characterId: StarterCharacterId;
+  score: number;
+  xpEarned: number;
+  wrongAttempts: number;
+  usedHint: boolean;
+  usedRomaji: boolean;
+  enhancedChallenge: boolean;
+  elapsedMs: number;
+  auraEvolvedLabel?: string | null;
+}
+
+export interface Mode2SessionGradeSummary {
+  grade: 'S' | 'A' | 'B' | 'C';
+  title: string;
+  accentHex: string;
+  totalRounds: number;
+  totalPoints: number;
+  maxPoints: number;
+  averageScore: number;
+  totalXpEarned: number;
+  cleanCount: number;
+  accuracyPct: number;
+  bestStreak: number;
+  aurasEvolvedCount: number;
+}
+
+export const DEFAULT_MODE2_SESSION_CONFIG: Mode2SessionConfig = {
+  roundCount: 10,
+  difficulty: 'adaptive',
+  optionCount: 12,
+  heroineFilter: 'all',
+  tone: 'casual',
+  autoHiragana: false,
+  smartChunking: false,
+  showRomaji: true,
+};
+
+let cachedUnifiedChoicePool: BetaChoiceOption[] | null = null;
+
+function getUnifiedMode2ChoicePool(): BetaChoiceOption[] {
+  if (!cachedUnifiedChoicePool) {
+    const byChar = new Map<string, BetaChoiceOption>();
+    for (const k of ALL_KANJI) {
+      if (!byChar.has(k.char)) {
+        byChar.set(k.char, {
+          char: k.char,
+          meaning: k.meaning,
+          reading: [...k.kun, ...k.on].slice(0, 2).join('・'),
+        });
+      }
+    }
+    for (const e of EXPANSION_KANJI_LIST) {
+      if (!byChar.has(e.char)) {
+        byChar.set(e.char, {
+          char: e.char,
+          meaning: e.meaning,
+          reading: e.reading,
+        });
+      }
+    }
+    cachedUnifiedChoicePool = [...byChar.values()];
+  }
+  return cachedUnifiedChoicePool;
+}
+
+function fisherYatesShuffle<T>(items: T[], rng: () => number): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Builds an expanded (default 12 = 2× original 6, or 18 = 3×) and properly
+ * Fisher-Yates randomized set of kanji choices for any Mode 2.0 card.
+ *
+ * Fixes the curated-card index-0 bias (where all 152 curated cards placed
+ * targetChar at index 0) and avoids picking other kanji already visibly
+ * printed inside `card.featuredWord` as distractors.
+ */
+export function buildRandomizedMode2Choices(
+  card: BetaMode2Card,
+  optionCount: number = 12,
+  rng: () => number = Math.random
+): BetaChoiceOption[] {
+  const desiredCount = Math.max(6, Math.min(24, Math.floor(optionCount)));
+  const picked = new Map<string, BetaChoiceOption>();
+
+  const existingTarget = card.choices.find((c) => c.char === card.targetChar);
+  const unifiedTarget = getUnifiedKanjiSummary(card.targetChar);
+  picked.set(
+    card.targetChar,
+    existingTarget ?? {
+      char: card.targetChar,
+      meaning: card.targetMeaning || unifiedTarget?.meaning || 'kanji',
+      reading: card.targetReading || unifiedTarget?.reading || '',
+    }
+  );
+
+  // Avoid using the visible partner kanji from the same featuredWord as a distractor
+  const visibleWordPartners = new Set(
+    Array.from(card.featuredWord).filter((ch) => ch !== card.targetChar)
+  );
+
+  // 1. Preserve curated thematic distractors from the card first (excluding target & visible partners)
+  const curatedDistractors = fisherYatesShuffle(
+    card.choices.filter(
+      (c) => c.char !== card.targetChar && !visibleWordPartners.has(c.char)
+    ),
+    rng
+  );
+  for (const cand of curatedDistractors) {
+    if (picked.size >= desiredCount) break;
+    if (!picked.has(cand.char)) {
+      picked.set(cand.char, cand);
+    }
+  }
+
+  // 2. Fill remaining slots up to desiredCount with randomly sampled distinct kanji from the 1,410+ pool
+  const pool = getUnifiedMode2ChoicePool();
+  const maxAttempts = pool.length * 2;
+  let attempts = 0;
+  while (picked.size < desiredCount && attempts < maxAttempts) {
+    attempts += 1;
+    const cand = pool[Math.floor(rng() * pool.length)];
+    if (!cand) break;
+    if (picked.has(cand.char) || visibleWordPartners.has(cand.char)) continue;
+    picked.set(cand.char, cand);
+  }
+
+  // 3. True Fisher-Yates shuffle so targetChar is uniformly distributed across all positions
+  return fisherYatesShuffle([...picked.values()], rng);
+}
+
+/**
+ * Builds a contained Mode 2.0 curated session queue of length `roundCount`,
+ * filtered by heroine and smart-prioritized (known-but-unmastered Mode 1 kanji first),
+ * with gentle within-tier randomization so consecutive sessions feel fresh.
+ */
+export function buildMode2CuratedSessionQueue(
+  save: PlayerSaveData,
+  roundCount: number,
+  heroineFilter: Mode2HeroineFilter = 'all',
+  rng: () => number = Math.random
+): BetaMode2Card[] {
+  const smartOrdered = getSmartOrderedCuratedCards(save).filter((card) =>
+    heroineFilter === 'all' ? true : resolveCardCharacterId(card) === heroineFilter
+  );
+  if (smartOrdered.length === 0) return [];
+
+  const clampedCount = Math.max(1, Math.min(roundCount, smartOrdered.length));
+  // Draw from a slightly wider smart top window (up to 2× roundCount) then shuffle
+  // so high-priority known kanji stay up front without repeating identical runs back-to-back.
+  const windowSize = Math.min(smartOrdered.length, Math.max(clampedCount + 6, Math.round(clampedCount * 1.8)));
+  const topWindow = fisherYatesShuffle(smartOrdered.slice(0, windowSize), rng);
+  return topWindow.slice(0, clampedCount);
+}
+
+/**
+ * Computes a contained Mode 2.0 session grade, totals, accuracy, and best clean streak.
+ */
+export function computeMode2SessionGrade(
+  results: Mode2SessionRoundResult[]
+): Mode2SessionGradeSummary {
+  const totalRounds = results.length;
+  const maxPoints = totalRounds * 100;
+  const totalPoints = results.reduce((sum, r) => sum + r.score, 0);
+  const averageScore = totalRounds > 0 ? Math.round(totalPoints / totalRounds) : 0;
+  const totalXpEarned = results.reduce((sum, r) => sum + r.xpEarned, 0);
+  const cleanCount = results.filter((r) => r.wrongAttempts === 0).length;
+  const accuracyPct = totalRounds > 0 ? Math.round((cleanCount / totalRounds) * 100) : 0;
+  const aurasEvolvedCount = results.filter((r) => Boolean(r.auraEvolvedLabel)).length;
+
+  let bestStreak = 0;
+  let running = 0;
+  for (const r of results) {
+    if (r.wrongAttempts === 0) {
+      running += 1;
+      if (running > bestStreak) bestStreak = running;
+    } else {
+      running = 0;
+    }
+  }
+
+  let grade: 'S' | 'A' | 'B' | 'C' = 'C';
+  let title = 'Keep Forging';
+  let accentHex = '#fb923c';
+
+  if (totalRounds > 0 && averageScore >= 95 && accuracyPct >= 90) {
+    grade = 'S';
+    title = 'Kiwami Context Flow';
+    accentHex = '#f5d076';
+  } else if (totalRounds > 0 && averageScore >= 85) {
+    grade = 'A';
+    title = 'Sharp Context Recall';
+    accentHex = '#68e6b0';
+  } else if (totalRounds > 0 && averageScore >= 70) {
+    grade = 'B';
+    title = 'Steady Momentum';
+    accentHex = '#7dd3fc';
+  }
+
+  return {
+    grade,
+    title,
+    accentHex,
+    totalRounds,
+    totalPoints,
+    maxPoints,
+    averageScore,
+    totalXpEarned,
+    cleanCount,
+    accuracyPct,
+    bestStreak,
+    aurasEvolvedCount,
   };
 }

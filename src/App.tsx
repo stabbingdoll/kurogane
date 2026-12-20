@@ -239,6 +239,29 @@ export default function App() {
     []
   );
 
+  const handleMode2SessionComplete = useCallback(
+    (params: {
+      rounds: number;
+      averageScore: number;
+      perfectCount: number;
+      totalPoints: number;
+      xpEarned: number;
+    }) => {
+      setSave((prev) =>
+        applySessionCompletion(prev, {
+          stage: selectedStage,
+          mode: 'mode2',
+          rounds: params.rounds,
+          averageScore: params.averageScore,
+          perfectCount: params.perfectCount,
+          totalPoints: params.totalPoints,
+          xpEarned: params.xpEarned,
+        })
+      );
+    },
+    [selectedStage]
+  );
+
   const handleSpecializedOutcome = useCallback(
     (params: {
       char: string;
@@ -343,6 +366,7 @@ export default function App() {
             onRecordMode2Miss={handleMode2WordMiss}
             onRecordMode25Outcome={handleMode25ReverseOutcome}
             onRecordMode2PromotionGate={handleMode2PromotionGate}
+            onCompleteMode2Session={handleMode2SessionComplete}
             onExit={() => setScreen({ view: 'hub' })}
           />
         )}

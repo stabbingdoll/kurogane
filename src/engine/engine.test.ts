@@ -93,12 +93,16 @@ import {
   buildMode25HistoryHint1,
   buildMode25Round,
   buildMode25SessionQueue,
+  buildMode2CuratedSessionQueue,
   buildMode2KnowledgeNote,
   buildPersonalityWholeWordHint,
+  buildRandomizedMode2Choices,
   computeKanjiUnderstanding,
+  computeMode2SessionGrade,
   getEligibleMode25Memories,
   getSmartOrderedCuratedCards,
   makeMode2WordKey,
+  resolveCardCharacterId,
   resolveWordHintEligibility,
   sortHeroineWords,
 } from './mode2SmartEngine';
@@ -2437,6 +2441,69 @@ test('WP-1/3/5 QA hardening: authoritative strokes, zero Mode 1 hint leakage, co
     trial.readingPrompts[1].sentence.featuredWord,
     'Phase 3 must not reuse Phase 1 Q2 word'
   );
+});
+
+test('Mode 2.0 customizable sessions: randomized doubled choices (12/18), heroine queues & grading', () => {
+  // Deterministic LCG for reproducible shuffle testing
+  let seed = 1337;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+
+  // 1. Doubled (12) and tripled (18) choices must contain targetChar, zero duplicates, and NOT be pinned to index 0
+  const targetPositions = new Set<number>();
+  for (let i = 0; i < 30; i++) {
+    const card = BETA_MODE2_CARDS[i % BETA_MODE2_CARDS.length];
+    const choices12 = buildRandomizedMode2Choices(card, 12, rng);
+    assert.equal(choices12.length, 12, `Expected 12 choices for ${card.id}`);
+    const unique12 = new Set(choices12.map((c) => c.char));
+    assert.equal(unique12.size, 12, 'All 12 choices must be distinct kanji');
+    const idx = choices12.findIndex((c) => c.char === card.targetChar);
+    assert.ok(idx >= 0, 'Target kanji must always appear in randomized choices');
+    targetPositions.add(idx);
+  }
+  assert.ok(
+    targetPositions.size >= 6,
+    `Target kanji must distribute across slots rather than pinning to index 0 (saw ${targetPositions.size} positions)`
+  );
+
+  const sample18 = buildRandomizedMode2Choices(BETA_MODE2_CARDS[0], 18, rng);
+  assert.equal(sample18.length, 18);
+  assert.equal(new Set(sample18.map((c) => c.char)).size, 18);
+  assert.ok(sample18.some((c) => c.char === BETA_MODE2_CARDS[0].targetChar));
+
+  // 2. Contained curated session queues obey roundCount & heroineFilter
+  const emptySave = createEmptySaveData();
+  const kuroha5 = buildMode2CuratedSessionQueue(emptySave, 5, 'kuroha', rng);
+  assert.equal(kuroha5.length, 5);
+  assert.ok(kuroha5.every((c) => resolveCardCharacterId(c) === 'kuroha'));
+
+  const hina8 = buildMode2CuratedSessionQueue(emptySave, 8, 'hina', rng);
+  assert.equal(hina8.length, 8);
+  assert.ok(hina8.every((c) => resolveCardCharacterId(c) === 'hina'));
+
+  const all10 = buildMode2CuratedSessionQueue(emptySave, 10, 'all', rng);
+  assert.equal(all10.length, 10);
+
+  // 3. Session grading computes accurate S/A/B/C grades, totals, streaks & XP
+  const sGrade = computeMode2SessionGrade([
+    {
+      cardId: 'c1', targetChar: '神', featuredWord: '神社', reading: 'じんじゃ', meaning: 'shrine',
+      characterId: 'kuroha', score: 100, xpEarned: 14, wrongAttempts: 0, usedHint: false, usedRomaji: false,
+      enhancedChallenge: true, elapsedMs: 2100, auraEvolvedLabel: 'Ink Blossom',
+    },
+    {
+      cardId: 'c2', targetChar: '動', featuredWord: '動画', reading: 'どうが', meaning: 'video',
+      characterId: 'hina', score: 100, xpEarned: 14, wrongAttempts: 0, usedHint: false, usedRomaji: false,
+      enhancedChallenge: true, elapsedMs: 2400, auraEvolvedLabel: null,
+    },
+  ]);
+  assert.equal(sGrade.grade, 'S');
+  assert.equal(sGrade.totalPoints, 200);
+  assert.equal(sGrade.totalXpEarned, 28);
+  assert.equal(sGrade.bestStreak, 2);
+  assert.equal(sGrade.aurasEvolvedCount, 1);
 });
 
 
