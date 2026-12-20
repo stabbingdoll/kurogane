@@ -869,11 +869,11 @@
   0% {
     opacity: 0;
   }
-  10% {
-    opacity: 0.92;
+  5% {
+    opacity: 1;
   }
-  72% {
-    opacity: 0.86;
+  78% {
+    opacity: 1;
   }
   100% {
     opacity: 0;
@@ -881,7 +881,7 @@
 }
 
 .animate-shader-burst {
-  animation: shaderStageBurst 2200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: shaderStageBurst 1900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* PROFILE 2: PITCH-BLACK CANVAS + FAINT WHITE-GRAY GRADIENT OUTLINES EVERYWHERE */

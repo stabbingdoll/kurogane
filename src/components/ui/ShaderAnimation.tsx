@@ -2,6 +2,11 @@ import React, { useEffect, useRef } from 'react';
 
 interface ShaderAnimationProps {
   className?: string;
+  /**
+   * 'default'   = original subtle chromatic ripples
+   * 'explosive' = larger bold cells, ~3.8x faster shockwave from center, much brighter & vivid RGB split
+   */
+  variant?: 'default' | 'explosive';
 }
 
 const VERTEX_SHADER = `
@@ -11,8 +16,8 @@ const VERTEX_SHADER = `
   }
 `;
 
-// Exact saved GLSL fragment shader (chromatic rippling rings)
-const FRAGMENT_SHADER = `
+// Exact saved GLSL fragment shader (default mode)
+const FRAGMENT_SHADER_DEFAULT = `
   #define TWO_PI 6.2831853072
   #define PI 3.14159265359
 
@@ -36,12 +41,51 @@ const FRAGMENT_SHADER = `
   }
 `;
 
+// Explosive high-energy cell shader: much larger cells, faster full shockwave from center, vivid bright RGB flare
+const FRAGMENT_SHADER_EXPLOSIVE = `
+  #define TWO_PI 6.2831853072
+  #define PI 3.14159265359
+
+  precision highp float;
+  uniform vec2 resolution;
+  uniform float time;
+
+  void main(void) {
+    // Normalize by a blended wide scale so cells stay HUGE and bold inside wide horizontal stage buttons
+    float scale = mix(min(resolution.x, resolution.y), max(resolution.x, resolution.y), 0.72);
+    vec2 uv = (gl_FragCoord.xy * 2.0 - resolution.xy) / scale;
+    uv *= 1.35;
+
+    // Fast explosive radial expansion starting right from the center core
+    float t = time * 0.52;
+    float lineWidth = 0.0085;
+
+    vec3 color = vec3(0.0);
+    for (int j = 0; j < 3; j++) {
+      for (int i = 1; i <= 5; i++) {
+        float wave = fract(t - 0.028 * float(j) + float(i) * 0.022) * 3.4;
+        float cells = mod(uv.x + uv.y, 0.44);
+        float d = max(0.012, abs(wave - length(uv) + cells));
+        color[j] += (lineWidth * float(i * i)) / d;
+      }
+    }
+
+    // Boost brilliance & chromatic pop with clean soft-shoulder highlight clamping
+    color = pow(max(color, 0.0), vec3(0.88)) * 1.45;
+    color = color / (1.0 + color * 0.35);
+
+    gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+  }
+`;
+
 /**
  * Saved Chromatic Ripple Shader Animation.
- * Runs the exact GLSL fragment shader natively via WebGL (zero Three.js bundle overhead)
- * and automatically adapts to any container size (fullscreen or inside a button).
+ * Runs natively via WebGL with high-FPS performance.now() timing and ResizeObserver.
  */
-export function ShaderAnimation({ className = 'w-full h-full' }: ShaderAnimationProps) {
+export function ShaderAnimation({
+  className = 'w-full h-full',
+  variant = 'default',
+}: ShaderAnimationProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -68,7 +112,10 @@ export function ShaderAnimation({ className = 'w-full h-full' }: ShaderAnimation
     };
 
     const vs = compileShader(gl.VERTEX_SHADER, VERTEX_SHADER);
-    const fs = compileShader(gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
+    const fs = compileShader(
+      gl.FRAGMENT_SHADER,
+      variant === 'explosive' ? FRAGMENT_SHADER_EXPLOSIVE : FRAGMENT_SHADER_DEFAULT
+    );
     if (!vs || !fs) return;
 
     const program = gl.createProgram();
@@ -113,11 +160,13 @@ export function ShaderAnimation({ className = 'w-full h-full' }: ShaderAnimation
     ro.observe(canvas);
 
     let rafId = 0;
-    let timeVal = 1.0;
+    const startMs = performance.now();
 
-    const animate = () => {
+    const animate = (now: number) => {
       if (!document.hidden) {
-        timeVal += 0.05;
+        const elapsedSec = (now - startMs) * 0.001;
+        // Explosive mode starts right at the center detonation (0.04s) and scales cleanly at any refresh rate (60/120/144/240Hz)
+        const timeVal = variant === 'explosive' ? 0.04 + elapsedSec * 1.15 : 1.0 + elapsedSec * 3.0;
         gl.uniform2f(resLoc, canvas.width, canvas.height);
         gl.uniform1f(timeLoc, timeVal);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -135,7 +184,7 @@ export function ShaderAnimation({ className = 'w-full h-full' }: ShaderAnimation
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
-  }, []);
+  }, [variant]);
 
   return (
     <canvas
@@ -149,6 +198,7 @@ export function ShaderAnimation({ className = 'w-full h-full' }: ShaderAnimation
 
 export interface ShaderButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   children: React.ReactNode;
+  shaderVariant?: 'default' | 'explosive';
 }
 
 /**
@@ -158,6 +208,7 @@ export function ShaderButton({
   children,
   className = '',
   type = 'button',
+  shaderVariant = 'explosive',
   ...rest
 }: ShaderButtonProps) {
   return (
@@ -169,13 +220,13 @@ export function ShaderButton({
     >
       {/* Live Chromatic Ripple Shader Layer */}
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20">
-        <ShaderAnimation className="w-full h-full" />
+        <ShaderAnimation variant={shaderVariant} className="w-full h-full" />
       </span>
 
-      {/* Subtle Translucent Violet-Dark Glass Scrim for Razor-Sharp Text Contrast */}
+      {/* Subtle Readability Edge Vignette */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-[#160836]/45 via-[#09031c]/40 to-[#240b52]/55 group-hover:opacity-75 transition-opacity"
+        className="pointer-events-none absolute inset-0 -z-10 bg-black/25 group-hover:bg-black/15 transition-colors"
       />
 
       {/* Glossy Top Edge Specular Rim */}
@@ -185,7 +236,7 @@ export function ShaderButton({
       />
 
       {/* Foreground Label */}
-      <span className="relative z-10 inline-flex items-center justify-center gap-2 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+      <span className="relative z-10 inline-flex items-center justify-center gap-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
         {children}
       </span>
     </button>

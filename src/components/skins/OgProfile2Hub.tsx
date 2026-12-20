@@ -109,7 +109,7 @@ export function OgProfile2Hub({
     burstTimerRef.current = window.setTimeout(() => {
       setShaderBurst(null);
       burstTimerRef.current = null;
-    }, 2200);
+    }, 1900);
   };
 
   const handleSelectRounds = (stage: StageNumber, count: number) => {
@@ -474,20 +474,19 @@ export function OgProfile2Hub({
                   isSelected ? 'opacity-100' : 'opacity-85 hover:opacity-100'
                 }`}
               >
-                {/* Live Chromatic Ripple Shader Burst on Stage Press */}
+                {/* Live Explosive Chromatic Cell Shader Burst on Stage Press */}
                 {isShaderPlaying && shaderBurst && (
                   <span
                     key={shaderBurst.key}
                     data-testid={`profile2-stage-shader-${st}`}
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 z-0 animate-shader-burst"
+                    className="pointer-events-none absolute inset-0 z-0 animate-shader-burst mix-blend-screen"
                   >
-                    <ShaderAnimation className="w-full h-full" />
-                    <span className="absolute inset-0 bg-black/45" />
+                    <ShaderAnimation variant="explosive" className="w-full h-full" />
                   </span>
                 )}
 
-                <div className="relative z-10">
+                <div className={`relative z-10 ${isShaderPlaying ? 'drop-shadow-[0_1px_6px_rgba(0,0,0,0.98)]' : ''}`}>
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-baseline gap-2">
