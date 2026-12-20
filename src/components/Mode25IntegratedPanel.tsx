@@ -453,29 +453,29 @@ export function Mode25IntegratedPanel({
           <button
             type="button"
             onClick={onJumpToMode2}
-            className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#dce3f0] bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 cursor-pointer"
+            className="liquid-glass-btn liquid-glass-moonstone inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer"
           >
-            <Layers className="w-3.5 h-3.5 text-[#7dd3fc]" />
-            Earn More in Mode 2.0
+            <Layers className="w-3.5 h-3.5 text-[#a5b4fc]" />
+            <span>Earn More in Story Context</span>
           </button>
         </div>
 
-        {/* Main Mode 2.5 Customization Panel */}
-        <div className="squircle-panel p-5 sm:p-7 space-y-6 border border-[#22d3ee]/25">
+        {/* Main Reverse Recall Customization Panel */}
+        <div className="squircle-panel p-5 sm:p-7 space-y-6 border border-[#c084fc]/28">
           <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-white/[0.08]">
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#22d3ee]">
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#d8b4fe]">
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>Mode 2.5 · Contained Reverse Synthesis</span>
+                <span>Reverse Recall · Contained Reverse Synthesis</span>
               </div>
               <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
-                Configure Your Reverse Match Session
+                Configure Your Reverse Recall Session
               </h2>
               <p className="text-xs sm:text-sm text-[#9aa5ba] max-w-2xl leading-relaxed">
-                Pair standalone kanji back to your earned bishoujo sentences. Uses the same psychometric grading (S–F), strict 0-pt loss cap, sentence-reading speed par, and FSRS lapse tracking as Mode 2.0.
+                Pair standalone kanji back to your earned bishoujo sentences. Uses the same psychometric grading (S–F), strict 0-pt loss cap, sentence-reading speed par, and FSRS lapse tracking as Story Context.
               </p>
             </div>
-            <span className="px-2.5 py-1 rounded-[10px] bg-[#102027] border border-[#22d3ee]/35 text-[11px] font-mono text-[#22d3ee]">
+            <span className="px-2.5 py-1 rounded-[10px] bg-[#1e142e] border border-[#c084fc]/35 text-[11px] font-mono text-[#d8b4fe]">
               {config.sentenceCount} Sentences · {getMode25MaxAttempts(config.sentenceCount)} Tries/Round
             </span>
           </div>
@@ -740,10 +740,10 @@ export function Mode25IntegratedPanel({
               type="button"
               data-testid="mode25-start-session-btn"
               onClick={() => handleStartConfiguredSession()}
-              className="squircle-btn inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-[#0e1017] bg-gradient-to-r from-[#22d3ee] to-[#68e6b0] hover:brightness-105 shadow-lg shadow-[#22d3ee]/20 cursor-pointer"
+              className="liquid-glass-btn liquid-glass-orchid inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
-              <span>Start Mode 2.5 Session ({config.roundCount})</span>
+              <span>Start Reverse Recall ({config.roundCount})</span>
             </button>
           </div>
         </div>
@@ -778,8 +778,8 @@ export function Mode25IntegratedPanel({
               <span className="text-[10px] font-mono text-[#9aa5ba] mt-0.5">GRADE</span>
             </div>
             <div className="space-y-1">
-              <div className="text-xs font-mono text-[#22d3ee] tabular-nums">
-                Mode 2.5 Reverse Graded · {sessionOriginLabel} · {sessionGrade.totalRounds} Rounds
+              <div className="text-xs font-mono text-[#d8b4fe] tabular-nums">
+                Reverse Recall Graded · {sessionOriginLabel} · {sessionGrade.totalRounds} Rounds
               </div>
               <h2 className="font-[var(--font-display)] text-2xl sm:text-3xl font-semibold text-white">
                 {sessionGrade.title}

@@ -1134,42 +1134,42 @@ export function Mode2Workspace({
             data-testid="mode2-tab-play"
             aria-label={
               playPhase === 'playing'
-                ? `Mode 2.0 Context (${activeRoundIndex + 1}/${activeTotalRounds})`
-                : `Mode 2.0 Context (${sessionConfig.roundCount} rounds)`
+                ? `Story Context (${activeRoundIndex + 1}/${activeTotalRounds})`
+                : `Story Context (${sessionConfig.roundCount} rounds)`
             }
             onClick={() => setActiveTab('play')}
             className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
               activeTab === 'play'
-                ? 'bg-[#f5d076]/22 text-[#fef3c7] font-semibold'
+                ? 'bg-[#818cf8]/25 text-[#e0e7ff] font-semibold'
                 : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05]'
             }`}
           >
             <Layers className="w-3.5 h-3.5 shrink-0" />
             <span className="sm:hidden truncate">
               {playPhase === 'playing'
-                ? `2.0 (${activeRoundIndex + 1}/${activeTotalRounds})`
-                : '2.0 Setup'}
+                ? `Story (${activeRoundIndex + 1}/${activeTotalRounds})`
+                : 'Story'}
             </span>
             <span className="hidden sm:inline">
               {playPhase === 'playing'
-                ? `Mode 2.0 · Round ${activeRoundIndex + 1}/${activeTotalRounds}`
-                : `Mode 2.0 · Session (${sessionConfig.roundCount})`}
+                ? `Story Context · Round ${activeRoundIndex + 1}/${activeTotalRounds}`
+                : `Story Context (${sessionConfig.roundCount})`}
             </span>
           </button>
           <button
             type="button"
             data-testid="mode2-tab-mode25"
-            aria-label={`Mode 2.5 Reverse (${earnedMode25Count})`}
+            aria-label={`Reverse Recall (${earnedMode25Count})`}
             onClick={() => setActiveTab('mode25')}
             className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-[8px] transition-colors whitespace-nowrap cursor-pointer min-w-0 ${
               activeTab === 'mode25'
-                ? 'bg-[#22d3ee]/22 text-[#cffafe] font-semibold'
+                ? 'bg-[#c084fc]/24 text-[#f3e8ff] font-semibold'
                 : 'text-[#8994a9] hover:text-white hover:bg-white/[0.05]'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="sm:hidden truncate">{`2.5 (${earnedMode25Count})`}</span>
-            <span className="hidden sm:inline">{`Mode 2.5 · Reverse (${earnedMode25Count})`}</span>
+            <span className="sm:hidden truncate">{`Reverse (${earnedMode25Count})`}</span>
+            <span className="hidden sm:inline">{`Reverse Recall (${earnedMode25Count})`}</span>
           </button>
         </div>
       </div>
@@ -1249,12 +1249,12 @@ export function Mode2Workspace({
               <div className="squircle-panel p-5 sm:p-7 space-y-6 border border-white/[0.11]">
                 <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-white/[0.08]">
                   <div className="space-y-1">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#7dd3fc]">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#a5b4fc]">
                       <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>Mode 2.0 · Contained Graded Session</span>
+                      <span>Story Context · Contained Graded Session</span>
                     </div>
                     <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
-                      Configure Your Living Context Run
+                      Configure Your Story Context Run
                     </h2>
                     <p className="text-xs sm:text-sm text-[#9aa5ba] max-w-2xl leading-relaxed">
                       Pick your round count, difficulty, Bishoujo focus, and randomized option grid. Every sentence tracks live points, Mastery XP, streaks, and finishes with a graded session report.
@@ -1566,7 +1566,7 @@ export function Mode2Workspace({
                       </span>
                     </div>
                     <div>
-                      Tracks live points, Mastery XP, Mode 2 Stage XP caps, and Mode 2.5 reverse unlocks.
+                      Tracks live points, Mastery XP, Stage XP caps, and Reverse Recall unlocks.
                     </div>
                   </div>
 
@@ -1574,19 +1574,19 @@ export function Mode2Workspace({
                     <button
                       type="button"
                       onClick={() => setActiveTab('worlds')}
-                      className="squircle-btn inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-medium text-[#dce3f0] bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 cursor-pointer"
+                      className="liquid-glass-btn liquid-glass-moonstone inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-medium cursor-pointer"
                     >
                       <Compass className="w-4 h-4 text-[#f5d076]" />
-                      Browse Worlds
+                      <span>Bishoujo Worlds</span>
                     </button>
                     <button
                       type="button"
                       data-testid="mode2-start-session-btn"
                       onClick={() => startConfiguredSession()}
-                      className="squircle-btn inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-[#0e1017] bg-gradient-to-r from-[#f5d076] to-[#e5b64c] hover:brightness-105 shadow-lg shadow-[#f5d076]/20 cursor-pointer"
+                      className="liquid-glass-btn liquid-glass-iris inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold cursor-pointer"
                     >
                       <Play className="w-4 h-4 fill-current" />
-                      <span>Start Mode 2.0 Session ({sessionConfig.roundCount})</span>
+                      <span>Start Story Context ({sessionConfig.roundCount})</span>
                     </button>
                   </div>
                 </div>

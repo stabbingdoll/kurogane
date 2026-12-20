@@ -397,7 +397,7 @@ export function StageHub({
       <section className="space-y-2.5 mb-5" aria-label="Difficulty stage selection">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-medium text-[#9aa5ba]">
-            Difficulty Stage for Mode 1 &amp; Mode 3 ·{' '}
+            Difficulty Stage for Kanji Forge &amp; Kiwami Trial ·{' '}
             <span className="text-white font-semibold">{stageMeta.title}</span>{' '}
             <span className="font-[var(--font-jp)] text-[#8d98ad]" lang="ja">
               {stageMeta.japaneseTitle}
@@ -486,21 +486,21 @@ export function StageHub({
         aria-label="Training modes"
         className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 items-stretch"
       >
-        {/* MODE 1: MEANING CHALLENGE */}
-        <div className="squircle-panel p-5 sm:p-6 border border-[#e05246]/35 bg-gradient-to-br from-[#1f151b] via-[#151924] to-[#111520] flex flex-col justify-between gap-4 shadow-xl shadow-black/25">
+        {/* CARD 1: KANJI FORGE (MEANING CHALLENGE) */}
+        <div className="squircle-panel p-5 sm:p-6 border border-[#a855f7]/30 bg-gradient-to-br from-[#191526] via-[#151824] to-[#111520] flex flex-col justify-between gap-4 shadow-xl shadow-black/25">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#e05246]/18 text-[#ff8e84] border border-[#e05246]/35">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#a855f7]/16 text-[#d8b4fe] border border-[#a855f7]/35">
                   <Flame className="w-3.5 h-3.5" />
-                  Mode 1
+                  Core Forge
                 </span>
                 <span className="text-[11px] font-mono text-[#a7b2c6] px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08]">
                   {stageMeta.title}
                 </span>
               </div>
 
-              {/* Compact Mode 1 Round Selector */}
+              {/* Compact Kanji Forge Round Selector */}
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-[#8994a9]">Rounds</span>
                 <div className="flex items-center gap-0.5 p-0.5 rounded-[10px] bg-[#0c0f16] border border-white/[0.08]">
@@ -512,7 +512,7 @@ export function StageHub({
                       onClick={() => handleSelectRounds(selectedStage, n)}
                       className={`px-2 py-0.5 text-[11px] font-mono tabular-nums rounded-[7px] transition-colors cursor-pointer ${
                         activeRoundCount === n
-                          ? 'bg-[#e05246]/25 text-white font-semibold'
+                          ? 'bg-[#a855f7]/28 text-white font-semibold'
                           : 'text-[#8994a9] hover:text-white'
                       }`}
                     >
@@ -526,9 +526,9 @@ export function StageHub({
             <div>
               <div className="flex items-baseline gap-2.5 flex-wrap">
                 <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
-                  Meaning Challenge
+                  Kanji Forge
                 </h2>
-                <span className="font-[var(--font-jp)] text-xs text-[#d68c85]" lang="ja">
+                <span className="font-[var(--font-jp)] text-xs text-[#c4b5fd]" lang="ja">
                   意味鍛錬
                 </span>
               </div>
@@ -555,21 +555,21 @@ export function StageHub({
             type="button"
             data-start="true"
             onClick={() => onStartMode(selectedStage, 'mode1', activeRoundCount)}
-            className="squircle-btn w-full px-5 py-3 text-sm font-semibold text-white bg-gradient-to-r from-[#d4473c] to-[#e05b46] hover:brightness-110 shadow-lg shadow-[#e05246]/25 inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="liquid-glass-btn liquid-glass-amethyst w-full px-5 py-3 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current" />
-            Start Mode 1 · {activeRoundCount} Rounds
+            <span>Start Kanji Forge · {activeRoundCount} Rounds</span>
           </button>
         </div>
 
-        {/* MODE 2.0: LIVING CONTEXT (BISHOUJO VN SESSIONS) */}
-        <div className="squircle-panel p-5 sm:p-6 border border-[#38bdf8]/40 bg-gradient-to-br from-[#101e33] via-[#151a2a] to-[#1c1528] flex flex-col justify-between gap-4 shadow-xl shadow-[#38bdf8]/10">
+        {/* CARD 2: STORY CONTEXT (BISHOUJO VN SESSIONS) */}
+        <div className="squircle-panel p-5 sm:p-6 border border-[#818cf8]/32 bg-gradient-to-br from-[#13172c] via-[#151828] to-[#1a1529] flex flex-col justify-between gap-4 shadow-xl shadow-[#6366f1]/10">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#38bdf8]/18 text-[#7dd3fc] border border-[#38bdf8]/40">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#818cf8]/16 text-[#c7d2fe] border border-[#818cf8]/35">
                   <Layers className="w-3.5 h-3.5" />
-                  Mode 2.0
+                  Story Context
                 </span>
                 <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#f5d076]/14 text-[#f5d076] border border-[#f5d076]/30">
                   S–F Graded
@@ -588,26 +588,26 @@ export function StageHub({
             <div>
               <div className="flex items-baseline gap-2.5 flex-wrap">
                 <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
-                  Living Context
+                  Story Context
                 </h2>
-                <span className="font-[var(--font-jp)] text-xs text-[#7dd3fc]" lang="ja">
+                <span className="font-[var(--font-jp)] text-xs text-[#a5b4fc]" lang="ja">
                   美少女ストーリー
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-[#b8c6de] leading-relaxed mt-1.5">
-                Customizable Bishoujo story sessions with <span className="text-white font-medium">12 or 18 randomized kanji</span>, speed par bonuses, strict loss tracking, Type-Bar Promotion Trials, and Mode-2 Auras.
+                Customizable Bishoujo story sessions with <span className="text-white font-medium">12 or 18 randomized kanji</span>, speed par bonuses, strict loss tracking, Type-Bar Promotion Trials, and exclusive Auras.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#9ec4e6]">
-              <span className="px-2.5 py-1 rounded-[10px] bg-[#38bdf8]/10 border border-[#38bdf8]/20">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#b8c0ea]">
+              <span className="px-2.5 py-1 rounded-[10px] bg-[#818cf8]/12 border border-[#818cf8]/25">
                 {mode2SolvedWordCount} solved
               </span>
               <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08]">
                 {ALL_STARTER_WORDS.length.toLocaleString()} Bishoujo words
               </span>
               <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08]">
-                {globalStats.acquainted} Mode 1 synced
+                {globalStats.acquainted} Forge synced
               </span>
             </div>
           </div>
@@ -617,31 +617,31 @@ export function StageHub({
               type="button"
               data-testid="launch-mode2-play-btn"
               onClick={() => onOpenMode2Workspace('play')}
-              className="squircle-btn flex-1 py-3 px-4 text-sm font-semibold bg-gradient-to-r from-[#0ea5e9] to-[#38bdf8] text-[#08101c] hover:brightness-110 shadow-lg shadow-[#38bdf8]/25 inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+              className="liquid-glass-btn liquid-glass-iris flex-1 py-3 px-4 text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
-              Play Mode 2.0
+              <span>Play Story Context</span>
             </button>
             <button
               type="button"
               data-testid="launch-mode2-worlds-btn"
               onClick={() => onOpenMode2Workspace('worlds')}
-              className="squircle-btn inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold bg-white/[0.06] hover:bg-white/[0.12] border border-[#f5d076]/30 text-[#f5e7be] whitespace-nowrap cursor-pointer"
+              className="liquid-glass-btn liquid-glass-moonstone inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold whitespace-nowrap cursor-pointer"
             >
               <Compass className="w-4 h-4 text-[#f5d076]" />
-              Bishoujo Worlds
+              <span>Bishoujo Worlds</span>
             </button>
           </div>
         </div>
 
-        {/* MODE 2.5: REVERSE MATCH (RESONANCE SESSIONS) */}
-        <div className="squircle-panel p-5 sm:p-6 border border-[#22d3ee]/40 bg-gradient-to-br from-[#0e222a] via-[#131a26] to-[#171628] flex flex-col justify-between gap-4 shadow-xl shadow-[#22d3ee]/10">
+        {/* CARD 3: REVERSE RECALL (RESONANCE SESSIONS) */}
+        <div className="squircle-panel p-5 sm:p-6 border border-[#c084fc]/32 bg-gradient-to-br from-[#1c142a] via-[#161726] to-[#171528] flex flex-col justify-between gap-4 shadow-xl shadow-[#a855f7]/10">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#22d3ee]/18 text-[#67e8f9] border border-[#22d3ee]/40">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#c084fc]/16 text-[#e9d5ff] border border-[#c084fc]/35">
                   <Sparkles className="w-3.5 h-3.5" />
-                  Mode 2.5
+                  Reverse Recall
                 </span>
                 <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#f5d076]/14 text-[#f5d076] border border-[#f5d076]/30">
                   S–F Graded
@@ -657,7 +657,7 @@ export function StageHub({
                 <span
                   className={`text-[11px] font-mono tabular-nums px-2.5 py-0.5 rounded-full border ${
                     earnedMode25Count > 0
-                      ? 'bg-[#22d3ee]/14 text-[#67e8f9] border-[#22d3ee]/35'
+                      ? 'bg-[#c084fc]/14 text-[#e9d5ff] border-[#c084fc]/35'
                       : 'bg-white/[0.05] text-[#9aa5ba] border-white/[0.08]'
                   }`}
                 >
@@ -669,30 +669,30 @@ export function StageHub({
             <div>
               <div className="flex items-baseline gap-2.5 flex-wrap">
                 <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
-                  Reverse Match
+                  Reverse Recall
                 </h2>
-                <span className="font-[var(--font-jp)] text-xs text-[#67e8f9]" lang="ja">
+                <span className="font-[var(--font-jp)] text-xs text-[#d8b4fe]" lang="ja">
                   逆引き共鳴
                 </span>
               </div>
-              <p className="text-xs sm:text-sm text-[#b5cfda] leading-relaxed mt-1.5">
+              <p className="text-xs sm:text-sm text-[#c6bdd9] leading-relaxed mt-1.5">
                 Match a standalone kanji back to your earned Bishoujo sentences across <span className="text-white font-medium">4 or 6 sentence grids</span> — with speed par, Bishoujo hints, loss rematches, and Resonance Echo.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#8ad8e4]">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#d8b4fe]">
               {earnedMode25Count > 0 ? (
                 <>
-                  <span className="px-2.5 py-1 rounded-[10px] bg-[#22d3ee]/10 border border-[#22d3ee]/20">
+                  <span className="px-2.5 py-1 rounded-[10px] bg-[#c084fc]/12 border border-[#c084fc]/25">
                     {earnedMode25Count} earned sentence{earnedMode25Count === 1 ? '' : 's'} ready
                   </span>
-                  <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08]">
+                  <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08] text-[#b4bfd2]">
                     4 / 6 sentence decks
                   </span>
                 </>
               ) : (
                 <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08] text-[#9aa5ba]">
-                  Win a Mode 2.0 sentence to start earning reverse cards
+                  Win a Story Context sentence to start earning reverse cards
                 </span>
               )}
             </div>
@@ -702,21 +702,21 @@ export function StageHub({
             type="button"
             data-testid="launch-mode25-btn"
             onClick={() => onOpenMode2Workspace('mode25')}
-            className="squircle-btn w-full py-3 px-4 text-sm font-semibold bg-gradient-to-r from-[#0891b2] to-[#22d3ee] text-[#051318] hover:brightness-110 shadow-lg shadow-[#22d3ee]/25 inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+            className="liquid-glass-btn liquid-glass-orchid w-full py-3 px-4 text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
           >
             <Sparkles className="w-4 h-4" />
-            Play Mode 2.5
+            <span>Play Reverse Recall</span>
           </button>
         </div>
 
-        {/* MODE 3: KIWAMI MASTERY CRUCIBLE */}
-        <div className="squircle-panel p-5 sm:p-6 border border-[#d9a441]/35 bg-gradient-to-br from-[#1f1a11] via-[#151822] to-[#111520] flex flex-col justify-between gap-4 shadow-xl shadow-black/25">
+        {/* CARD 4: KIWAMI MASTERY TRIAL */}
+        <div className="squircle-panel p-5 sm:p-6 border border-[#d9a441]/30 bg-gradient-to-br from-[#1b1724] via-[#161722] to-[#111520] flex flex-col justify-between gap-4 shadow-xl shadow-black/25">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#d9a441]/18 text-[#f5d076] border border-[#d9a441]/35">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#d9a441]/16 text-[#f5d076] border border-[#d9a441]/35">
                   <Award className="w-3.5 h-3.5" />
-                  Mode 3
+                  Mastery Trial
                 </span>
                 <span className="text-[11px] font-mono text-[#a7b2c6] px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08]">
                   {stageMeta.title}
@@ -742,7 +742,7 @@ export function StageHub({
                 </h2>
               </div>
               <p className="text-xs sm:text-sm text-[#aeb8cc] leading-relaxed mt-1.5">
-                3-phase crucible testing multi-pronunciation Reading Shifts, Stroke Craft accuracy, and Zero-Aid Synthesis. Triggers after ≥85% in Mode 1 &amp; ≥80% across Mode 2 sentences.
+                3-phase crucible testing multi-pronunciation Reading Shifts, Stroke Craft accuracy, and Zero-Aid Synthesis. Triggers after ≥85% in Kanji Forge &amp; ≥80% in Story Context.
               </p>
             </div>
 
@@ -754,7 +754,7 @@ export function StageHub({
                 ? `All eligible kanji sealed · ${activeStats.mastered} mastered`
                 : mode3Unlocked
                   ? `${activeStats.unsealedEligible} unsealed eligible · ${activeStats.mastered} mastered`
-                  : 'Reach ≥85% avg (3× right) in Mode 1 & ≥80% across 2 sentences in Mode 2'}
+                  : 'Reach ≥85% avg (3× right) in Kanji Forge & ≥80% across 2 sentences in Story Context'}
             </div>
           </div>
 
@@ -769,13 +769,15 @@ export function StageHub({
                 Math.min(5, allEligibleSealed ? activeStats.mode3Ready : activeStats.unsealedEligible)
               )
             }
-            className="squircle-btn w-full px-5 py-3 text-sm font-semibold bg-gradient-to-r from-[#c49234] to-[#e0b254] text-[#0c0e14] hover:brightness-105 disabled:opacity-35 disabled:text-[#c7d0e0] disabled:from-[#232836] disabled:to-[#232836] whitespace-nowrap cursor-pointer disabled:cursor-default"
+            className="liquid-glass-btn liquid-glass-dusk w-full px-5 py-3 text-sm font-semibold whitespace-nowrap cursor-pointer disabled:cursor-default"
           >
-            {!mode3Unlocked
-              ? 'Locked — Earn Mode 1 & Mode 2 Mastery'
-              : allEligibleSealed
-                ? 'Replay Mastered Trial'
-                : 'Enter Kiwami Trial 「極」'}
+            <span>
+              {!mode3Unlocked
+                ? 'Locked — Earn Forge & Story Mastery'
+                : allEligibleSealed
+                  ? 'Replay Mastered Trial'
+                  : 'Enter Kiwami Trial 「極」'}
+            </span>
           </button>
         </div>
       </section>
