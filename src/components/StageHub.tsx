@@ -7,6 +7,7 @@ import {
   Flame,
   Layers,
   Lock,
+  Palette,
   Play,
   RotateCcw,
   Sparkles,
@@ -25,6 +26,7 @@ import {
   isKanjiMode3Eligible,
   SPECIALIZED_UNLOCK_THRESHOLD,
 } from '../engine/scoring';
+import { UI_SKIN_ORDER, UI_SKINS, UiSkinId } from '../engine/uiSkin';
 import { GameMode, PlayerSaveData, StageNumber } from '../types/kanji';
 import { HeroineCircleAvatar } from './HeroineAvatarBadge';
 import { Mode2WorkspaceTab } from './Mode2Workspace';
@@ -39,7 +41,8 @@ interface StageHubProps {
   onStartSpecialized: () => void;
   onOpenCodex: () => void;
   onOpenAuraShowcase: () => void;
-  onOpenReflectPreview?: () => void;
+  activeSkin: UiSkinId;
+  onSelectSkin: (skin: UiSkinId) => void;
   onExportSave: () => void;
   onImportSave: (jsonText: string) => boolean;
   onResetProgress: () => void;
@@ -75,7 +78,8 @@ export function StageHub({
   onStartSpecialized,
   onOpenCodex,
   onOpenAuraShowcase,
-  onOpenReflectPreview,
+  activeSkin,
+  onSelectSkin,
   onExportSave,
   onImportSave,
   onResetProgress,
@@ -263,6 +267,36 @@ export function StageHub({
             <BookOpen className="w-4 h-4 text-[#f5d076]" />
             Codex &amp; {LEXICON_TOTAL_COUNT.toLocaleString()} Lexicon
           </button>
+
+          {/* Live Skin Switcher Pill */}
+          <div
+            data-testid="skin-switcher"
+            role="group"
+            aria-label="Select UI skin"
+            className="inline-flex items-center gap-0.5 p-1 rounded-full bg-white/[0.04] border border-white/[0.10]"
+          >
+            {UI_SKIN_ORDER.map((skinId) => {
+              const skin = UI_SKINS[skinId];
+              const isSelected = activeSkin === skinId;
+              return (
+                <button
+                  key={skinId}
+                  type="button"
+                  data-testid={`skin-option-${skinId}`}
+                  aria-pressed={isSelected}
+                  title={skin.tagline}
+                  onClick={() => onSelectSkin(skinId)}
+                  className={`px-3 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#712fff]/40 text-white border border-[#cfb8ff]/45'
+                      : 'text-[#9aa5ba] hover:text-white border border-transparent'
+                  }`}
+                >
+                  {skin.shortName}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -803,17 +837,14 @@ export function StageHub({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {onOpenReflectPreview && (
-            <button
-              type="button"
-              data-testid="open-reflect-preview-btn"
-              onClick={onOpenReflectPreview}
-              className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#712fff]/14 hover:bg-[#712fff]/24 border border-[#ba9cff]/30 text-[#d8c4ff] hover:text-white whitespace-nowrap cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#ba9cff]" />
-              UI Lab · Reflect Preview
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => onSelectSkin(activeSkin === 'reflect' ? 'classic' : 'reflect')}
+            className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#712fff]/14 hover:bg-[#712fff]/24 border border-[#ba9cff]/30 text-[#d8c4ff] hover:text-white whitespace-nowrap cursor-pointer"
+          >
+            <Palette className="w-3.5 h-3.5 text-[#ba9cff]" />
+            Skin: {UI_SKINS[activeSkin].name}
+          </button>
 
           <button
             type="button"

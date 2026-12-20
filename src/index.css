@@ -653,6 +653,65 @@
   );
 }
 
+/* =========================================================================
+   GLOBAL [data-skin="reflect"] APPLICATION OVERRIDES
+   Applies Reflect's Cosmic Obsidian + Violet Glass aesthetic to ALL arenas,
+   Story Context, Reverse Recall, Bishoujo Worlds, Kiwami Trial, & Modals!
+   ========================================================================= */
+.metallic-canvas[data-skin="reflect"] {
+  background-color: #030014;
+  color: #f4f0ff;
+  background-image:
+    radial-gradient(ellipse 85% 55% at 50% -10%, rgba(148, 101, 255, 0.17), transparent 64%),
+    radial-gradient(ellipse 52% 42% at 86% 20%, rgba(113, 47, 255, 0.10), transparent 60%),
+    radial-gradient(ellipse 58% 48% at 14% 86%, rgba(186, 156, 255, 0.07), transparent 62%),
+    linear-gradient(165deg, #05011c 0%, #030014 52%, #070221 100%);
+}
+
+[data-skin="reflect"] .squircle-panel {
+  border-radius: 22px;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  background:
+    radial-gradient(72% 48% at 50% 0%, rgba(168, 127, 255, 0.08), rgba(168, 127, 255, 0)),
+    rgba(6, 2, 26, 0.86);
+  border-color: rgba(207, 184, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(207, 184, 255, 0.14),
+    0 24px 56px -24px rgba(0, 0, 0, 0.88);
+}
+
+[data-skin="reflect"] .squircle-card {
+  border-radius: 18px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  background:
+    radial-gradient(60% 115% at 65% -28%, rgba(120, 123, 255, 0.10), rgba(120, 123, 255, 0)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0) 52%, rgba(186, 156, 255, 0.04)),
+    rgba(8, 3, 30, 0.80);
+  border-color: rgba(243, 238, 255, 0.095);
+  box-shadow:
+    inset 0 1px 0 rgba(207, 184, 255, 0.10),
+    0 14px 32px -18px rgba(0, 0, 0, 0.82);
+}
+
+[data-skin="reflect"] .squircle-card-interactive:hover:not(:disabled) {
+  border-color: rgba(186, 156, 255, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(207, 184, 255, 0.22),
+    0 18px 38px -18px rgba(113, 47, 255, 0.32);
+}
+
+[data-skin="reflect"] .kanji-monolith {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(186, 156, 255, 0.14), transparent 62%),
+    linear-gradient(170deg, #0c0529 0%, #040116 100%);
+  border-color: rgba(207, 184, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(207, 184, 255, 0.18),
+    0 24px 64px -24px rgba(113, 47, 255, 0.35);
+}
+
 .kanji-monolith {
   border-radius: 30px;
   background:
