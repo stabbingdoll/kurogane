@@ -1,0 +1,613 @@
+import { STAGE_METADATA } from '../data/kanjiCatalog';
+import { KanjiEntry, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
+import {
+  KanjiPsychometricStatus,
+  KanjiPsychometricSummary,
+  MODE2_PSYCHOMETRIC_CONFIG,
+} from './mode2Psychometrics';
+import { shuffleArray } from './scheduler';
+
+export type Mode1SessionDifficulty = 'guided' | 'adaptive' | 'hard';
+export type Mode1ChoiceDensity = 'stage' | 12 | 16;
+export type Mode1FocusMode = 'smart_fsrs' | 'weak_rescue' | 'new_discovery' | 'review_spaced';
+
+export interface Mode1SessionConfig {
+  roundCount: number;
+  difficulty: Mode1SessionDifficulty;
+  choiceDensity: Mode1ChoiceDensity;
+  focusMode: Mode1FocusMode;
+  selectAllEnabled: boolean;
+}
+
+export const MODE1_ROUND_OPTIONS = [5, 8, 10, 12, 15, 20] as const;
+
+export const DEFAULT_MODE1_SESSION_CONFIG: Mode1SessionConfig = {
+  roundCount: 10,
+  difficulty: 'adaptive',
+  choiceDensity: 'stage',
+  focusMode: 'smart_fsrs',
+  selectAllEnabled: true,
+};
+
+const MODE1_PREFS_KEY = 'kurogane_mode1_session_prefs_v1';
+
+export function loadMode1SessionPrefs(): Mode1SessionConfig {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return DEFAULT_MODE1_SESSION_CONFIG;
+    }
+    const raw = window.localStorage.getItem(MODE1_PREFS_KEY);
+    if (!raw) return DEFAULT_MODE1_SESSION_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<Mode1SessionConfig>;
+    const allowedRounds = new Set<number>(MODE1_ROUND_OPTIONS);
+    const roundCount = allowedRounds.has(Number(parsed.roundCount))
+      ? Number(parsed.roundCount)
+      : DEFAULT_MODE1_SESSION_CONFIG.roundCount;
+    const difficulty: Mode1SessionDifficulty =
+      parsed.difficulty === 'guided' ||
+      parsed.difficulty === 'adaptive' ||
+      parsed.difficulty === 'hard'
+        ? parsed.difficulty
+        : DEFAULT_MODE1_SESSION_CONFIG.difficulty;
+    const choiceDensity: Mode1ChoiceDensity =
+      parsed.choiceDensity === 12 || parsed.choiceDensity === 16 ? parsed.choiceDensity : 'stage';
+    const focusMode: Mode1FocusMode =
+      parsed.focusMode === 'weak_rescue' ||
+      parsed.focusMode === 'new_discovery' ||
+      parsed.focusMode === 'review_spaced' ||
+      parsed.focusMode === 'smart_fsrs'
+        ? parsed.focusMode
+        : 'smart_fsrs';
+    return {
+      roundCount,
+      difficulty,
+      choiceDensity,
+      focusMode,
+      selectAllEnabled:
+        typeof parsed.selectAllEnabled === 'boolean' ? parsed.selectAllEnabled : true,
+    };
+  } catch {
+    return DEFAULT_MODE1_SESSION_CONFIG;
+  }
+}
+
+export function saveMode1SessionPrefs(cfg: Mode1SessionConfig): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(MODE1_PREFS_KEY, JSON.stringify(cfg));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function resolveMode1ChoiceCount(stage: StageNumber, density: Mode1ChoiceDensity): number {
+  if (density === 12) return 12;
+  if (density === 16) return 16;
+  return STAGE_METADATA[stage].mode1ChoiceCount;
+}
+
+export function getMode1MaxAttempts(difficulty: Mode1SessionDifficulty): number {
+  return difficulty === 'hard' ? 2 : 3;
+}
+
+/**
+ * Hick–Hyman + Visual Search Par Time (ms) scaled to choice count n:
+ * 6 opts -> ~3.45s | 10 opts -> ~4.30s | 12 opts -> ~4.69s | 16 opts -> ~5.42s
+ */
+export function computeMode1ParMs(choiceCount: number): number {
+  const n = Math.max(4, Math.min(20, Math.round(choiceCount || 6)));
+  const sec = 1.35 + 0.45 * Math.log2(n + 1) + 0.14 * n;
+  return Math.round(sec * 1000);
+}
+
+/**
+ * Shannon Information Difficulty Multiplier relative to stage baseline:
+ * Rewards denser meaning grids (12 / 16 choices) where guessing odds drop sharply.
+ */
+export function computeMode1ChoiceMultiplier(
+  choiceCount: number,
+  baselineCount: number = 6
+): number {
+  const n = Math.max(4, choiceCount);
+  const base = Math.max(4, baselineCount);
+  if (n <= base) return 1.0;
+  const entropyRatio = Math.log2(n) / Math.log2(base);
+  const raw = 1 + 0.72 * Math.max(0, entropyRatio - 1);
+  return Number(Math.max(1.0, Math.min(1.5, raw)).toFixed(2));
+}
+
+export interface Mode1PsychometricEvaluation {
+  baseScore: number; // 0..100 (strictly 0 on loss/give-up)
+  speedBonus: number; // 0..20 (ONLY on 1st-try hintless clean solves)
+  totalScore: number; // baseScore + speedBonus
+  maxScore: number;
+  parMs: number;
+  paceRatio: number;
+  choiceMultiplier: number;
+  difficultyMultiplier: number;
+  lost: boolean;
+  gaveUp: boolean;
+  label: string;
+  tier: 'perfect' | 'great' | 'good' | 'recover' | 'skipped';
+}
+
+/**
+ * Evaluates a Mode 1 round using Pretesting / Productive Failure, Hick–Hyman speed par,
+ * real loss consequences (0 pts / 0 XP on exhausting attempts or giving up), and Shannon scaling.
+ */
+export function evaluateMode1PsychometricRound(params: {
+  wrongAttempts: number;
+  hintsUsed: number;
+  lost: boolean;
+  gaveUp: boolean;
+  elapsedMs: number;
+  choiceCount: number;
+  baselineChoiceCount: number;
+  difficulty: Mode1SessionDifficulty;
+}): Mode1PsychometricEvaluation {
+  const maxAttempts = getMode1MaxAttempts(params.difficulty);
+  const parMs = computeMode1ParMs(params.choiceCount);
+  const safeElapsed = Math.max(350, Math.min(60000, Math.round(params.elapsedMs || parMs)));
+  const paceRatio = Number((safeElapsed / Math.max(1, parMs)).toFixed(2));
+  const choiceMultiplier = computeMode1ChoiceMultiplier(
+    params.choiceCount,
+    params.baselineChoiceCount
+  );
+  const difficultyMultiplier =
+    params.difficulty === 'hard' ? 1.35 : params.difficulty === 'guided' ? 0.92 : 1.0;
+
+  if (params.lost || params.gaveUp || params.wrongAttempts >= maxAttempts) {
+    return {
+      baseScore: 0,
+      speedBonus: 0,
+      totalScore: 0,
+      maxScore: 100,
+      parMs,
+      paceRatio,
+      choiceMultiplier,
+      difficultyMultiplier,
+      lost: true,
+      gaveUp: params.gaveUp,
+      label: params.gaveUp ? 'Gave Up · 0 pts' : `Lost · ${maxAttempts} Misses`,
+      tier: 'skipped',
+    };
+  }
+
+  const misses = Math.max(0, params.wrongAttempts);
+  let baseScore =
+    maxAttempts === 2
+      ? misses === 0
+        ? 100
+        : 60
+      : misses === 0
+        ? 100
+        : misses === 1
+          ? 65
+          : 35;
+
+  if (misses === 0 && params.hintsUsed > 0) {
+    baseScore = Math.max(68, baseScore - params.hintsUsed * 10);
+  } else if (misses > 0 && params.hintsUsed > 0) {
+    baseScore = Math.max(25, baseScore - params.hintsUsed * 6);
+  }
+
+  // Speed Par Bonus (+0..20) awarded strictly on 1st-try hintless clean solves
+  let speedBonus = 0;
+  if (misses === 0 && params.hintsUsed === 0) {
+    const zeroMs = parMs * MODE2_PSYCHOMETRIC_CONFIG.speedZeroMultiplier;
+    if (safeElapsed <= parMs) {
+      speedBonus = MODE2_PSYCHOMETRIC_CONFIG.maxSpeedBonus;
+    } else if (safeElapsed < zeroMs) {
+      const ratio = (zeroMs - safeElapsed) / Math.max(1, zeroMs - parMs);
+      speedBonus = Math.round(
+        MODE2_PSYCHOMETRIC_CONFIG.maxSpeedBonus * Math.max(0, Math.min(1, ratio))
+      );
+    }
+  }
+
+  let label = misses === 1 ? 'Recovered (2nd Try)' : 'Clutch Save (3rd Try)';
+  let tier: Mode1PsychometricEvaluation['tier'] = misses === 1 ? 'good' : 'recover';
+
+  if (misses === 0) {
+    if (speedBonus >= 14) {
+      label = 'Lightning Recall';
+      tier = 'perfect';
+    } else if (params.hintsUsed === 0) {
+      label = 'Flawless First Try';
+      tier = 'perfect';
+    } else {
+      label = 'Guided Insight';
+      tier = 'great';
+    }
+  }
+
+  return {
+    baseScore,
+    speedBonus,
+    totalScore: baseScore + speedBonus,
+    maxScore: 100,
+    parMs,
+    paceRatio,
+    choiceMultiplier,
+    difficultyMultiplier,
+    lost: false,
+    gaveUp: false,
+    label,
+    tier,
+  };
+}
+
+/**
+ * Updates Beta–Binomial Bayesian knowledge, EWMA misses/pace, and FSRS memory stability/difficulty
+ * after every Mode 1 round.
+ */
+export function updateMode1KanjiPsychometrics(params: {
+  prev?: KanjiProgress;
+  wrongAttempts: number;
+  lost: boolean;
+  gaveUp: boolean;
+  hintsUsed: number;
+  paceRatio: number;
+}): {
+  alpha: number;
+  beta: number;
+  ewmaMisses: number;
+  ewmaPaceRatio: number;
+  stabilityDays: number;
+  difficulty: number;
+} {
+  const cfg = MODE2_PSYCHOMETRIC_CONFIG;
+  const p = params.prev;
+
+  const prevAlpha =
+    typeof p?.mode1BetaAlpha === 'number' && p.mode1BetaAlpha > 0
+      ? p.mode1BetaAlpha
+      : cfg.priorAlpha + Math.min(4, (p?.correctCount ?? 0) * 0.45);
+  const prevBeta =
+    typeof p?.mode1BetaBeta === 'number' && p.mode1BetaBeta > 0
+      ? p.mode1BetaBeta
+      : cfg.priorBeta + Math.min(4, ((p?.wrongCount ?? 0) + (p?.skipCount ?? 0)) * 0.35);
+
+  let ev: { alpha: number; beta: number } = cfg.evidenceLoss;
+  if (!params.lost && !params.gaveUp) {
+    if (params.wrongAttempts === 0) {
+      ev = params.hintsUsed > 0 ? { alpha: 0.72, beta: 0.28 } : cfg.evidenceCleanFirstTry;
+    } else if (params.wrongAttempts === 1) {
+      ev = cfg.evidenceSecondTry;
+    } else {
+      ev = cfg.evidenceThirdTry;
+    }
+  }
+
+  const alpha = Number((prevAlpha + ev.alpha).toFixed(3));
+  const beta = Number((prevBeta + ev.beta).toFixed(3));
+
+  const observedMisses = params.lost || params.gaveUp ? 3 : Math.min(3, Math.max(0, params.wrongAttempts));
+  const hasPrev = (p?.seenCount ?? 0) > 0 && typeof p?.mode1EwmaMisses === 'number';
+  const ewmaMisses = Number(
+    (hasPrev
+      ? (p!.mode1EwmaMisses as number) * (1 - cfg.ewmaLambda) + observedMisses * cfg.ewmaLambda
+      : observedMisses
+    ).toFixed(3)
+  );
+
+  const clampedPace = Math.max(0.2, Math.min(4.0, params.paceRatio || 1.0));
+  const hasPrevPace = (p?.seenCount ?? 0) > 0 && typeof p?.mode1EwmaPaceRatio === 'number';
+  const ewmaPaceRatio = Number(
+    (hasPrevPace
+      ? (p!.mode1EwmaPaceRatio as number) * (1 - cfg.ewmaLambda) + clampedPace * cfg.ewmaLambda
+      : clampedPace
+    ).toFixed(3)
+  );
+
+  const prevS =
+    typeof p?.mode1FsrsStabilityDays === 'number' && p.mode1FsrsStabilityDays > 0
+      ? p.mode1FsrsStabilityDays
+      : cfg.initialStabilityDays;
+  const prevD =
+    typeof p?.mode1FsrsDifficulty === 'number' && p.mode1FsrsDifficulty > 0
+      ? p.mode1FsrsDifficulty
+      : cfg.initialDifficulty;
+
+  let nextS = prevS;
+  let nextD = prevD;
+
+  if (params.lost || params.gaveUp) {
+    nextS = Math.max(cfg.minStabilityDays, prevS * 0.35);
+    nextD = Math.min(10, prevD + 1.35);
+  } else if (params.wrongAttempts === 0 && params.hintsUsed === 0) {
+    if (clampedPace <= 1.2) {
+      nextS = Math.min(cfg.maxStabilityDays, prevS * (2.05 + 0.45 * (1 - prevD / 12)));
+      nextD = Math.max(1, prevD - 0.55);
+    } else {
+      nextS = Math.min(cfg.maxStabilityDays, prevS * (1.55 + 0.35 * (1 - prevD / 12)));
+      nextD = Math.max(1, prevD - 0.28);
+    }
+  } else {
+    nextS = Math.min(cfg.maxStabilityDays, prevS * 1.15);
+    nextD = Math.min(10, prevD + (params.wrongAttempts > 0 ? 0.35 : 0.1));
+  }
+
+  return {
+    alpha,
+    beta,
+    ewmaMisses,
+    ewmaPaceRatio,
+    stabilityDays: Number(nextS.toFixed(2)),
+    difficulty: Number(nextD.toFixed(2)),
+  };
+}
+
+/**
+ * Complete Bayesian + EWMA + FSRS diagnostic summary for any Kanji in Mode 1.
+ */
+export function evaluateMode1KanjiPsychometrics(
+  progress?: KanjiProgress,
+  nowMs: number = Date.now()
+): KanjiPsychometricSummary {
+  const cfg = MODE2_PSYCHOMETRIC_CONFIG;
+  const attempts = progress?.seenCount ?? 0;
+
+  if (!progress || attempts === 0) {
+    return {
+      status: 'unassessed',
+      statusLabel: 'New',
+      accentHex: '#94a3b8',
+      posteriorRecall: 0.5,
+      recallPct: 50,
+      conservativeLowerBound: 0.18,
+      alpha: cfg.priorAlpha,
+      beta: cfg.priorBeta,
+      effectiveSamples: 0,
+      attempts: 0,
+      lossCount: 0,
+      lossRatePct: 0,
+      consecutiveLosses: 0,
+      firstTryAccuracyPct: 0,
+      ewmaMisses: 0,
+      ewmaPaceRatio: 1.0,
+      stabilityDays: cfg.initialStabilityDays,
+      difficulty: cfg.initialDifficulty,
+      retrievability: 1.0,
+      summaryLine: 'First encounter in Kanji Forge',
+    };
+  }
+
+  const alpha =
+    typeof progress.mode1BetaAlpha === 'number' && progress.mode1BetaAlpha > 0
+      ? progress.mode1BetaAlpha
+      : cfg.priorAlpha + progress.correctCount * 0.75;
+  const beta =
+    typeof progress.mode1BetaBeta === 'number' && progress.mode1BetaBeta > 0
+      ? progress.mode1BetaBeta
+      : cfg.priorBeta + (progress.wrongCount + progress.skipCount) * 0.65;
+
+  const total = alpha + beta;
+  const posteriorRecall = alpha / Math.max(0.001, total);
+  const variance = (alpha * beta) / (total * total * (total + 1));
+  const conservativeLowerBound = Math.max(0, posteriorRecall - 1.28 * Math.sqrt(variance));
+  const recallPct = Math.round(posteriorRecall * 100);
+
+  const lossCount = (progress.mode1LossCount ?? 0) + progress.skipCount;
+  const lossRatePct = Math.round((lossCount / Math.max(1, attempts)) * 100);
+  const consecutiveLosses = progress.mode1ConsecutiveLosses ?? progress.consecutiveFailures;
+  const firstTryCount = progress.mode1FirstTryCorrect ?? progress.noAidCleanCount;
+  const firstTryAccuracyPct = Math.round((firstTryCount / Math.max(1, attempts)) * 100);
+
+  const ewmaMisses =
+    typeof progress.mode1EwmaMisses === 'number'
+      ? progress.mode1EwmaMisses
+      : Number(((progress.wrongCount + progress.skipCount) / Math.max(1, attempts)).toFixed(2));
+  const ewmaPaceRatio = progress.mode1EwmaPaceRatio ?? 1.0;
+
+  const stabilityDays = progress.mode1FsrsStabilityDays ?? cfg.initialStabilityDays;
+  const difficulty = progress.mode1FsrsDifficulty ?? cfg.initialDifficulty;
+  const elapsedDays =
+    progress.lastSeenAt > 0 ? Math.max(0, (nowMs - progress.lastSeenAt) / 86_400_000) : 0;
+  const retrievability = Number(
+    (1 / (1 + elapsedDays / Math.max(0.1, 9 * stabilityDays))).toFixed(3)
+  );
+
+  let status: KanjiPsychometricStatus = 'learning';
+  let statusLabel = 'Learning';
+  let accentHex = '#38bdf8';
+
+  if (
+    consecutiveLosses >= 2 ||
+    (attempts >= 2 && (posteriorRecall < 0.45 || ewmaMisses >= 1.75))
+  ) {
+    status = 'failing';
+    statusLabel = 'Failing';
+    accentHex = '#fb7185';
+  } else if (attempts >= 1 && (posteriorRecall < 0.65 || ewmaMisses >= 0.9 || consecutiveLosses >= 1)) {
+    status = 'shaky';
+    statusLabel = 'Shaky';
+    accentHex = '#fbbf24';
+  } else if (attempts >= 3 && posteriorRecall >= 0.82 && ewmaMisses <= 0.35 && consecutiveLosses === 0) {
+    status = 'solid';
+    statusLabel = 'Solid';
+    accentHex = '#34d399';
+  }
+
+  const summaryLine =
+    status === 'failing'
+      ? `Failing · ${recallPct}% recall · ${ewmaMisses.toFixed(1)} avg misses`
+      : status === 'shaky'
+        ? `Shaky · ${recallPct}% recall · ${ewmaMisses.toFixed(1)} avg misses`
+        : status === 'solid'
+          ? `Solid · ${recallPct}% recall · S=${stabilityDays.toFixed(1)}d`
+          : `Learning · ${recallPct}% recall · S=${stabilityDays.toFixed(1)}d`;
+
+  return {
+    status,
+    statusLabel,
+    accentHex,
+    posteriorRecall,
+    recallPct,
+    conservativeLowerBound,
+    alpha,
+    beta,
+    effectiveSamples: Math.max(0, Number((total - (cfg.priorAlpha + cfg.priorBeta)).toFixed(1))),
+    attempts,
+    lossCount,
+    lossRatePct,
+    consecutiveLosses,
+    firstTryAccuracyPct,
+    ewmaMisses,
+    ewmaPaceRatio,
+    stabilityDays,
+    difficulty,
+    retrievability,
+    summaryLine,
+  };
+}
+
+/**
+ * Smart FSRS + Bayesian + EWMA Queue Builder for Mode 1 honoring the learner's pre-game Focus Mode.
+ */
+export function buildMode1SmartQueue(
+  stageKanji: KanjiEntry[],
+  progressMap: Record<string, KanjiProgress>,
+  config: Mode1SessionConfig,
+  nowMs: number = Date.now(),
+  rng: () => number = Math.random
+): KanjiEntry[] {
+  const count = Math.min(config.roundCount, stageKanji.length);
+  const scored: Array<{ kanji: KanjiEntry; priority: number; seen: boolean; weak: boolean }> = [];
+
+  for (const k of stageKanji) {
+    const p = progressMap[k.char];
+    const seen = Boolean(p && p.seenCount > 0);
+    const diag = evaluateMode1KanjiPsychometrics(p, nowMs);
+    const weak = diag.status === 'failing' || diag.status === 'shaky';
+    const jitter = (rng() - 0.5) * 5;
+
+    let priority = 50;
+    if (!seen) {
+      priority =
+        config.focusMode === 'new_discovery'
+          ? 125
+          : config.focusMode === 'weak_rescue'
+            ? 25
+            : config.focusMode === 'review_spaced'
+              ? 18
+              : 58;
+    } else {
+      const recallDeficit = (1 - diag.posteriorRecall) * 55;
+      const forgettingUrgency = (1 - diag.retrievability) * 48;
+      const missPenalty = Math.min(35, diag.ewmaMisses * 18) + diag.consecutiveLosses * 14;
+      const masteryDamp = p?.mastered ? 24 : 0;
+      const base = 36 + recallDeficit + forgettingUrgency + missPenalty - masteryDamp;
+
+      if (config.focusMode === 'weak_rescue') {
+        priority = base + (weak ? 55 : -10);
+      } else if (config.focusMode === 'review_spaced') {
+        priority = base + forgettingUrgency * 0.7 + 25;
+      } else if (config.focusMode === 'new_discovery') {
+        priority = base * 0.5;
+      } else {
+        // smart_fsrs
+        priority = base;
+      }
+    }
+
+    scored.push({ kanji: k, priority: priority + jitter, seen, weak });
+  }
+
+  if (config.focusMode === 'smart_fsrs') {
+    const seenItems = scored.filter((x) => x.seen).sort((a, b) => b.priority - a.priority);
+    const unseenItems = shuffleArray(
+      scored.filter((x) => !x.seen),
+      rng
+    );
+    if (seenItems.length === 0) {
+      return unseenItems.slice(0, count).map((x) => x.kanji);
+    }
+    const desiredNew = unseenItems.length > 0 ? Math.max(2, Math.round(count * 0.35)) : 0;
+    const actualNew = Math.min(desiredNew, unseenItems.length);
+    const actualRev = Math.min(count - actualNew, seenItems.length);
+    const fill = count - actualNew - actualRev;
+    return shuffleArray(
+      [
+        ...seenItems.slice(0, actualRev).map((x) => x.kanji),
+        ...unseenItems.slice(0, actualNew + fill).map((x) => x.kanji),
+      ],
+      rng
+    );
+  }
+
+  scored.sort((a, b) => b.priority - a.priority);
+  return shuffleArray(scored.slice(0, count).map((x) => x.kanji), rng);
+}
+
+export interface Mode1SessionGradeReport {
+  grade: 'S' | 'A' | 'B' | 'C' | 'D' | 'F';
+  gradeLabel: string;
+  accentHex: string;
+  avgScore: number;
+  lostCount: number;
+  perfectCount: number;
+  avgMisses: number;
+  speedBonusTotal: number;
+}
+
+export function computeMode1SessionGrade(results: RoundResultItem[]): Mode1SessionGradeReport {
+  if (results.length === 0) {
+    return {
+      grade: 'C',
+      gradeLabel: 'Unscored',
+      accentHex: '#94a3b8',
+      avgScore: 0,
+      lostCount: 0,
+      perfectCount: 0,
+      avgMisses: 0,
+      speedBonusTotal: 0,
+    };
+  }
+  const totalScore = results.reduce((s, r) => s + r.score, 0);
+  const avgScore = Math.round(totalScore / results.length);
+  const lostCount = results.filter((r) => r.lost || r.skipped || r.score === 0).length;
+  const perfectCount = results.filter((r) => !r.lost && !r.skipped && r.wrongAttempts === 0 && r.score >= 95).length;
+  const totalMisses = results.reduce((s, r) => s + r.wrongAttempts, 0);
+  const avgMisses = Number((totalMisses / results.length).toFixed(2));
+  const speedBonusTotal = results.reduce((s, r) => s + (r.speedBonus ?? 0), 0);
+
+  const lossRatio = lostCount / results.length;
+  let grade: Mode1SessionGradeReport['grade'] = 'F';
+  let gradeLabel = 'Needs Forge';
+  let accentHex = '#fb7185';
+
+  if (avgScore >= 96 && lostCount === 0) {
+    grade = 'S';
+    gradeLabel = 'Sovereign Recall';
+    accentHex = '#fef08a';
+  } else if (avgScore >= 86 && lossRatio <= 0.12) {
+    grade = 'A';
+    gradeLabel = 'Razor Fluency';
+    accentHex = '#34d399';
+  } else if (avgScore >= 74 && lossRatio <= 0.25) {
+    grade = 'B';
+    gradeLabel = 'Steady Temper';
+    accentHex = '#38bdf8';
+  } else if (avgScore >= 60) {
+    grade = 'C';
+    gradeLabel = 'Forging Ahead';
+    accentHex = '#a78bfa';
+  } else if (avgScore >= 42) {
+    grade = 'D';
+    gradeLabel = 'Rough Iron';
+    accentHex = '#fb923c';
+  }
+
+  return {
+    grade,
+    gradeLabel,
+    accentHex,
+    avgScore,
+    lostCount,
+    perfectCount,
+    avgMisses,
+    speedBonusTotal,
+  };
+}

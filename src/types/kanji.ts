@@ -375,6 +375,18 @@ export interface KanjiProgress {
   mode2FsrsStabilityDays?: number;
   mode2FsrsDifficulty?: number;
   mode2LastLossAt?: number;
+  /** v7 Mode 1 Loss System, Beta–Binomial Bayesian Recall, EWMA & FSRS telemetry */
+  mode1LossCount?: number;
+  mode1GiveUpCount?: number;
+  mode1ConsecutiveLosses?: number;
+  mode1FirstTryCorrect?: number;
+  mode1BetaAlpha?: number;
+  mode1BetaBeta?: number;
+  mode1EwmaMisses?: number;
+  mode1EwmaPaceRatio?: number;
+  mode1FsrsStabilityDays?: number;
+  mode1FsrsDifficulty?: number;
+  mode1LastLossAt?: number;
 }
 
 export type Mode2HintLockState = 'unlocked_free' | 'graduated_locked' | 'reenabled_after_miss';
@@ -465,4 +477,8 @@ export interface RoundResultItem {
   questionVariant?: Mode1QuestionVariant;
   testedMeanings?: string[];
   evolvedBadge?: string | null;
+  lost?: boolean;
+  gaveUp?: boolean;
+  speedBonus?: number;
+  paceRatio?: number;
 }

@@ -1,7 +1,10 @@
-import { ArrowLeft, Award, Flame, RotateCcw, Sparkles } from 'lucide-react';
+import { useEffect } from 'react';
+import { ArrowLeft, Award, Flame, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import { STAGE_METADATA } from '../data/kanjiCatalog';
 import { evaluateKanjiAuras } from '../engine/auras';
 import { getMasteryRank } from '../engine/masteryXp';
+import { computeMode1SessionGrade } from '../engine/mode1SmartEngine';
+import { playSound } from '../engine/soundEngine';
 import {
   isKanjiAcquainted,
   isKanjiMode3Eligible,
@@ -47,10 +50,10 @@ export function RoundSummary({
 }: RoundSummaryProps) {
   const stageMeta = STAGE_METADATA[stage];
   const isSpecialized = mode === 'specialized';
-  const maxPerCard = isSpecialized ? 160 : 100;
+  const maxPerCard = isSpecialized ? 125 : 100;
   const totalPoints = results.reduce((sum, r) => sum + r.score, 0);
   const avgScore = results.length > 0 ? Math.round(totalPoints / results.length) : 0;
-  const perfectCount = results.filter((r) => r.score >= (isSpecialized ? 120 : 95)).length;
+  const perfectCount = results.filter((r) => !r.lost && r.score >= (isSpecialized ? 100 : 95)).length;
 
   // Aggregate Mastery XP ledger
   const roundXpTotal = results.reduce((sum, r) => sum + (r.xpEarned ?? 0), 0);
@@ -70,6 +73,11 @@ export function RoundSummary({
   const forgeEntriesTotal = results.reduce((sum, r) => sum + (r.forgeEntriesCount ?? 0), 0);
 
   const rankInfo = getMasteryRank(totalXp);
+  const gradeReport = computeMode1SessionGrade(results);
+
+  useEffect(() => {
+    playSound('sessionFinish');
+  }, []);
 
   const acquaintedNow = results.filter((r) => isKanjiAcquainted(progressMap[r.kanji.char])).length;
   const mode3ReadyNow = results.filter((r) => isKanjiMode3Eligible(progressMap[r.kanji.char])).length;
@@ -81,15 +89,47 @@ export function RoundSummary({
       <div className="squircle-panel p-6 sm:p-8">
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-4 pb-6 border-b border-white/[0.08]">
-          <div>
-            <div className="text-xs text-[#9aa5ba] flex items-center gap-2 mb-1.5">
-              <span>{isSpecialized ? 'Adaptive Rescue' : stageMeta.title}</span>
-              <span aria-hidden="true">·</span>
-              <span>{MODE_TITLES[mode]}</span>
+          <div className="flex items-center gap-4">
+            <div
+              data-testid="session-grade-badge"
+              className="w-16 h-16 rounded-[12px] border flex flex-col items-center justify-center shrink-0 shadow-lg"
+              style={{
+                borderColor: `${gradeReport.accentHex}70`,
+                background: `radial-gradient(circle at 30% 25%, ${gradeReport.accentHex}28, rgba(8,10,16,0.92))`,
+              }}
+            >
+              <span
+                className="font-mono text-3xl font-black leading-none"
+                style={{ color: gradeReport.accentHex }}
+              >
+                {gradeReport.grade}
+              </span>
+              <span className="text-[9px] font-mono uppercase tracking-wider text-[#a1a1aa] mt-0.5">
+                Grade
+              </span>
             </div>
-            <h1 className="font-[var(--font-display)] text-2xl sm:text-3xl font-semibold text-white">
-              {isSpecialized ? 'Specialized Lesson Complete' : 'Session Complete'}
-            </h1>
+
+            <div>
+              <div className="text-xs text-[#9aa5ba] flex items-center gap-2 mb-1">
+                <span>{isSpecialized ? 'Adaptive Rescue' : stageMeta.title}</span>
+                <span aria-hidden="true">·</span>
+                <span>{MODE_TITLES[mode]}</span>
+              </div>
+              <h1 className="font-[var(--font-display)] text-2xl sm:text-3xl font-semibold text-white">
+                {isSpecialized ? 'Specialized Lesson Complete' : gradeReport.gradeLabel}
+              </h1>
+              <div className="text-xs font-mono text-[#8d98ad] mt-1 flex flex-wrap items-center gap-2">
+                <span>{gradeReport.avgMisses.toFixed(2)} avg misses/round</span>
+                {gradeReport.lostCount > 0 && (
+                  <span className="text-[#fb7185]">· {gradeReport.lostCount} lost</span>
+                )}
+                {gradeReport.speedBonusTotal > 0 && (
+                  <span className="inline-flex items-center gap-0.5 text-[#7dd3fc]">
+                    · <Zap className="w-3 h-3" />+{gradeReport.speedBonusTotal} Speed pts
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
 
           <div className="flex items-center gap-2.5">

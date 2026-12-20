@@ -1,38 +1,68 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Brain,
+  Check,
+  Compass,
   Flame,
+  Gauge,
   Languages,
+  SlidersHorizontal,
   Sparkles,
   Timer,
   Zap,
 } from 'lucide-react';
 import { ALL_KANJI } from '../data/kanjiCatalog';
-import { buildSimpleSpecializedSentence, getUnifiedReadings } from '../data/sentenceEngine';
-import { buildSpecializedKanjiGrid } from '../engine/scheduler';
-import { evaluateSpecializedScore, SpecializedEvaluation } from '../engine/scoring';
-import { KanjiEntry, KanjiProgress, RoundResultItem } from '../types/kanji';
+import { getUnifiedReadings } from '../data/sentenceEngine';
+import {
+  AuraEvolutionEvent,
+  detectAuraEvolution,
+  evaluateKanjiAuras,
+} from '../engine/auras';
+import { useColorMode } from '../engine/colorMode';
+import {
+  buildSpecializedGridScaled,
+  buildSpecializedSituationAnchor,
+  evaluateSpecializedPsychometricRound,
+  getSpecializedDurationSec,
+  getSpecializedMaxAttempts,
+  getUnifiedFailureDiagnostic,
+  kanjiHasRealMode2Scene,
+  loadSpecializedPrefs,
+  saveSpecializedPrefs,
+  SpecializedDifficulty,
+  SpecializedGridSize,
+  SpecializedPsychometricEval,
+  SpecializedSessionConfig,
+  SpecializedSituationAnchor,
+} from '../engine/specializedSmartEngine';
+import { playSound } from '../engine/soundEngine';
+import { KanjiAuraProfile, KanjiEntry, KanjiProgress, RoundResultItem } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
 import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
-import { KanjiVisualScene } from './KanjiVisualScene';
+import { FlameButton, FlameHoverCard, FlameInteractiveTile } from './ui/FlameButton';
+import GlowingEffect from './ui/GlowingEffect';
 
 interface SpecializedLessonArenaProps {
+  /** Full prioritized list of struggling/failing kanji (from Mode 1 & Mode 2 psychometrics) */
   queue: KanjiEntry[];
   progressMap: Record<string, KanjiProgress>;
+  dailyStreak?: number;
   onRecordSprintOutcome: (params: {
     char: string;
     score: number;
     wrongTaps: number;
     isFastSolve: boolean;
     timedOut: boolean;
+    lost?: boolean;
+    xpEarned?: number;
   }) => void;
   onFinishSession: (results: RoundResultItem[]) => void;
   onExitToMenu: () => void;
 }
-
-const SPRINT_DURATION_SECONDS = 12;
 
 interface RippleBurst {
   id: number;
@@ -43,107 +73,217 @@ interface RippleBurst {
 }
 
 /**
- * Specialized Lesson (2-Phase Didactic Rescue Stage):
- * - Phase 1 (Visual Correlation): Calm, animated offline vector scenes & memory hooks
- *   for each repeatedly missed kanji.
- * - Phase 2 (Timed 10-Kanji Simple Sentence Sprint): Build simple Japanese sentences
- *   against a 12s countdown timer choosing from 1 target + 9 completely unrelated kanji,
- *   with ultra-satisfying tactile tap ripples, spring pop, and speed-bonus rewards.
+ * Revamped Specialized Situational Rescue Arena (Girl-Free, Zero Abstract Mnemonics):
+ * - Phase 0 (Setup): Customize batch size, difficulty (Guided / Adaptive / Blitz +35% XP),
+ *   10/12 tile grid density, and Phase 1 Situational Lock-In toggle.
+ * - Phase 1 (Mode 2 Situational Lock-In): Ties every failing kanji directly to a real
+ *   Mode 2 Japanese situation/scene & living sentence (with ZERO girls or distracting banter).
+ * - Phase 2 (Timed Situational Sentence Sprint): Blanks out the exact Mode 2 situation
+ *   against a dynamic countdown with 2D Hover-Light Kanji tiles, hard attempt caps,
+ *   real 0-pt loss rules, Tempered Gold aura evolution, and full FSRS/Bayesian recovery!
  */
 export function SpecializedLessonArena({
-  queue,
+  queue: fullFlaggedQueue,
   progressMap,
+  dailyStreak = 1,
   onRecordSprintOutcome,
   onFinishSession,
   onExitToMenu,
 }: SpecializedLessonArenaProps) {
-  const [phase, setPhase] = useState<'correlate' | 'sprint'>('correlate');
-  const [correlateIdx, setCorrelateIdx] = useState(0);
+  const { resolvedTheme } = useColorMode();
+  const isLight = resolvedTheme === 'light';
+
+  const [config, setConfig] = useState<SpecializedSessionConfig>(() => loadSpecializedPrefs());
+  const [phase, setPhase] = useState<'setup' | 'situate' | 'sprint'>('setup');
+  const [activeQueue, setActiveQueue] = useState<KanjiEntry[]>(fullFlaggedQueue);
+  const [situateIdx, setSituateIdx] = useState(0);
 
   // Sprint state
   const [sprintIdx, setSprintIdx] = useState(0);
-  const [remainingSec, setRemainingSec] = useState<number>(SPRINT_DURATION_SECONDS);
+  const durationSec = getSpecializedDurationSec(config.difficulty);
+  const maxAttempts = getSpecializedMaxAttempts(config.difficulty);
+  const [remainingSec, setRemainingSec] = useState<number>(durationSec);
   const [wrongChars, setWrongChars] = useState<string[]>([]);
   const [shakeChar, setShakeChar] = useState<string | null>(null);
   const [ripple, setRipple] = useState<RippleBurst | null>(null);
-  const [showRomaji, setShowRomaji] = useState(true);
+  const [showRomaji, setShowRomaji] = useState<boolean>(config.showRomaji);
   const [combo, setCombo] = useState(0);
   const [results, setResults] = useState<RoundResultItem[]>([]);
   const [resolved, setResolved] = useState<{
-    evaluation: SpecializedEvaluation;
-    timedOut: boolean;
+    evaluation: SpecializedPsychometricEval;
   } | null>(null);
 
+  // Live Aura Evolution Surge (e.g. Tempered Gold)
+  const [evolutionEvent, setEvolutionEvent] = useState<AuraEvolutionEvent | null>(null);
+  const prevAuraRef = useRef<KanjiAuraProfile | null>(null);
+  const progressMapRef = useRef(progressMap);
+  progressMapRef.current = progressMap;
+
   const rippleSeq = useRef(0);
-  const deadlineRef = useRef<number>(Date.now() + SPRINT_DURATION_SECONDS * 1000);
+  const deadlineRef = useRef<number>(Date.now() + durationSec * 1000);
   const resolvedRef = useRef(false);
 
-  const activeCorrelateKanji = queue[correlateIdx];
-  const activeSprintKanji = queue[sprintIdx];
+  const updateConfig = (patch: Partial<SpecializedSessionConfig>) => {
+    setConfig((prev) => {
+      const next = { ...prev, ...patch };
+      saveSpecializedPrefs(next);
+      return next;
+    });
+  };
 
-  const sprintSentence = useMemo(() => {
-    if (!activeSprintKanji) return null;
-    return buildSimpleSpecializedSentence(activeSprintKanji);
-  }, [activeSprintKanji]);
+  // Prioritize struggling kanji that HAVE a real matching Mode 2 picture first!
+  const prioritizedQueue = useMemo(() => {
+    return [...fullFlaggedQueue].sort((a, b) => {
+      const aPic = kanjiHasRealMode2Scene(a) ? 1 : 0;
+      const bPic = kanjiHasRealMode2Scene(b) ? 1 : 0;
+      return bPic - aPic;
+    });
+  }, [fullFlaggedQueue]);
+
+  // Precompute real Mode 2 Situational Anchors for the prioritized batch
+  const previewBatch = useMemo(
+    () => prioritizedQueue.slice(0, Math.min(config.batchSize, prioritizedQueue.length)),
+    [prioritizedQueue, config.batchSize]
+  );
+
+  const anchorsByChar = useMemo(() => {
+    const map = new Map<string, SpecializedSituationAnchor>();
+    for (const k of prioritizedQueue) {
+      map.set(k.char, buildSpecializedSituationAnchor(k));
+    }
+    return map;
+  }, [prioritizedQueue]);
+
+  const launchRescueSession = () => {
+    playSound('stageSelect');
+    const chosen = prioritizedQueue.slice(0, Math.min(config.batchSize, prioritizedQueue.length));
+    setActiveQueue(chosen);
+    setSituateIdx(0);
+    setSprintIdx(0);
+    setResults([]);
+    setCombo(0);
+    setShowRomaji(config.difficulty === 'blitz' ? false : config.showRomaji);
+    setPhase(config.includeSituationPhase ? 'situate' : 'sprint');
+  };
+
+  const activeSituateKanji = activeQueue[situateIdx];
+  const activeSprintKanji = activeQueue[sprintIdx];
+  const activeSituateAnchor = activeSituateKanji
+    ? anchorsByChar.get(activeSituateKanji.char) ?? buildSpecializedSituationAnchor(activeSituateKanji)
+    : null;
+  const activeSprintAnchor = activeSprintKanji
+    ? anchorsByChar.get(activeSprintKanji.char) ?? buildSpecializedSituationAnchor(activeSprintKanji)
+    : null;
 
   const sprintGrid = useMemo(() => {
-    if (!activeSprintKanji) return [];
-    return buildSpecializedKanjiGrid(activeSprintKanji, ALL_KANJI);
-  }, [activeSprintKanji]);
+    if (phase !== 'sprint' || !activeSprintKanji) return [];
+    return buildSpecializedGridScaled(activeSprintKanji, ALL_KANJI, config.gridSize);
+  }, [phase, activeSprintKanji, sprintIdx, config.gridSize]);
+
+  // Aura evolution detector for Sprint
+  useEffect(() => {
+    if (phase !== 'sprint' || !activeSprintKanji) return;
+    prevAuraRef.current = evaluateKanjiAuras(progressMapRef.current[activeSprintKanji.char]);
+    setEvolutionEvent(null);
+  }, [phase, activeSprintKanji, sprintIdx]);
+
+  useEffect(() => {
+    if (phase !== 'sprint' || !activeSprintKanji || !prevAuraRef.current) return;
+    const latest = evaluateKanjiAuras(progressMap[activeSprintKanji.char]);
+    const upgrade = detectAuraEvolution(prevAuraRef.current, latest);
+    if (upgrade) {
+      setEvolutionEvent(upgrade);
+      prevAuraRef.current = latest;
+      playSound('auraUnlock');
+    }
+  }, [phase, activeSprintKanji, progressMap]);
 
   const totalPoints = results.reduce((sum, r) => sum + r.score, 0);
+  const totalXp = results.reduce((sum, r) => sum + (r.xpEarned ?? 0), 0);
 
   const finalizeSprintCard = useCallback(
     (params: { remSec: number; wrongs: number; timedOut: boolean }) => {
-      if (resolvedRef.current || !activeSprintKanji || !sprintSentence) return;
+      if (resolvedRef.current || !activeSprintKanji || !activeSprintAnchor) return;
       resolvedRef.current = true;
 
-      const evaluation = evaluateSpecializedScore({
-        remainingSeconds: params.remSec,
-        totalSeconds: SPRINT_DURATION_SECONDS,
+      const evaluation = evaluateSpecializedPsychometricRound({
+        remainingSec: params.remSec,
+        totalSec: durationSec,
         wrongTaps: params.wrongs,
         timedOut: params.timedOut,
+        difficulty: config.difficulty,
+        gridSize: config.gridSize,
+        dailyStreak,
       });
 
-      setResolved({ evaluation, timedOut: params.timedOut });
-      setCombo((prev) => (!params.timedOut && params.wrongs === 0 ? prev + 1 : 0));
+      setResolved({ evaluation });
+
+      if (evaluation.lost) {
+        setCombo(0);
+        playSound('roundLost');
+      } else if (params.wrongs === 0) {
+        const nextCombo = combo + 1;
+        setCombo(nextCombo);
+        playSound('perfect', { combo: nextCombo });
+        if (evaluation.speedBonus >= 14) {
+          window.setTimeout(() => playSound('bonus'), 170);
+        }
+        window.setTimeout(() => playSound('learned'), 300);
+      } else {
+        setCombo(0);
+        playSound('correct');
+      }
 
       onRecordSprintOutcome({
         char: activeSprintKanji.char,
-        score: evaluation.score,
+        score: evaluation.totalScore,
         wrongTaps: params.wrongs,
         isFastSolve: evaluation.isFastSolve,
         timedOut: params.timedOut,
+        lost: evaluation.lost,
+        xpEarned: evaluation.xpEarned,
       });
 
       setResults((prev) => [
         ...prev,
         {
           kanji: activeSprintKanji,
-          score: evaluation.score,
+          score: evaluation.totalScore,
           maxScore: evaluation.maxScore,
           ratingLabel: evaluation.label,
           wrongAttempts: params.wrongs,
           hintsUsed: 0,
-          skipped: false,
-          detailNote: params.timedOut
-            ? `${sprintSentence.featuredWord} · Correlation reinforced`
-            : `${evaluation.label} (+${evaluation.speedBonus} speed bonus)`,
+          skipped: evaluation.lost,
+          lost: evaluation.lost,
+          speedBonus: evaluation.speedBonus,
+          xpEarned: evaluation.xpEarned,
+          detailNote: evaluation.lost
+            ? `${activeSprintAnchor.situationTitle} · Needs another pass`
+            : `${activeSprintAnchor.featuredWord} · ${evaluation.label} (+${evaluation.speedBonus} speed)`,
         },
       ]);
     },
-    [activeSprintKanji, sprintSentence, onRecordSprintOutcome]
+    [
+      activeSprintKanji,
+      activeSprintAnchor,
+      durationSec,
+      config.difficulty,
+      config.gridSize,
+      dailyStreak,
+      combo,
+      onRecordSprintOutcome,
+    ]
   );
 
-  // Start / reset countdown timer on each sprint card
+  // Countdown timer per sprint card
   useEffect(() => {
     if (phase !== 'sprint' || !activeSprintKanji) return;
     resolvedRef.current = false;
     setWrongChars([]);
     setShakeChar(null);
     setResolved(null);
-    setRemainingSec(SPRINT_DURATION_SECONDS);
-    deadlineRef.current = Date.now() + SPRINT_DURATION_SECONDS * 1000;
+    setRemainingSec(durationSec);
+    deadlineRef.current = Date.now() + durationSec * 1000;
 
     const timerId = window.setInterval(() => {
       if (resolvedRef.current) return;
@@ -151,12 +291,13 @@ export function SpecializedLessonArena({
       setRemainingSec(left);
       if (left <= 0) {
         window.clearInterval(timerId);
-        finalizeSprintCard({ remSec: 0, wrongs: 0, timedOut: true });
+        finalizeSprintCard({ remSec: 0, wrongs: wrongChars.length, timedOut: true });
       }
     }, 50);
 
     return () => window.clearInterval(timerId);
-  }, [phase, sprintIdx, activeSprintKanji, finalizeSprintCard]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, sprintIdx, activeSprintKanji, durationSec]);
 
   const handleTapTile = (kanji: KanjiEntry, e: React.MouseEvent<HTMLButtonElement>) => {
     if (resolved || wrongChars.includes(kanji.char) || !activeSprintKanji) return;
@@ -184,29 +325,46 @@ export function SpecializedLessonArena({
         timedOut: false,
       });
     } else {
-      setWrongChars((prev) => [...prev, kanji.char]);
+      const nextWrong = [...wrongChars, kanji.char];
+      setWrongChars(nextWrong);
       setShakeChar(kanji.char);
       window.setTimeout(() => setShakeChar(null), 300);
+
+      if (nextWrong.length >= maxAttempts) {
+        const left = Math.max(0, (deadlineRef.current - Date.now()) / 1000);
+        finalizeSprintCard({
+          remSec: left,
+          wrongs: nextWrong.length,
+          timedOut: false,
+        });
+        return;
+      }
+
+      playSound('wrong');
     }
   };
 
   const handleNextSprintCard = useCallback(() => {
-    if (sprintIdx + 1 >= queue.length) {
+    playSound('uiClick');
+    if (sprintIdx + 1 >= activeQueue.length) {
       onFinishSession(results);
     } else {
       setSprintIdx((prev) => prev + 1);
     }
-  }, [sprintIdx, queue.length, onFinishSession, results]);
+  }, [sprintIdx, activeQueue.length, onFinishSession, results]);
 
   // Keyboard support for advancing smoothly
   useEffect(() => {
+    if (phase === 'setup') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
-      if (phase === 'correlate') {
+      if (phase === 'situate') {
         e.preventDefault();
-        if (correlateIdx + 1 < queue.length) {
-          setCorrelateIdx((prev) => prev + 1);
+        playSound('uiClick');
+        if (situateIdx + 1 < activeQueue.length) {
+          setSituateIdx((prev) => prev + 1);
         } else {
+          playSound('stageSelect');
           setPhase('sprint');
         }
       } else if (resolved) {
@@ -216,264 +374,705 @@ export function SpecializedLessonArena({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, correlateIdx, queue.length, resolved, handleNextSprintCard]);
+  }, [phase, situateIdx, activeQueue.length, resolved, handleNextSprintCard]);
 
-  if (queue.length === 0) return null;
+  if (fullFlaggedQueue.length === 0) return null;
 
-  const timerPct = Math.max(0, Math.min(100, (remainingSec / SPRINT_DURATION_SECONDS) * 100));
-  const timerColor =
-    timerPct > 55 ? '#2ec486' : timerPct > 25 ? '#eab308' : '#f06464';
+  // =========================================================================
+  // PHASE 0: CUSTOMIZABLE SPECIALIZED RESCUE SETUP
+  // =========================================================================
+  if (phase === 'setup') {
+    const diffOptions: Array<{
+      id: SpecializedDifficulty;
+      label: string;
+      sub: string;
+      accent: string;
+    }> = [
+      {
+        id: 'guided',
+        label: 'Guided Rescue',
+        sub: '16s timer · 3 attempts · Calm situational lock-in',
+        accent: '#34d399',
+      },
+      {
+        id: 'adaptive',
+        label: 'Adaptive Crucible',
+        sub: '12s timer · 3 attempts · Speed bonus · Real 0-pt loss',
+        accent: '#38bdf8',
+      },
+      {
+        id: 'blitz',
+        label: 'Blitz Overdrive (+35% XP)',
+        sub: '9s timer · 2 attempts max · Romaji OFF · Max speed rush',
+        accent: '#fb7185',
+      },
+    ];
 
-  return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
-      {/* Top Session HUD */}
-      <div className="flex items-center justify-between gap-4 mb-5">
-        <button
-          type="button"
-          onClick={onExitToMenu}
-          className="squircle-btn inline-flex items-center gap-2 px-3.5 py-2 text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap shrink-0"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Main Menu
-        </button>
+    return (
+      <div
+        data-testid="specialized-setup-screen"
+        className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up space-y-5"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              playSound('modalClose');
+              onExitToMenu();
+            }}
+            className="squircle-btn inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Main Menu
+          </button>
 
-        <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#9aa5ba] whitespace-nowrap">
-          <span className="font-medium text-[#fbbf24]">Specialized Lesson</span>
-          <span aria-hidden="true">·</span>
-          <span>{phase === 'correlate' ? 'Phase 1: Visual Memory' : 'Phase 2: Sentence Sprint'}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums text-white">
-            {(phase === 'correlate' ? correlateIdx : sprintIdx) + 1} / {queue.length}
-          </span>
+          <div className="inline-flex items-center gap-2 text-xs font-mono text-[#9aa5ba]">
+            <Brain className="w-4 h-4 text-[#f59e0b]" />
+            <span>Mode 1 + Mode 2 Flagged Kanji · Pure Situational Focus</span>
+          </div>
         </div>
 
-        <div className="font-mono tabular-nums text-sm text-[#fbbf24] whitespace-nowrap shrink-0">
-          {phase === 'sprint' ? `${totalPoints} pts` : `${queue.length} focus`}
+        <div className="relative squircle-panel p-5 sm:p-7 space-y-6">
+          <GlowingEffect targetId="specialized-setup-panel" targetLabel="Specialized · Pre-Game Setup" />
+
+          {/* Neon Top Accent Hairline */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-6 right-6 h-[1.5px]"
+            style={{
+              background: 'linear-gradient(90deg, transparent, #f59e0b, #fb7185, transparent)',
+            }}
+          />
+
+          <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-white/[0.08]">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.16em] text-[#fbbf24]">
+                <Zap className="w-3.5 h-3.5 fill-current" />
+                Specialized Situational Rescue · Zero Distractions
+              </div>
+              <h1 className="font-[var(--font-display)] text-2xl sm:text-3xl font-bold text-white mt-1">
+                Repair Flagged Kanji in Real Situations
+              </h1>
+              <p className="text-xs sm:text-sm text-[#9aa5ba] mt-1">
+                Every failing kanji is paired directly with a real Mode 2 Japanese scene &amp; sentence (no mnemonics, no character chatter), then locked in under a timed situational sprint.
+              </p>
+            </div>
+          </div>
+
+          {/* Flagged Kanji Preview Matrix + Honest Scene Coverage Alert */}
+          {(() => {
+            const missingInBatch = previewBatch.filter((k) => !anchorsByChar.get(k.char)?.hasRealScene);
+            const matchedCount = previewBatch.length - missingInBatch.length;
+            return (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
+                  <span>
+                    Flagged Kanji Entering Rescue ({previewBatch.length} of {fullFlaggedQueue.length} flagged)
+                  </span>
+                  <span className={missingInBatch.length > 0 ? 'text-[#fbbf24]' : 'text-[#34d399]'}>
+                    {matchedCount}/{previewBatch.length} have Mode 2 Scene Cards
+                  </span>
+                </div>
+
+                {missingInBatch.length > 0 && (
+                  <div
+                    data-testid="specialized-missing-scenes-alert"
+                    className={`rounded-[8px] border px-3.5 py-2.5 flex items-start gap-2.5 text-xs ${
+                      isLight
+                        ? 'bg-amber-50 border-amber-300 text-amber-900'
+                        : 'bg-[#f59e0b]/10 border-[#f59e0b]/35 text-[#fde68a]'
+                    }`}
+                  >
+                    <AlertTriangle className="w-4 h-4 text-[#f59e0b] shrink-0 mt-0.5" />
+                    <div className="leading-relaxed">
+                      <strong>Missing Scene Notice:</strong> {missingInBatch.length} of your flagged kanji{' '}
+                      <span className="font-[var(--font-jp)] font-bold" lang="ja">
+                        ({missingInBatch.map((k) => k.char).join('・')})
+                      </span>{' '}
+                      do not have a matching Mode 2 scene card image yet — they will display a clear &ldquo;No Scene Card Yet&rdquo; text fallback instead.
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {previewBatch.map((k) => {
+                    const diag = getUnifiedFailureDiagnostic(progressMap[k.char]);
+                    const anchor = anchorsByChar.get(k.char);
+                    return (
+                      <div
+                        key={k.char}
+                        className={`rounded-[8px] border p-2.5 flex items-center gap-2.5 ${
+                          isLight ? 'bg-slate-50 border-slate-200' : 'bg-black/55 border-white/[0.09]'
+                        }`}
+                      >
+                        {anchor?.sceneImageUrl ? (
+                          <div className="relative w-10 h-10 rounded-[6px] overflow-hidden border border-white/15 shrink-0">
+                            <img
+                              src={anchor.sceneImageUrl}
+                              alt={anchor.situationTitle}
+                              className="w-full h-full object-cover"
+                            />
+                            <span
+                              className="absolute inset-0 bg-black/35 flex items-center justify-center font-[var(--font-kanji)] text-lg font-bold text-white drop-shadow"
+                              lang="ja"
+                            >
+                              {k.char}
+                            </span>
+                          </div>
+                        ) : (
+                          <span
+                            className="font-[var(--font-kanji)] text-2xl font-bold w-10 h-10 rounded-[6px] border border-dashed border-[#f59e0b]/40 bg-[#f59e0b]/8 flex items-center justify-center shrink-0"
+                            lang="ja"
+                          >
+                            {k.char}
+                          </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold capitalize truncate">{k.meaning}</div>
+                          <div className="text-[10px] font-mono truncate" style={{ color: diag.accentHex }}>
+                            {diag.recallPct}% · {diag.ewmaMisses.toFixed(1)} miss
+                          </div>
+                          <div
+                            className={`text-[9px] font-mono truncate ${
+                              anchor?.hasRealScene ? 'text-[#38bdf8]' : 'text-[#fbbf24]'
+                            }`}
+                          >
+                            {anchor?.hasRealScene ? anchor.situationTitle : '⚠ No scene card yet'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Batch Size & Grid Density */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
+                1. Rescue Batch Size
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {([5, 8, 10] as const).map((sz) => {
+                  const active = config.batchSize === sz;
+                  const effective = Math.min(sz, fullFlaggedQueue.length);
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      data-sfx="custom"
+                      onClick={() => {
+                        playSound('uiClick');
+                        updateConfig({ batchSize: sz });
+                      }}
+                      data-keep-white={active && isLight ? 'true' : undefined}
+                      className={`py-2 px-3 rounded-[8px] border text-xs font-mono font-semibold cursor-pointer transition-colors ${
+                        active
+                          ? isLight
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-black border-white'
+                          : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.09] text-[#cfd6e3]'
+                      }`}
+                    >
+                      Up to {sz} ({effective})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
+                2. Sprint Tile Grid (Shannon XP)
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 10 as SpecializedGridSize, label: '10 Tiles', sub: '1.00× base' },
+                    { id: 12 as SpecializedGridSize, label: '12 Tiles', sub: '×1.20 XP' },
+                  ] as const
+                ).map((g) => {
+                  const active = config.gridSize === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      data-sfx="custom"
+                      onClick={() => {
+                        playSound('uiClick');
+                        updateConfig({ gridSize: g.id });
+                      }}
+                      className={`px-3 py-2 rounded-[8px] border text-left cursor-pointer transition-colors ${
+                        active
+                          ? isLight
+                            ? 'bg-sky-50 border-sky-400 text-slate-900'
+                            : 'bg-[#38bdf8]/16 border-[#38bdf8]/55 text-white'
+                          : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.09] text-[#a1a1aa]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{g.label}</div>
+                      <div className="text-[10px] font-mono opacity-80">{g.sub}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Difficulty & Attempt Rules */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
+              3. Difficulty &amp; Attempt Rules
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {diffOptions.map((d) => {
+                const active = config.difficulty === d.id;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    data-sfx="custom"
+                    onClick={() => {
+                      playSound('uiClick');
+                      updateConfig({ difficulty: d.id });
+                    }}
+                    className={`rounded-[8px] border p-3 text-left cursor-pointer transition-all ${
+                      active
+                        ? isLight
+                          ? 'bg-slate-50 shadow-sm'
+                          : 'bg-white/[0.08]'
+                        : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/[0.08]'
+                    }`}
+                    style={active ? { borderColor: d.accent } : undefined}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold" style={{ color: active ? d.accent : undefined }}>
+                        {d.label}
+                      </span>
+                      {active && <Check className="w-3.5 h-3.5" style={{ color: d.accent }} />}
+                    </div>
+                    <p className="text-[11px] text-[#9aa5ba] mt-1 leading-snug">{d.sub}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. Phase Flow & Romaji Toggles */}
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-white/[0.08]">
+            <div className="flex flex-wrap items-center gap-4 text-xs text-[#cfd6e3]">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={config.includeSituationPhase}
+                  onChange={(e) => {
+                    playSound('uiClick');
+                    updateConfig({ includeSituationPhase: e.target.checked });
+                  }}
+                  className="accent-[#f59e0b] cursor-pointer"
+                />
+                <span>Phase 1: Mode 2 Situation Lock-In before Sprint</span>
+              </label>
+
+              {config.difficulty !== 'blitz' && (
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={config.showRomaji}
+                    onChange={(e) => {
+                      playSound('uiClick');
+                      updateConfig({ showRomaji: e.target.checked });
+                    }}
+                    className="accent-[#38bdf8] cursor-pointer"
+                  />
+                  <span>Show Romaji</span>
+                </label>
+              )}
+            </div>
+
+            <FlameButton
+              text={`Start Rescue (${previewBatch.length})`}
+              dataStart
+              targetId="btn-launch-specialized-custom"
+              targetLabel="Launch Specialized Rescue Button"
+              onClick={launchRescueSession}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const attemptsLeft = Math.max(0, maxAttempts - wrongChars.length);
+  const timerPct = Math.max(0, Math.min(100, (remainingSec / durationSec) * 100));
+  const timerColor = timerPct > 55 ? '#34d399' : timerPct > 25 ? '#f59e0b' : '#fb7185';
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
+      {/* Top Session HUD */}
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2 mb-5">
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              playSound('modalClose');
+              onExitToMenu();
+            }}
+            className="squircle-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Main Menu
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playSound('uiClick');
+              setPhase('setup');
+            }}
+            className="squircle-btn inline-flex items-center gap-1.5 px-2.5 py-2 text-xs text-[#a1a1aa] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Setup
+          </button>
+        </div>
+
+        <div className="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-between sm:justify-center gap-2.5 text-xs sm:text-sm text-[#9aa5ba] whitespace-nowrap">
+          <span className="font-semibold text-[#fbbf24]">Specialized Rescue</span>
+          <span aria-hidden="true">·</span>
+          <span>{phase === 'situate' ? '1. Mode 2 Situation Lock-In' : '2. Timed Sentence Sprint'}</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono tabular-nums text-white">
+            {(phase === 'situate' ? situateIdx : sprintIdx) + 1} / {activeQueue.length}
+          </span>
+          {phase === 'sprint' && (
+            <span
+              title={`${attemptsLeft} of ${maxAttempts} attempts remaining`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-white/[0.10] bg-white/[0.03]"
+            >
+              {Array.from({ length: maxAttempts }, (_, i) => (
+                <span
+                  key={i}
+                  className={`w-2 h-2 rounded-full transition-all ${
+                    i < attemptsLeft
+                      ? 'bg-[#34d399] shadow-[0_0_6px_#34d399]'
+                      : 'bg-[#f43f5e]/45 scale-75'
+                  }`}
+                />
+              ))}
+            </span>
+          )}
+        </div>
+
+        <div className="order-2 sm:order-3 flex items-center gap-2.5 font-mono tabular-nums text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0">
+          {phase === 'sprint' ? (
+            <>
+              <span className="text-[#9ad8ff]">{totalPoints} pts</span>
+              <span className="text-[#f5d076]">+{totalXp} XP</span>
+            </>
+          ) : (
+            <span className="text-[#fbbf24]">{activeQueue.length} flagged</span>
+          )}
         </div>
       </div>
 
-      {/* Phase Progress Stepper */}
+      {/* Phase Stepper */}
       <div className="grid grid-cols-2 gap-2.5 mb-6">
         <div
-          className={`rounded-[14px] px-4 py-2.5 border text-xs font-medium flex items-center justify-between ${
-            phase === 'correlate'
-              ? 'bg-[#eab308]/14 border-[#eab308]/45 text-[#fde68a]'
-              : 'bg-[#2ec486]/10 border-[#2ec486]/35 text-[#8ff2c6]'
+          className={`rounded-[10px] px-4 py-2.5 border text-xs font-medium flex items-center justify-between ${
+            phase === 'situate'
+              ? 'bg-[#f59e0b]/14 border-[#f59e0b]/45 text-[#fde68a]'
+              : 'bg-[#34d399]/10 border-[#34d399]/35 text-[#6ee7b7]'
           }`}
         >
           <span className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            1. Visual Correlation
+            <Compass className="w-3.5 h-3.5" />
+            1. Mode 2 Situation Anchor
           </span>
           <span className="font-mono tabular-nums">
-            {phase === 'correlate' ? `${correlateIdx + 1}/${queue.length}` : 'Done'}
+            {phase === 'situate' ? `${situateIdx + 1}/${activeQueue.length}` : 'Locked In'}
           </span>
         </div>
         <div
-          className={`rounded-[14px] px-4 py-2.5 border text-xs font-medium flex items-center justify-between ${
+          className={`rounded-[10px] px-4 py-2.5 border text-xs font-medium flex items-center justify-between ${
             phase === 'sprint'
-              ? 'bg-[#2ec486]/14 border-[#2ec486]/50 text-[#8ff2c6]'
+              ? 'bg-[#38bdf8]/14 border-[#38bdf8]/50 text-[#7dd3fc]'
               : 'bg-white/[0.03] border-white/[0.07] text-[#7c869b]'
           }`}
         >
           <span className="flex items-center gap-1.5">
             <Timer className="w-3.5 h-3.5" />
-            2. Timed Sentence Sprint
+            2. Timed Situational Sprint
           </span>
           <span className="font-mono tabular-nums">
-            {phase === 'sprint' ? `${sprintIdx + 1}/${queue.length}` : '10-Kanji Grid'}
+            {phase === 'sprint' ? `${sprintIdx + 1}/${activeQueue.length}` : `${config.gridSize}-Tile Grid`}
           </span>
         </div>
       </div>
 
-      {/* PHASE 1: VISUAL CORRELATION SHOWCASE */}
-      {phase === 'correlate' && activeCorrelateKanji && (
-        <div className="squircle-panel p-6 sm:p-7 animate-fade-up">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-            <div>
-              <h1 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white">
-                Lock In the Visual Memory
-              </h1>
-              <p className="text-xs sm:text-sm text-[#9aa5ba] mt-0.5">
-                Connect the animated image, meaning, and spoken word before the timed sentence sprint begins.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setPhase('sprint')}
-              className="squircle-btn px-3.5 py-2 text-xs font-medium text-[#fde68a] bg-[#eab308]/12 hover:bg-[#eab308]/20 border border-[#eab308]/30 whitespace-nowrap"
-            >
-              Jump to Sprint
-            </button>
-          </div>
+      {/* ================================================================= */}
+      {/* PHASE 1: MODE 2 SITUATIONAL ANCHOR (ZERO MNEMONICS, ZERO GIRLS!)  */}
+      {/* ================================================================= */}
+      {phase === 'situate' && activeSituateKanji && activeSituateAnchor && (() => {
+        const diag = getUnifiedFailureDiagnostic(progressMap[activeSituateKanji.char]);
+        return (
+          <div className="relative squircle-panel p-5 sm:p-7 animate-fade-up space-y-5">
+            <GlowingEffect targetId="specialized-situate-panel" targetLabel="Specialized · Situation Panel" />
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            {/* Left: Featured Kanji Monolith */}
-            <div className="lg:col-span-5 flex flex-col">
-              <KanjiAuraFrame
-                progress={progressMap[activeCorrelateKanji.char]}
-                size="lg"
-                interactiveBadge
-                className="kanji-monolith p-6 flex-1 flex flex-col items-center justify-center text-center"
-              >
-                <div className="text-xs text-[#8f99ad] mb-2">
-                  {activeCorrelateKanji.category} · {activeCorrelateKanji.jlpt}
-                </div>
-                <div
-                  data-testid="specialized-correlate-kanji"
-                  className="font-[var(--font-kanji)] text-[110px] leading-none my-2 select-none"
-                  lang="ja"
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="font-[var(--font-display)] text-xl sm:text-2xl font-bold text-white">
+                  Anchor Kanji to a Real Situation
+                </h1>
+                <p className="text-xs sm:text-sm text-[#9aa5ba] mt-0.5">
+                  Tie 「{activeSituateKanji.char}」 directly to this real Japanese scene &amp; sentence — you&apos;ll retrieve it immediately in the timed sprint.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRomaji((v) => !v)}
+                  className="squircle-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white/[0.05] hover:bg-white/[0.10] border border-white/10 text-[#cfd6e3] cursor-pointer"
                 >
-                  <LivingKanjiGlyph
-                    char={activeCorrelateKanji.char}
-                    progress={progressMap[activeCorrelateKanji.char]}
-                  />
-                </div>
-                <div className="font-[var(--font-display)] text-2xl font-semibold text-[#fde68a] capitalize mt-2">
-                  {activeCorrelateKanji.meaning}
-                </div>
-                {activeCorrelateKanji.altMeanings.length > 0 && (
-                  <div className="text-xs text-[#9aa5ba] mt-0.5">
-                    Also: {activeCorrelateKanji.altMeanings.join(', ')}
-                  </div>
-                )}
-              </KanjiAuraFrame>
+                  <Languages className="w-3.5 h-3.5" />
+                  Romaji {showRomaji ? 'On' : 'Off'}
+                </button>
+                <button
+                  type="button"
+                  data-sfx="custom"
+                  onClick={() => {
+                    playSound('stageSelect');
+                    setPhase('sprint');
+                  }}
+                  className="squircle-btn px-3.5 py-2 text-xs font-semibold text-[#fde68a] bg-[#f59e0b]/14 hover:bg-[#f59e0b]/22 border border-[#f59e0b]/35 whitespace-nowrap cursor-pointer"
+                >
+                  Jump to Sprint →
+                </button>
+              </div>
             </div>
 
-            {/* Right: Animated Offline Vector Scene + Unified Readings & Expression */}
-            <div className="lg:col-span-7 flex flex-col justify-between gap-4">
-              <KanjiVisualScene kanji={activeCorrelateKanji} />
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              {/* Left: Failing Kanji Monolith + Live Diagnostic Pill */}
+              <div className="lg:col-span-5 flex flex-col">
+                <KanjiAuraFrame
+                  progress={progressMap[activeSituateKanji.char]}
+                  size="lg"
+                  interactiveBadge
+                  className="relative kanji-monolith p-6 flex-1 flex flex-col items-center justify-center text-center"
+                >
+                  <GlowingEffect targetId="specialized-kanji-card" targetLabel="Specialized · Kanji Monolith" />
 
-              <div className="rounded-[18px] bg-[#11151e] border border-white/[0.07] p-4 space-y-3">
-                <div>
-                  <div className="text-xs text-[#8994a9] mb-1">Natural Readings</div>
-                  <div className="text-sm font-[var(--font-jp)] text-[#eef2f8]" lang="ja">
-                    {getUnifiedReadings(activeCorrelateKanji, 4)
-                      .map((r) => `${r} (${kanaToRomaji(r)})`)
-                      .join(' · ')}
+                  <div
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-semibold mb-2"
+                    style={{
+                      borderColor: `${diag.accentHex}55`,
+                      backgroundColor: `${diag.accentHex}16`,
+                      color: diag.accentHex,
+                    }}
+                  >
+                    <Gauge className="w-3 h-3" />
+                    <span>
+                      {diag.sourceLabel} · {diag.recallPct}% recall · {diag.ewmaMisses.toFixed(1)} miss
+                    </span>
                   </div>
-                </div>
 
-                <div className="pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs text-[#8994a9]">Key Word in Next Sprint</div>
-                    <div className="text-lg font-[var(--font-jp)] text-white mt-0.5" lang="ja">
-                      {activeCorrelateKanji.examples[0].word}{' '}
-                      <span className="text-sm text-[#9bb0d4]">
-                        ({activeCorrelateKanji.examples[0].reading})
-                      </span>
+                  <div className="text-xs text-[#8f99ad] mb-1">
+                    {activeSituateKanji.category} · {activeSituateKanji.strokes} strokes · {activeSituateKanji.jlpt}
+                  </div>
+
+                  <div
+                    data-testid="specialized-correlate-kanji"
+                    className="font-[var(--font-kanji)] text-[108px] leading-none my-2 select-none"
+                    lang="ja"
+                  >
+                    <LivingKanjiGlyph
+                      char={activeSituateKanji.char}
+                      progress={progressMap[activeSituateKanji.char]}
+                    />
+                  </div>
+
+                  <div className="font-[var(--font-display)] text-2xl font-bold text-[#fde68a] capitalize mt-2">
+                    {activeSituateKanji.meaning}
+                  </div>
+                  {activeSituateKanji.altMeanings.length > 0 && (
+                    <div className="text-xs text-[#9aa5ba] mt-0.5">
+                      Nuances: {activeSituateKanji.altMeanings.slice(0, 4).join(', ')}
+                    </div>
+                  )}
+
+                  <div className="mt-4 pt-3 border-t border-white/[0.08] w-full text-xs">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-[#8994a9] mb-1">
+                      Natural Readings
+                    </div>
+                    <div className="font-[var(--font-jp)] text-[#eef2f8]" lang="ja">
+                      {getUnifiedReadings(activeSituateKanji, 4)
+                        .map((r) => `${r} (${kanaToRomaji(r)})`)
+                        .join(' · ')}
                     </div>
                   </div>
-                  <div className="text-right text-sm font-medium text-[#8ff2c6]">
-                    &ldquo;{activeCorrelateKanji.examples[0].english}&rdquo;
+                </KanjiAuraFrame>
+              </div>
+
+              {/* Right: Uncovered Full 16:9 Scene Artwork (if matched) + Clean Sentence Only (if no picture) */}
+              <FlameHoverCard
+                targetId="specialized-situation-card"
+                targetLabel="Specialized · Situation Scene Card"
+                className="lg:col-span-7 profile2-outline-box rounded-[12px] border border-white/[0.12] overflow-hidden p-4 sm:p-5 flex flex-col justify-between gap-4"
+              >
+                {/* Clean, Uncovered 16:9 Scene Image — ZERO text overlays, ZERO dimming scrim! */}
+                {activeSituateAnchor.sceneImageUrl && (
+                  <div className="w-full aspect-[16/9] rounded-[10px] overflow-hidden border border-white/[0.12] bg-black">
+                    <img
+                      src={activeSituateAnchor.sceneImageUrl}
+                      alt={activeSituateAnchor.situationTitle}
+                      className="w-full h-full object-cover object-center"
+                    />
+                  </div>
+                )}
+
+                {/* Featured Word & Live Contextual Japanese Sentence (Cleanly BELOW the picture) */}
+                <div
+                  className={`rounded-[10px] border p-4 sm:p-5 space-y-3 ${
+                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0b0e16] border-white/[0.08]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 border-b border-white/[0.07]">
+                    <div className="flex items-baseline gap-2">
+                      <span
+                        className={`font-[var(--font-jp)] text-xl font-bold ${
+                          isLight ? 'text-slate-900' : 'text-white'
+                        }`}
+                        lang="ja"
+                      >
+                        {activeSituateAnchor.featuredWord}
+                      </span>
+                      <span className="font-[var(--font-jp)] text-xs text-[#9bb0d4]" lang="ja">
+                        {activeSituateAnchor.featuredReading}
+                      </span>
+                    </div>
+                    <span className="text-xs font-semibold text-[#7dd3fc]">
+                      &ldquo;{activeSituateAnchor.featuredMeaning}&rdquo;
+                    </span>
+                  </div>
+
+                  <JapaneseSentenceView
+                    sentence={activeSituateAnchor.sentence}
+                    showRomaji={showRomaji}
+                    revealedChar={activeSituateKanji.char}
+                    size="lg"
+                  />
+
+                  <div className="pt-2 border-t border-white/[0.06] text-xs sm:text-sm text-[#cfd6e3]">
+                    {activeSituateAnchor.sentence.english}
                   </div>
                 </div>
+              </FlameHoverCard>
+            </div>
+
+            {/* Phase 1 Navigation */}
+            <div className="pt-4 border-t border-white/[0.07] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                disabled={situateIdx === 0}
+                onClick={() => setSituateIdx((prev) => Math.max(0, prev - 1))}
+                className="squircle-btn px-4 py-2.5 text-xs sm:text-sm text-[#cfd6e3] bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-30 border border-white/10 whitespace-nowrap cursor-pointer"
+              >
+                Previous
+              </button>
+
+              <div className="flex items-center gap-1.5" aria-hidden="true">
+                {activeQueue.map((k, i) => (
+                  <span
+                    key={k.char}
+                    className={`h-1.5 rounded-full transition-all ${
+                      i === situateIdx
+                        ? 'w-6 bg-[#f59e0b]'
+                        : i < situateIdx
+                          ? 'w-2 bg-[#34d399]'
+                          : 'w-2 bg-white/15'
+                    }`}
+                  />
+                ))}
               </div>
+
+              {situateIdx + 1 < activeQueue.length ? (
+                <FlameInteractiveTile
+                  pill
+                  track2D={false}
+                  targetId="specialized-next-situation-btn"
+                  targetLabel="Specialized · Next Situation"
+                  onClick={() => setSituateIdx((prev) => prev + 1)}
+                  wrapperClassName="shrink-0"
+                  className="px-5 py-2.5 text-xs sm:text-sm font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+                >
+                  <span>Next Situation</span>
+                  <ArrowRight className="w-4 h-4" />
+                </FlameInteractiveTile>
+              ) : (
+                <FlameInteractiveTile
+                  pill
+                  track2D={false}
+                  data-testid="start-sprint-btn"
+                  data-sfx="custom"
+                  targetId="specialized-start-sprint-btn"
+                  targetLabel="Specialized · Start Sprint"
+                  onClick={() => {
+                    playSound('stageSelect');
+                    setPhase('sprint');
+                  }}
+                  wrapperClassName="shrink-0"
+                  className="px-6 py-2.5 text-xs sm:text-sm font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+                >
+                  <Zap className="w-4 h-4 fill-current" />
+                  <span>Start Timed Sprint</span>
+                </FlameInteractiveTile>
+              )}
             </div>
           </div>
+        );
+      })()}
 
-          {/* Correlation Navigation */}
-          <div className="mt-6 pt-4 border-t border-white/[0.07] flex items-center justify-between gap-3">
-            <button
-              type="button"
-              disabled={correlateIdx === 0}
-              onClick={() => setCorrelateIdx((prev) => Math.max(0, prev - 1))}
-              className="squircle-btn px-4 py-2.5 text-sm text-[#cfd6e3] bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-30 border border-white/10 whitespace-nowrap"
-            >
-              Previous
-            </button>
-
-            <div className="flex items-center gap-1.5" aria-hidden="true">
-              {queue.map((k, i) => (
-                <span
-                  key={k.char}
-                  className={`h-1.5 rounded-full transition-all ${
-                    i === correlateIdx
-                      ? 'w-6 bg-[#eab308]'
-                      : i < correlateIdx
-                        ? 'w-2 bg-[#2ec486]'
-                        : 'w-2 bg-white/15'
-                  }`}
-                />
-              ))}
-            </div>
-
-            {correlateIdx + 1 < queue.length ? (
-              <button
-                type="button"
-                onClick={() => setCorrelateIdx((prev) => prev + 1)}
-                className="squircle-btn px-5 py-2.5 text-sm font-semibold text-[#0c0e14] bg-gradient-to-r from-[#eab308] to-[#facc15] hover:brightness-105 inline-flex items-center gap-2 whitespace-nowrap"
-              >
-                Next Visual
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="start-sprint-btn"
-                onClick={() => setPhase('sprint')}
-                className="squircle-btn px-6 py-2.5 text-sm font-semibold text-[#0c0e14] bg-gradient-to-r from-[#2ec486] to-[#68e6b0] hover:brightness-105 shadow-lg shadow-[#2ec486]/25 inline-flex items-center gap-2 whitespace-nowrap"
-              >
-                <Zap className="w-4 h-4 fill-current" />
-                Start Sentence Sprint
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* PHASE 2: TIMED 10-KANJI SIMPLE SENTENCE SPRINT */}
-      {phase === 'sprint' && activeSprintKanji && sprintSentence && (
+      {/* ================================================================= */}
+      {/* PHASE 2: TIMED SITUATIONAL SENTENCE SPRINT (2D HOVER-LIGHT GRID!) */}
+      {/* ================================================================= */}
+      {phase === 'sprint' && activeSprintKanji && activeSprintAnchor && (
         <div className="space-y-5 animate-fade-up">
-          {/* Sentence & Countdown Panel */}
-          <div className="squircle-panel p-5 sm:p-7 relative overflow-hidden">
-            {/* Floating Speed Bonus Celebration Toast */}
-            {resolved && !resolved.timedOut && (
-              <div
-                key={`bonus_${sprintIdx}`}
-                className="animate-float-bonus pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[14px] bg-[#0e1f19]/95 border border-[#2ec486]/60 text-sm font-mono font-semibold text-[#8ff2c6] shadow-lg"
-              >
-                <Zap className="w-4 h-4 fill-current text-[#68e6b0]" />
-                +{resolved.evaluation.score} pts · {resolved.evaluation.label}
-              </div>
-            )}
+          {/* Situational Prompt & Countdown Panel — Full Uncovered 16:9 Image Side-by-Side (or Sentence Only if No Picture) */}
+          <div className="relative squircle-panel p-5 sm:p-6 overflow-visible space-y-4">
+            <GlowingEffect targetId="specialized-sprint-sentence" targetLabel="Specialized · Sprint Sentence" />
 
-            {/* Header Row: Prompt + Combo + Timer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <div className="flex items-center gap-3">
-                <span className="text-xs sm:text-sm text-[#9aa5ba]">
-                  Find the Kanji for{' '}
-                  <span className="text-white font-semibold capitalize">
+            {/* Clean Top Bar: Target Meaning + Flow + Romaji + Timer (Completely Outside the Image!) */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 text-xs sm:text-sm text-[#9aa5ba]">
+                <span>
+                  Lock in{' '}
+                  <strong className="capitalize text-white">
                     &ldquo;{activeSprintKanji.meaning}&rdquo;
-                  </span>{' '}
-                  to complete the sentence
+                  </strong>
                 </span>
                 {combo >= 2 && (
-                  <span className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-[#fbbf24]">
-                    <Flame className="w-3.5 h-3.5" />
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#f97316]/20 border border-[#f97316]/45 text-[#fdba74]">
+                    <Flame className="w-3 h-3" />
                     {combo}× Flow
                   </span>
                 )}
               </div>
 
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowRomaji((v) => !v)}
-                  aria-pressed={showRomaji}
-                  className={`squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border whitespace-nowrap ${
-                    showRomaji
-                      ? 'bg-[#7e9bc8]/20 border-[#7e9bc8]/45 text-[#c9defa]'
-                      : 'bg-white/[0.05] border-white/10 text-[#b4bfd2]'
-                  }`}
-                >
-                  <Languages className="w-3.5 h-3.5" />
-                  Romaji {showRomaji ? 'On' : 'Off'}
-                </button>
-
+              <div className="flex items-center gap-2">
+                {config.difficulty !== 'blitz' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRomaji((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono bg-white/[0.05] hover:bg-white/[0.10] border border-white/12 text-[#cfd6e3] cursor-pointer"
+                  >
+                    <Languages className="w-3 h-3" />
+                    {showRomaji ? 'Romaji ON' : 'Romaji OFF'}
+                  </button>
+                )}
                 <div
                   data-testid="sprint-timer"
-                  className="font-mono tabular-nums text-sm font-semibold flex items-center gap-1.5 px-3 py-1 rounded-[12px] bg-[#0e1118] border border-white/10"
+                  className="font-mono tabular-nums text-xs sm:text-sm font-bold flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/50 border border-white/15"
                   style={{ color: timerColor }}
                 >
                   <Timer className="w-3.5 h-3.5" />
@@ -483,7 +1082,7 @@ export function SpecializedLessonArena({
             </div>
 
             {/* Smooth Countdown Bar */}
-            <div className="h-2 w-full rounded-full bg-white/[0.06] overflow-hidden mb-5">
+            <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
               <div
                 className="h-full rounded-full transition-[width] duration-75 ease-linear"
                 style={{
@@ -493,42 +1092,86 @@ export function SpecializedLessonArena({
               />
             </div>
 
-            {/* Simple Japanese Sentence Box */}
+            {/* Content Row: Full Uncropped 16:9 Scene Image (ZERO text on image!) + Blanked Sentence */}
             <div
-              className={`py-5 px-5 rounded-[20px] border transition-colors ${
-                resolved && !resolved.timedOut
-                  ? 'bg-[#2ec486]/[0.08] border-[#2ec486]/45 animate-spring-reward'
-                  : 'bg-[#0e1118]/90 border-white/[0.07]'
-              }`}
+              className={
+                activeSprintAnchor.sceneImageUrl
+                  ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-center'
+                  : ''
+              }
             >
-              <JapaneseSentenceView
-                sentence={sprintSentence}
-                showRomaji={showRomaji}
-                revealedChar={resolved ? activeSprintKanji.char : null}
-                size="lg"
-              />
-              <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-[#c5cedf]">{sprintSentence.english}</span>
-                {wrongChars.length > 0 && !resolved && (
-                  <span className="text-[#fde68a]">
-                    Hint: {sprintSentence.hint}
-                  </span>
-                )}
+              {activeSprintAnchor.sceneImageUrl && (
+                <div className="lg:col-span-5 w-full aspect-[16/9] rounded-[10px] overflow-hidden border border-white/[0.12] bg-black">
+                  <img
+                    src={activeSprintAnchor.sceneImageUrl}
+                    alt={activeSprintAnchor.situationTitle}
+                    className="w-full h-full object-cover object-center"
+                  />
+                </div>
+              )}
+
+              <div
+                className={`${
+                  activeSprintAnchor.sceneImageUrl ? 'lg:col-span-7' : ''
+                } py-5 px-5 rounded-[12px] border transition-colors ${
+                  resolved && !resolved.evaluation.lost
+                    ? 'bg-[#2ec486]/[0.08] border-[#2ec486]/45 animate-spring-reward'
+                    : resolved?.evaluation.lost
+                      ? 'bg-[#f43f5e]/[0.08] border-[#f43f5e]/40'
+                      : isLight
+                        ? 'bg-slate-50 border-slate-200'
+                        : 'bg-[#0b0e16]/90 border-white/[0.08]'
+                }`}
+              >
+                <JapaneseSentenceView
+                  sentence={activeSprintAnchor.sentence}
+                  showRomaji={showRomaji}
+                  revealedChar={resolved ? activeSprintKanji.char : null}
+                  size="lg"
+                />
+                <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-[#c5cedf]">{activeSprintAnchor.sentence.english}</span>
+                  {wrongChars.length > 0 && !resolved && (
+                    <span className="text-[#fde68a] font-mono">
+                      Clue: {activeSprintAnchor.featuredReading} — {activeSprintAnchor.featuredMeaning}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
+
+            {/* Live Aura Evolution Banner */}
+            {evolutionEvent && (
+              <div
+                className="rounded-[10px] bg-[#0e121c]/90 border px-3.5 py-2.5 flex items-center gap-2.5 animate-spring-reward"
+                style={{ borderColor: `${evolutionEvent.accentHex}66` }}
+              >
+                <Sparkles className="w-4 h-4 shrink-0" style={{ color: evolutionEvent.accentHex }} />
+                <div className="text-xs">
+                  <span className="font-semibold text-white">{evolutionEvent.headline}</span>
+                  <span className="text-[#aeb8cc] ml-2">{evolutionEvent.detail}</span>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* 10-Kanji Tactile Grid (1 Target + 9 Totally Unrelated Kanji) */}
-          <div className="squircle-panel p-5 sm:p-6">
+          {/* 10- or 12-Tile 2D Hover-Light Kanji Grid */}
+          <div className="relative squircle-panel p-5 sm:p-6">
+            <GlowingEffect targetId="specialized-grid-panel" targetLabel="Specialized · Kanji Grid Panel" />
+
             <div className="flex items-center justify-between text-xs text-[#9aa5ba] mb-3.5">
-              <span>Tap the matching Kanji fast for a bigger speed bonus (10 tiles)</span>
-              <span className="font-mono tabular-nums text-[#8ff2c6]">
-                Max +{Math.round(100 + (remainingSec / SPRINT_DURATION_SECONDS) * 60)} pts
+              <span>
+                Tap the matching Kanji cleanly ({config.gridSize} tiles · {attemptsLeft}/{maxAttempts} attempts)
+              </span>
+              <span className="font-mono tabular-nums text-[#6ee7b7]">
+                Max +{Math.round(100 + (remainingSec / durationSec) * 25)} pts
               </span>
             </div>
 
             <div
-              className="grid grid-cols-2 sm:grid-cols-5 gap-3"
+              className={`grid grid-cols-2 ${
+                config.gridSize === 12 ? 'sm:grid-cols-4 md:grid-cols-6' : 'sm:grid-cols-5'
+              } gap-3`}
               role="group"
               aria-label="Specialized lesson kanji grid"
             >
@@ -539,30 +1182,36 @@ export function SpecializedLessonArena({
                 const isShaking = shakeChar === opt.char;
                 const activeRipple = ripple?.char === opt.char ? ripple : null;
 
-                let cls =
-                  'bg-[#171c27] hover:bg-[#222a3a] border-white/[0.1] hover:border-[#2ec486]/45 text-white hover:-translate-y-0.5 hover:shadow-lg hover:shadow-[#2ec486]/10';
+                const isDisabled = Boolean(resolved) || isWrong;
+                const enableFlame = !isDisabled && !isSolvedTarget;
+
+                let stateClasses = '';
                 if (isSolvedTarget) {
-                  cls =
-                    'bg-[#2ec486]/22 border-[#2ec486]/75 text-[#a7f3d0] shadow-lg shadow-[#2ec486]/25 animate-spring-reward';
+                  stateClasses = resolved?.evaluation.lost
+                    ? 'bg-[#f59e0b]/20 border-[#f59e0b]/65 text-[#fde68a]'
+                    : 'bg-[#2ec486]/22 border-[#2ec486]/75 text-[#a7f3d0] animate-spring-reward';
                 } else if (isWrong) {
-                  cls = 'bg-[#1a1620] border-[#f06464]/25 text-[#9ca3af] opacity-38';
+                  stateClasses = 'bg-[#f43f5e]/12 border-[#f43f5e]/35 text-[#fda4af] opacity-45';
                 } else if (resolved) {
-                  cls = 'bg-[#12161f] border-white/[0.04] text-[#6d7688] opacity-40';
+                  stateClasses = 'bg-[#12161f] border-white/[0.04] text-[#6d7688] opacity-40';
                 }
 
                 return (
-                  <button
+                  <FlameInteractiveTile
                     key={opt.char}
-                    type="button"
-                    disabled={Boolean(resolved) || isWrong}
+                    flameEnabled={enableFlame}
+                    track2D
+                    data-sfx="custom"
+                    targetId="specialized-choice-tile"
+                    targetLabel="Specialized · Kanji Tile"
+                    disabled={isDisabled}
                     onClick={(e) => handleTapTile(opt, e)}
                     aria-label={`Select Kanji ${opt.char}`}
                     data-target={isTarget ? 'true' : 'false'}
-                    className={`squircle-btn relative overflow-hidden h-20 sm:h-24 border flex flex-col items-center justify-center gap-1 cursor-pointer disabled:cursor-default ${cls} ${
+                    className={`w-full h-20 sm:h-24 border cursor-pointer disabled:cursor-default ${stateClasses} ${
                       isShaking ? 'animate-shake' : ''
                     }`}
                   >
-                    {/* Tactile Radial Burst Ripple */}
                     {activeRipple && (
                       <span
                         key={activeRipple.id}
@@ -587,48 +1236,73 @@ export function SpecializedLessonArena({
                       {opt.char}
                     </span>
                     {isSolvedTarget && (
-                      <span className="relative z-10 text-[11px] font-medium text-[#8ff2c6] capitalize">
+                      <span className="relative z-10 text-[11px] font-medium capitalize opacity-90">
                         {opt.meaning}
                       </span>
                     )}
-                  </button>
+                  </FlameInteractiveTile>
                 );
               })}
             </div>
           </div>
 
-          {/* Warm Completion Bar & Next CTA */}
+          {/* Resolution Bar & Next CTA */}
           {resolved && (
-            <div className="squircle-panel p-5 animate-pop flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="relative squircle-panel p-5 animate-pop flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <GlowingEffect targetId="specialized-result-card" targetLabel="Specialized · Result Card" />
+
               <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-[var(--font-display)] text-lg font-semibold text-[#8ff2c6]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`font-[var(--font-display)] text-lg font-bold ${
+                      resolved.evaluation.lost ? 'text-[#fb7185]' : 'text-[#6ee7b7]'
+                    }`}
+                  >
                     {resolved.evaluation.label}
                   </span>
                   <span aria-hidden="true" className="text-[#6d7688]">·</span>
-                  <span className="font-mono tabular-nums text-base font-semibold text-[#fde047]">
-                    +{resolved.evaluation.score} pts
+                  <span className="font-mono tabular-nums text-sm font-semibold text-[#9ad8ff]">
+                    {resolved.evaluation.totalScore} pts
                   </span>
+                  <span className="font-mono tabular-nums text-sm font-semibold text-[#f5d076]">
+                    +{resolved.evaluation.xpEarned} XP
+                  </span>
+                  {resolved.evaluation.speedBonus > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#38bdf8]/16 border border-[#38bdf8]/40 text-[#7dd3fc]">
+                      <Zap className="w-3 h-3" />
+                      +{resolved.evaluation.speedBonus} Speed
+                    </span>
+                  )}
                 </div>
                 <div className="text-sm font-[var(--font-jp)] text-white mt-1" lang="ja">
-                  {sprintSentence.fullJapanese}{' '}
+                  {activeSprintAnchor.sentence.fullJapanese}{' '}
                   <span className="text-xs text-[#9bb0d4] ml-1.5">
-                    ({sprintSentence.fullHiragana})
+                    ({activeSprintAnchor.sentence.fullHiragana})
                   </span>
                 </div>
                 <div className="text-xs text-[#9aa5ba] mt-0.5">
-                  {sprintSentence.english} · Struggle streak cleared!
+                  {activeSprintAnchor.sentence.english} ·{' '}
+                  {resolved.evaluation.lost
+                    ? 'Kept flagged in FSRS rescue queue'
+                    : 'Mode 1 & Mode 2 struggle status repaired!'}
                 </div>
               </div>
 
-              <button
-                type="button"
+              <FlameInteractiveTile
+                pill
+                track2D={false}
+                data-sfx="custom"
+                targetId="specialized-next-btn"
+                targetLabel="Specialized · Next Button"
                 onClick={handleNextSprintCard}
-                className="squircle-btn px-6 py-3 font-[var(--font-display)] font-semibold text-sm text-[#0c0e14] bg-gradient-to-r from-[#2ec486] to-[#68e6b0] hover:brightness-105 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                wrapperClassName="shrink-0"
+                className="px-6 py-3 text-xs sm:text-sm font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
               >
-                {sprintIdx + 1 >= queue.length ? 'Finish Specialized Lesson' : 'Next Sentence'}
+                <span>
+                  {sprintIdx + 1 >= activeQueue.length ? 'Finish & View S–F Report' : 'Next Situation'}
+                </span>
                 <ArrowRight className="w-4 h-4" />
-              </button>
+              </FlameInteractiveTile>
             </div>
           )}
         </div>

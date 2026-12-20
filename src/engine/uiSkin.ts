@@ -20,15 +20,15 @@ export interface UiSkinMeta {
 export const UI_SKINS: Record<UiSkinId, UiSkinMeta> = {
   profile1: {
     id: 'profile1',
-    name: 'Profile 1 (OG)',
+    name: 'Profile 1 (Classic OG)',
     shortName: 'Profile 1',
-    tagline: 'Original Kurogane anodized slate layout (Default)',
+    tagline: 'Original Kurogane anodized slate layout (Classic Archive)',
   },
   profile2: {
     id: 'profile2',
-    name: 'Profile 2 (Noir)',
+    name: 'Profile 2 (Noir · Default)',
     shortName: 'Profile 2',
-    tagline: 'Pitch-black crisp-edge boxes, white-gray gradient outlines & tuned shader burst',
+    tagline: 'Default Kurogane Cyberpunk Noir UI — Learned Neon Banner, Telemetry Command Center, Light/Dark & Sound FX',
   },
   profile3: {
     id: 'profile3',
@@ -44,37 +44,37 @@ export const UI_SKINS: Record<UiSkinId, UiSkinMeta> = {
   },
   profile2_bs1: {
     id: 'profile2_bs1',
-    name: 'Profile 2 Black Shader #1',
+    name: 'Profile 2 Black Shader #1 (Classic)',
     shortName: 'Black Shader 1',
-    tagline: 'Saved checkpoint #1 of Profile 2 Black Shader (pre-edge-change squircle snapshot)',
+    tagline: 'Original saved checkpoint #1 of Profile 2 Black Shader (pre-edge-change squircle snapshot)',
     isCheckpoint: true,
   },
   profile2_bs2: {
     id: 'profile2_bs2',
-    name: 'Profile 2 Black Shader #2',
+    name: 'Profile 2 Black Shader #2 (Snapshot)',
     shortName: 'Black Shader 2',
-    tagline: 'Saved checkpoint #2 of Profile 2 Black Shader (pre-edge-change squircle snapshot)',
+    tagline: 'Saved snapshot #2 of upgraded Profile 2 (Learned Neon Banner, Light/Dark, Glow Borders & Dev Only)',
     isCheckpoint: true,
   },
   profile2_bs3: {
     id: 'profile2_bs3',
-    name: 'Profile 2 Black Shader #3',
+    name: 'Profile 2 Black Shader #3 (Snapshot)',
     shortName: 'Black Shader 3',
-    tagline: 'Saved checkpoint #3 of Profile 2 Black Shader (pre-edge-change squircle snapshot)',
+    tagline: 'Saved snapshot #3 of upgraded Profile 2 (Learned Neon Banner, Light/Dark, Glow Borders & Dev Only)',
     isCheckpoint: true,
   },
   profile2_bs4: {
     id: 'profile2_bs4',
-    name: 'Profile 2 Black Shader #4',
+    name: 'Profile 2 Black Shader #4 (Snapshot)',
     shortName: 'Black Shader 4',
-    tagline: 'Saved checkpoint #4 of Profile 2 Black Shader (pre-edge-change squircle snapshot)',
+    tagline: 'Saved snapshot #4 of upgraded Profile 2 (Learned Neon Banner, Light/Dark, Glow Borders & Dev Only)',
     isCheckpoint: true,
   },
   profile2_bs5: {
     id: 'profile2_bs5',
-    name: 'Profile 2 Black Shader #5',
+    name: 'Profile 2 Black Shader #5 (Snapshot)',
     shortName: 'Black Shader 5',
-    tagline: 'Saved checkpoint #5 of Profile 2 Black Shader (pre-edge-change squircle snapshot)',
+    tagline: 'Saved snapshot #5 of upgraded Profile 2 (Learned Neon Banner, Light/Dark, Glow Borders & Dev Only)',
     isCheckpoint: true,
   },
 };
@@ -94,18 +94,18 @@ export const UI_SKIN_ORDER: UiSkinId[] = [
   ...BLACK_SHADER_CHECKPOINT_IDS,
 ];
 
-const UI_SKIN_STORAGE_KEY = 'kurogane_ui_skin_v2';
+const UI_SKIN_STORAGE_KEY = 'kurogane_ui_skin_v3';
 
 export function loadSavedUiSkin(): UiSkinId {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return 'profile1';
+    if (typeof window === 'undefined' || !window.localStorage) return 'profile2';
     const raw = window.localStorage.getItem(UI_SKIN_STORAGE_KEY) as UiSkinId | null;
     if (raw && raw in UI_SKINS) {
       return raw;
     }
-    return 'profile1';
+    return 'profile2';
   } catch {
-    return 'profile1';
+    return 'profile2';
   }
 }
 

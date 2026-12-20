@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Sparkles } from 'lucide-react';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from './data/kanjiCatalog';
+import {
+  getMasteryRankProfileByIndex,
+  MasteryRankProfile,
+} from './engine/masteryRanks';
+import { getMasteryRank } from './engine/masteryXp';
+import { computeMode1SessionGrade } from './engine/mode1SmartEngine';
+import { playSound } from './engine/soundEngine';
 import {
   getStrugglingKanji,
   selectMode1RoundQueue,
@@ -25,6 +32,7 @@ import {
   normalizePlayerSave,
   savePlayerSave,
 } from './engine/storage';
+import { useColorMode } from './engine/colorMode';
 import { loadSavedUiSkin, saveUiSkin, UiSkinId } from './engine/uiSkin';
 import {
   ContextSentence,
@@ -53,12 +61,14 @@ import { Profile2BlackShader3Hub } from './components/skins/checkpoints/Profile2
 import { Profile2BlackShader4Hub } from './components/skins/checkpoints/Profile2BlackShader4Hub';
 import { Profile2BlackShader5Hub } from './components/skins/checkpoints/Profile2BlackShader5Hub';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
+import { GlobalEffectsEditor } from './components/ui/GlobalEffectsEditor';
 import { LiquidGlassFilterDefs } from './components/ui/LiquidButton';
+import { RankUpCelebrationOverlay } from './components/ui/RankUpCelebrationOverlay';
 
 type ActiveScreen =
   | { view: 'hub' }
   | { view: 'mode2_workspace'; initialTab: Mode2WorkspaceTab }
-  | { view: 'mode1'; stage: StageNumber; queue: KanjiEntry[]; roundCount: number }
+  | { view: 'mode1'; stage: StageNumber; queue: KanjiEntry[]; roundCount: number; initialPhase?: 'setup' | 'playing' }
   | {
       view: 'mode2' | 'mode2_5';
       stage: StageNumber;
@@ -79,10 +89,45 @@ export default function App() {
   const [save, setSave] = useState<PlayerSaveData>(() => loadPlayerSave());
   const [selectedStage, setSelectedStage] = useState<StageNumber>(() => loadPlayerSave().lastPlayedStage);
   const [uiSkin, setUiSkin] = useState<UiSkinId>(() => loadSavedUiSkin());
+  const { resolvedTheme } = useColorMode();
   const [screen, setScreen] = useState<ActiveScreen>({ view: 'hub' });
   const [codexOpen, setCodexOpen] = useState(false);
   const [codexChar, setCodexChar] = useState<string | null>(null);
+  const [codexTab, setCodexTab] = useState<'kanji' | 'lexicon'>('kanji');
   const [auraShowcaseOpen, setAuraShowcaseOpen] = useState(false);
+  const [rankUpBanner, setRankUpBanner] = useState<{
+    fromProfile: MasteryRankProfile;
+    toProfile: MasteryRankProfile;
+    isPreview?: boolean;
+  } | null>(null);
+  const lastSeenRankRef = useRef<number>(getMasteryRank(save.totalXp).rankIndex);
+
+  // Global subtle mechanical-glass click SFX for every button/tab that doesn't fire its own custom sound
+  useEffect(() => {
+    const onGlobalClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest('button, [role="tab"]') as HTMLElement | null;
+      if (!btn) return;
+      if ((btn as HTMLButtonElement).disabled) return;
+      if (btn.closest('[data-sfx="custom"]')) return;
+      playSound('uiClick');
+    };
+    document.addEventListener('click', onGlobalClick, true);
+    return () => document.removeEventListener('click', onGlobalClick, true);
+  }, []);
+
+  // Trigger cinematic Cyberpunk Rank Promotion FX automatically whenever player crosses a Mastery Rank
+  useEffect(() => {
+    const currentIdx = getMasteryRank(save.totalXp).rankIndex;
+    if (currentIdx > lastSeenRankRef.current) {
+      setRankUpBanner({
+        fromProfile: getMasteryRankProfileByIndex(lastSeenRankRef.current),
+        toProfile: getMasteryRankProfileByIndex(currentIdx),
+        isPreview: false,
+      });
+    }
+    lastSeenRankRef.current = currentIdx;
+  }, [save.totalXp]);
 
   const strugglingCount = useMemo(
     () => getStrugglingKanji(ALL_KANJI, save.progress).length,
@@ -110,7 +155,7 @@ export default function App() {
   }, [screen.view]);
 
   const startSpecializedLesson = useCallback(() => {
-    const queue = selectSpecializedLessonQueue(ALL_KANJI, save.progress, 8);
+    const queue = selectSpecializedLessonQueue(ALL_KANJI, save.progress, 30);
     if (queue.length === 0) {
       setScreen({ view: 'hub' });
       return;
@@ -119,7 +164,12 @@ export default function App() {
   }, [save.progress]);
 
   const startMode = useCallback(
-    (stage: StageNumber, mode: GameMode, roundCount: number) => {
+    (
+      stage: StageNumber,
+      mode: GameMode,
+      roundCount: number,
+      mode1InitialPhase: 'setup' | 'playing' = 'setup'
+    ) => {
       if (mode === 'specialized') {
         startSpecializedLesson();
         return;
@@ -130,7 +180,7 @@ export default function App() {
 
       if (mode === 'mode1') {
         const queue = selectMode1RoundQueue(stageKanji, save.progress, roundCount);
-        setScreen({ view: 'mode1', stage, queue, roundCount });
+        setScreen({ view: 'mode1', stage, queue, roundCount, initialPhase: mode1InitialPhase });
         return;
       }
 
@@ -165,6 +215,7 @@ export default function App() {
         stage: st,
         queue,
         roundCount: STAGE_METADATA[st].defaultRounds,
+        initialPhase: 'playing',
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -191,6 +242,9 @@ export default function App() {
       wrongAttempts: number;
       hintsUsed: number;
       skipped: boolean;
+      lost?: boolean;
+      gaveUp?: boolean;
+      paceRatio?: number;
       elapsedMs?: number;
       xpEarned?: number;
       testedMeanings?: string[];
@@ -322,6 +376,8 @@ export default function App() {
       wrongTaps: number;
       isFastSolve: boolean;
       timedOut: boolean;
+      lost?: boolean;
+      xpEarned?: number;
     }) => {
       setSave((prev) => applySpecializedOutcome(prev, params));
     },
@@ -340,8 +396,10 @@ export default function App() {
       const totalPoints = results.reduce((s, r) => s + r.score, 0);
       const totalXpEarned = results.reduce((s, r) => s + (r.xpEarned ?? 0), 0);
       const averageScore = results.length > 0 ? Math.round(totalPoints / results.length) : 0;
-      const perfectThreshold = mode === 'specialized' ? 120 : 95;
-      const perfectCount = results.filter((r) => r.score >= perfectThreshold).length;
+      const perfectThreshold = mode === 'specialized' ? 100 : 95;
+      const perfectCount = results.filter((r) => !r.lost && r.score >= perfectThreshold).length;
+      const gradeReport =
+        mode === 'mode1' || mode === 'specialized' ? computeMode1SessionGrade(results) : null;
 
       setSave((prev) =>
         applySessionCompletion(prev, {
@@ -352,6 +410,9 @@ export default function App() {
           perfectCount,
           totalPoints,
           xpEarned: totalXpEarned,
+          lostCount: gradeReport?.lostCount,
+          grade: gradeReport?.grade,
+          avgMisses: gradeReport?.avgMisses,
         })
       );
 
@@ -401,7 +462,11 @@ export default function App() {
               : 'Training Studio';
 
   return (
-    <div data-skin={uiSkin} className="metallic-canvas min-h-screen text-[#e8ecf2]">
+    <div
+      data-skin={uiSkin}
+      data-theme={resolvedTheme}
+      className="metallic-canvas min-h-screen text-[#e8ecf2]"
+    >
       <LiquidGlassFilterDefs />
       {uiSkin === 'reflect' && (
         <ReflectCosmicBackdrop variant={screen.view === 'hub' ? 'hub' : 'arena'} />
@@ -475,11 +540,14 @@ export default function App() {
               onOpenMode2Workspace: (initialTab: Mode2WorkspaceTab) =>
                 setScreen({ view: 'mode2_workspace', initialTab }),
               onStartSpecialized: startSpecializedLesson,
-              onOpenCodex: () => {
-                setCodexChar(null);
+              onOpenCodex: (focusChar?: string | null, initialTab: 'kanji' | 'lexicon' = 'kanji') => {
+                setCodexChar(focusChar ?? null);
+                setCodexTab(initialTab);
                 setCodexOpen(true);
               },
               onOpenAuraShowcase: () => setAuraShowcaseOpen(true),
+              onPreviewRankUp: (fromProfile: MasteryRankProfile, toProfile: MasteryRankProfile) =>
+                setRankUpBanner({ fromProfile, toProfile, isPreview: true }),
               activeSkin: uiSkin,
               onSelectSkin: setUiSkin,
               onExportSave: handleExportSave,
@@ -518,11 +586,18 @@ export default function App() {
             progressMap={save.progress}
             dailyStreak={save.dailyStreak}
             roundCounter={save.roundCounter}
+            initialPhase={screen.initialPhase ?? 'setup'}
+            onChangeStage={setSelectedStage}
             onRecordAnswer={handleMode1Answer}
             onForgeTriggered={handleForgeTriggered}
             onForgeEntry={handleForgeEntry}
-            onFinishSession={(results) =>
-              handleFinishSession(screen.stage, 'mode1', screen.roundCount, results)
+            onFinishSession={(results, finishedStage) =>
+              handleFinishSession(
+                finishedStage ?? screen.stage,
+                'mode1',
+                results.length || screen.roundCount,
+                results
+              )
             }
             onExitToMenu={() => setScreen({ view: 'hub' })}
           />
@@ -559,9 +634,10 @@ export default function App() {
           <SpecializedLessonArena
             queue={screen.queue}
             progressMap={save.progress}
+            dailyStreak={save.dailyStreak}
             onRecordSprintOutcome={handleSpecializedOutcome}
             onFinishSession={(results) =>
-              handleFinishSession(selectedStage, 'specialized', screen.queue.length, results)
+              handleFinishSession(selectedStage, 'specialized', results.length || screen.queue.length, results)
             }
             onExitToMenu={() => setScreen({ view: 'hub' })}
           />
@@ -592,6 +668,7 @@ export default function App() {
           progressMap={save.progress}
           discoveredWordIds={save.discoveredWordIds}
           initialSelectedChar={codexChar}
+          initialTab={codexTab}
           onClose={() => setCodexOpen(false)}
         />
       )}
@@ -603,10 +680,27 @@ export default function App() {
           onInspectKanji={(char) => {
             setAuraShowcaseOpen(false);
             setCodexChar(char);
+            setCodexTab('kanji');
             setCodexOpen(true);
           }}
         />
       )}
+
+      {rankUpBanner && (
+        <RankUpCelebrationOverlay
+          fromProfile={rankUpBanner.fromProfile}
+          toProfile={rankUpBanner.toProfile}
+          isPreview={rankUpBanner.isPreview}
+          onDismiss={() => setRankUpBanner(null)}
+        />
+      )}
+
+      {/* Persistent In-Editor Studio across Main Menu AND All Kanji Lessons on Profile 2 & Saved Snapshots #2–#5 */}
+      {(uiSkin === 'profile2' ||
+        uiSkin === 'profile2_bs2' ||
+        uiSkin === 'profile2_bs3' ||
+        uiSkin === 'profile2_bs4' ||
+        uiSkin === 'profile2_bs5') && <GlobalEffectsEditor screenLabel={activeScreenLabel} />}
     </div>
   );
 }

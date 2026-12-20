@@ -105,6 +105,7 @@ import {
   applyMode2WordMissReenable,
   applyMode2WordOutcome,
 } from '../engine/storage';
+import { playSound } from '../engine/soundEngine';
 import { PlayerSaveData } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { CharacterWorldsFoundation, R2SyncUiState } from './CharacterWorldsFoundation';
@@ -113,6 +114,8 @@ import { ChibiOverrideBubble, ChibiSkin, KurohaChibiMascot } from './KurohaChibi
 import { Mode25IntegratedPanel } from './Mode25IntegratedPanel';
 import { Mode2PromotionGateModal } from './Mode2PromotionGateModal';
 import { Mode2StudyPlanDrawer } from './Mode2StudyPlanDrawer';
+import { FlameInteractiveTile } from './ui/FlameButton';
+import GlowingEffect from './ui/GlowingEffect';
 import { LiquidButton } from './ui/LiquidButton';
 
 export type Mode2WorkspaceTab = 'worlds' | 'play' | 'mode25';
@@ -658,6 +661,7 @@ export function Mode2Workspace({
   const finishActiveSession = (finalResults: Mode2SessionRoundResult[]) => {
     const summary = computeMode2SessionGrade(finalResults);
     setPlayPhase('summary');
+    playSound('sessionFinish');
     if (onCompleteMode2Session && finalResults.length > 0) {
       onCompleteMode2Session({
         rounds: summary.totalRounds,
@@ -904,11 +908,24 @@ export function Mode2Workspace({
     const enhancedBonus = !perf.lost && isEnhancedLocked && params.wrongCount === 0;
 
     if (perf.lost) {
+      playSound('roundLost');
       setRoundLost(true);
       setSolved(false);
       setSameKanjiStreak(null);
       setJustBrightened(false);
     } else {
+      const nextStreakCount = sameKanjiStreak ? sameKanjiStreak.count + 1 : 1;
+      if (params.wrongCount === 0 && !usedHintThisRound) {
+        playSound('perfect', { combo: nextStreakCount });
+        if (perf.speedBonus >= 12 || enhancedBonus) {
+          window.setTimeout(() => playSound('bonus'), 170);
+        }
+      } else {
+        playSound('correct', { combo: nextStreakCount });
+      }
+      if (ev) {
+        window.setTimeout(() => playSound('auraUnlock'), 290);
+      }
       setSolved(true);
       setRoundLost(false);
       setJustBrightened(true);
@@ -1005,6 +1022,7 @@ export function Mode2Workspace({
         return;
       }
 
+      playSound('wrong');
       // Force dynamic wrong-answer chibi reaction (even after opening a hint or on consecutive misses)
       setWrongPulseActive(true);
       setChibiReactionNonce((n) => n + 1);
@@ -1247,7 +1265,8 @@ export function Mode2Workspace({
               </div>
 
               {/* Main Customization Panel */}
-              <div className="squircle-panel p-5 sm:p-7 space-y-6 border border-white/[0.11]">
+              <div className="relative squircle-panel p-5 sm:p-7 space-y-6 border border-white/[0.11]">
+                <GlowingEffect targetId="mode2-setup-panel" targetLabel="Mode 2 · Setup Panel" />
                 <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-white/[0.08]">
                   <div className="space-y-1">
                     <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#a5b4fc]">
@@ -1607,8 +1626,9 @@ export function Mode2Workspace({
               return (
                 <div
                   data-testid="mode2-session-summary"
-                  className="mt-6 squircle-panel p-6 sm:p-8 space-y-6 animate-pop border border-white/[0.12]"
+                  className="relative mt-6 squircle-panel p-6 sm:p-8 space-y-6 animate-pop border border-white/[0.12]"
                 >
+                  <GlowingEffect targetId="mode2-summary-panel" targetLabel="Mode 2 · Session Report" />
                   {/* Top Grade Banner */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.08]">
                     <div className="flex items-center gap-4">
@@ -2169,7 +2189,8 @@ export function Mode2Workspace({
                 />
 
                 {/* Unobstructed Scene Card + Sentence Bar Below Image */}
-                <div className="squircle-panel overflow-hidden border border-white/[0.12]">
+                <div className="relative squircle-panel overflow-hidden border border-white/[0.12]">
+                  <GlowingEffect targetId="mode2-scene-panel" targetLabel="Mode 2 · Story Card" />
                   {/* Slim Scene Header Bar ABOVE Image (zero overlap on artwork) */}
                   <div className="px-4 sm:px-5 py-2.5 bg-[#0f131d] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
                     <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#edf1f8]">
@@ -2235,7 +2256,10 @@ export function Mode2Workspace({
                               ? 'Enhanced Difficulty active — Hints disabled for +50% Bonus XP'
                               : hintEligibility.helperText
                           }
+                          data-sfx="custom"
                           onClick={() => {
+                            if (!showHint) playSound('hint');
+                            else playSound('uiClick');
                             setManualChibiMood(null);
                             setShowHint((v) => !v);
                           }}
@@ -2833,13 +2857,20 @@ export function Mode2Workspace({
                         cls = 'bg-[#12161f] border-white/[0.04] text-[#6d7688] opacity-40';
                       }
 
+                      const isDisabled = roundEnded || isWrong;
+                      const enableFlame = !isDisabled && !isSolvedTarget && !isLostTarget;
+
                       return (
-                        <button
+                        <FlameInteractiveTile
                           key={opt.char}
-                          type="button"
+                          flameEnabled={enableFlame}
+                          track2D
+                          targetId="mode2-choice-btn"
+                          targetLabel="Mode 2 · Kanji Choice"
                           data-testid={`mode2-choice-${opt.char}`}
+                          data-sfx="custom"
                           data-choice-index={idx}
-                          disabled={roundEnded || isWrong}
+                          disabled={isDisabled}
                           onClick={() => handlePickChoice(opt.char)}
                           style={
                             isSolvedTarget
@@ -2850,7 +2881,7 @@ export function Mode2Workspace({
                                 }
                               : undefined
                           }
-                          className={`squircle-btn h-19 sm:h-21 border flex flex-col items-center justify-center gap-0.5 cursor-pointer disabled:cursor-default relative overflow-hidden ${cls} ${
+                          className={`squircle-btn w-full h-19 sm:h-21 border cursor-pointer disabled:cursor-default ${cls} ${
                             isShaking ? 'animate-shake' : ''
                           } ${isSolvedTarget && justBrightened ? 'kanji-brighten-burst' : ''}`}
                         >
@@ -2885,7 +2916,7 @@ export function Mode2Workspace({
                             </span>
                           )}
                           {isWrong && <span className="text-[10px] text-[#f06464]">Miss</span>}
-                        </button>
+                        </FlameInteractiveTile>
                       );
                     })}
                   </div>

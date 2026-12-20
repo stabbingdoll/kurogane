@@ -44,6 +44,7 @@ import {
   Mode2SessionRoundResult,
 } from '../engine/mode2SmartEngine';
 import { applyMode25ReverseOutcome } from '../engine/storage';
+import { playSound } from '../engine/soundEngine';
 import { Mode2WordMemory, PlayerSaveData } from '../types/kanji';
 import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 import { ChibiOverrideBubble, KurohaChibiMascot } from './KurohaChibiMascot';
@@ -259,8 +260,13 @@ export function Mode25IntegratedPanel({
   // Snapshot Hint 1 & Hint 2 cleanly against the frozen round's memory & card
   const hint1Data = useMemo(() => {
     if (!activeMemory) return null;
-    return buildMode25HistoryHint1(activeMemory, targetProgress, ownerCharacterId);
-  }, [activeMemory, targetProgress, ownerCharacterId]);
+    return buildMode25HistoryHint1(
+      activeMemory,
+      targetProgress,
+      ownerCharacterId,
+      activeRound?.targetCard
+    );
+  }, [activeMemory, targetProgress, ownerCharacterId, activeRound]);
 
   const hint2Data = useMemo(() => {
     if (!activeRound) return null;
@@ -339,6 +345,7 @@ export function Mode25IntegratedPanel({
   const finishSession = (finalResults: Mode2SessionRoundResult[]) => {
     const summary = computeMode2SessionGrade(finalResults);
     setPlayPhase('summary');
+    playSound('sessionFinish');
     if (onCompleteMode25Session && finalResults.length > 0) {
       onCompleteMode25Session({
         rounds: summary.totalRounds,
@@ -1046,6 +1053,7 @@ export function Mode25IntegratedPanel({
 
   const handleRequestHint = () => {
     if (isEnhancedLocked || roundEnded) return;
+    playSound('hint');
     setHintStage((prev) => (prev === 0 ? 1 : 2));
   };
 
@@ -1090,12 +1098,24 @@ export function Mode25IntegratedPanel({
     const enhancedBonus = !perf.lost && isEnhancedLocked && params.wrongCount === 0;
 
     if (perf.lost) {
+      playSound('roundLost');
       setRoundLost(true);
       setSolved(false);
       setJustBrightened(false);
       // Summon the bishoujo companion on a loss to deliver her supportive comeback line
       if (hintStage === 0) setHintStage(1);
     } else {
+      if (params.wrongCount === 0 && effectiveHints === 0) {
+        playSound('perfect');
+        if (perf.speedBonus >= 12 || enhancedBonus) {
+          window.setTimeout(() => playSound('bonus'), 170);
+        }
+      } else {
+        playSound('correct');
+      }
+      if (ev) {
+        window.setTimeout(() => playSound('auraUnlock'), 280);
+      }
       setSolved(true);
       setRoundLost(false);
       setJustBrightened(true);
@@ -1179,6 +1199,7 @@ export function Mode25IntegratedPanel({
         return;
       }
 
+      playSound('wrong');
       setWrongPulseActive(true);
       setChibiReactionNonce((n) => n + 1);
       if (wrongPulseTimerRef.current !== null) {
@@ -1599,6 +1620,7 @@ export function Mode25IntegratedPanel({
                   key={opt.id}
                   type="button"
                   data-testid={`mode25-option-${idx}`}
+                  data-sfx="custom"
                   data-is-target={opt.isTarget ? 'true' : 'false'}
                   disabled={roundEnded || isWrong}
                   onClick={() => handlePickOption(opt)}

@@ -11,6 +11,7 @@ import {
 import { PlayerSaveData } from '../types/kanji';
 import { romajiToHiragana } from '../utils/japanese';
 import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
+import { playSound } from '../engine/soundEngine';
 
 interface Mode2PromotionGateModalProps {
   targetChar: string;
@@ -83,6 +84,7 @@ export function Mode2PromotionGateModal({
       practicedWords,
     });
     setResult(validation);
+    playSound(validation.passed ? 'forgeAccept' : 'wrong');
     onComplete({
       targetChar,
       passed: validation.passed,
@@ -192,7 +194,10 @@ export function Mode2PromotionGateModal({
                 autoFocus
                 disabled={Boolean(result?.passed)}
                 value={readingInput}
-                onChange={(e) => setReadingInput(e.target.value)}
+                onChange={(e) => {
+                  playSound('typingKey');
+                  setReadingInput(e.target.value);
+                }}
                 placeholder="e.g. yoru / ya / ひかり"
                 className="w-full px-3.5 py-2.5 rounded-[12px] bg-[#0c1019] border border-white/[0.14] focus:border-[#f5d076]/70 focus:outline-none text-sm text-white placeholder:text-[#657089]"
               />
@@ -217,7 +222,10 @@ export function Mode2PromotionGateModal({
                   type="text"
                   disabled={Boolean(result?.passed)}
                   value={wordInput}
-                  onChange={(e) => setWordInput(e.target.value)}
+                  onChange={(e) => {
+                    playSound('typingKey');
+                    setWordInput(e.target.value);
+                  }}
                   placeholder="Type a word you solved in Mode 2"
                   className="w-full px-3.5 py-2.5 rounded-[12px] bg-[#0c1019] border border-white/[0.14] focus:border-[#7dd3fc]/70 focus:outline-none text-sm text-white placeholder:text-[#657089]"
                 />

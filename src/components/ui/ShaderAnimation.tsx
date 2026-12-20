@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useColorMode } from '../../engine/colorMode';
 
 export interface ShaderTuningParams {
   /** UV zoom multiplier (lower = HUGE zoomed-in cells, higher = smaller cells) */
@@ -131,9 +132,11 @@ interface ShaderAnimationProps {
   tuning?: Partial<ShaderTuningParams>;
   /**
    * When true, plays STRICTLY ONE single expanding wave from center (no fract() wraparound!)
-   * and fades cleanly to black after the single shockwave clears the button.
+   * and fades cleanly after the single shockwave clears the button.
    */
   oneShot?: boolean;
+  /** Override automatic Light/Dark mode detection for pure-light iridescent bursts */
+  lightMode?: boolean;
 }
 
 const VERTEX_SHADER = `
@@ -159,6 +162,7 @@ const FRAGMENT_SHADER_PARAMETRIC = `
   uniform float u_contrast;
   uniform vec3 u_tint;
   uniform float u_oneShot;
+  uniform float u_lightMode;
 
   void main(void) {
     float scale = mix(min(resolution.x, resolution.y), max(resolution.x, resolution.y), 0.72);
@@ -188,12 +192,30 @@ const FRAGMENT_SHADER_PARAMETRIC = `
       }
     }
 
-    // Apply custom RGB tint, brightness, and contrast cleanly
-    color = max(color, 0.0) * u_tint * u_brightness;
-    color = color / (1.0 + color * 0.32);
-    color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / max(0.25, u_contrast)));
+    if (u_lightMode > 0.5) {
+      // PURE-LIGHT MODE: zero black/dark pixels anywhere!
+      // Renders luminous iridescent pastel-prism waves with transparent background over white surfaces.
+      vec3 raw = max(color, 0.0) * u_tint * u_brightness;
+      vec3 tone = raw / (1.0 + raw * 0.42);
+      tone = pow(clamp(tone, 0.0, 1.0), vec3(1.0 / max(0.35, u_contrast)));
 
-    gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+      float peak = max(tone.r, max(tone.g, tone.b));
+      float alpha = smoothstep(0.06, 0.9, peak) * 0.86;
+
+      // Lift chromatic channels into bright, airy sunlit prism light (min luminance floor ~0.46 -> pure pearl white crests)
+      vec3 hue = tone / max(peak, 0.001);
+      vec3 pastelPrism = vec3(0.46) + 0.54 * hue;
+      vec3 lightColor = mix(pastelPrism, vec3(1.0, 0.995, 1.0), smoothstep(0.58, 1.0, peak) * 0.65);
+
+      gl_FragColor = vec4(lightColor * alpha, alpha);
+    } else {
+      // DARK MODE: classic glowing chromatic ripple on pitch-black obsidian
+      color = max(color, 0.0) * u_tint * u_brightness;
+      color = color / (1.0 + color * 0.32);
+      color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / max(0.25, u_contrast)));
+
+      gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+    }
   }
 `;
 
@@ -207,7 +229,10 @@ export function ShaderAnimation({
   variant = 'explosive',
   tuning,
   oneShot = false,
+  lightMode,
 }: ShaderAnimationProps) {
+  const { resolvedTheme } = useColorMode();
+  const isLightMode = lightMode !== undefined ? lightMode : resolvedTheme === 'light';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const resolved: ShaderTuningParams = {
@@ -220,6 +245,8 @@ export function ShaderAnimation({
   tuningRef.current = resolved;
   const oneShotRef = useRef<boolean>(oneShot);
   oneShotRef.current = oneShot;
+  const lightModeRef = useRef<boolean>(isLightMode);
+  lightModeRef.current = isLightMode;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -227,7 +254,8 @@ export function ShaderAnimation({
 
     const gl = canvas.getContext('webgl', {
       antialias: true,
-      alpha: false,
+      alpha: true,
+      premultipliedAlpha: true,
       powerPreference: 'high-performance',
     });
     if (!gl) return;
@@ -277,6 +305,7 @@ export function ShaderAnimation({
     const contrastLoc = gl.getUniformLocation(program, 'u_contrast');
     const tintLoc = gl.getUniformLocation(program, 'u_tint');
     const oneShotLoc = gl.getUniformLocation(program, 'u_oneShot');
+    const lightModeLoc = gl.getUniformLocation(program, 'u_lightMode');
 
     gl.useProgram(program);
     gl.enableVertexAttribArray(posLoc);
@@ -318,6 +347,8 @@ export function ShaderAnimation({
           accumTime += dt * p.speed;
         }
 
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.uniform2f(resLoc, canvas.width, canvas.height);
         gl.uniform1f(timeLoc, accumTime);
         gl.uniform1f(zoomLoc, p.zoom);
@@ -328,6 +359,7 @@ export function ShaderAnimation({
         gl.uniform1f(contrastLoc, p.contrast);
         gl.uniform3f(tintLoc, p.colorR, p.colorG, p.colorB);
         gl.uniform1f(oneShotLoc, isOneShot ? 1.0 : 0.0);
+        gl.uniform1f(lightModeLoc, lightModeRef.current ? 1.0 : 0.0);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
 
         // Stop requesting frames once the single burst has completely exited
@@ -355,7 +387,7 @@ export function ShaderAnimation({
       ref={canvasRef}
       aria-hidden="true"
       className={`block pointer-events-none ${className}`}
-      style={{ background: '#000' }}
+      style={{ background: isLightMode ? 'transparent' : '#000' }}
     />
   );
 }

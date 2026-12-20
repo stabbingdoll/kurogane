@@ -17,6 +17,7 @@ import {
   computeSpecializedMasteryXp,
   getLocalDateKey,
 } from './masteryXp';
+import { applyRankXpBonus } from './masteryRanks';
 import {
   computeMode2AdaptiveProfile,
   computeMode2PromotionStatus,
@@ -27,6 +28,7 @@ import {
   MODE2_PSYCHOMETRIC_CONFIG,
   updateKanjiPsychometrics,
 } from './mode2Psychometrics';
+import { updateMode1KanjiPsychometrics } from './mode1SmartEngine';
 
 export const STORAGE_KEY = 'kurogane_kanji_save_v1';
 
@@ -122,6 +124,17 @@ export function createEmptyKanjiProgress(char: string): KanjiProgress {
     mode2FsrsStabilityDays: MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
     mode2FsrsDifficulty: MODE2_PSYCHOMETRIC_CONFIG.initialDifficulty,
     mode2LastLossAt: 0,
+    mode1LossCount: 0,
+    mode1GiveUpCount: 0,
+    mode1ConsecutiveLosses: 0,
+    mode1FirstTryCorrect: 0,
+    mode1BetaAlpha: MODE2_PSYCHOMETRIC_CONFIG.priorAlpha,
+    mode1BetaBeta: MODE2_PSYCHOMETRIC_CONFIG.priorBeta,
+    mode1EwmaMisses: 0,
+    mode1EwmaPaceRatio: 1.0,
+    mode1FsrsStabilityDays: MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
+    mode1FsrsDifficulty: MODE2_PSYCHOMETRIC_CONFIG.initialDifficulty,
+    mode1LastLossAt: 0,
   };
 }
 
@@ -226,6 +239,34 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
         ? raw.mode2FsrsDifficulty
         : MODE2_PSYCHOMETRIC_CONFIG.initialDifficulty,
     mode2LastLossAt: typeof raw.mode2LastLossAt === 'number' ? raw.mode2LastLossAt : 0,
+    mode1LossCount: typeof raw.mode1LossCount === 'number' ? raw.mode1LossCount : 0,
+    mode1GiveUpCount: typeof raw.mode1GiveUpCount === 'number' ? raw.mode1GiveUpCount : 0,
+    mode1ConsecutiveLosses:
+      typeof raw.mode1ConsecutiveLosses === 'number' ? raw.mode1ConsecutiveLosses : 0,
+    mode1FirstTryCorrect:
+      typeof raw.mode1FirstTryCorrect === 'number' ? raw.mode1FirstTryCorrect : 0,
+    mode1BetaAlpha:
+      typeof raw.mode1BetaAlpha === 'number' && raw.mode1BetaAlpha > 0
+        ? raw.mode1BetaAlpha
+        : MODE2_PSYCHOMETRIC_CONFIG.priorAlpha,
+    mode1BetaBeta:
+      typeof raw.mode1BetaBeta === 'number' && raw.mode1BetaBeta > 0
+        ? raw.mode1BetaBeta
+        : MODE2_PSYCHOMETRIC_CONFIG.priorBeta,
+    mode1EwmaMisses: typeof raw.mode1EwmaMisses === 'number' ? raw.mode1EwmaMisses : 0,
+    mode1EwmaPaceRatio:
+      typeof raw.mode1EwmaPaceRatio === 'number' && raw.mode1EwmaPaceRatio > 0
+        ? raw.mode1EwmaPaceRatio
+        : 1.0,
+    mode1FsrsStabilityDays:
+      typeof raw.mode1FsrsStabilityDays === 'number' && raw.mode1FsrsStabilityDays > 0
+        ? raw.mode1FsrsStabilityDays
+        : MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
+    mode1FsrsDifficulty:
+      typeof raw.mode1FsrsDifficulty === 'number' && raw.mode1FsrsDifficulty > 0
+        ? raw.mode1FsrsDifficulty
+        : MODE2_PSYCHOMETRIC_CONFIG.initialDifficulty,
+    mode1LastLossAt: typeof raw.mode1LastLossAt === 'number' ? raw.mode1LastLossAt : 0,
   };
 }
 
@@ -339,6 +380,9 @@ export function applyMode1Outcome(
     wrongAttempts: number;
     hintsUsed: number;
     skipped: boolean;
+    lost?: boolean;
+    gaveUp?: boolean;
+    paceRatio?: number;
     elapsedMs?: number;
     xpEarned?: number;
     testedMeanings?: string[];
@@ -348,14 +392,18 @@ export function applyMode1Outcome(
   const now = params.nowMs ?? Date.now();
   const today = getLocalDateKey(now);
   const prev = normalizeKanjiProgress(params.char, save.progress[params.char]);
-  const solved = !params.skipped;
+  const isLost = Boolean(params.lost || params.gaveUp || params.skipped);
+  const isGaveUp = Boolean(params.gaveUp || params.skipped);
+  const solved = !isLost;
   const nextRecent = [...prev.recentScores, params.score].slice(-5);
 
-  const isStruggleEvent = params.skipped || params.wrongAttempts >= 2 || params.score < 55;
+  const isStruggleEvent = isLost || params.wrongAttempts >= 2 || params.score < 55;
   const isCleanSolve = solved && params.wrongAttempts === 0 && params.score >= 80;
   const isNoAidClean = solved && params.wrongAttempts === 0 && params.hintsUsed === 0;
   const isFastSnap =
-    isNoAidClean && typeof params.elapsedMs === 'number' && params.elapsedMs > 0 && params.elapsedMs <= 2600;
+    isNoAidClean &&
+    ((typeof params.paceRatio === 'number' && params.paceRatio <= 1.0) ||
+      (typeof params.elapsedMs === 'number' && params.elapsedMs > 0 && params.elapsedMs <= 2600));
 
   const nextConsecutiveFailures = isStruggleEvent
     ? prev.consecutiveFailures + 1
@@ -366,7 +414,7 @@ export function applyMode1Outcome(
   const nextHistoricalPeak = Math.max(
     prev.historicalStrugglePeak,
     nextConsecutiveFailures,
-    params.wrongAttempts >= 2 ? Math.max(prev.historicalStrugglePeak, 2) : 0
+    params.wrongAttempts >= 2 || isLost ? Math.max(prev.historicalStrugglePeak, 2) : 0
   );
 
   // Track mastered meaning nuances when solved cleanly
@@ -384,19 +432,34 @@ export function applyMode1Outcome(
   const sameDayRepeatCount =
     solved && prev.lastRepeatDate === today ? prev.sameDayRepeatCount + 1 : solved ? 1 : prev.sameDayRepeatCount;
 
-  const xpDelta = Math.max(0, Math.round(params.xpEarned ?? 0));
+  const xpDelta = isLost
+    ? 0
+    : applyRankXpBonus(
+        Math.max(0, Math.round(params.xpEarned ?? 0)),
+        save.totalXp,
+        'mode1'
+      );
   const { dailyStreak, activeDate } = computeNextDailyStreak(
     save.lastActiveDate,
     save.dailyStreak,
     now
   );
 
+  const psychoNext = updateMode1KanjiPsychometrics({
+    prev,
+    wrongAttempts: params.wrongAttempts,
+    lost: isLost,
+    gaveUp: isGaveUp,
+    hintsUsed: params.hintsUsed,
+    paceRatio: params.paceRatio ?? 1.0,
+  });
+
   const updated: KanjiProgress = {
     ...prev,
     seenCount: prev.seenCount + 1,
     correctCount: prev.correctCount + (solved ? 1 : 0),
     wrongCount: prev.wrongCount + params.wrongAttempts,
-    skipCount: prev.skipCount + (params.skipped ? 1 : 0),
+    skipCount: prev.skipCount + (isGaveUp ? 1 : 0),
     hintUsedCount: prev.hintUsedCount + params.hintsUsed,
     totalScore: prev.totalScore + params.score,
     bestScore: Math.max(prev.bestScore, params.score),
@@ -411,6 +474,17 @@ export function applyMode1Outcome(
     masteredMeanings,
     sameDayRepeatCount,
     lastRepeatDate: solved ? today : prev.lastRepeatDate,
+    mode1LossCount: (prev.mode1LossCount ?? 0) + (isLost ? 1 : 0),
+    mode1GiveUpCount: (prev.mode1GiveUpCount ?? 0) + (isGaveUp ? 1 : 0),
+    mode1ConsecutiveLosses: isLost ? (prev.mode1ConsecutiveLosses ?? 0) + 1 : 0,
+    mode1FirstTryCorrect: (prev.mode1FirstTryCorrect ?? 0) + (solved && params.wrongAttempts === 0 ? 1 : 0),
+    mode1BetaAlpha: psychoNext.alpha,
+    mode1BetaBeta: psychoNext.beta,
+    mode1EwmaMisses: psychoNext.ewmaMisses,
+    mode1EwmaPaceRatio: psychoNext.ewmaPaceRatio,
+    mode1FsrsStabilityDays: psychoNext.stabilityDays,
+    mode1FsrsDifficulty: psychoNext.difficulty,
+    mode1LastLossAt: isLost ? now : prev.mode1LastLossAt ?? 0,
   };
 
   return {
@@ -459,7 +533,11 @@ export function applyForgeEntryOutcome(
       ? [...save.discoveredWordIds, params.canonicalId]
       : save.discoveredWordIds;
 
-  const xpDelta = Math.max(0, Math.round(params.xpAwarded));
+  const xpDelta = applyRankXpBonus(
+    Math.max(0, Math.round(params.xpAwarded)),
+    save.totalXp,
+    'forge'
+  );
   const { dailyStreak, activeDate } = computeNextDailyStreak(
     save.lastActiveDate,
     save.dailyStreak,
@@ -548,13 +626,17 @@ export function applyMode2Outcome(
     save.dailyStreak,
     now
   );
-  const xpDelta = computeMode2MasteryXp({
-    score: params.score,
-    skipped: params.skipped,
-    isNewSentence,
-    usedRomaji: Boolean(params.usedRomaji),
-    dailyStreak,
-  });
+  const xpDelta = applyRankXpBonus(
+    computeMode2MasteryXp({
+      score: params.score,
+      skipped: params.skipped,
+      isNewSentence,
+      usedRomaji: Boolean(params.usedRomaji),
+      dailyStreak,
+    }),
+    save.totalXp,
+    'mode2'
+  );
 
   const updated: KanjiProgress = {
     ...prev,
@@ -590,40 +672,113 @@ export function applySpecializedOutcome(
     wrongTaps: number;
     isFastSolve: boolean;
     timedOut: boolean;
+    lost?: boolean;
+    xpEarned?: number;
     nowMs?: number;
   }
 ): PlayerSaveData {
   const now = params.nowMs ?? Date.now();
   const prev = normalizeKanjiProgress(params.char, save.progress[params.char]);
-  const normalizedRecentScore = Math.min(100, Math.round((params.score / 160) * 100));
+  const isLost = Boolean(params.timedOut || params.lost || params.score <= 0);
+  const redeemed = !isLost;
+  const normalizedRecentScore = isLost ? 0 : Math.min(100, Math.round((params.score / 125) * 100));
   const nextRecent = [...prev.recentScores, normalizedRecentScore].slice(-5);
 
-  const redeemed = !params.timedOut;
   const { dailyStreak, activeDate } = computeNextDailyStreak(
     save.lastActiveDate,
     save.dailyStreak,
     now
   );
-  const xpDelta = computeSpecializedMasteryXp({
-    score: params.score,
-    timedOut: params.timedOut,
-    isFastSolve: params.isFastSolve,
-    dailyStreak,
-  });
+
+  const rawXp = isLost
+    ? 0
+    : typeof params.xpEarned === 'number'
+      ? Math.max(0, Math.round(params.xpEarned))
+      : computeSpecializedMasteryXp({
+          score: params.score,
+          timedOut: false,
+          isFastSolve: params.isFastSolve,
+          dailyStreak,
+        });
+  const xpDelta = isLost ? 0 : applyRankXpBonus(rawXp, save.totalXp, 'specialized');
+
+  // Synchronize redemption or lapse back into BOTH Mode 1 and Mode 2 Bayesian/EWMA/FSRS memory!
+  const cfg = MODE2_PSYCHOMETRIC_CONFIG;
+  const prevM1A = prev.mode1BetaAlpha ?? cfg.priorAlpha;
+  const prevM1B = prev.mode1BetaBeta ?? cfg.priorBeta;
+  const prevM2A = prev.mode2BetaAlpha ?? cfg.priorAlpha;
+  const prevM2B = prev.mode2BetaBeta ?? cfg.priorBeta;
+  const prevM1S = prev.mode1FsrsStabilityDays ?? cfg.initialStabilityDays;
+  const prevM2S = prev.mode2FsrsStabilityDays ?? cfg.initialStabilityDays;
+
+  const cleanRescue = redeemed && params.wrongTaps === 0;
+  const m1AlphaNext = Number((prevM1A + (cleanRescue ? 1.15 : redeemed ? 0.65 : 0)).toFixed(3));
+  const m1BetaNext = Number((prevM1B + (isLost ? 0.9 : redeemed ? 0 : 0.35)).toFixed(3));
+  const m2AlphaNext =
+    prev.mode2Attempts > 0
+      ? Number((prevM2A + (cleanRescue ? 0.95 : redeemed ? 0.5 : 0)).toFixed(3))
+      : prevM2A;
+  const m2BetaNext =
+    prev.mode2Attempts > 0
+      ? Number((prevM2B + (isLost ? 0.75 : 0)).toFixed(3))
+      : prevM2B;
+
+  const m1EwmaNext = Number(
+    (
+      (prev.mode1EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) +
+      (isLost ? 2.5 : params.wrongTaps) * cfg.ewmaLambda
+    ).toFixed(3)
+  );
+  const m2EwmaNext =
+    prev.mode2Attempts > 0
+      ? Number(
+          (
+            (prev.mode2EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) +
+            (isLost ? 2.5 : params.wrongTaps) * cfg.ewmaLambda
+          ).toFixed(3)
+        )
+      : prev.mode2EwmaMisses ?? 0;
+
+  const m1StabilityNext = Number(
+    (isLost
+      ? Math.max(cfg.minStabilityDays, prevM1S * 0.5)
+      : Math.min(cfg.maxStabilityDays, prevM1S * (cleanRescue ? 1.7 : 1.25))
+    ).toFixed(2)
+  );
+  const m2StabilityNext =
+    prev.mode2Attempts > 0
+      ? Number(
+          (isLost
+            ? Math.max(cfg.minStabilityDays, prevM2S * 0.55)
+            : Math.min(cfg.maxStabilityDays, prevM2S * (cleanRescue ? 1.55 : 1.2))
+          ).toFixed(2)
+        )
+      : prevM2S;
 
   const updated: KanjiProgress = {
     ...prev,
     seenCount: Math.max(1, prev.seenCount),
     correctCount: prev.correctCount + (redeemed ? 1 : 0),
     recentScores: nextRecent,
-    streak: redeemed && params.wrongTaps === 0 ? prev.streak + 1 : prev.streak,
-    consecutiveFailures: redeemed ? 0 : Math.max(1, prev.consecutiveFailures - 1),
+    streak: cleanRescue ? Math.max(2, prev.streak + 1) : redeemed ? prev.streak + 1 : 0,
+    consecutiveFailures: redeemed ? 0 : prev.consecutiveFailures + 1,
     historicalStrugglePeak: Math.max(prev.historicalStrugglePeak, 2),
     specializedCompletions: prev.specializedCompletions + (redeemed ? 1 : 0),
-    fastSolveCount: prev.fastSolveCount + (params.isFastSolve ? 1 : 0),
+    fastSolveCount: prev.fastSolveCount + (redeemed && params.isFastSolve ? 1 : 0),
     lastStruggleClearedAt: redeemed ? now : prev.lastStruggleClearedAt,
     lastSeenAt: now,
     kanjiXp: prev.kanjiXp + xpDelta,
+    mode1ConsecutiveLosses: redeemed ? 0 : (prev.mode1ConsecutiveLosses ?? 0) + 1,
+    mode2ConsecutiveLosses:
+      redeemed ? 0 : prev.mode2Attempts > 0 ? (prev.mode2ConsecutiveLosses ?? 0) + 1 : 0,
+    mode1BetaAlpha: m1AlphaNext,
+    mode1BetaBeta: m1BetaNext,
+    mode2BetaAlpha: m2AlphaNext,
+    mode2BetaBeta: m2BetaNext,
+    mode1EwmaMisses: m1EwmaNext,
+    mode2EwmaMisses: m2EwmaNext,
+    mode1FsrsStabilityDays: m1StabilityNext,
+    mode2FsrsStabilityDays: m2StabilityNext,
   };
 
   return {
@@ -657,12 +812,16 @@ export function applyMode3Outcome(
     save.dailyStreak,
     now
   );
-  const xpDelta = computeMode3MasteryXp({
-    score: params.score,
-    masteryEarned: params.masteryEarned,
-    firstTimeMastered,
-    dailyStreak,
-  });
+  const xpDelta = applyRankXpBonus(
+    computeMode3MasteryXp({
+      score: params.score,
+      masteryEarned: params.masteryEarned,
+      firstTimeMastered,
+      dailyStreak,
+    }),
+    save.totalXp,
+    'mode3'
+  );
 
   const updated: KanjiProgress = {
     ...prev,
@@ -1038,9 +1197,11 @@ export function applyMode2WordOutcome(
     mode2DynamicAidActive: adaptiveAfter.isStruggling,
   };
 
+  const rankedGlobalXpDelta = applyRankXpBonus(appliedXpDelta, save.totalXp, 'mode2');
+
   return {
     ...save,
-    totalXp: save.totalXp + appliedXpDelta,
+    totalXp: save.totalXp + rankedGlobalXpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
     progress: {
@@ -1333,9 +1494,11 @@ export function applyMode25ReverseOutcome(
     };
   }
 
+  const rankedGlobalXpDelta = applyRankXpBonus(appliedXpDelta, save.totalXp, 'mode25');
+
   return {
     ...save,
-    totalXp: save.totalXp + appliedXpDelta,
+    totalXp: save.totalXp + rankedGlobalXpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
     progress: {

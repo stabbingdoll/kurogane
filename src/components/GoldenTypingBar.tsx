@@ -7,6 +7,7 @@ import {
   ForgeAcceptedEntry,
   ForgeScriptTier,
 } from '../engine/typingForge';
+import { playSound } from '../engine/soundEngine';
 import { KanjiEntry, KanjiProgress } from '../types/kanji';
 import { applyHiraganaModifier } from '../utils/japanese';
 import { HiraganaKeyboard } from './HiraganaKeyboard';
@@ -102,6 +103,7 @@ export function GoldenTypingBar({
     });
 
     if (!result.accepted || !result.entry) {
+      playSound('wrong');
       setErrorMsg(result.errorReason ?? 'Try another reading or compound word.');
       setFuzzyCoaching(null);
       setShakeTick((t) => t + 1);
@@ -109,6 +111,10 @@ export function GoldenTypingBar({
     }
 
     const entry = result.entry;
+    playSound('forgeAccept');
+    if (entry.isFirstDiscovery) {
+      window.setTimeout(() => playSound('learned'), 220);
+    }
     setAcceptedEntries((prev) => [...prev, entry]);
     setInputValue('');
     setErrorMsg(null);
@@ -129,12 +135,14 @@ export function GoldenTypingBar({
   };
 
   const handleKeyboardChar = (ch: string) => {
+    playSound('typingKey');
     setErrorMsg(null);
     setInputValue((prev) => prev + ch);
     inputRef.current?.focus();
   };
 
   const handleKeyboardModifier = (mod: 'dakuten' | 'handakuten' | 'small') => {
+    playSound('typingKey');
     setErrorMsg(null);
     setInputValue((prev) => applyHiraganaModifier(prev, mod));
     inputRef.current?.focus();
@@ -255,6 +263,7 @@ export function GoldenTypingBar({
               disabled={allSlotsFull}
               data-testid="golden-forge-input"
               onChange={(e) => {
+                playSound('typingKey');
                 setErrorMsg(null);
                 setInputValue(e.target.value);
               }}

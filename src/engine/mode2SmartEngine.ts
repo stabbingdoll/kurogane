@@ -12,6 +12,7 @@ import {
   STARTER_CHARACTER_WORLDS,
 } from '../data/characterWorlds/characterWorlds';
 import { EXPANSION_KANJI_LIST, getUnifiedKanjiSummary } from '../data/expansionKanji';
+import { getBishoujoSceneHint } from '../data/hints/mode2BishoujoHints';
 import { ALL_KANJI } from '../data/kanjiCatalog';
 import { StarterCharacterId } from '../data/characterWorlds/sceneManifest';
 import {
@@ -547,93 +548,164 @@ export interface PersonalityHintPayload {
   slangTag: string;
 }
 
+function stableHashIndex(seed: string, length: number): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h) % Math.max(1, length);
+}
+
+function buildDynamicFallbackHint(
+  card: BetaMode2Card,
+  characterId: StarterCharacterId
+): PersonalityHintPayload {
+  const meaning = card.featuredWordMeaning.trim();
+  const reading = card.featuredWordReading.trim();
+  const scene = card.sceneLabel.trim();
+  const seed = `${card.id}:${card.featuredWord}:${card.targetChar}`;
+
+  if (characterId === 'kuroha') {
+    const jpPool = [
+      'ふふ、こちらの情景にぴったりな言葉ですわよ♪',
+      'まあ、目の前の光景をそっとご覧になってみてくださいまし。',
+      'よろしくてよ、その響きと品のある意味から辿ってみましょうか♪',
+      '焦らずに…この場面の主役となる言葉を思い浮かべてみてですわ。',
+    ];
+    const enPool = [
+      `Picture "${scene}"—the graceful word read "${reading}" refers to "${meaning}", quite unmistakable, desu wa.`,
+      `Let the atmosphere of "${scene}" guide you: we are looking for the expression read "${reading}" meaning "${meaning}", desu wa♪`,
+      `Notice the centerpiece of "${scene}"—say "${reading}" softly and think of "${meaning}", desu wa.`,
+    ];
+    return {
+      characterId,
+      jpIntro: jpPool[stableHashIndex(seed, jpPool.length)],
+      clueEn: enPool[stableHashIndex(seed + ':en', enPool.length)],
+      slangTag: `Kuroha · ${scene}`,
+    };
+  }
+
+  if (characterId === 'hina') {
+    const jpPool = [
+      'おっ、このシーンめっちゃ分かりやすいやつじゃん！聞いて聞いて〜♪',
+      'ヒントいくよ〜☆ 目の前のモノをそのままイメージしてみて！',
+      'やばっ、これ言ったら一発でピンとくるやつだよ〜♪',
+      'リラックスして☆ このシチュエーションの主役ワードだよ〜！',
+    ];
+    const enPool = [
+      `Vibe with "${scene}" for a sec—the word read "${reading}" means "${meaning}"! Totally clicks right away, jan?`,
+      `Look straight at "${scene}"! You say it "${reading}" when talking about "${meaning}"—easy grab☆`,
+      `Think of what pops out in "${scene}": read "${reading}", meaning "${meaning}"—you’ve totally got this♪`,
+    ];
+    return {
+      characterId,
+      jpIntro: jpPool[stableHashIndex(seed, jpPool.length)],
+      clueEn: enPool[stableHashIndex(seed + ':en', enPool.length)],
+      slangTag: `Hina · ${scene}`,
+    };
+  }
+
+  const jpPool = [
+    'え、えっと…この場面の文脈から絞ると、論理的にその言葉になるんだよ…',
+    '落ち着いて情景を観察すれば一択だよ…えっと、読みから辿ってみて。',
+    'べ、別に特別じゃないけど…その場面のキーワードを整理しておくね。',
+    'メモによると…このシチュエーションに一致する語はこれのはずだよ。',
+  ];
+  const enPool = [
+    `Cross-referencing "${scene}"—the term read "${reading}" points directly to "${meaning}". Clean match, logically.`,
+    `U-um, look at the key detail inside "${scene}": read "${reading}", referring to "${meaning}"... should click right away.`,
+    `Parsing "${scene}" step by step—you want the expression read "${reading}" meaning "${meaning}". Probably obvious once you hear it.`,
+  ];
+  return {
+    characterId,
+    jpIntro: jpPool[stableHashIndex(seed, jpPool.length)],
+    clueEn: enPool[stableHashIndex(seed + ':en', enPool.length)],
+    slangTag: `Shiori · ${scene}`,
+  };
+}
+
 export function buildPersonalityWholeWordHint(
   card: BetaMode2Card,
   characterId: StarterCharacterId
 ): PersonalityHintPayload {
-  const concept = buildWholeWordConceptDescription(card);
-  if (characterId === 'kuroha') {
+  const bespoke = getBishoujoSceneHint(card.id);
+  if (bespoke) {
     return {
       characterId,
-      jpIntro: 'ふふ、よろしくてよ。言葉全体のイメージを思い浮かべてみてくださいまし♪',
-      clueEn: `Think of the whole word as ${concept} — quite unmistakable once you picture the scene, desu wa.`,
-      slangTag: 'Ojō-sama Whole-Word Clue',
+      jpIntro: bespoke.jpIntro,
+      clueEn: bespoke.clueEn,
+      slangTag: bespoke.sceneTag,
     };
   }
-  if (characterId === 'hina') {
-    return {
-      characterId,
-      jpIntro: 'あっ、ヒントね！マジでわかりやすいから聞いて聞いて〜♪',
-      clueEn: `Okay so like, the whole word is basically ${concept}! Totally clicks once you vibe with it, jan?`,
-      slangTag: 'Imadoki JK Whole-Word Clue',
-    };
-  }
-  return {
-    characterId,
-    jpIntro: 'え、えっと…単語全体で考えると論理的に一択なんだよ…！',
-    clueEn: `U-um, looking at the whole compound logically—it refers to ${concept}. Obvious once you parse the full word... probably.`,
-    slangTag: 'Tensai Whole-Word Clue',
-  };
+  return buildDynamicFallbackHint(card, characterId);
 }
 
 /**
- * Mode 2.5 Hint #1: Personalized player-history telemetry spoken in the heroine's voice
- * right after her 魔法少女 きらきら entrance!
+ * Mode 2.5 Hint #1: Combines personalized player-history telemetry WITH a bespoke
+ * scene/object memory cue spoken in the heroine's voice right after her entrance!
  */
 export function buildMode25HistoryHint1(
   memory: Mode2WordMemory,
   progress: KanjiProgress | undefined,
-  characterId: StarterCharacterId
+  characterId: StarterCharacterId,
+  targetCard?: BetaMode2Card
 ): { jpLine: string; enLine: string; statPill: string } {
   const attempts = memory.attempts;
   const wrongs = memory.wrongCount + (progress?.wrongCount ?? 0);
   const fastest = memory.fastestMs;
   const accuracy = attempts > 0 ? Math.round((memory.correctCount / attempts) * 100) : 100;
 
-  let summaryEn: string;
-  let summaryJp: string;
+  let telemetryEn: string;
   let statPill: string;
 
   if (fastest !== null && fastest <= 3200 && memory.cleanSolves >= 2) {
     const sec = (fastest / 1000).toFixed(1);
-    summaryJp = `この言葉、前すっごく速く（${sec}秒！）一発で当ててたやつだよ！`;
-    summaryEn = `You snapped this word super fast before (${sec}s record!) with ${accuracy}% accuracy—you're practically a natural at it!`;
+    telemetryEn = `(You nailed it in ${sec}s before with ${accuracy}% accuracy!)`;
     statPill = `Fast Record · ${sec}s · ${accuracy}% acc`;
   } else if (wrongs >= 2) {
-    summaryJp = `前にちょっと苦戦してた言葉だけど、ちゃんと乗り越えたやつだよ！`;
-    summaryEn = `You struggled with this one a bit earlier (${wrongs} past misses), then overcame it—slow down and trust your comeback instinct!`;
+    telemetryEn = `(Comeback word—${wrongs} past misses, and you beat it!)`;
     statPill = `Comeback Word · ${attempts}× seen · ${wrongs} past misses`;
   } else if (attempts >= 4 && accuracy >= 85) {
-    summaryJp = `もう何度も使ってる得意ワード！自信もって大丈夫だよ！`;
-    summaryEn = `You've practiced this word a lot (${attempts}× total, ${accuracy}% accuracy)—you're seriously strong at this one!`;
+    telemetryEn = `(${attempts}× practiced at ${accuracy}%—one of your strongest!)`;
     statPill = `High Mastery · ${attempts}× practiced · ${accuracy}% acc`;
   } else if (attempts <= 2) {
-    summaryJp = `まだ登場回数が少ないレア寄りの言葉だよ！じっくり思い出してみて！`;
-    summaryEn = `You've only run into this word very little so far (${attempts}×)—take a second to recall which scene it belonged to!`;
+    telemetryEn = `(Rare one—only ${attempts}× seen so far, trust the scene vibe!)`;
     statPill = `Lightly Practiced · ${attempts}× seen`;
   } else {
-    summaryJp = `そこそこ練習してる馴染みの言葉だよ！落ち着いて見ればすぐわかるはず！`;
-    summaryEn = `You've used this word a solid handful of times (${attempts}×, ${accuracy}% accuracy)—one of your steadily growing words!`;
+    telemetryEn = `(${attempts}× practiced, ${accuracy}% accuracy—steady memory!)`;
     statPill = `Steady · ${attempts}× seen · ${accuracy}% acc`;
   }
 
+  const cardId = targetCard?.id;
+  const bespoke = cardId ? getBishoujoSceneHint(cardId) : null;
+
+  if (bespoke) {
+    return {
+      jpLine: bespoke.mode25SceneCueJp,
+      enLine: `${bespoke.mode25SceneCueEn} ${telemetryEn}`,
+      statPill: `${bespoke.sceneTag} · ${statPill}`,
+    };
+  }
+
+  const sceneLabel = targetCard?.sceneLabel ?? 'our earlier scene';
   if (characterId === 'kuroha') {
     return {
-      jpLine: `お呼びかしら？✨ ${summaryJp.replace('だよ！', 'ですわ♪')}`,
-      enLine: `You summoned me? ✨ ${summaryEn}`,
+      jpLine: `ふふ、${sceneLabel}でのひとときを覚えていらして？✨`,
+      enLine: `Picture our moment in "${sceneLabel}"—the matching sentence will shimmer right back to you, desu wa. ${telemetryEn}`,
       statPill,
     };
   }
   if (characterId === 'hina') {
     return {
-      jpLine: `じゃーん☆陽菜ちゃん登場〜！✨ ${summaryJp}`,
-      enLine: `Ta-da☆ Hina to the rescue! ✨ ${summaryEn}`,
+      jpLine: `じゃーん☆ 「${sceneLabel}」のときの思い出だよ〜！✨`,
+      enLine: `Flashback to "${sceneLabel}"! Picture the vibe from that hangout and you’ll spot it fast☆ ${telemetryEn}`,
       statPill,
     };
   }
   return {
-    jpLine: `ひゃっ…呼んだ！？✨ えっと、データによると…${summaryJp.replace('だよ！', '…みたい。')}`,
-    enLine: `E-eep, you called?! ✨ Checking my logs... ${summaryEn}`,
+    jpLine: `えっと、ログ照合完了…「${sceneLabel}」の記憶と一致するはずだよ…✨`,
+    enLine: `Cross-checking my memory log... this kanji belongs to "${sceneLabel}". ${telemetryEn}`,
     statPill,
   };
 }

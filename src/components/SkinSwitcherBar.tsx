@@ -81,11 +81,11 @@ export function SkinSwitcherBar({
               }`
         }`}
       >
-        <option value="" disabled className="bg-[#0a0a0c] text-[#a1a1aa]">
+        <option value="" disabled className="bg-white dark:bg-[#0a0a0c] text-slate-500">
           P2 Black Shader (5) ▾
         </option>
         {BLACK_SHADER_CHECKPOINT_IDS.map((id) => (
-          <option key={id} value={id} className="bg-[#0a0a0c] text-white">
+          <option key={id} value={id}>
             {UI_SKINS[id].name}
           </option>
         ))}
