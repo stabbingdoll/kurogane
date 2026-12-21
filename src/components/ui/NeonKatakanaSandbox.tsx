@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Copy,
   HelpCircle,
   Layers,
@@ -338,23 +336,6 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
     return () => window.removeEventListener('pointerdown', onDown);
   }, [kuroganeMenuOpen]);
 
-  const stepSlide = (delta: number) => {
-    if (slides.length <= 1) {
-      triggerNeonReplay();
-      return;
-    }
-    setSlideIndex((prev) => (prev + delta + slides.length) % slides.length);
-  };
-
-  const learnedWordCount = useMemo(
-    () => slides.filter((s) => s.kind === 'word').length,
-    [slides]
-  );
-  const learnedKanjiCount = useMemo(
-    () => slides.filter((s) => s.kind === 'kanji').length,
-    [slides]
-  );
-
   return (
     <div
       data-testid="profile2-neon-katakana-top-banner"
@@ -392,13 +373,6 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
             鉄
           </span>
           <span className="tracking-wide">KUROGANE</span>
-          <span
-            className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
-              isLight ? 'bg-slate-100 text-slate-600' : 'bg-white/10 text-[#d8b4fe]'
-            }`}
-          >
-            {devUnlocked ? 'Auras · Profiles' : 'Auras · Codex'}
-          </span>
         </button>
 
         {/* Integrated Kurogane Popover: Auras + Codex + Profiles */}
@@ -527,46 +501,6 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
       </div>
 
       {guideOpen && <AppGuideModal onClose={() => setGuideOpen(false)} />}
-
-      {/* BOTTOM-CENTER / RIGHT SUBTLE LEARNED-ROTATION CONTROLS */}
-      <div
-        className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {useRotation && (
-          <div
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border backdrop-blur-md text-[10px] font-mono shadow-sm ${
-              isLight
-                ? 'bg-white/85 border-slate-300/80 text-slate-700'
-                : 'bg-black/65 border-white/15 text-[#d4d4d8]'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => stepSlide(-1)}
-              aria-label="Previous learned kanji or word"
-              className="p-0.5 hover:opacity-100 opacity-75 cursor-pointer"
-            >
-              <ChevronLeft className="w-3 h-3" />
-            </button>
-            <span className="px-1 whitespace-nowrap">
-              {activeSlide.kind === 'brand'
-                ? `KUROGANE · ${learnedWordCount}W ${learnedKanjiCount}K`
-                : activeSlide.kind === 'word'
-                  ? `WORD ${safeIndex}/${slides.length - 1}`
-                  : `KANJI ${safeIndex}/${slides.length - 1}`}
-            </span>
-            <button
-              type="button"
-              onClick={() => stepSlide(1)}
-              aria-label="Next learned kanji or word"
-              className="p-0.5 hover:opacity-100 opacity-75 cursor-pointer"
-            >
-              <ChevronRight className="w-3 h-3" />
-            </button>
-          </div>
-        )}
-      </div>
 
       {/* CLICKABLE CYBERPUNK NEON STAGE -> Seamless Kanji-to-Kanji Morph & Click to Open Codex */}
       <div
