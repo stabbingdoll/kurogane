@@ -84,7 +84,7 @@ export function JapaneseSentenceView({
           );
         }
 
-        const romaji = kanaToRomaji(token.reading);
+        const romaji = kanaToRomaji(token.reading).trim();
         return (
           <span key={idx} className="inline-flex flex-col items-center px-[1px]">
             <span
@@ -97,10 +97,14 @@ export function JapaneseSentenceView({
             {showRomaji && (
               <span
                 className={`${romajiSizeClass} font-mono mt-1 tracking-tight ${
-                  token.isKanji ? 'text-[#9bb0d4]' : 'text-[#7f899e]'
+                  romaji
+                    ? token.isKanji
+                      ? 'text-[#9bb0d4]'
+                      : 'text-[#7f899e]'
+                    : 'opacity-0 select-none'
                 }`}
               >
-                {romaji}
+                {romaji || '\u00A0'}
               </span>
             )}
           </span>
