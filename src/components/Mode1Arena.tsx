@@ -46,7 +46,13 @@ import {
 } from '../engine/mode1SmartEngine';
 import { buildMode1Question } from '../engine/scheduler';
 import { isKanjiAcquainted } from '../engine/scoring';
-import { playSound } from '../engine/soundEngine';
+import {
+  playAuraUnlockSound,
+  playBonusSound,
+  playLoseStreakSound,
+  playSound,
+  playWinStreakSound,
+} from '../engine/soundEngine';
 import { ForgeAcceptedEntry, predictGoldenForgeTrigger } from '../engine/typingForge';
 import {
   KanjiAuraProfile,
@@ -151,6 +157,7 @@ export function Mode1Arena({
   const prevAuraProfileRef = useRef<KanjiAuraProfile | null>(null);
 
   const questionStartRef = useRef<number>(Date.now());
+  const lossStreakRef = useRef<number>(0);
   const progressMapRef = useRef(progressMap);
   progressMapRef.current = progressMap;
 
@@ -241,8 +248,12 @@ export function Mode1Arena({
   // Capture baseline aura profile when entering a new card, and detect live upgrades
   useEffect(() => {
     if (phase !== 'playing' || !currentKanji) return;
-    prevAuraProfileRef.current = evaluateKanjiAuras(progressMapRef.current[currentKanji.char]);
+    const prevProg = progressMapRef.current[currentKanji.char];
+    prevAuraProfileRef.current = evaluateKanjiAuras(prevProg);
     setEvolutionEvent(null);
+    if (!prevProg || prevProg.seenCount === 0) {
+      playSound('kanjiFirstSeen');
+    }
   }, [phase, currentKanji, index]);
 
   useEffect(() => {
@@ -252,7 +263,9 @@ export function Mode1Arena({
     if (upgrade) {
       setEvolutionEvent(upgrade);
       prevAuraProfileRef.current = latest;
-      playSound('auraUnlock');
+      const isRare =
+        upgrade.isFusion || /IV|V|Apex|Radiant|Prism|Singularity|Cathedral/i.test(upgrade.headline);
+      playAuraUnlockSound(isRare);
     }
   }, [phase, currentKanji, currentProgress]);
 
@@ -366,27 +379,68 @@ export function Mode1Arena({
 
     const newlyAcquainted =
       !evaluation.lost && !wasAcquainted && (prevProgress?.correctCount ?? 0) + 1 >= 2;
+    const newlyMastered =
+      !evaluation.lost &&
+      (prevProgress?.correctCount ?? 0) < 5 &&
+      (prevProgress?.correctCount ?? 0) + 1 >= 5 &&
+      evaluation.totalScore >= 90;
 
-    // Sculpted acoustic feedback!
+    // Dynamic MiSide × Frutiger Aero acoustic choreography!
     if (evaluation.lost) {
       setLiveCombo(0);
-      playSound('roundLost');
-    } else if (params.wrongAttempts === 0 && params.hintsUsed === 0) {
-      const nextCombo = liveCombo + 1;
-      setLiveCombo(nextCombo);
-      playSound('perfect', { combo: nextCombo });
-      if (evaluation.speedBonus >= 12 || question.variant === 'select-all') {
-        window.setTimeout(() => playSound('bonus'), 170);
-      }
-      if (newlyAcquainted) {
-        window.setTimeout(() => playSound('learned'), 310);
+      lossStreakRef.current += 1;
+      if (lossStreakRef.current >= 2) {
+        playLoseStreakSound(lossStreakRef.current);
+      } else {
+        playSound('roundLost');
       }
     } else {
+      const wasSlumping = lossStreakRef.current >= 2;
+      lossStreakRef.current = 0;
+      const isCleanPerfect = params.wrongAttempts === 0 && params.hintsUsed === 0;
       const nextCombo = params.wrongAttempts === 0 ? liveCombo + 1 : 0;
       setLiveCombo(nextCombo);
-      playSound('correct', { combo: nextCombo });
-      if (newlyAcquainted) {
-        window.setTimeout(() => playSound('learned'), 240);
+
+      // Compute evolving bonus points magnitude (Tier 1 -> Tier 5 Jackpot)
+      const stackedBonusPts =
+        evaluation.speedBonus +
+        (question.variant === 'select-all' ? 28 : 0) +
+        (config.difficulty === 'hard' ? 35 : 0) +
+        Math.round(Math.max(0, evaluation.choiceMultiplier - 1) * 90) +
+        Math.max(0, nextCombo - 1) * 14;
+
+      if (isCleanPerfect) {
+        playSound('perfect', { combo: nextCombo });
+      } else {
+        playSound('correct', { combo: nextCombo });
+      }
+
+      if (wasSlumping) {
+        window.setTimeout(() => playSound('streakComeback'), 175);
+      } else if (nextCombo >= 3 && (nextCombo === 3 || nextCombo === 5 || nextCombo === 8 || nextCombo >= 12)) {
+        window.setTimeout(() => playWinStreakSound(nextCombo), 195);
+      } else if (
+        stackedBonusPts >= 10 &&
+        (evaluation.speedBonus > 0 ||
+          question.variant === 'select-all' ||
+          config.difficulty === 'hard' ||
+          nextCombo >= 2)
+      ) {
+        window.setTimeout(() => playBonusSound(stackedBonusPts, nextCombo), 165);
+      }
+
+      if (newlyMastered) {
+        window.setTimeout(() => playSound('kanjiMastered'), 340);
+      } else if (newlyAcquainted) {
+        window.setTimeout(() => playSound('kanjiAcquainted'), 310);
+      } else if (baseXpBreakdown.noveltyXp > 0) {
+        window.setTimeout(() => playSound('nuanceUnlock'), 290);
+      } else if (
+        isCleanPerfect &&
+        prevAuraProfileRef.current &&
+        prevAuraProfileRef.current.auras.length > 0
+      ) {
+        window.setTimeout(() => playSound('auraTrigger'), 290);
       }
     }
 
@@ -430,6 +484,7 @@ export function Mode1Arena({
       setForgeActive(true);
       setForgeTriggersInRound((c) => c + 1);
       onForgeTriggered(currentKanji.char);
+      window.setTimeout(() => playSound('forgeOpen'), 420);
     }
 
     setResults((prev) => [

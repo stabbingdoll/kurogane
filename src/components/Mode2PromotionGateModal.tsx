@@ -61,6 +61,10 @@ export function Mode2PromotionGateModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
+  useEffect(() => {
+    playSound('promotionTrialStart');
+  }, [targetChar]);
+
   const readingPreview = useMemo(() => {
     const t = readingInput.trim();
     if (!t) return '';
@@ -84,7 +88,7 @@ export function Mode2PromotionGateModal({
       practicedWords,
     });
     setResult(validation);
-    playSound(validation.passed ? 'forgeAccept' : 'wrong');
+    playSound(validation.passed ? 'promotionTrialPass' : 'wrong');
     onComplete({
       targetChar,
       passed: validation.passed,

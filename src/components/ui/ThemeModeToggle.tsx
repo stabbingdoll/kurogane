@@ -1,6 +1,7 @@
 import React from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { type ColorModePreference, useColorMode } from '../../engine/colorMode';
+import { playSound } from '../../engine/soundEngine';
 
 interface ThemeModeToggleProps {
   className?: string;
@@ -46,7 +47,13 @@ export const ThemeModeToggle: React.FC<ThemeModeToggleProps> = ({
             aria-label={label}
             title={label}
             data-testid={`theme-mode-${id}`}
-            onClick={() => setPreference(id)}
+            data-sfx="custom"
+            onClick={() => {
+              if (preference !== id) {
+                playSound('themeSwitch');
+                setPreference(id);
+              }
+            }}
             className={`relative inline-flex items-center justify-center rounded-full transition-all cursor-pointer ${
               compact ? 'w-7 h-7' : 'w-8 h-8'
             } ${

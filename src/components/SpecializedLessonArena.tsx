@@ -38,7 +38,13 @@ import {
   SpecializedSessionConfig,
   SpecializedSituationAnchor,
 } from '../engine/specializedSmartEngine';
-import { playSound } from '../engine/soundEngine';
+import {
+  playAuraUnlockSound,
+  playBonusSound,
+  playLoseStreakSound,
+  playSound,
+  playWinStreakSound,
+} from '../engine/soundEngine';
 import { KanjiAuraProfile, KanjiEntry, KanjiProgress, RoundResultItem } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
@@ -194,7 +200,9 @@ export function SpecializedLessonArena({
     if (upgrade) {
       setEvolutionEvent(upgrade);
       prevAuraRef.current = latest;
-      playSound('auraUnlock');
+      const isRare =
+        upgrade.isFusion || /IV|V|Apex|Radiant|Prism|Singularity/i.test(upgrade.headline);
+      playAuraUnlockSound(isRare);
     }
   }, [phase, activeSprintKanji, progressMap]);
 
@@ -220,18 +228,41 @@ export function SpecializedLessonArena({
 
       if (evaluation.lost) {
         setCombo(0);
-        playSound('roundLost');
+        let priorLosses = 1;
+        for (let i = results.length - 1; i >= 0; i--) {
+          if (results[i].lost) priorLosses++;
+          else break;
+        }
+        if (priorLosses >= 2) {
+          playLoseStreakSound(priorLosses);
+        } else {
+          playSound('roundLost');
+        }
       } else if (params.wrongs === 0) {
+        let priorLosses = 0;
+        for (let i = results.length - 1; i >= 0; i--) {
+          if (results[i].lost) priorLosses++;
+          else break;
+        }
         const nextCombo = combo + 1;
         setCombo(nextCombo);
         playSound('perfect', { combo: nextCombo });
-        if (evaluation.speedBonus >= 14) {
-          window.setTimeout(() => playSound('bonus'), 170);
+        const stackedBonusPts =
+          evaluation.speedBonus +
+          (config.difficulty === 'blitz' ? 35 : 0) +
+          Math.max(0, nextCombo - 1) * 16;
+        if (priorLosses >= 2) {
+          window.setTimeout(() => playSound('streakComeback'), 170);
+        } else if (nextCombo === 3 || nextCombo === 5 || nextCombo === 8 || nextCombo >= 12) {
+          window.setTimeout(() => playWinStreakSound(nextCombo), 190);
+        } else if (stackedBonusPts >= 12) {
+          window.setTimeout(() => playBonusSound(stackedBonusPts, nextCombo), 165);
         }
-        window.setTimeout(() => playSound('learned'), 300);
+        window.setTimeout(() => playSound('kanjiRescued'), 320);
       } else {
         setCombo(0);
         playSound('correct');
+        window.setTimeout(() => playSound('kanjiRescued'), 260);
       }
 
       onRecordSprintOutcome({

@@ -44,7 +44,14 @@ import {
   Mode2SessionRoundResult,
 } from '../engine/mode2SmartEngine';
 import { applyMode25ReverseOutcome } from '../engine/storage';
-import { playSound } from '../engine/soundEngine';
+import {
+  playAuraUnlockSound,
+  playBonusSound,
+  playGradeSound,
+  playLoseStreakSound,
+  playSound,
+  playWinStreakSound,
+} from '../engine/soundEngine';
 import { Mode2WordMemory, PlayerSaveData } from '../types/kanji';
 import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 import { ChibiOverrideBubble, KurohaChibiMascot } from './KurohaChibiMascot';
@@ -345,7 +352,7 @@ export function Mode25IntegratedPanel({
   const finishSession = (finalResults: Mode2SessionRoundResult[]) => {
     const summary = computeMode2SessionGrade(finalResults);
     setPlayPhase('summary');
-    playSound('sessionFinish');
+    playGradeSound(summary.grade);
     if (onCompleteMode25Session && finalResults.length > 0) {
       onCompleteMode25Session({
         rounds: summary.totalRounds,
@@ -1098,23 +1105,62 @@ export function Mode25IntegratedPanel({
     const enhancedBonus = !perf.lost && isEnhancedLocked && params.wrongCount === 0;
 
     if (perf.lost) {
-      playSound('roundLost');
+      let priorLosses = 1;
+      for (let i = sessionResults.length - 1; i >= 0; i--) {
+        if (sessionResults[i].lost) priorLosses++;
+        else break;
+      }
+      if (priorLosses >= 2) {
+        playLoseStreakSound(priorLosses);
+      } else {
+        playSound('roundLost');
+      }
       setRoundLost(true);
       setSolved(false);
       setJustBrightened(false);
       // Summon the bishoujo companion on a loss to deliver her supportive comeback line
       if (hintStage === 0) setHintStage(1);
     } else {
-      if (params.wrongCount === 0 && effectiveHints === 0) {
-        playSound('perfect');
-        if (perf.speedBonus >= 12 || enhancedBonus) {
-          window.setTimeout(() => playSound('bonus'), 170);
-        }
-      } else {
-        playSound('correct');
+      let consecutiveWins = 1;
+      for (let i = sessionResults.length - 1; i >= 0; i--) {
+        if (!sessionResults[i].lost && sessionResults[i].wrongAttempts === 0) consecutiveWins++;
+        else break;
       }
+      let priorLosses = 0;
+      for (let i = sessionResults.length - 1; i >= 0; i--) {
+        if (sessionResults[i].lost) priorLosses++;
+        else break;
+      }
+      const isCleanPerfect = params.wrongCount === 0 && effectiveHints === 0;
+      const stackedBonusPts =
+        perf.speedBonus +
+        (enhancedBonus ? 40 : 0) +
+        Math.round(Math.max(0, perf.choiceDifficultyMultiplier - 1) * 85) +
+        Math.max(0, consecutiveWins - 1) * 14;
+
+      if (isCleanPerfect) {
+        playSound('perfect', { combo: consecutiveWins });
+      } else {
+        playSound('correct', { combo: consecutiveWins });
+      }
+
+      if (priorLosses >= 2) {
+        window.setTimeout(() => playSound('streakComeback'), 175);
+      } else if (
+        consecutiveWins >= 3 &&
+        (consecutiveWins === 3 || consecutiveWins === 5 || consecutiveWins === 8 || consecutiveWins >= 12)
+      ) {
+        window.setTimeout(() => playWinStreakSound(consecutiveWins), 195);
+      } else if (stackedBonusPts >= 10 && (perf.speedBonus > 0 || enhancedBonus || consecutiveWins >= 2)) {
+        window.setTimeout(() => playBonusSound(stackedBonusPts, consecutiveWins), 165);
+      }
+
       if (ev) {
-        window.setTimeout(() => playSound('auraUnlock'), 280);
+        const isRare =
+          ev.isFusion || /IV|V|Apex|Radiant|Prism|Singularity|Mode 2/i.test(ev.headline);
+        window.setTimeout(() => playAuraUnlockSound(isRare), 300);
+      } else if (isCleanPerfect && afterAura.auras.length > 0) {
+        window.setTimeout(() => playSound('auraTrigger'), 300);
       }
       setSolved(true);
       setRoundLost(false);

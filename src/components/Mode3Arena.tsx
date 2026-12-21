@@ -11,6 +11,7 @@ import {
 import { KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
 import { buildMode3Trial } from '../engine/scheduler';
 import { evaluateMode3Score, Mode3Evaluation } from '../engine/scoring';
+import { playSound } from '../engine/soundEngine';
 import { KanjiEntry, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
@@ -105,6 +106,7 @@ export function Mode3Arena({
     if (readingWrongIds.includes(option)) return;
     if (option === activeReadingPrompt.correctReading) {
       const wasFirstTry = readingWrongIds.length === 0;
+      playSound(wasFirstTry ? 'perfect' : 'correct');
       const nextFirstTry = readingFirstTryCount + (wasFirstTry ? 1 : 0);
       setReadingFirstTryCount(nextFirstTry);
       setReadingWrongIds([]);
@@ -116,6 +118,7 @@ export function Mode3Arena({
         setPhase('stroke');
       }
     } else {
+      playSound('wrong');
       setReadingWrongIds((prev) => [...prev, option]);
       setReadingTotalMistakes((prev) => prev + 1);
     }
@@ -143,6 +146,7 @@ export function Mode3Arena({
       clearActiveFocus();
       setEvaluation(evalResult);
       setPhase('result');
+      playSound(evalResult.masteryEarned ? 'kiwamiSealUnlock' : 'roundLost');
 
       onRecordMastery({
         char: currentKanji.char,
@@ -164,6 +168,7 @@ export function Mode3Arena({
         },
       ]);
     } else {
+      playSound('wrong');
       setSynthesisWrongIdx((prev) => [...prev, choiceIdx]);
     }
   };

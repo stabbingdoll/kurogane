@@ -1,0 +1,738 @@
+// =============================================================================
+// ISOLATED DEV PROTOTYPE v4 — KUROGANE AURA 2.0 VERTICAL PRESTIGE SYSTEM
+// 10 Distinct Cosmic & Physical-Material Auras arranged in 5 Vertical Ranks:
+//   RANK I   · Stellar Color      (Starlight, Sakura, Aurora)
+//   RANK II  · Energy Phenomena   (Solaris, Redshift)
+//   RANK III · Physical Materials (Mercury Metallic Chrome, Eclipse Black-Gold)
+//   RANK IV  · Cosmic Anomalies   (Quasar RGB Chromatic, Singularity Black Hole)
+//   RANK V   · Sovereign Endgame  (Celestial · 極 3D Holographic Rainbow Foil)
+//
+// Zero color overlap (eliminated pale-yellow duplicates!).
+// Strictly sandbox-only — does NOT touch src/engine/auras.ts or player saves.
+// =============================================================================
+
+export type EssenceId =
+  | 'starlight'
+  | 'sakura'
+  | 'aurora'
+  | 'solaris'
+  | 'redshift'
+  | 'mercury'
+  | 'eclipse'
+  | 'quasar'
+  | 'singularity'
+  | 'celestial';
+
+export type EvolutionTier = 0 | 1 | 2 | 3 | 4 | 5;
+
+export type AuraPrestigeRank = 1 | 2 | 3 | 4 | 5;
+
+/** Independent tier (0 = off, 1..5 = Flicker..Apex) for each of the 10 Auras. */
+export type EssenceTierMap = Record<EssenceId, EvolutionTier>;
+
+export interface PrestigeRankGroup {
+  rank: AuraPrestigeRank;
+  roman: string;
+  title: string;
+  layerChannel: string;
+  subtitle: string;
+  accentHex: string;
+  auraIds: EssenceId[];
+}
+
+export const PRESTIGE_RANK_GROUPS: PrestigeRankGroup[] = [
+  {
+    rank: 1,
+    roman: 'I',
+    title: 'Stellar Color Splash',
+    layerChannel: 'BASE COLOR CANVAS',
+    subtitle: 'Foundational color blooms, living B-spline gradients & signature Kanji neon',
+    accentHex: '#38bdf8',
+    auraIds: ['starlight', 'sakura', 'aurora'],
+  },
+  {
+    rank: 2,
+    roman: 'II',
+    title: 'Energy & Flare Phenomena',
+    layerChannel: 'LIGHT & FLARE LAYER',
+    subtitle: 'High-energy plasma waves, solar corona shock rings & cinema lens flares',
+    accentHex: '#f43f5e',
+    auraIds: ['solaris', 'redshift'],
+  },
+  {
+    rank: 3,
+    roman: 'III',
+    title: 'Physical Real-Object Materials',
+    layerChannel: 'PHYSICAL SUBSTRATE',
+    subtitle: 'Cursor-reactive brushed metallic chrome reflections & black-ceramic gold leaf',
+    accentHex: '#e2e8f0',
+    auraIds: ['mercury', 'eclipse'],
+  },
+  {
+    rank: 4,
+    roman: 'IV',
+    title: 'Cosmic Optical Anomalies',
+    layerChannel: 'OPTICAL DISTORTION',
+    subtitle: 'RGB chromatic dispersion glitches & gravitational event-horizon lensing',
+    accentHex: '#a855f7',
+    auraIds: ['quasar', 'singularity'],
+  },
+  {
+    rank: 5,
+    roman: 'V',
+    title: 'Sovereign Endgame',
+    layerChannel: 'SECRET-RARE HOLO FOIL',
+    subtitle: 'Pokémon-grade etched rainbow holo foil, prismatic outer border frame, crystal shards & ✦ glints',
+    accentHex: '#fbbf24',
+    auraIds: ['celestial'],
+  },
+];
+
+export interface EssenceDefinition {
+  id: EssenceId;
+  rank: AuraPrestigeRank;
+  name: string;
+  jpName: string;
+  colorTag: string;
+  earnConcept: string;
+  primaryHex: string;
+  secondaryHex: string;
+  glowHex: string;
+  signatureFxName: string;
+  signatureFxDesc: string;
+  studioMesh: string[];
+}
+
+export const CONDENSED_ESSENCE_ORDER: EssenceId[] = [
+  'starlight',
+  'sakura',
+  'aurora',
+  'solaris',
+  'redshift',
+  'mercury',
+  'eclipse',
+  'quasar',
+  'singularity',
+  'celestial',
+];
+
+export function createEmptyTierMap(): EssenceTierMap {
+  return {
+    starlight: 0,
+    sakura: 0,
+    aurora: 0,
+    solaris: 0,
+    redshift: 0,
+    mercury: 0,
+    eclipse: 0,
+    quasar: 0,
+    singularity: 0,
+    celestial: 0,
+  };
+}
+
+export function createTierMap(partial: Partial<EssenceTierMap>): EssenceTierMap {
+  return { ...createEmptyTierMap(), ...partial };
+}
+
+export function getActiveEssences(tiers: EssenceTierMap): Array<{ id: EssenceId; tier: EvolutionTier }> {
+  return CONDENSED_ESSENCE_ORDER.filter((id) => tiers[id] > 0).map((id) => ({
+    id,
+    tier: tiers[id],
+  }));
+}
+
+export function getMaxTier(tiers: EssenceTierMap): EvolutionTier {
+  let max: EvolutionTier = 0;
+  for (const id of CONDENSED_ESSENCE_ORDER) {
+    if (tiers[id] > max) max = tiers[id];
+  }
+  return max;
+}
+
+// =============================================================================
+// 10 ZERO-OVERLAP 42-COLOR STUDIO MESHES (DISTINCT HUES + TRUE METALS/VOID!)
+// =============================================================================
+
+// 1. Electric Cobalt Blue
+const STARLIGHT_MESH = [
+  '#022852', '#031e3f', '#031934', '#021831', '#021b36', '#022246',
+  '#022345', '#020e1e', '#01040f', '#000416', '#020b31', '#021c57',
+  '#01172f', '#01010c', '#03001d', '#0a0f4c', '#112383', '#0b36af',
+  '#021142', '#050b47', '#0c2e8f', '#165bd4', '#1675fd', '#167bff',
+  '#03288e', '#0438af', '#0d66e7', '#107eec', '#30afff', '#71dcff',
+  '#0356e8', '#0259ec', '#0945b0', '#001a49', '#3f7c9d', '#d4ffff',
+  '#0365ff', '#0256ea', '#052a87', '#00001f', '#1f4c7b', '#9ee7ff',
+];
+
+// 2. Sakura Rose-Magenta
+const SAKURA_MESH = [
+  '#2e0c28', '#3b1033', '#2b0b26', '#21081d', '#330e2d', '#47143e',
+  '#5c184e', '#380f32', '#170615', '#21091f', '#6b1d5a', '#8c2470',
+  '#9e2b7a', '#3d1036', '#120512', '#4f1646', '#c94398', '#ec62b5',
+  '#d44c9e', '#59184d', '#1c071b', '#6e1e5e', '#f472b6', '#f9a8d4',
+  '#e85ca9', '#7d2268', '#2c0a28', '#9e2b7d', '#f59fd8', '#fbcfe8',
+  '#f472b6', '#a82c82', '#5c154d', '#d957aa', '#f5d0fe', '#fdf2f8',
+  '#c73c93', '#e053a6', '#f472b6', '#f9a8d4', '#f5d0fe', '#fce7f3',
+];
+
+// 3. Aurora Northern Lights (Deep Forest -> Jade -> Teal-Mint)
+const AURORA_MESH = [
+  '#02231c', '#032920', '#021e1a', '#011915', '#02221c', '#032e24',
+  '#043d30', '#032f25', '#011511', '#021e18', '#054437', '#065c49',
+  '#065645', '#02241c', '#021210', '#085241', '#0d8a6f', '#10b981',
+  '#076953', '#0a7a61', '#0c4f41', '#0d7e66', '#14b8a6', '#2dd4bf',
+  '#0d9478', '#14b88e', '#0a6d56', '#0e9f7a', '#34d399', '#6ee7b7',
+  '#10b981', '#059669', '#14b8a6', '#2dd4bf', '#5eead4', '#99f6e4',
+  '#065f46', '#047857', '#0f766e', '#10b981', '#34d399', '#a7f3d0',
+];
+
+// 4. Solaris Fiery Molten Orange (deep burnt volcanic orange — NOT pale yellow!)
+const SOLARIS_MESH = [
+  '#2b0802', '#3d0d03', '#2e0902', '#1c0501', '#380b03', '#4f1204',
+  '#631904', '#360c03', '#140401', '#210702', '#7a2006', '#a82e08',
+  '#9e2c07', '#3b0f03', '#0f0301', '#4d1404', '#cc3f0c', '#ea580c',
+  '#7d2206', '#260802', '#120401', '#2e0b02', '#f97316', '#fb923c',
+  '#b83609', '#4a1404', '#1a0602', '#6b1f06', '#ff6b1a', '#ff8c38',
+  '#e04a0f', '#8c2807', '#421103', '#bd3c0a', '#ff7b29', '#ffb057',
+  '#c93d0b', '#e85212', '#ff6e21', '#ff8f40', '#ffaa5c', '#ffd08a',
+];
+
+// 5. Redshift Cosmic Ruby Crimson (exact Screenshot #4 blood-obsidian-to-ruby!)
+const REDSHIFT_MESH = [
+  '#48001c', '#400119', '#41011d', '#4b021e', '#47021a', '#480019',
+  '#7e0036', '#8c0033', '#4b0120', '#10000c', '#1f010b', '#390116',
+  '#e84396', '#ff568c', '#dc433c', '#0e0705', '#090004', '#2f0213',
+  '#ff9fd9', '#ff6f90', '#a53625', '#190d05', '#050002', '#2f0110',
+  '#ff67b5', '#b11348', '#000000', '#11000c', '#3e021b', '#8a0c31',
+  '#e31771', '#5d0027', '#3a0021', '#620030', '#640627', '#dc184a',
+  '#c10b5f', '#920245', '#ab054f', '#910041', '#650226', '#c01240',
+];
+
+// 6. Mercury — Physical Brushed Platinum / Liquid Chrome (Cool Silver-Titanium Steel, ZERO yellow!)
+const MERCURY_MESH = [
+  '#141820', '#1d2330', '#2a3242', '#1f2633', '#151a24', '#10141c',
+  '#232a38', '#3c4659', '#64728a', '#445066', '#212836', '#161b24',
+  '#394457', '#7b8aa6', '#c2cfdf', '#8d9cb5', '#343e50', '#1d2330',
+  '#202736', '#4c5970', '#9aa9c2', '#e4ecf5', '#76859e', '#293242',
+  '#171c26', '#2c3547', '#677791', '#b4c2d6', '#d8e3f0', '#5a6880',
+  '#2b3445', '#526078', '#8998b0', '#cdd9e8', '#eff5fc', '#95a5bd',
+  '#181e29', '#313c4f', '#5d6c85', '#96a5bd', '#c7d4e6', '#e2ebf5',
+];
+
+// 7. Eclipse — Matte Pitch-Black Ceramic Obsidian with Razor-Thin 24K Gold Horizon (BLACK & GOLD, not yellow!)
+const ECLIPSE_MESH = [
+  '#070709', '#09090c', '#0b0a0d', '#08080a', '#060608', '#08080b',
+  '#0a0a0d', '#0f0d0a', '#17120a', '#120e08', '#0a090b', '#070709',
+  '#0b0a0c', '#1a1409', '#050507', '#040406', '#211808', '#141009',
+  '#0c0b0e', '#1f1709', '#030304', '#030304', '#261b08', '#171108',
+  '#0b0a0c', '#291d08', '#120e07', '#0e0b06', '#332308', '#1f1608',
+  '#0f0d0a', '#3b2809', '#52380b', '#422d0a', '#593d0b', '#2b1e08',
+  '#141009', '#4a330a', '#8c6210', '#b88316', '#8a6010', '#261b08',
+];
+
+// 8. Quasar — Royal Ultraviolet Nebula (exact Screenshot #1 purple!)
+const QUASAR_MESH = [
+  '#4c2d5f', '#3b2245', '#3e285b', '#33204f', '#381844', '#572571',
+  '#644096', '#4f3688', '#8358f6', '#8d54f3', '#5e20ac', '#6e24b7',
+  '#482e6d', '#261b48', '#825bf6', '#d48cff', '#d07bff', '#b359ff',
+  '#2d1837', '#140a1b', '#2c1d66', '#3a2383', '#693bca', '#8b42ef',
+  '#411c5b', '#300753', '#3b006e', '#500f79', '#7e31c1', '#9541f3',
+  '#44245a', '#3f0c69', '#6f15b9', '#d17cff', '#e2a3ff', '#a668ff',
+  '#4b2f60', '#4d2172', '#6819aa', '#9b48dc', '#965dc9', '#7745c4',
+];
+
+// 9. Singularity — Gravitational Black Hole (Event-Horizon Void + Accretion Rim)
+const SINGULARITY_MESH = [
+  '#04020a', '#06030f', '#05020c', '#030108', '#070312', '#0d051f',
+  '#100626', '#070312', '#000002', '#010004', '#160833', '#240c4d',
+  '#1c093d', '#04010a', '#000000', '#030108', '#33116b', '#581c87',
+  '#0d041f', '#010004', '#000000', '#000001', '#3b1275', '#6b21a8',
+  '#160730', '#06020f', '#010004', '#0e0524', '#4c1d95', '#7e22ce',
+  '#260c4f', '#0f0524', '#080314', '#2e1065', '#9333ea', '#c084fc',
+  '#14062b', '#230b47', '#3d1478', '#581c87', '#a855f7', '#fbbf24',
+];
+
+// 10. Celestial · 極 — Full Spectral Liquid Rainbow Aurora
+const CELESTIAL_MESH = [
+  '#0a194a', '#181459', '#381263', '#5c125e', '#4d1440', '#2b124d',
+  '#0d3b7d', '#1e2a8a', '#6d28d9', '#a21caf', '#be185d', '#6d28d9',
+  '#0891b2', '#0ea5e9', '#8b5cf6', '#e879f9', '#f43f5e', '#f59e0b',
+  '#14b8a6', '#38bdf8', '#2e1065', '#4a044e', '#ec4899', '#fbbf24',
+  '#10b981', '#22d3ee', '#6366f1', '#c084fc', '#f472b6', '#fde047',
+  '#34d399', '#67e8f9', '#818cf8', '#e879f9', '#fda4af', '#fef08a',
+  '#06b6d4', '#38bdf8', '#a855f7', '#ec4899', '#fbbf24', '#ffffff',
+];
+
+export const CONDENSED_ESSENCES: Record<EssenceId, EssenceDefinition> = {
+  // RANK I — STELLAR COLOR SPLASH
+  starlight: {
+    id: 'starlight',
+    rank: 1,
+    name: 'Starlight',
+    jpName: '星光',
+    colorTag: 'Cobalt Blue',
+    earnConcept: 'Mode 1 precision & steady FSRS mastery',
+    primaryHex: '#38bdf8',
+    secondaryHex: '#d4ffff',
+    glowHex: '#167bff',
+    signatureFxName: 'Cobalt Splash + Starfield',
+    signatureFxDesc: 'Midnight-to-electric-cobalt canvas splash + twinkling pinpoint starfield.',
+    studioMesh: STARLIGHT_MESH,
+  },
+  sakura: {
+    id: 'sakura',
+    rank: 1,
+    name: 'Sakura',
+    jpName: '桜星',
+    colorTag: 'Sakura Rose',
+    earnConcept: 'Mode 2.0 Bishoujo story & Mode 2.5 mastery',
+    primaryHex: '#f472b6',
+    secondaryHex: '#fbcfe8',
+    glowHex: '#ec62b5',
+    signatureFxName: 'Rose Bloom + Drifting Petals',
+    signatureFxDesc: 'Translucent glowing sakura petals & soft bokeh drifting across rose neon.',
+    studioMesh: SAKURA_MESH,
+  },
+  aurora: {
+    id: 'aurora',
+    rank: 1,
+    name: 'Aurora',
+    jpName: '極翠',
+    colorTag: 'Northern Teal',
+    earnConcept: 'Consistent fast Hick–Hyman Speed Par solves',
+    primaryHex: '#10b981',
+    secondaryHex: '#99f6e4',
+    glowHex: '#14b8a6',
+    signatureFxName: 'Aurora Curtains + Cyber Ring',
+    signatureFxDesc: 'Swaying vertical Northern Lights ribbons + rotating precision dial ticks.',
+    studioMesh: AURORA_MESH,
+  },
+
+  // RANK II — ENERGY & FLARE PHENOMENA
+  solaris: {
+    id: 'solaris',
+    rank: 2,
+    name: 'Solaris',
+    jpName: '太陽嵐',
+    colorTag: 'Molten Orange',
+    earnConcept: 'Long hot winning streaks & momentum surges',
+    primaryHex: '#f97316',
+    secondaryHex: '#ffd08a',
+    glowHex: '#ea580c',
+    signatureFxName: 'Solar Corona Shockwaves',
+    signatureFxDesc: 'Expanding fiery-orange solar corona rings & white-hot plasma bloom.',
+    studioMesh: SOLARIS_MESH,
+  },
+  redshift: {
+    id: 'redshift',
+    rank: 2,
+    name: 'Redshift',
+    jpName: '赤方偏移',
+    colorTag: 'Cosmic Crimson',
+    earnConcept: 'High-stakes Hard Crucible & clutch mastery',
+    primaryHex: '#f43f5e',
+    secondaryHex: '#ff9fd9',
+    glowHex: '#e31771',
+    signatureFxName: 'Anamorphic Cinema Lens Flare',
+    signatureFxDesc: 'Horizontal ruby cinema flare streak, hot starburst & optical ghost ring.',
+    studioMesh: REDSHIFT_MESH,
+  },
+
+  // RANK III — PHYSICAL REAL-OBJECT MATERIALS
+  mercury: {
+    id: 'mercury',
+    rank: 3,
+    name: 'Mercury',
+    jpName: '水銀鏡',
+    colorTag: 'Liquid Chrome',
+    earnConcept: 'Active Recall Golden Forge & Type-Bar Promotion Trials',
+    primaryHex: '#cbd5e1',
+    secondaryHex: '#ffffff',
+    glowHex: '#94a3b8',
+    signatureFxName: 'Reflective Physical Metallic Card',
+    signatureFxDesc:
+      'Cursor-reactive brushed titanium grain, sweeping real specular reflections & embossed chrome bevel.',
+    studioMesh: MERCURY_MESH,
+  },
+  eclipse: {
+    id: 'eclipse',
+    rank: 3,
+    name: 'Eclipse',
+    jpName: '金環蝕',
+    colorTag: 'Black & 24K Gold',
+    earnConcept: 'Failing a kanji & conquering it in Specialized Rescue',
+    primaryHex: '#f59e0b',
+    secondaryHex: '#fef08a',
+    glowHex: '#d97706',
+    signatureFxName: 'Obsidian Kintsugi Gold Leaf + Ring',
+    signatureFxDesc:
+      'Pitch-black ceramic obsidian split by blazing 24K molten-gold veins, annular ring & rising gold embers.',
+    studioMesh: ECLIPSE_MESH,
+  },
+
+  // RANK IV — COSMIC OPTICAL ANOMALIES
+  quasar: {
+    id: 'quasar',
+    rank: 4,
+    name: 'Quasar',
+    jpName: '紫外線',
+    colorTag: 'Ultraviolet',
+    earnConcept: 'Zero-hint, zero-romaji mastery across multiple modes',
+    primaryHex: '#a855f7',
+    secondaryHex: '#e2a3ff',
+    glowHex: '#8b42ef',
+    signatureFxName: 'RGB Chromatic Aberration Glitch',
+    signatureFxDesc:
+      'Optical cyan/magenta/violet RGB dispersion split + subtle telemetry crosshair & ghost glyph.',
+    studioMesh: QUASAR_MESH,
+  },
+  singularity: {
+    id: 'singularity',
+    rank: 4,
+    name: 'Singularity',
+    jpName: '事象地平',
+    colorTag: 'Black Hole',
+    earnConcept: 'Apex multi-stage mastery under zero-aid pressure',
+    primaryHex: '#c084fc',
+    secondaryHex: '#fbbf24',
+    glowHex: '#7e22ce',
+    signatureFxName: 'Gravitational Accretion Ring + Void',
+    signatureFxDesc:
+      'Deep event-horizon core surrounded by a tilted luminous accretion disk & orbiting light streaks.',
+    studioMesh: SINGULARITY_MESH,
+  },
+
+  // RANK V — SOVEREIGN ENDGAME
+  celestial: {
+    id: 'celestial',
+    rank: 5,
+    name: 'Celestial · 極',
+    jpName: '天極',
+    colorTag: 'Holographic Prism',
+    earnConcept: 'Passing the 3-phase Mode 3 Kiwami Mastery Trial 「極」',
+    primaryHex: '#67e8f9',
+    secondaryHex: '#fde047',
+    glowHex: '#38bdf8',
+    signatureFxName: 'Pokémon Secret-Rare Holo Foil + Prismatic Frame',
+    signatureFxDesc:
+      'Sculpted silver-rainbow holo border frame, etched SR topographic ridges, diagonal rainbow beams, Tera crystal shards & ✦ glints.',
+    studioMesh: CELESTIAL_MESH,
+  },
+};
+
+export interface EvolutionTierMeta {
+  tier: EvolutionTier;
+  name: string;
+  jpName: string;
+  masteryLabel: string;
+  summary: string;
+}
+
+export const EVOLUTION_TIERS: EvolutionTierMeta[] = [
+  {
+    tier: 0,
+    name: 'Unknown',
+    jpName: '未踏',
+    masteryLabel: '0% · Empty Vessel',
+    summary: 'Pitch-black contour card with a hollow white-outline Kanji.',
+  },
+  {
+    tier: 1,
+    name: 'Flicker',
+    jpName: '微光',
+    masteryLabel: '20% · First Spark',
+    summary: 'Kanji fills with ivory ink; first faint splash of color wakes.',
+  },
+  {
+    tier: 2,
+    name: 'Kindled',
+    jpName: '灯火',
+    masteryLabel: '45% · Acquainted',
+    summary: 'Rich color spreads across half the card; neon rim & subtle material wake.',
+  },
+  {
+    tier: 3,
+    name: 'Resonant',
+    jpName: '共鳴',
+    masteryLabel: '70% · Signature FX Online',
+    summary: 'Full living mesh + physical material reflection or optical FX engaged.',
+  },
+  {
+    tier: 4,
+    name: 'Radiant',
+    jpName: '燦然',
+    masteryLabel: '90% · Mastered',
+    summary: 'Hyper-vibrant multi-aura fusion, intense neon Kanji & dynamic tilt sheen.',
+  },
+  {
+    tier: 5,
+    name: 'Apex · Sovereign',
+    jpName: '極光',
+    masteryLabel: '100% · Peak Form',
+    summary: 'Full physical specular reflection, peak optical FX & blazing neon Kanji.',
+  },
+];
+
+export interface PrototypeCardTuning {
+  vibrancy: number;            // 0.2..1.6
+  blendSpread: number;         // 0..1
+  neonGlow: number;            // 0..1.8
+  metallicReflection: number;  // 0..1.8 (Mercury brushed-chrome & Eclipse gold-leaf glint + 3D tilt!)
+  chromaticAberration: number; // 0..1.8 (Quasar RGB split)
+  lensFlareIntensity: number;  // 0..1.8 (Redshift cinema flare & Solaris corona)
+  rainbowSpeed: number;        // 0..2.5 (Celestial rainbow neon & holo shift)
+  voidContrast: number;        // 0..1   (Singularity / Eclipse dark core depth)
+  foilAndMotes: number;        // 0..1.5 (Aurora curtains, Sakura petals, stars, embers)
+  contourOpacity: number;      // 0..1
+  hollowStroke: number;        // 0.8..3.2
+  breathSpeed: number;         // 0..2.5
+  tilt3D: boolean;             // Physical 3D mouse-tilt perspective on Hero Card!
+  minimalCard: boolean;
+  soundEnabled: boolean;
+}
+
+export const DEFAULT_PROTOTYPE_TUNING: PrototypeCardTuning = {
+  vibrancy: 1.08,
+  blendSpread: 0.5,
+  neonGlow: 1.15,
+  metallicReflection: 1.15,
+  chromaticAberration: 1.05,
+  lensFlareIntensity: 1.1,
+  rainbowSpeed: 1.0,
+  voidContrast: 0.58,
+  foilAndMotes: 1.0,
+  contourOpacity: 0.68,
+  hollowStroke: 1.55,
+  breathSpeed: 1.0,
+  tilt3D: true,
+  minimalCard: true,
+  soundEnabled: true,
+};
+
+export interface MultiAuraPreset {
+  id: string;
+  label: string;
+  char: string;
+  tiers: Partial<EssenceTierMap>;
+}
+
+export const MULTI_AURA_PRESETS: MultiAuraPreset[] = [
+  { id: 'empty', label: '0 · Unknown', char: '未', tiers: {} },
+  { id: 'celestial_apex', label: 'Rank V · Celestial Pokémon Holo (T5)', char: '極', tiers: { celestial: 5 } },
+  {
+    id: 'full_5rank',
+    label: 'All 5 Ranks Stacked (Zero Mud!)',
+    char: '龍',
+    tiers: { starlight: 3, redshift: 4, mercury: 4, quasar: 4, celestial: 5 },
+  },
+  { id: 'mercury_metal', label: 'Rank III · Mercury Metal (T5)', char: '鉄', tiers: { mercury: 5 } },
+  { id: 'eclipse_gold', label: 'Rank III · Eclipse Black-Gold (T5)', char: '蝕', tiers: { eclipse: 5 } },
+  { id: 'redshift_flare', label: 'Rank II · Redshift Flare (T5)', char: '敬', tiers: { redshift: 5 } },
+  { id: 'aurora_jade', label: 'Rank I · Aurora Curtains (T5)', char: '線', tiers: { aurora: 5 } },
+  { id: 'quasar_rgb', label: 'Rank IV · Quasar RGB Glitch (T5)', char: '周', tiers: { quasar: 5 } },
+  {
+    id: 'metal_crimson',
+    label: 'Hybrid: Mercury T4 + Redshift T5',
+    char: '紅',
+    tiers: { mercury: 4, redshift: 5 },
+  },
+];
+
+// =============================================================================
+// RGB / HSL MATH + PER-TIER WEIGHTED 42-COLOR STUDIO B-SPLINE COMPOSITOR
+// =============================================================================
+
+export type RGB = [number, number, number];
+
+export function hexToRgb(hex: string): RGB {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const n = parseInt(full, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export function rgbToHex([r, g, b]: RGB): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return '#' + [clamp(r), clamp(g), clamp(b)].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+export function hslToRgb(hDeg: number, s: number, l: number): RGB {
+  const h = (((hDeg % 360) + 360) % 360) / 360;
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return [hue2rgb(h + 1 / 3) * 255, hue2rgb(h) * 255, hue2rgb(h - 1 / 3) * 255];
+}
+
+export function mixRgb(a: RGB, b: RGB, t: number): RGB {
+  const k = Math.max(0, Math.min(1, t));
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+}
+
+export function boostSaturation([r, g, b]: RGB, mult: number): RGB {
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  return [
+    Math.max(0, Math.min(255, luma + (r - luma) * mult)),
+    Math.max(0, Math.min(255, luma + (g - luma) * mult)),
+    Math.max(0, Math.min(255, luma + (b - luma) * mult)),
+  ];
+}
+
+const PARSED_STUDIO_MESHES: Record<EssenceId, RGB[]> = {} as Record<EssenceId, RGB[]>;
+for (const id of CONDENSED_ESSENCE_ORDER) {
+  const src = CONDENSED_ESSENCES[id].studioMesh;
+  const out: RGB[] = [];
+  for (let i = 0; i < 42; i++) {
+    const idx = Math.min(src.length - 1, Math.round((i / 41) * (src.length - 1)));
+    out.push(hexToRgb(src[idx]));
+  }
+  PARSED_STUDIO_MESHES[id] = out;
+}
+
+function sampleMeshBilinear(mesh: RGB[], nx: number, ny: number): RGB {
+  const x = Math.max(0, Math.min(5, nx * 5));
+  const y = Math.max(0, Math.min(6, ny * 6));
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = Math.min(5, x0 + 1);
+  const y1 = Math.min(6, y0 + 1);
+  const fx = x - x0;
+  const fy = y - y0;
+  const c00 = mesh[y0 * 6 + x0];
+  const c10 = mesh[y0 * 6 + x1];
+  const c01 = mesh[y1 * 6 + x0];
+  const c11 = mesh[y1 * 6 + x1];
+  return mixRgb(mixRgb(c00, c10, fx), mixRgb(c01, c11, fx), fy);
+}
+
+export function buildPerTierStudioGrid(params: {
+  tierLevels: Record<EssenceId, number>;
+  vibrancy: number;
+  blendSpread: number;
+  phase: number;
+}): RGB[] {
+  const { tierLevels, vibrancy, blendSpread, phase } = params;
+  const baseVoid: RGB = [6, 6, 10];
+
+  const active = CONDENSED_ESSENCE_ORDER.map((id) => ({
+    id,
+    lvl: Math.max(0, Math.min(5, tierLevels[id] ?? 0)),
+  })).filter((x) => x.lvl > 0.01);
+
+  if (active.length === 0) {
+    return Array.from({ length: 42 }, () => baseVoid);
+  }
+
+  let maxLvl = 0;
+  for (const a of active) if (a.lvl > maxLvl) maxLvl = a.lvl;
+
+  const coverage =
+    maxLvl < 1
+      ? maxLvl * 0.34
+      : maxLvl < 2
+        ? 0.34 + (maxLvl - 1) * 0.28
+        : maxLvl < 3
+          ? 0.62 + (maxLvl - 2) * 0.22
+          : maxLvl < 4
+            ? 0.84 + (maxLvl - 3) * 0.11
+            : 0.95 + (maxLvl - 4) * 0.05;
+
+  const poleAngles = active.map((_, idx) => (idx / active.length) * Math.PI * 2 + phase * 0.24);
+  const sharpness = 2.4 - blendSpread * 1.45;
+
+  // Anti-diminishing-returns Chroma Hierarchy:
+  // When lower-rank Color Auras (Rank I/II) are stacked with Physical/Optical/Holo Auras (Rank III-V),
+  // keep Rank I/II strong in the base canvas so colors never wash into gray soup, while Ranks III-V
+  // express their full power through dedicated physical/optical/holographic overlay channels!
+  const hasLowerColorAura = active.some((a) => CONDENSED_ESSENCES[a.id].rank <= 2);
+
+  const grid: RGB[] = [];
+  for (let row = 0; row < 7; row++) {
+    const ny = row / 6;
+    for (let col = 0; col < 6; col++) {
+      const nx = col / 5;
+      const driftX = nx + Math.sin(ny * 3.1 + phase * 0.65) * 0.045;
+      const driftY = ny + Math.cos(nx * 2.8 - phase * 0.55) * 0.045;
+
+      let colRgb: RGB;
+      if (active.length === 1) {
+        colRgb = sampleMeshBilinear(PARSED_STUDIO_MESHES[active[0].id], driftX, driftY);
+      } else {
+        let wSum = 0;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        for (let k = 0; k < active.length; k++) {
+          const item = active[k];
+          const rank = CONDENSED_ESSENCES[item.id].rank;
+          const hierarchyMeshMult = !hasLowerColorAura
+            ? 1
+            : rank <= 2
+              ? 1.15
+              : rank === 3
+                ? 0.42
+                : rank === 4
+                  ? 0.55
+                  : 0.58;
+          const px = 0.5 + Math.cos(poleAngles[k]) * 0.45;
+          const py = 0.5 + Math.sin(poleAngles[k]) * 0.45;
+          const dist = Math.hypot(nx - px, ny - py);
+          const tierWeight = Math.pow(item.lvl / 5, 1.35) * hierarchyMeshMult;
+          const w = tierWeight * Math.exp(-dist * sharpness * 1.9);
+          const sample = sampleMeshBilinear(PARSED_STUDIO_MESHES[item.id], driftX, driftY);
+          r += sample[0] * w;
+          g += sample[1] * w;
+          b += sample[2] * w;
+          wSum += w;
+        }
+        colRgb = wSum > 0 ? [r / wSum, g / wSum, b / wSum] : baseVoid;
+      }
+
+      const diag = Math.max(0, Math.min(1, nx * 0.55 + ny * 0.72 - 0.08));
+      const spreadMask =
+        maxLvl < 2.2 ? Math.pow(Math.max(0, diag + (maxLvl - 1) * 0.48), 1.45) : 1;
+
+      const mixed = mixRgb(baseVoid, colRgb, Math.min(1, coverage * spreadMask));
+      grid.push(boostSaturation(mixed, Math.max(0.2, vibrancy)));
+    }
+  }
+  return grid;
+}
+
+export function resolveDominantStackColors(tiers: EssenceTierMap): {
+  primaryHex: string;
+  secondaryHex: string;
+  glowHex: string;
+  dominantId: EssenceId | null;
+} {
+  const active = getActiveEssences(tiers).sort((a, b) => {
+    if (b.tier !== a.tier) return b.tier - a.tier;
+    return CONDENSED_ESSENCES[b.id].rank - CONDENSED_ESSENCES[a.id].rank;
+  });
+  if (active.length === 0) {
+    return { primaryHex: '#ffffff', secondaryHex: '#d4d4d8', glowHex: '#181822', dominantId: null };
+  }
+  const top = CONDENSED_ESSENCES[active[0].id];
+  const second = active.length > 1 ? CONDENSED_ESSENCES[active[1].id] : null;
+  return {
+    primaryHex: top.primaryHex,
+    secondaryHex: second ? second.primaryHex : top.secondaryHex,
+    glowHex: top.glowHex,
+    dominantId: active[0].id,
+  };
+}

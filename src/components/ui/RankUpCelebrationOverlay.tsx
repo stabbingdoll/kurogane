@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { ArrowRight, Sparkles, X, Zap } from 'lucide-react';
 import { useColorMode } from '../../engine/colorMode';
 import { MasteryRankProfile } from '../../engine/masteryRanks';
-import { playSound } from '../../engine/soundEngine';
+import { playRankUpSound } from '../../engine/soundEngine';
 import { MasteryRankCrest } from './MasteryRankCrest';
 
 interface RankUpCelebrationOverlayProps {
@@ -27,7 +27,7 @@ export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> =
   const accent = isLight ? toProfile.lightAccentHex : toProfile.accentHex;
 
   useEffect(() => {
-    playSound('rankUp');
+    playRankUpSound(toProfile.rankNumber);
   }, [toProfile.rankNumber]);
 
   useEffect(() => {

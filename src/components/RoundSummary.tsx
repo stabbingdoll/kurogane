@@ -4,7 +4,7 @@ import { STAGE_METADATA } from '../data/kanjiCatalog';
 import { evaluateKanjiAuras } from '../engine/auras';
 import { getMasteryRank } from '../engine/masteryXp';
 import { computeMode1SessionGrade } from '../engine/mode1SmartEngine';
-import { playSound } from '../engine/soundEngine';
+import { playGradeSound } from '../engine/soundEngine';
 import {
   isKanjiAcquainted,
   isKanjiMode3Eligible,
@@ -76,8 +76,8 @@ export function RoundSummary({
   const gradeReport = computeMode1SessionGrade(results);
 
   useEffect(() => {
-    playSound('sessionFinish');
-  }, []);
+    playGradeSound(gradeReport.grade);
+  }, [gradeReport.grade]);
 
   const acquaintedNow = results.filter((r) => isKanjiAcquainted(progressMap[r.kanji.char])).length;
   const mode3ReadyNow = results.filter((r) => isKanjiMode3Eligible(progressMap[r.kanji.char])).length;

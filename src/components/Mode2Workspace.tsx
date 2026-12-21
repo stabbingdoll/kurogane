@@ -105,7 +105,14 @@ import {
   applyMode2WordMissReenable,
   applyMode2WordOutcome,
 } from '../engine/storage';
-import { playSound } from '../engine/soundEngine';
+import {
+  playAuraUnlockSound,
+  playBonusSound,
+  playGradeSound,
+  playLoseStreakSound,
+  playSound,
+  playWinStreakSound,
+} from '../engine/soundEngine';
 import { PlayerSaveData } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { CharacterWorldsFoundation, R2SyncUiState } from './CharacterWorldsFoundation';
@@ -661,7 +668,7 @@ export function Mode2Workspace({
   const finishActiveSession = (finalResults: Mode2SessionRoundResult[]) => {
     const summary = computeMode2SessionGrade(finalResults);
     setPlayPhase('summary');
-    playSound('sessionFinish');
+    playGradeSound(summary.grade);
     if (onCompleteMode2Session && finalResults.length > 0) {
       onCompleteMode2Session({
         rounds: summary.totalRounds,
@@ -908,23 +915,59 @@ export function Mode2Workspace({
     const enhancedBonus = !perf.lost && isEnhancedLocked && params.wrongCount === 0;
 
     if (perf.lost) {
-      playSound('roundLost');
+      const priorLosses = sessionResults.slice(-2).filter((r) => r.lost).length + 1;
+      if (priorLosses >= 2) {
+        playLoseStreakSound(priorLosses);
+      } else {
+        playSound('roundLost');
+      }
       setRoundLost(true);
       setSolved(false);
       setSameKanjiStreak(null);
       setJustBrightened(false);
     } else {
-      const nextStreakCount = sameKanjiStreak ? sameKanjiStreak.count + 1 : 1;
-      if (params.wrongCount === 0 && !usedHintThisRound) {
+      // Compute consecutive win/loss streak context from session results
+      let consecutiveWins = 1;
+      for (let i = sessionResults.length - 1; i >= 0; i--) {
+        if (!sessionResults[i].lost && sessionResults[i].wrongAttempts === 0) consecutiveWins++;
+        else break;
+      }
+      let priorLosses = 0;
+      for (let i = sessionResults.length - 1; i >= 0; i--) {
+        if (sessionResults[i].lost) priorLosses++;
+        else break;
+      }
+      const nextStreakCount = sameKanjiStreak ? sameKanjiStreak.count + 1 : consecutiveWins;
+      const isCleanPerfect = params.wrongCount === 0 && !usedHintThisRound;
+      const stackedBonusPts =
+        perf.speedBonus +
+        (enhancedBonus ? 40 : 0) +
+        Math.round(Math.max(0, perf.choiceDifficultyMultiplier - 1) * 85) +
+        Math.max(0, consecutiveWins - 1) * 14;
+
+      if (isCleanPerfect) {
         playSound('perfect', { combo: nextStreakCount });
-        if (perf.speedBonus >= 12 || enhancedBonus) {
-          window.setTimeout(() => playSound('bonus'), 170);
-        }
       } else {
         playSound('correct', { combo: nextStreakCount });
       }
+
+      if (priorLosses >= 2) {
+        window.setTimeout(() => playSound('streakComeback'), 175);
+      } else if (
+        consecutiveWins >= 3 &&
+        (consecutiveWins === 3 || consecutiveWins === 5 || consecutiveWins === 8 || consecutiveWins >= 12)
+      ) {
+        window.setTimeout(() => playWinStreakSound(consecutiveWins), 195);
+      } else if (stackedBonusPts >= 10 && (perf.speedBonus > 0 || enhancedBonus || consecutiveWins >= 2)) {
+        window.setTimeout(() => playBonusSound(stackedBonusPts, nextStreakCount), 165);
+      }
+
       if (ev) {
-        window.setTimeout(() => playSound('auraUnlock'), 290);
+        const isRare =
+          ev.isFusion || /IV|V|Apex|Radiant|Prism|Singularity|Mode 2/i.test(ev.headline);
+        window.setTimeout(() => playAuraUnlockSound(isRare), 300);
+      } else if (isCleanPerfect && afterAura.auras.length > 0) {
+        window.setTimeout(() => playSound('auraTrigger'), 300);
       }
       setSolved(true);
       setRoundLost(false);

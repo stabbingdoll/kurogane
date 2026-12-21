@@ -50,6 +50,9 @@ import {
   NeonKatakanaBottomEditor,
   NeonKatakanaTopBanner,
 } from '../ui/NeonKatakanaSandbox';
+import { AuraEvolutionSandbox } from '../ui/AuraEvolutionSandbox';
+import { SoundLabPanel } from '../ui/SoundLabPanel';
+import { WarpCarouselSandbox } from '../ui/WarpCarouselSandbox';
 import {
   Profile2TelemetryStrip,
   TelemetryModalTab,
@@ -99,6 +102,9 @@ export function OgProfile2Hub({
 
   const [confirmReset, setConfirmReset] = useState(false);
   const [devOnlyOpen, setDevOnlyOpen] = useState(false);
+  const [devTab, setDevTab] = useState<
+    'evolution' | 'warp' | 'sound' | 'buttons' | 'banner' | 'profiles'
+  >('evolution');
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [telemetryTab, setTelemetryTab] = useState<TelemetryModalTab | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
@@ -550,7 +556,7 @@ export function OgProfile2Hub({
                 targetId="btn-start-mode1"
                 targetLabel="Start Mode 1 Button"
                 onClick={() => {
-                  playSound('stageSelect');
+                  playSound('modeLaunch');
                   onStartMode(selectedStage, 'mode1', stageMeta.defaultRounds);
                 }}
               />
@@ -588,7 +594,7 @@ export function OgProfile2Hub({
                   targetId="btn-play-mode2"
                   targetLabel="Play Mode 2.0 Button"
                   onClick={() => {
-                    playSound('stageSelect');
+                    playSound('modeLaunch');
                     onOpenMode2Workspace('play');
                   }}
                   wrapperClassName="flex-1 min-w-0"
@@ -647,7 +653,7 @@ export function OgProfile2Hub({
                 targetId="btn-play-mode25"
                 targetLabel="Play Mode 2.5 Button"
                 onClick={() => {
-                  playSound('stageSelect');
+                  playSound('modeLaunch');
                   onOpenMode2Workspace('mode25');
                 }}
                 wrapperClassName="w-full"
@@ -694,7 +700,7 @@ export function OgProfile2Hub({
                   targetId="btn-enter-mode3"
                   targetLabel="Enter Kiwami Trial Button"
                   onClick={() => {
-                    playSound('stageSelect');
+                    playSound('modeLaunch');
                     onStartMode(
                       selectedStage,
                       'mode3',
@@ -917,28 +923,85 @@ export function OgProfile2Hub({
             </div>
           </div>
 
-          {/* UI PROFILES & SAVED CHECKPOINTS (Moved Inside Dev Only!) */}
+          {/* DEV ONLY WORKSPACE TABS */}
           <div
-            className={`rounded-[8px] border p-4 flex flex-wrap items-center justify-between gap-3 ${
-              isLight ? 'bg-white border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
+            role="tablist"
+            aria-label="Dev Only tools"
+            className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-[8px] border ${
+              isLight ? 'bg-slate-100 border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
             }`}
           >
-            <div>
-              <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8994a9]">
-                UI Skin Profiles &amp; Checkpoints
-              </div>
-              <div className="text-xs font-semibold text-white mt-0.5">
-                Switch active UI profile or jump into any saved Black Shader snapshot
-              </div>
-            </div>
-            <SkinSwitcherBar activeSkin={activeSkin} onSelectSkin={onSelectSkin} />
+            {(
+              [
+                { id: 'evolution', label: 'Aura Evolution Card' },
+                { id: 'warp', label: '3D Warp Sandbox' },
+                { id: 'sound', label: 'Sound Lab (50)' },
+                { id: 'buttons', label: 'Button Sandbox' },
+                { id: 'banner', label: 'Neon Banner' },
+                { id: 'profiles', label: 'UI Profiles' },
+              ] as const
+            ).map((tab) => {
+              const active = devTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`dev-tab-${tab.id}`}
+                  data-sfx="custom"
+                  onClick={() => {
+                    playSound('uiClick');
+                    setDevTab(tab.id);
+                  }}
+                  className={`px-3 py-1.5 rounded-[6px] text-xs font-medium cursor-pointer transition-all ${
+                    active
+                      ? isLight
+                        ? 'bg-slate-900 text-white font-semibold shadow-sm'
+                        : 'bg-white text-black font-semibold shadow-sm'
+                      : isLight
+                        ? 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
+                        : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
-          {/* LOCAL BUTTON SANDBOX */}
-          <Profile2ButtonSandbox />
+          {devTab === 'evolution' && <AuraEvolutionSandbox />}
 
-          {/* TOP NEON KANJI / KATAKANA BANNER EDITOR */}
-          <NeonKatakanaBottomEditor />
+          {devTab === 'warp' && (
+            <WarpCarouselSandbox
+              save={save}
+              onInspectKanji={(char) => onOpenCodex(char)}
+            />
+          )}
+
+          {devTab === 'sound' && <SoundLabPanel />}
+
+          {devTab === 'buttons' && <Profile2ButtonSandbox />}
+
+          {devTab === 'banner' && <NeonKatakanaBottomEditor />}
+
+          {devTab === 'profiles' && (
+            <div
+              className={`rounded-[8px] border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                isLight ? 'bg-white border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
+              }`}
+            >
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8994a9]">
+                  UI Skin Profiles &amp; Checkpoints
+                </div>
+                <div className="text-xs font-semibold text-white mt-0.5">
+                  Switch active UI profile or jump into any saved Black Shader snapshot
+                </div>
+              </div>
+              <SkinSwitcherBar activeSkin={activeSkin} onSelectSkin={onSelectSkin} />
+            </div>
+          )}
         </section>
       )}
 
