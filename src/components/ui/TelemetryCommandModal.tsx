@@ -136,7 +136,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
               <h2 className="font-[var(--font-display)] text-lg sm:text-xl font-bold tracking-tight truncate">
                 {tab === 'ranks' && 'Mastery Ranks & Active Perks'}
                 {tab === 'kanji' && 'Kanji Atlas & Struggle Telemetry'}
-                {tab === 'lexicon' && 'Lexicon Discovery & 17 Living Auras'}
+                {tab === 'lexicon' && 'Lexicon Discovery & 10 Cosmic Auras (Aura 2.0)'}
                 {tab === 'kiwami' && 'Kiwami Seals 「極」 & Session History'}
               </h2>
             </div>

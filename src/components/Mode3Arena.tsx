@@ -14,7 +14,8 @@ import { evaluateMode3Score, Mode3Evaluation } from '../engine/scoring';
 import { playSound } from '../engine/soundEngine';
 import { KanjiEntry, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
-import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
+import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
+import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { StrokePracticePad } from './StrokePracticePad';
 
 interface Mode3ArenaProps {
@@ -394,22 +395,17 @@ export function Mode3Arena({
       {phase === 'result' && evaluation && (
         <div className="squircle-panel p-6 sm:p-8 animate-pop text-center">
           <div className="inline-flex flex-col items-center mb-5">
-            <KanjiAuraFrame
-              progress={progressMap[currentKanji.char]}
-              size="md"
-              interactiveBadge
-              className={`min-w-[230px] min-h-[168px] px-6 pt-12 pb-5 rounded-[26px] flex flex-col items-center justify-center border-2 mb-3 ${
-                evaluation.masteryEarned
-                  ? 'bg-[#d9a441]/15 border-[#d9a441] text-[#f4cf7a] shadow-[0_0_36px_rgba(217,164,65,0.22)]'
-                  : 'bg-white/[0.04] border-white/15 text-[#9aa5ba]'
-              }`}
-            >
-              <LivingKanjiGlyph
+            <div className="mb-4">
+              <AuraEvolutionCard
                 char={currentKanji.char}
-                progress={progressMap[currentKanji.char]}
-                className="font-[var(--font-kanji)] text-5xl leading-none"
+                meaning={currentKanji.meaning}
+                tiers={evaluateLiveKanjiAura2(currentKanji.char, progressMap[currentKanji.char]).tiers}
+                tuning={loadAura2CardTuning()}
+                upgradeBurstKey={evaluation.masteryEarned ? index + 1 : 0}
+                width={216}
+                height={270}
               />
-            </KanjiAuraFrame>
+            </div>
             <div className="flex items-center gap-2 text-lg font-[var(--font-display)] font-semibold text-white">
               {evaluation.masteryEarned && <Award className="w-5 h-5 text-[#d9a441]" />}
               <span>{evaluation.label}</span>

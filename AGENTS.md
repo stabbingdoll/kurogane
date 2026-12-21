@@ -9,7 +9,7 @@ description: Kurogane Kanji project architecture, design preferences, learning-e
 - **Local repo:** `C:\Users\Siyun\.gemini\antigravity\scratch\kurogane`
 - **GitHub repo:** `https://github.com/stabbingdoll/kurogane.git` (`main` branch)
 - **Live site:** `https://stabbingdoll.github.io/kurogane/` (auto-deployed from `main` via `.github/workflows/deploy.yml` using `npm install --legacy-peer-deps && npm run build`)
-- **Sync status:** Fully pushed and synced on `origin/main` for Studio handoff (including the 50-Sound *MiSide × Frutiger Aero* synth engine, Sound Lab, 3D Warp Carousel, 6-Tab `1101` Dev Vault, and **Aura 2.0 v4.5 Vertical Prestige & Pokémon Secret-Rare Holo Prototype**). See `STUDIO_HANDOFF.md` for full chronological remarks.
+- **Sync status:** **Viterbi HMM × Aura 2.0** is now **LIVE across the entire game** and pushed to `origin/main` (persisted `viterbiHistory` logs in `storage.ts`, live evolving `AuraEvolutionCard` in Mode 1, Mode 3, Specialized Rescue, Kanji Codex Atlas & Dossier, Aura 2.0 5-Rank Showcase, Telemetry Command Center, plus the `Viterbi Engine Sim` inside `Dev Only` `1101`).
 - **Stack:** React + TypeScript + Vite + Tailwind CSS + `lucide-react` (zero external animation/audio bloat: WebGL shader, WebGL2 3D Warp Carousel, 2D canvas neon banner, 2D physical-material/holographic Aura card renderer, CSS glow borders, and 50-sound Web Audio synthesizer are all self-contained).
 - **Commands (Windows PowerShell 5.1):**
   - Prepend `$env:PATH = "C:\Program Files\Git\cmd;C:\Program Files\nodejs;$env:PATH"` if `git`/`npm` aren't in PATH; use `npm.cmd` and `;` (never `&&`/`||` in PowerShell 5.1).
@@ -28,9 +28,9 @@ description: Kurogane Kanji project architecture, design preferences, learning-e
    - **Never push to GitHub unless explicitly asked** (keep local experiments on `http://localhost:3000/` first).
    - **Never force-push** and do not commit untracked `package-lock.json` unless `package.json` dependencies intentionally changed.
    - Always verify `npm.cmd run lint` and `npm.cmd run build` pass cleanly before committing/pushing.
-3. **Strict Sandbox Isolation for Aura 2.0 Prototype:**
-   - **DO NOT touch** `src/engine/auras.ts`, `src/engine/storage.ts`, or `src/components/KanjiCodexModal.tsx` for Aura 2.0 experiments until the user explicitly approves deploying Aura 2.0 into the live game & Codex.
-   - All Aura 2.0 prototype work lives strictly in `src/engine/auraEssencePrototype.ts`, `src/components/ui/AuraEvolutionCard.tsx`, and `src/components/ui/AuraEvolutionSandbox.tsx` (inside the `1101` Dev Vault).
+3. **Aura 2.0 + Viterbi HMM Production Architecture (LIVE):**
+   - `src/engine/viterbiCognitiveEngine.ts` + `src/engine/aura2Engine.ts` are now the active production Aura & Cognitive Mastery backbone (`storage.ts` records compact `viterbiHistory` across all 8 gameplay outcome recorders, and `evaluateLiveKanjiAura2` seamlessly bridges any legacy saves).
+   - Mode 1, Mode 3, Specialized Rescue, Kanji Codex (`KanjiCodexModal.tsx`), `AuraShowcaseModal.tsx`, and `masteryRanks.ts` all render/compute live **Viterbi × Aura 2.0** cards & prestige scores.
 4. **Preserved UI Checkpoints:**
    - Keep **`Profile 1 (Classic OG)`** and **`Profile 2 Black Shader #1 (Classic)`** (`profile2_bs1`) untouched inside the Dev Only vault as historical checkpoints.
    - Keep `Profile 2 (Noir · Default)` (`profile2`) as the default main menu (`kurogane_ui_skin_v3` in `src/engine/uiSkin.ts`).

@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Sparkles, X } from 'lucide-react';
+import { Brain, Sparkles, X } from 'lucide-react';
 import { ALL_KANJI } from '../data/kanjiCatalog';
-import { getActiveAuraConfig } from '../engine/auraConfig';
 import {
-  ALL_AURA_TYPES,
-  AURA_META,
-  buildShowcaseAuraProfile,
-  CORE_AURA_TYPES,
-  evaluateKanjiAuras,
-  getEffectiveAuraMeta,
-  MODE2_EXCLUSIVE_AURA_TYPES,
-  TIER_NAMES,
-  TIER_ROMAN,
-} from '../engine/auras';
-import { AuraTier, AuraType, KanjiProgress } from '../types/kanji';
-import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
+  AURA2_CLASS_SPECS,
+  evaluateLiveKanjiAura2,
+  loadAura2CardTuning,
+} from '../engine/aura2Engine';
+import {
+  CONDENSED_ESSENCE_ORDER,
+  CONDENSED_ESSENCES,
+  createTierMap,
+  type EssenceId,
+  type EvolutionTier,
+  PRESTIGE_RANK_GROUPS,
+} from '../engine/auraEssencePrototype';
+import { KanjiProgress } from '../types/kanji';
+import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 
 interface AuraShowcaseModalProps {
   progressMap: Record<string, KanjiProgress>;
@@ -22,76 +23,21 @@ interface AuraShowcaseModalProps {
   onInspectKanji?: (char: string) => void;
 }
 
-const SHOWCASE_KANJI_PRESETS = ['極', '光', '花', '星', '心', '神', '炎', '夢'];
-const TIER_OPTIONS: AuraTier[] = [1, 2, 3, 4, 5];
+const SHOWCASE_KANJI_PRESETS = ['極', '鉄', '蝕', '敬', '線', '周', '桜', '訪'];
+const TIER_OPTIONS: EvolutionTier[] = [1, 2, 3, 4, 5];
 
-const APEX_FUSION_CATALOG = [
-  {
-    id: 'prismatic_singularity',
-    title: 'Prismatic Singularity',
-    symbol: '❂',
-    primaryHex: '#c084fc',
-    secondaryHex: '#7dd3fc',
-    requirement: 'Glass Aura II+ × Black Hole Aura II+ (Mode 2 Exclusive)',
-    mode2: true,
-  },
-  {
-    id: 'astral_polyglot',
-    title: 'Astral Polyglot',
-    symbol: '✵',
-    primaryHex: '#22d3ee',
-    secondaryHex: '#93c5fd',
-    requirement: 'Mirror Register II+ × Resonance Echo II+ (Mode 2.5 Exclusive)',
-    mode2: true,
-  },
-  {
-    id: 'gilded_sovereign',
-    title: 'Gilded Sovereign',
-    symbol: '璽',
-    primaryHex: '#f5d076',
-    secondaryHex: '#a78bfa',
-    requirement: "Scribe's Gilt + 3 other strong overlapping auras",
-    mode2: false,
-  },
-  {
-    id: 'celestial_convergence',
-    title: 'Celestial Convergence',
-    symbol: '❖',
-    primaryHex: '#9ad8ff',
-    secondaryHex: '#f472b6',
-    requirement: '4+ overlapping auras harmonizing together',
-    mode2: false,
-  },
-  {
-    id: 'solar_phoenix',
-    title: 'Solar Phoenix',
-    symbol: '鳳',
-    primaryHex: '#f97316',
-    secondaryHex: '#9ad8ff',
-    requirement: 'Ascendant Flame × Starlight Sparkle',
-    mode2: false,
-  },
-  {
-    id: 'moonlit_sakura',
-    title: 'Moonlit Sakura',
-    symbol: '花',
-    primaryHex: '#f472b6',
-    secondaryHex: '#818cf8',
-    requirement: 'Ink Blossom × Obsidian Eclipse',
-    mode2: false,
-  },
-];
-
+/**
+ * Aura 2.0 Vertical 5-Rank Showcase Modal (Powered by Viterbi HMM × FSRS).
+ * Replaces the legacy 17-aura modal with the new 10-Cosmic-Aura / 5-Rank Prestige Atlas.
+ */
 export function AuraShowcaseModal({
   progressMap,
   onClose,
   onInspectKanji,
 }: AuraShowcaseModalProps) {
-  const auraConfig = useMemo(() => getActiveAuraConfig(), []);
-  const [filter, setFilter] = useState<'all' | 'mode2' | 'core'>('all');
-  const [previewTier, setPreviewTier] = useState<AuraTier>(4);
+  const [previewTier, setPreviewTier] = useState<EvolutionTier>(5);
   const [previewKanji, setPreviewKanji] = useState<string>('極');
-  const [expandedAura, setExpandedAura] = useState<AuraType | null>(null);
+  const cardTuning = useMemo(() => loadAura2CardTuning(), []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -101,377 +47,224 @@ export function AuraShowcaseModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const totalCatalogKanji = ALL_KANJI.length;
-
-  // Tally how many kanji in the player's live profile have obtained each aura & fusion
   const stats = useMemo(() => {
-    const auraHolders: Record<AuraType, Array<{ char: string; tier: AuraTier }>> =
-      {} as Record<AuraType, Array<{ char: string; tier: AuraTier }>>;
-    for (const t of ALL_AURA_TYPES) auraHolders[t] = [];
+    const holders: Record<EssenceId, Array<{ char: string; tier: EvolutionTier }>> = {} as Record<
+      EssenceId,
+      Array<{ char: string; tier: EvolutionTier }>
+    >;
+    for (const id of CONDENSED_ESSENCE_ORDER) holders[id] = [];
 
-    const fusionHolders: Record<string, string[]> = {};
-    let totalEvolvedKanji = 0;
-    let totalMode2AuraKanji = 0;
+    let totalEvolved = 0;
+    let totalPrestige = 0;
 
     for (const [char, prog] of Object.entries(progressMap)) {
-      const profile = evaluateKanjiAuras(prog, auraConfig);
-      if (profile.isEvolved) {
-        totalEvolvedKanji += 1;
-
-        let hasMode2 = false;
-        for (const a of profile.auras) {
-          auraHolders[a.type]?.push({ char, tier: a.tier });
-          if (AURA_META[a.type].mode2Exclusive) hasMode2 = true;
-        }
-        if (hasMode2) totalMode2AuraKanji += 1;
-
-        if (profile.fusion) {
-          if (!fusionHolders[profile.fusion.id]) fusionHolders[profile.fusion.id] = [];
-          fusionHolders[profile.fusion.id].push(char);
+      const ev = evaluateLiveKanjiAura2(char, prog);
+      if (ev.activeAuraCount > 0) {
+        totalEvolved += 1;
+        totalPrestige += ev.prestigeScore;
+        for (const id of CONDENSED_ESSENCE_ORDER) {
+          if (ev.tiers[id] > 0) {
+            holders[id].push({ char, tier: ev.tiers[id] });
+          }
         }
       }
     }
 
-    for (const t of ALL_AURA_TYPES) {
-      auraHolders[t].sort((a, b) => b.tier - a.tier);
+    for (const id of CONDENSED_ESSENCE_ORDER) {
+      holders[id].sort((a, b) => b.tier - a.tier);
     }
 
-    const distinctAurasUnlocked = ALL_AURA_TYPES.filter(
-      (t) => auraHolders[t].length > 0
-    ).length;
-
-    return {
-      auraHolders,
-      fusionHolders,
-      totalEvolvedKanji,
-      totalMode2AuraKanji,
-      distinctAurasUnlocked,
-    };
-  }, [progressMap, auraConfig]);
-
-  const visibleAuras = useMemo(() => {
-    if (filter === 'mode2') return MODE2_EXCLUSIVE_AURA_TYPES;
-    if (filter === 'core') return CORE_AURA_TYPES;
-    return ALL_AURA_TYPES;
-  }, [filter]);
+    return { holders, totalEvolved, totalPrestige };
+  }, [progressMap]);
 
   return (
     <div
+      data-testid="aura2-showcase-modal"
       role="dialog"
       aria-modal="true"
-      aria-label="Living Kanji Aura Showcase"
-      data-testid="aura-showcase-modal"
+      aria-label="Kurogane Aura 2.0 Vertical Prestige Showcase"
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-6xl max-h-[92vh] squircle-panel border border-white/15 bg-[#0c0f17] flex flex-col overflow-hidden animate-pop"
+        className="squircle-panel w-full max-w-6xl max-h-[92vh] bg-[#07070b] border border-white/[0.12] flex flex-col overflow-hidden animate-pop"
       >
-        {/* Top Glory Header */}
-        <div className="px-5 sm:px-7 py-4 sm:py-5 border-b border-white/[0.09] bg-gradient-to-r from-[#131826] via-[#101420] to-[#171222] flex flex-wrap items-start justify-between gap-4 shrink-0">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.14em] text-[#f5d076]">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Hall of Living Auras · Glory Showcase</span>
+        {/* Header */}
+        <div className="px-5 sm:px-7 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-4 shrink-0">
+          <div>
+            <div className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.18em] text-[#38bdf8]">
+              <Brain className="w-3.5 h-3.5" />
+              Viterbi HMM × FSRS · Aura 2.0 Vertical Prestige Codex
             </div>
-            <h2 className="font-[var(--font-display)] text-xl sm:text-2xl font-semibold text-white tracking-tight">
-              All {ALL_AURA_TYPES.length} Living Kanji Auras
+            <h2 className="font-[var(--font-display)] text-xl font-bold text-white mt-0.5">
+              10 Cosmic Auras across 5 Prestige Ranks
             </h2>
-            <p className="text-xs sm:text-sm text-[#9aa5ba]">
-              <span className="font-mono font-semibold text-[#f5d076] tabular-nums">
-                {stats.distinctAurasUnlocked} / {ALL_AURA_TYPES.length}
-              </span>{' '}
-              archetypes awakened ·{' '}
-              <span className="font-mono font-semibold text-[#9ad8ff] tabular-nums">
-                {stats.totalEvolvedKanji}
-              </span>{' '}
-              evolved kanji ·{' '}
-              <span className="font-mono font-semibold text-[#c084fc] tabular-nums">
-                {stats.totalMode2AuraKanji}
-              </span>{' '}
-              carrying Mode 2 exclusives
+            <p className="text-xs text-[#8f99ad] mt-0.5">
+              {stats.totalEvolved} of {ALL_KANJI.length.toLocaleString()} Kanji evolved ·{' '}
+              <span className="text-[#fde047] font-mono">
+                {stats.totalPrestige.toLocaleString()} Total Prestige
+              </span>
             </p>
           </div>
 
-          <button
-            type="button"
-            data-testid="close-aura-showcase"
-            onClick={onClose}
-            aria-label="Close aura showcase"
-            className="squircle-btn p-2 text-[#9aa5ba] hover:text-white bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Interactive Showcase Control Strip: Filter + Live Tier I..V + Showcase Kanji */}
-        <div className="px-5 sm:px-7 py-3.5 border-b border-white/[0.07] bg-[#0e121c] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          {/* Category Filter */}
-          <div className="flex items-center gap-1 p-1 rounded-[12px] bg-[#080b11] border border-white/[0.08]">
-            {(
-              [
-                ['all', `All (${ALL_AURA_TYPES.length})`],
-                ['mode2', `Mode 2 Exclusive (${MODE2_EXCLUSIVE_AURA_TYPES.length})`],
-                ['core', `Core (${CORE_AURA_TYPES.length})`],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                data-testid={`aura-filter-${id}`}
-                onClick={() => setFilter(id)}
-                className={`px-3 py-1.5 text-xs rounded-[9px] transition-colors cursor-pointer ${
-                  filter === id
-                    ? 'bg-[#f5d076]/22 text-[#fef3c7] font-semibold'
-                    : 'text-[#8994a9] hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Showcase Kanji Selector */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-[#8994a9]">Preview Kanji</span>
-              <div className="flex items-center gap-1 p-0.5 rounded-[10px] bg-[#080b11] border border-white/[0.08]">
-                {SHOWCASE_KANJI_PRESETS.map((ch) => (
-                  <button
-                    key={ch}
-                    type="button"
-                    onClick={() => setPreviewKanji(ch)}
-                    lang="ja"
-                    className={`w-7 h-7 rounded-[7px] font-[var(--font-kanji)] text-sm transition-colors cursor-pointer ${
-                      previewKanji === ch
-                        ? 'bg-white/16 text-white font-semibold'
-                        : 'text-[#8994a9] hover:text-white'
-                    }`}
-                  >
-                    {ch}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Live Tier I..V Preview Stepper */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-[#8994a9]">Stage</span>
-              <div className="flex items-center gap-1 p-0.5 rounded-[10px] bg-[#080b11] border border-white/[0.08]">
-                {TIER_OPTIONS.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    data-testid={`aura-tier-btn-${t}`}
-                    onClick={() => setPreviewTier(t)}
-                    title={`Preview Tier ${TIER_ROMAN[t]} (${TIER_NAMES[t]})`}
-                    className={`px-2 py-1 text-xs font-mono rounded-[7px] transition-colors cursor-pointer ${
-                      previewTier === t
-                        ? 'bg-[#c084fc]/28 text-white font-semibold'
-                        : 'text-[#8994a9] hover:text-white'
-                    }`}
-                  >
-                    {TIER_ROMAN[t]}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Scrollable Showcase Grid */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-5 space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {visibleAuras.map((type) => {
-              const meta = getEffectiveAuraMeta(type, auraConfig);
-              const previewProfile = buildShowcaseAuraProfile(type, previewTier);
-              const holders = stats.auraHolders[type] ?? [];
-              const count = holders.length;
-              const bestTier = holders[0]?.tier ?? 0;
-              const unlocked = count > 0;
-              const pct = Math.min(100, Math.round((count / totalCatalogKanji) * 100));
-              const meterWidth = count === 0 ? 0 : Math.max(4, Math.min(100, Math.round((count / 25) * 100)));
-              const tierDisplayName = meta.customTierNames?.[previewTier] ?? TIER_NAMES[previewTier];
-              const isExpanded = expandedAura === type;
-
-              return (
-                <div
-                  key={type}
-                  data-testid={`aura-showcase-card-${type}`}
-                  className={`rounded-[20px] border p-4 flex flex-col justify-between gap-3.5 transition-colors ${
-                    unlocked
-                      ? 'bg-[#121724] border-white/[0.13]'
-                      : 'bg-[#0e121b] border-white/[0.07]'
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Preview Kanji Switcher */}
+            <div className="flex items-center gap-1 p-1 rounded-[10px] bg-black border border-white/[0.10]">
+              {SHOWCASE_KANJI_PRESETS.map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => setPreviewKanji(ch)}
+                  className={`w-7 h-7 rounded-[6px] font-[var(--font-kanji)] text-xs cursor-pointer transition-colors ${
+                    previewKanji === ch
+                      ? 'bg-white text-black font-bold'
+                      : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.08]'
                   }`}
                 >
-                  {/* Top Row: Live Aura Preview Monolith + Identity */}
-                  <div className="flex items-start gap-3.5">
-                    <KanjiAuraFrame
-                      profile={previewProfile}
-                      size="md"
-                      showBadge={false}
-                      className="w-24 h-24 shrink-0 rounded-[18px] bg-[#0b0e16] border border-white/[0.10] flex items-center justify-center"
-                    >
-                      <LivingKanjiGlyph
-                        char={previewKanji}
-                        profile={previewProfile}
-                        className="font-[var(--font-kanji)] text-5xl leading-none select-none"
-                      />
-                    </KanjiAuraFrame>
+                  {ch}
+                </button>
+              ))}
+            </div>
 
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className="text-sm leading-none"
-                          style={{ color: meta.accentHex }}
-                        >
-                          {meta.symbol}
-                        </span>
-                        <h3 className="font-[var(--font-display)] text-base font-semibold text-white leading-tight">
-                          {meta.label}
-                        </h3>
-                      </div>
+            {/* Preview Tier Switcher */}
+            <div className="flex items-center gap-1 p-1 rounded-[10px] bg-black border border-white/[0.10]">
+              {TIER_OPTIONS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setPreviewTier(t)}
+                  className={`px-2 py-1 rounded-[6px] font-mono text-[11px] cursor-pointer transition-colors ${
+                    previewTier === t
+                      ? 'bg-[#38bdf8] text-black font-bold'
+                      : 'text-[#a1a1aa] hover:text-white'
+                  }`}
+                >
+                  T{t}
+                </button>
+              ))}
+            </div>
 
-                      <div className="flex items-center gap-1.5 text-[11px] font-mono flex-wrap">
-                        <span className="font-[var(--font-jp)] text-[#b4bfd2]" lang="ja">
-                          {meta.jpLabel}
-                        </span>
-                        <span aria-hidden="true" className="text-white/25">
-                          ·
-                        </span>
-                        <span style={{ color: meta.secondaryHex }}>
-                          {tierDisplayName} ({TIER_ROMAN[previewTier]})
-                        </span>
-                      </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Aura 2.0 Showcase"
+              className="squircle-btn p-2 text-[#a8b2c6] hover:text-white bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
 
-                      {meta.mode2Exclusive && (
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-[#7dd3fc]">
-                          Mode 2 Exclusive
-                        </div>
-                      )}
+        {/* Vertical 5-Rank Showcase Grid */}
+        <div className="p-5 sm:p-7 overflow-y-auto space-y-5 flex-1">
+          {PRESTIGE_RANK_GROUPS.map((group) => (
+            <div
+              key={group.rank}
+              className="rounded-[12px] border border-white/[0.09] bg-[#0a0a0f] p-4 sm:p-5 space-y-4"
+              style={{ borderLeftWidth: 4, borderLeftColor: group.accentHex }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.07]">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className="px-2.5 py-0.5 rounded font-mono text-[11px] font-bold"
+                    style={{
+                      background: `${group.accentHex}20`,
+                      color: group.accentHex,
+                      border: `1px solid ${group.accentHex}55`,
+                    }}
+                  >
+                    RANK {group.roman}
+                  </span>
+                  <h3 className="text-sm sm:text-base font-bold text-white">{group.title}</h3>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.05] border border-white/[0.09] text-[#cbd5e1]">
+                    {group.layerChannel}
+                  </span>
+                </div>
+                <span className="text-xs text-[#9aa5ba]">{group.subtitle}</span>
+              </div>
 
-                      <p className="text-[11px] text-[#9aa5ba] leading-snug pt-0.5">
-                        {meta.requirementSummary}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Achievement Progress Meter Below Aura */}
-                  <div className="pt-3 border-t border-white/[0.07] space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-[#c5cedf]">
-                        Obtained by{' '}
-                        <strong
-                          className="font-mono tabular-nums"
-                          style={{ color: unlocked ? meta.accentHex : '#8994a9' }}
-                        >
-                          {count}
-                        </strong>{' '}
-                        <span className="text-[#8994a9]">kanji</span>
-                      </span>
-                      <span className="font-mono text-[11px] tabular-nums text-[#8994a9]">
-                        {unlocked
-                          ? `Best ${TIER_ROMAN[bestTier as AuraTier]} · ${pct > 0 ? `${pct}%` : '<1%'}`
-                          : '0% · Unawakened'}
-                      </span>
-                    </div>
-
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {group.auraIds.map((id) => {
+                  const def = CONDENSED_ESSENCES[id];
+                  const spec = AURA2_CLASS_SPECS[id];
+                  const auraHolders = stats.holders[id];
+                  return (
                     <div
-                      role="progressbar"
-                      aria-label={`${meta.label} obtained kanji count`}
-                      aria-valuenow={count}
-                      aria-valuemin={0}
-                      aria-valuemax={totalCatalogKanji}
-                      className="h-2 w-full rounded-full bg-[#07090e] border border-white/[0.06] overflow-hidden"
+                      key={id}
+                      className="rounded-[10px] border border-white/[0.08] bg-[#050508] p-4 flex flex-col gap-3"
                     >
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{
-                          width: `${meterWidth}%`,
-                          background: `linear-gradient(90deg, ${meta.accentHex}, ${meta.secondaryHex})`,
-                        }}
-                      />
-                    </div>
-
-                    {/* Unlocked Kanji Trophy Chips */}
-                    {count > 0 && (
-                      <div className="flex items-center flex-wrap gap-1 pt-0.5">
-                        {(isExpanded ? holders : holders.slice(0, 7)).map((h) => (
-                          <button
-                            key={h.char}
-                            type="button"
-                            onClick={() => onInspectKanji?.(h.char)}
-                            title={`${h.char} — ${meta.label} Tier ${TIER_ROMAN[h.tier]}`}
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-[var(--font-kanji)] text-white cursor-pointer"
-                            lang="ja"
-                          >
-                            <span>{h.char}</span>
-                            <span
-                              className="text-[9px] font-mono"
-                              style={{ color: meta.secondaryHex }}
-                            >
-                              {TIER_ROMAN[h.tier]}
+                      <div className="flex items-start gap-3.5">
+                        <AuraEvolutionCard
+                          char={previewKanji}
+                          tiers={createTierMap({ [id]: previewTier })}
+                          tuning={cardTuning}
+                          width={92}
+                          height={116}
+                          compact
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-sm font-bold text-white truncate">
+                              {def.name}{' '}
+                              <span className="font-[var(--font-jp)] text-xs font-normal opacity-70">
+                                {def.jpName}
+                              </span>
                             </span>
-                          </button>
-                        ))}
-                        {count > 7 && (
-                          <button
-                            type="button"
-                            onClick={() => setExpandedAura(isExpanded ? null : type)}
-                            className="text-[10px] font-mono text-[#9bb0d4] hover:text-white px-1.5 py-0.5 cursor-pointer"
+                            <span className="text-[10px] font-mono text-[#fde047] shrink-0">
+                              +{spec.prestigeWeightPerTier}/tier
+                            </span>
+                          </div>
+                          <div
+                            className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border"
+                            style={{
+                              borderColor: `${def.primaryHex}50`,
+                              color: def.secondaryHex,
+                              background: `${def.primaryHex}16`,
+                            }}
                           >
-                            {isExpanded ? 'Less' : `+${count - 7} more`}
-                          </button>
+                            {def.colorTag}
+                          </div>
+                          <p className="text-[11px] text-[#cfd7e6] leading-snug pt-0.5">
+                            {def.signatureFxName}
+                          </p>
+                          <p className="text-[10.5px] text-[#8994a9] leading-snug">
+                            {spec.mathematicalDriver}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Earned Holders from Player's Live Save */}
+                      <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                        <span className="inline-flex items-center gap-1 font-mono text-[#9aa5ba]">
+                          <Sparkles className="w-3 h-3" style={{ color: def.primaryHex }} />
+                          Earned on {auraHolders.length} Kanji
+                        </span>
+                        {auraHolders.length > 0 && onInspectKanji && (
+                          <div className="flex flex-wrap gap-1">
+                            {auraHolders.slice(0, 6).map((h) => (
+                              <button
+                                key={h.char}
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  onInspectKanji(h.char);
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.15] border border-white/[0.10] font-[var(--font-jp)] text-xs text-white cursor-pointer"
+                                title={`Inspect ${h.char} (T${h.tier}) in Codex`}
+                              >
+                                {h.char}
+                              </button>
+                            ))}
+                          </div>
                         )}
                       </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Apex Fusions Glory Strip */}
-          <section className="pt-4 border-t border-white/[0.08] space-y-3">
-            <div className="flex items-center gap-2">
-              <Award className="w-4 h-4 text-[#f5d076]" />
-              <h3 className="font-[var(--font-display)] text-base font-semibold text-white">
-                Apex Resonance Fusions
-              </h3>
-              <span className="text-xs text-[#8994a9]">
-                · Awakened automatically when compatible auras harmonize on the same kanji
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {APEX_FUSION_CATALOG.map((fusion) => {
-                const earned = stats.fusionHolders[fusion.id] ?? [];
-                return (
-                  <div
-                    key={fusion.id}
-                    className="rounded-[14px] bg-[#101420] border border-white/[0.08] px-3.5 py-3 flex items-start justify-between gap-3"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                        <span style={{ color: fusion.primaryHex }}>{fusion.symbol}</span>
-                        <span>{fusion.title}</span>
-                      </div>
-                      <p className="text-[11px] text-[#9aa5ba] leading-snug">
-                        {fusion.requirement}
-                      </p>
                     </div>
-                    <span
-                      className="font-mono text-xs tabular-nums shrink-0 font-semibold"
-                      style={{ color: earned.length > 0 ? fusion.primaryHex : '#6d778c' }}
-                    >
-                      {earned.length} kanji
-                    </span>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </section>
+          ))}
         </div>
       </div>
     </div>

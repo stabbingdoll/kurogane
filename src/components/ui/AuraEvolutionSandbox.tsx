@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Box,
+  Brain,
   Check,
   Copy,
   Layers,
@@ -16,6 +17,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { ALL_KANJI, getKanjiByChar } from '../../data/kanjiCatalog';
+import { evaluateKanjiAura2 } from '../../engine/aura2Engine';
 import {
   CONDENSED_ESSENCE_ORDER,
   CONDENSED_ESSENCES,
@@ -35,8 +37,15 @@ import {
 } from '../../engine/auraEssencePrototype';
 import { useColorMode } from '../../engine/colorMode';
 import { playAuraUnlockSound, playSound } from '../../engine/soundEngine';
+import { type CognitiveObservation } from '../../engine/viterbiCognitiveEngine';
+import { type KanjiProgress } from '../../types/kanji';
 import { AuraEvolutionCard, buildPerTierWarpCard } from './AuraEvolutionCard';
 import GlowingEffect from './GlowingEffect';
+import {
+  VITERBI_PRESET_JOURNEYS,
+  ViterbiAuraLabPanel,
+  type ViterbiPresetJourney,
+} from './ViterbiAuraLabPanel';
 import WarpCarousel from './WarpCarousel';
 
 const STORAGE_KEY = 'kurogane_aura_prototype_v4';
@@ -92,9 +101,17 @@ export const AuraEvolutionSandbox: React.FC = () => {
   const isLight = resolvedTheme === 'light';
 
   const [char, setChar] = useState<string>('極');
+  const [controlMode, setControlMode] = useState<'viterbi' | 'manual'>('viterbi');
   const [tiers, setTiers] = useState<EssenceTierMap>(() =>
     createTierMap({ celestial: 5 })
   );
+  const simBaseTsRef = useRef<number>(Date.now() - 160 * 86_400_000);
+  const [simObservations, setSimObservations] = useState<CognitiveObservation[]>(() => {
+    const defJourney = VITERBI_PRESET_JOURNEYS.find((j) => j.id === 'sovereign_celestial')!;
+    return defJourney.build(simBaseTsRef.current).observations;
+  });
+  const [simDayOffset, setSimDayOffset] = useState<number>(160);
+  const [inspectingLiveProgress, setInspectingLiveProgress] = useState<KanjiProgress | null>(null);
   const [viewMode, setViewMode] = useState<'hero' | 'warp_ring'>('hero');
   const [warpTierIdx, setWarpTierIdx] = useState<EvolutionTier>(5);
   const [tuning, setTuning] = useState<PrototypeCardTuning>(() => loadSavedTuning());
@@ -103,6 +120,64 @@ export const AuraEvolutionSandbox: React.FC = () => {
   const [copied, setCopied] = useState(false);
 
   const timersRef = useRef<number[]>([]);
+
+  const viterbiEvaluation = useMemo(
+    () =>
+      evaluateKanjiAura2({
+        char: char || '極',
+        progress: inspectingLiveProgress ?? undefined,
+        observations: inspectingLiveProgress ? undefined : simObservations,
+        nowMs: inspectingLiveProgress
+          ? Date.now()
+          : simBaseTsRef.current + simDayOffset * 86_400_000,
+      }),
+    [char, inspectingLiveProgress, simObservations, simDayOffset]
+  );
+
+  const effectiveTiers = controlMode === 'viterbi' ? viterbiEvaluation.tiers : tiers;
+
+  const handleAppendObservation = (obs: Omit<CognitiveObservation, 'timestamp'>) => {
+    setInspectingLiveProgress(null);
+    const nextDay = simDayOffset + 0.05;
+    const nextObs: CognitiveObservation = {
+      ...obs,
+      timestamp: Math.round(simBaseTsRef.current + nextDay * 86_400_000),
+    };
+    setSimDayOffset(nextDay);
+    setSimObservations((prev) => [...prev, nextObs]);
+    if (obs.correct && !obs.lost) {
+      setUpgradeBurstKey((k) => k + 1);
+    }
+  };
+
+  const handleAdvanceDays = (days: number) => {
+    setInspectingLiveProgress(null);
+    setSimDayOffset((d) => Number((d + days).toFixed(2)));
+  };
+
+  const handleLoadJourney = (journey: ViterbiPresetJourney) => {
+    setInspectingLiveProgress(null);
+    const base = Date.now() - 180 * 86_400_000;
+    simBaseTsRef.current = base;
+    const built = journey.build(base);
+    setChar(journey.char);
+    setSimObservations(built.observations);
+    setSimDayOffset(built.nowOffsetDays);
+    setUpgradeBurstKey((k) => k + 1);
+  };
+
+  const handleResetSim = () => {
+    setInspectingLiveProgress(null);
+    simBaseTsRef.current = Date.now();
+    setSimObservations([]);
+    setSimDayOffset(0);
+  };
+
+  const handleInspectLiveKanji = (kanjiChar: string, progress: KanjiProgress | null) => {
+    setChar(kanjiChar);
+    setInspectingLiveProgress(progress);
+    if (progress) setUpgradeBurstKey((k) => k + 1);
+  };
 
   useEffect(() => {
     try {
@@ -130,13 +205,13 @@ export const AuraEvolutionSandbox: React.FC = () => {
 
   const activeList = useMemo(
     () =>
-      getActiveEssences(tiers).sort((a, b) => {
+      getActiveEssences(effectiveTiers).sort((a, b) => {
         if (b.tier !== a.tier) return b.tier - a.tier;
         return CONDENSED_ESSENCES[b.id].rank - CONDENSED_ESSENCES[a.id].rank;
       }),
-    [tiers]
+    [effectiveTiers]
   );
-  const peakTier = getMaxTier(tiers);
+  const peakTier = getMaxTier(effectiveTiers);
   const peakRank = useMemo(() => {
     let maxR = 0;
     for (const item of activeList) {
@@ -150,7 +225,7 @@ export const AuraEvolutionSandbox: React.FC = () => {
     [peakRank]
   );
   const tierMeta = EVOLUTION_TIERS[peakTier];
-  const domCols = resolveDominantStackColors(tiers);
+  const domCols = resolveDominantStackColors(effectiveTiers);
 
   const setAuraTier = (id: EssenceId, nextTier: EvolutionTier) => {
     clearAutoTimers();
@@ -254,17 +329,29 @@ export const AuraEvolutionSandbox: React.FC = () => {
           char: char || '鉄',
           meaning,
           reading,
-          tiers,
+          tiers: effectiveTiers,
           previewTier: t,
           tuning,
         })
       ),
-    [char, meaning, reading, tiers, tuning]
+    [char, meaning, reading, effectiveTiers, tuning]
   );
 
   const handleCopyJson = () => {
     navigator.clipboard
-      ?.writeText(JSON.stringify({ char, tiers, tuning }, null, 2))
+      ?.writeText(
+        JSON.stringify(
+          {
+            char,
+            controlMode,
+            tiers: effectiveTiers,
+            viterbi: controlMode === 'viterbi' ? viterbiEvaluation.viterbi : undefined,
+            tuning,
+          },
+          null,
+          2
+        )
+      )
       .catch(() => {});
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
@@ -298,6 +385,49 @@ export const AuraEvolutionSandbox: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Control Driver Switch: Viterbi HMM Engine vs Manual Mixer */}
+          <div
+            className={`inline-flex items-center rounded-[7px] border p-0.5 text-xs ${
+              isLight ? 'bg-slate-100 border-slate-200' : 'bg-black border-white/[0.12]'
+            }`}
+          >
+            <button
+              type="button"
+              data-sfx="custom"
+              data-testid="aura-mode-viterbi"
+              onClick={() => {
+                playSound('uiClick');
+                setControlMode('viterbi');
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] cursor-pointer transition-colors ${
+                controlMode === 'viterbi'
+                  ? 'bg-[#38bdf8] text-black font-semibold'
+                  : 'opacity-75 hover:opacity-100'
+              }`}
+            >
+              <Brain className="w-3.5 h-3.5" />
+              Viterbi Engine Sim
+            </button>
+            <button
+              type="button"
+              data-sfx="custom"
+              data-testid="aura-mode-manual"
+              onClick={() => {
+                playSound('uiClick');
+                setControlMode('manual');
+              }}
+              className={`px-2.5 py-1 rounded-[5px] cursor-pointer transition-colors ${
+                controlMode === 'manual'
+                  ? isLight
+                    ? 'bg-slate-900 text-white font-semibold'
+                    : 'bg-white text-black font-semibold'
+                  : 'opacity-75 hover:opacity-100'
+              }`}
+            >
+              Manual Mixer
+            </button>
+          </div>
+
           <div
             className={`inline-flex items-center rounded-[7px] border p-0.5 text-xs ${
               isLight ? 'bg-slate-100 border-slate-200' : 'bg-black border-white/[0.12]'
@@ -398,15 +528,30 @@ export const AuraEvolutionSandbox: React.FC = () => {
               )}
 
               <AuraEvolutionCard
-                char={char || '鉄'}
+                char={char || '極'}
                 meaning={meaning}
                 reading={reading}
-                tiers={tiers}
+                tiers={effectiveTiers}
                 tuning={tuning}
                 upgradeBurstKey={upgradeBurstKey}
                 width={276}
                 height={346}
-                onClick={() => handleGlobalStep(1)}
+                onClick={() => {
+                  if (controlMode === 'viterbi') {
+                    handleAppendObservation({
+                      mode: 'mode1',
+                      correct: true,
+                      wrongAttempts: 0,
+                      lost: false,
+                      usedHint: false,
+                      paceRatio: 0.72,
+                      choiceCount: 12,
+                    });
+                    if (tuning.soundEnabled) playSound('correct');
+                  } else {
+                    handleGlobalStep(1);
+                  }
+                }}
               />
 
               <p className="mt-3 text-[10.5px] font-mono text-[#7c869b] text-center">
@@ -607,8 +752,23 @@ export const AuraEvolutionSandbox: React.FC = () => {
           </div>
         </div>
 
-        {/* RIGHT CONTROLS: PRESETS + VERTICAL 5-RANK PRESTIGE HIERARCHY + 12 SLIDERS */}
+        {/* RIGHT CONTROLS: VITERBI ENGINE LAB OR MANUAL 5-RANK PRESTIGE MIXER + 12 SLIDERS */}
         <div className="lg:col-span-7 space-y-4">
+          {controlMode === 'viterbi' ? (
+            <ViterbiAuraLabPanel
+              evaluation={viterbiEvaluation}
+              observations={simObservations}
+              simDayOffset={simDayOffset}
+              inspectingLiveProgress={inspectingLiveProgress}
+              soundEnabled={tuning.soundEnabled}
+              onAppendObservation={handleAppendObservation}
+              onAdvanceDays={handleAdvanceDays}
+              onLoadJourney={handleLoadJourney}
+              onResetSim={handleResetSim}
+              onInspectLiveKanji={handleInspectLiveKanji}
+            />
+          ) : (
+            <>
           {/* Quick Presets */}
           <div
             className={`rounded-[9px] border p-3.5 flex flex-wrap items-center gap-1.5 ${
@@ -816,6 +976,8 @@ export const AuraEvolutionSandbox: React.FC = () => {
               ))}
             </div>
           </div>
+            </>
+          )}
 
           {/* 12 LIVE MATERIAL, OPTICAL & LAYER TUNING SLIDERS */}
           <div

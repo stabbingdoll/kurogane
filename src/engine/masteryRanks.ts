@@ -2,7 +2,6 @@ import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog'
 import { ALL_LEXICON_ENTRIES, LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
 import {
   ActiveAura,
-  AuraType,
   KanjiEntry,
   KanjiProgress,
   LexiconDomain,
@@ -11,7 +10,12 @@ import {
   SessionRecord,
   StageNumber,
 } from '../types/kanji';
-import { ALL_AURA_TYPES, AURA_META, evaluateKanjiAuras } from './auras';
+import { evaluateLiveKanjiAura2 } from './aura2Engine';
+import {
+  CONDENSED_ESSENCE_ORDER,
+  CONDENSED_ESSENCES,
+  type EssenceId,
+} from './auraEssencePrototype';
 import { getMasteryRank, MASTERY_RANKS } from './masteryXp';
 import { getEligibleMode25Memories } from './mode2SmartEngine';
 import { evaluateKanjiPsychometrics } from './mode2Psychometrics';
@@ -353,7 +357,7 @@ export interface KanjiTelemetryItem {
 }
 
 export interface AuraSummaryRow {
-  type: AuraType;
+  type: string;
   label: string;
   jpLabel: string;
   symbol: string;
@@ -451,8 +455,8 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
   let bayesianTrackedCount = 0;
   let totalMode2Losses = 0;
 
-  const auraHolders = new Map<AuraType, string[]>();
-  for (const t of ALL_AURA_TYPES) auraHolders.set(t, []);
+  const auraHolders = new Map<EssenceId, string[]>();
+  for (const id of CONDENSED_ESSENCE_ORDER) auraHolders.set(id, []);
 
   const allItems: KanjiTelemetryItem[] = [];
 
@@ -491,12 +495,14 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
       }
     }
 
-    const auraProfile = evaluateKanjiAuras(p);
-    if (auraProfile.isEvolved) {
+    const aura2 = evaluateLiveKanjiAura2(entry.char, p);
+    if (aura2.activeAuraCount > 0) {
       evolvedKanjiCount++;
-      if (auraProfile.fusion) fusionKanjiCount++;
-      for (const a of auraProfile.auras) {
-        auraHolders.get(a.type)?.push(entry.char);
+      if (aura2.activeRankCount >= 2) fusionKanjiCount++;
+      for (const id of CONDENSED_ESSENCE_ORDER) {
+        if (aura2.tiers[id] > 0) {
+          auraHolders.get(id)?.push(entry.char);
+        }
       }
     }
 
@@ -507,8 +513,8 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
       mode2Avg: getMode2Average(p),
       readinessPct: getMode3ReadinessPercent(p),
       struggleIndex: computeStruggleIndex(p),
-      primaryAura: auraProfile.primaryAura,
-      auraCount: auraProfile.auras.length,
+      primaryAura: null,
+      auraCount: aura2.activeAuraCount,
       bayesianRecallPct: psycho.recallPct,
     });
   }
@@ -589,17 +595,30 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
   const unifiedWordsLearned = forgedLexiconCount + mode2SolvedWordCount;
   const earnedMode25Count = getEligibleMode25Memories(save).length;
 
-  const auraRows: AuraSummaryRow[] = ALL_AURA_TYPES.map((type) => {
-    const meta = AURA_META[type];
-    const chars = auraHolders.get(type) ?? [];
+  const AURA2_SYMBOLS: Record<EssenceId, string> = {
+    starlight: '✦',
+    sakura: '桜',
+    aurora: '◈',
+    solaris: '☀',
+    redshift: '✧',
+    mercury: '⬡',
+    eclipse: '◉',
+    quasar: '❖',
+    singularity: '◎',
+    celestial: '極',
+  };
+
+  const auraRows: AuraSummaryRow[] = CONDENSED_ESSENCE_ORDER.map((id) => {
+    const def = CONDENSED_ESSENCES[id];
+    const chars = auraHolders.get(id) ?? [];
     return {
-      type,
-      label: meta.label,
-      jpLabel: meta.jpLabel,
-      symbol: meta.symbol,
-      accentHex: meta.accentHex,
-      secondaryHex: meta.secondaryHex,
-      mode2Exclusive: meta.mode2Exclusive,
+      type: id,
+      label: `${def.name} (R${['', 'I', 'II', 'III', 'IV', 'V'][def.rank]})`,
+      jpLabel: def.jpName,
+      symbol: AURA2_SYMBOLS[id],
+      accentHex: def.primaryHex,
+      secondaryHex: def.secondaryHex,
+      mode2Exclusive: id === 'sakura' || id === 'singularity',
       count: chars.length,
       topChars: chars.slice(0, 8),
     };
@@ -643,7 +662,7 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
     mode2ByHeroine,
     evolvedKanjiCount,
     unlockedAuraCount: activeAuraRows.length,
-    totalAuraTypes: ALL_AURA_TYPES.length,
+    totalAuraTypes: CONDENSED_ESSENCE_ORDER.length,
     activeAuraRows,
     lockedAuraRows,
     fusionKanjiCount,

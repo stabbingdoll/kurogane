@@ -21,10 +21,14 @@ import {
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
 import { buildMode1Hints, getUnifiedReadings } from '../data/sentenceEngine';
 import {
-  AuraEvolutionEvent,
-  detectAuraEvolution,
-  evaluateKanjiAuras,
-} from '../engine/auras';
+  type Aura2KanjiEvaluation,
+  type Aura2UpgradeEvent,
+  detectAura2Upgrade,
+  evaluateLiveKanjiAura2,
+  loadAura2CardTuning,
+} from '../engine/aura2Engine';
+import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
+import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
 import { useColorMode } from '../engine/colorMode';
 import { computeMode1MasteryXp } from '../engine/masteryXp';
 import {
@@ -55,7 +59,6 @@ import {
 } from '../engine/soundEngine';
 import { ForgeAcceptedEntry, predictGoldenForgeTrigger } from '../engine/typingForge';
 import {
-  KanjiAuraProfile,
   KanjiEntry,
   KanjiProgress,
   MasteryXpBreakdown,
@@ -64,7 +67,7 @@ import {
 } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { GoldenTypingBar } from './GoldenTypingBar';
-import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
+import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { FlameButton, FlameInteractiveTile } from './ui/FlameButton';
 import GlowingEffect from './ui/GlowingEffect';
 import { StrokePracticePad } from './StrokePracticePad';
@@ -88,6 +91,8 @@ interface Mode1ArenaProps {
     gaveUp?: boolean;
     paceRatio?: number;
     elapsedMs: number;
+    choiceCount?: number;
+    isHardCrucible?: boolean;
     xpEarned: number;
     testedMeanings: string[];
   }) => void;
@@ -152,9 +157,11 @@ export function Mode1Arena({
   const [forgeSessionXp, setForgeSessionXp] = useState(0);
   const [forgeTriggersInRound, setForgeTriggersInRound] = useState(0);
 
-  // Live Aura Evolution Surge state
-  const [evolutionEvent, setEvolutionEvent] = useState<AuraEvolutionEvent | null>(null);
-  const prevAuraProfileRef = useRef<KanjiAuraProfile | null>(null);
+  // Live Viterbi × Aura 2.0 Evolution Surge state
+  const [evolutionEvent, setEvolutionEvent] = useState<Aura2UpgradeEvent | null>(null);
+  const [cardBurstKey, setCardBurstKey] = useState(0);
+  const prevAura2Ref = useRef<Aura2KanjiEvaluation | null>(null);
+  const cardTuning = useMemo(() => loadAura2CardTuning(), []);
 
   const questionStartRef = useRef<number>(Date.now());
   const lossStreakRef = useRef<number>(0);
@@ -217,6 +224,10 @@ export function Mode1Arena({
     () => evaluateMode1KanjiPsychometrics(currentProgress),
     [currentProgress]
   );
+  const currentAura2 = useMemo(
+    () => (currentKanji ? evaluateLiveKanjiAura2(currentKanji.char, currentProgress) : null),
+    [currentKanji, currentProgress]
+  );
 
   // Freeze each card's question on card index so options never shift on resolve
   const question = useMemo(() => {
@@ -245,11 +256,11 @@ export function Mode1Arena({
     config.difficulty,
   ]);
 
-  // Capture baseline aura profile when entering a new card, and detect live upgrades
+  // Capture baseline Viterbi × Aura 2.0 evaluation on card entry, and detect live evolutions
   useEffect(() => {
     if (phase !== 'playing' || !currentKanji) return;
     const prevProg = progressMapRef.current[currentKanji.char];
-    prevAuraProfileRef.current = evaluateKanjiAuras(prevProg);
+    prevAura2Ref.current = evaluateLiveKanjiAura2(currentKanji.char, prevProg);
     setEvolutionEvent(null);
     if (!prevProg || prevProg.seenCount === 0) {
       playSound('kanjiFirstSeen');
@@ -257,17 +268,15 @@ export function Mode1Arena({
   }, [phase, currentKanji, index]);
 
   useEffect(() => {
-    if (phase !== 'playing' || !currentKanji || !prevAuraProfileRef.current) return;
-    const latest = evaluateKanjiAuras(currentProgress);
-    const upgrade = detectAuraEvolution(prevAuraProfileRef.current, latest);
+    if (phase !== 'playing' || !currentKanji || !prevAura2Ref.current || !currentAura2) return;
+    const upgrade = detectAura2Upgrade(prevAura2Ref.current, currentAura2);
     if (upgrade) {
       setEvolutionEvent(upgrade);
-      prevAuraProfileRef.current = latest;
-      const isRare =
-        upgrade.isFusion || /IV|V|Apex|Radiant|Prism|Singularity|Cathedral/i.test(upgrade.headline);
-      playAuraUnlockSound(isRare);
+      setCardBurstKey((k) => k + 1);
+      prevAura2Ref.current = currentAura2;
+      playAuraUnlockSound(upgrade.isRare);
     }
-  }, [phase, currentKanji, currentProgress]);
+  }, [phase, currentKanji, currentAura2]);
 
   const choices = question?.choices ?? [];
   const isSelectAll = question?.variant === 'select-all';
@@ -437,8 +446,8 @@ export function Mode1Arena({
         window.setTimeout(() => playSound('nuanceUnlock'), 290);
       } else if (
         isCleanPerfect &&
-        prevAuraProfileRef.current &&
-        prevAuraProfileRef.current.auras.length > 0
+        prevAura2Ref.current &&
+        prevAura2Ref.current.activeAuraCount > 0
       ) {
         window.setTimeout(() => playSound('auraTrigger'), 290);
       }
@@ -462,6 +471,8 @@ export function Mode1Arena({
       gaveUp: evaluation.gaveUp,
       paceRatio: evaluation.paceRatio,
       elapsedMs,
+      choiceCount: effectiveChoiceCount,
+      isHardCrucible: config.difficulty === 'hard',
       xpEarned: xpBreakdown.totalXp,
       testedMeanings: question.targetMeanings,
     });
@@ -1162,82 +1173,128 @@ export function Mode1Arena({
 
       {/* Primary Arena Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Living Kanji Monolith + Psychometric Memory Pill + Guided Hints */}
+        {/* Left: Live Evolving Viterbi × Aura 2.0 Kanji Card + Telemetry + Guided Hints */}
         <div className="lg:col-span-5 flex flex-col gap-4">
-          <div className="relative">
-            <KanjiAuraFrame
-              progress={currentProgress}
-              size="lg"
-              interactiveBadge
-              className="relative w-full kanji-monolith p-6 sm:p-7 flex flex-col items-center text-center"
-            >
-              <GlowingEffect targetId="mode1-kanji-monolith" targetLabel="Mode 1 · Kanji Card" />
+          <div className="relative w-full squircle-panel p-5 sm:p-6 flex flex-col items-center text-center bg-[#060609]/95 border border-white/[0.10]">
+            <GlowingEffect targetId="mode1-kanji-monolith" targetLabel="Mode 1 · Kanji Card" />
 
-              {/* Live Psychometric Memory Status Pill (Bayesian Recall + EWMA + FSRS) */}
+            {/* Top Meta + Live Viterbi × FSRS Pill */}
+            <div className="flex flex-wrap items-center justify-center gap-1.5 mb-2">
+              {currentAura2 && (
+                <div
+                  data-testid="mode1-viterbi-pill"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-semibold"
+                  style={{
+                    borderColor: `${COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex}55`,
+                    backgroundColor: `${COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex}16`,
+                    color: COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex,
+                  }}
+                >
+                  <Brain className="w-3 h-3" />
+                  <span>
+                    {COGNITIVE_STATES[currentAura2.viterbi.currentState].code} ·{' '}
+                    {COGNITIVE_STATES[currentAura2.viterbi.currentState].name}
+                  </span>
+                </div>
+              )}
               <div
                 data-testid="mode1-psychometric-pill"
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-semibold mb-1"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold"
                 style={{
                   borderColor: `${currentDiag.accentHex}55`,
-                  backgroundColor: `${currentDiag.accentHex}16`,
+                  backgroundColor: `${currentDiag.accentHex}14`,
                   color: currentDiag.accentHex,
                 }}
               >
                 <Gauge className="w-3 h-3" />
                 <span>{currentDiag.summaryLine}</span>
               </div>
+            </div>
 
-              <div className="text-xs text-[#8f99ad] mb-1 flex items-center gap-2 pt-1">
-                <span>{currentKanji.category}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">{currentKanji.strokes} strokes</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono">{currentKanji.jlpt}</span>
-              </div>
+            <div className="text-[11px] text-[#8f99ad] mb-3 flex items-center gap-2">
+              <span>{currentKanji.category}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">{currentKanji.strokes} strokes</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">{currentKanji.jlpt}</span>
+            </div>
 
-              <div
-                data-testid="active-kanji"
-                className="font-[var(--font-kanji)] text-[108px] sm:text-[128px] leading-none select-none my-3 tracking-tight"
-                lang="ja"
-              >
-                <LivingKanjiGlyph
+            {/* LIVE EVOLVING AURA 2.0 CARD (Hollow T0 when unseen -> Full Evolving Auras as learned!) */}
+            <div data-testid="active-kanji" lang="ja" className="my-1 flex justify-center">
+              {currentAura2 && (
+                <AuraEvolutionCard
                   char={currentKanji.char}
-                  progress={currentProgress}
-                  justEvolved={Boolean(evolutionEvent)}
+                  meaning={resolved ? currentKanji.meaning : ''}
+                  reading={resolved ? unifiedReadings[0] || '' : ''}
+                  tiers={currentAura2.tiers}
+                  tuning={cardTuning}
+                  upgradeBurstKey={cardBurstKey}
+                  width={244}
+                  height={306}
                 />
-              </div>
-
-              <div className="text-xs text-[#7c869b] mt-1 flex items-center gap-2 flex-wrap justify-center">
-                <span>Rank #{currentKanji.freqRank}</span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 font-mono">
-                  <Timer className="w-3 h-3" />
-                  Par {(parMs / 1000).toFixed(1)}s
-                </span>
-                {currentProgress && currentProgress.kanjiXp > 0 && (
-                  <span className="font-mono tabular-nums text-[#b6c0d4]">
-                    · {currentProgress.kanjiXp} Kanji XP
-                  </span>
-                )}
-              </div>
-
-              {/* Live Mid-Session Evolution Callout */}
-              {evolutionEvent && (
-                <div
-                  data-testid="evolution-surge-banner"
-                  className="mt-3 w-full rounded-[14px] bg-[#0e121c]/90 border px-3 py-2 text-left animate-spring-reward"
-                  style={{ borderColor: `${evolutionEvent.accentHex}66` }}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                    <span style={{ color: evolutionEvent.accentHex }}>{evolutionEvent.symbol}</span>
-                    <span>{evolutionEvent.headline}</span>
-                  </div>
-                  <p className="text-[11px] text-[#aeb8cc] mt-0.5 leading-snug">
-                    {evolutionEvent.detail}
-                  </p>
-                </div>
               )}
-            </KanjiAuraFrame>
+            </div>
+
+            {/* Live Aura Stack + Speed Par Footer */}
+            <div className="text-[11px] text-[#7c869b] mt-3 flex items-center gap-2 flex-wrap justify-center">
+              <span>Rank #{currentKanji.freqRank}</span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1 font-mono">
+                <Timer className="w-3 h-3" />
+                Par {(parMs / 1000).toFixed(1)}s
+              </span>
+              {currentAura2 && currentAura2.activeAuraCount > 0 ? (
+                <span className="font-mono text-[#cbd5e1]">
+                  · T{getMaxTier(currentAura2.tiers)} ({currentAura2.activeAuraCount} Aura
+                  {currentAura2.activeAuraCount === 1 ? '' : 's'})
+                </span>
+              ) : (
+                <span className="font-mono text-[#7c869b]">· T0 Hollow Vessel</span>
+              )}
+            </div>
+
+            {/* Active Aura Chips (compact, non-cluttering) */}
+            {currentAura2 && currentAura2.activeAuraCount > 0 && (
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-1">
+                {Object.entries(currentAura2.tiers)
+                  .filter(([, lvl]) => lvl > 0)
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 4)
+                  .map(([id, lvl]) => {
+                    const def = CONDENSED_ESSENCES[id as keyof typeof CONDENSED_ESSENCES];
+                    return (
+                      <span
+                        key={id}
+                        className="px-2 py-0.5 rounded-full border text-[10px] font-mono"
+                        style={{
+                          borderColor: `${def.primaryHex}55`,
+                          background: `${def.primaryHex}16`,
+                          color: def.secondaryHex,
+                        }}
+                      >
+                        {def.name.replace(' · 極', '')} T{lvl}
+                      </span>
+                    );
+                  })}
+              </div>
+            )}
+
+            {/* Live Mid-Session Aura 2.0 Evolution Surge Callout */}
+            {evolutionEvent && (
+              <div
+                data-testid="evolution-surge-banner"
+                className="mt-3 w-full rounded-[12px] bg-[#0e121c]/95 border px-3 py-2 text-left animate-spring-reward"
+                style={{ borderColor: `${evolutionEvent.accentHex}77` }}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: evolutionEvent.accentHex }} />
+                  <span>{evolutionEvent.headline}</span>
+                </div>
+                <p className="text-[11px] text-[#aeb8cc] mt-0.5 leading-snug">
+                  {evolutionEvent.detail}
+                </p>
+              </div>
+            )}
           </div>
 
           {hintsRevealed > 0 && (

@@ -246,6 +246,8 @@ export default function App() {
       gaveUp?: boolean;
       paceRatio?: number;
       elapsedMs?: number;
+      choiceCount?: number;
+      isHardCrucible?: boolean;
       xpEarned?: number;
       testedMeanings?: string[];
     }) => {

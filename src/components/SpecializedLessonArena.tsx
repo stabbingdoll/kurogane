@@ -48,7 +48,8 @@ import {
 import { KanjiAuraProfile, KanjiEntry, KanjiProgress, RoundResultItem } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
-import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
+import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
+import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { FlameButton, FlameHoverCard, FlameInteractiveTile } from './ui/FlameButton';
 import GlowingEffect from './ui/GlowingEffect';
 
@@ -884,14 +885,9 @@ export function SpecializedLessonArena({
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-              {/* Left: Failing Kanji Monolith + Live Diagnostic Pill */}
+              {/* Left: Live Evolving Aura 2.0 Kanji Card + Live Diagnostic Pill */}
               <div className="lg:col-span-5 flex flex-col">
-                <KanjiAuraFrame
-                  progress={progressMap[activeSituateKanji.char]}
-                  size="lg"
-                  interactiveBadge
-                  className="relative kanji-monolith p-6 flex-1 flex flex-col items-center justify-center text-center"
-                >
+                <div className="relative squircle-card bg-[#060609]/95 border border-white/[0.10] p-5 flex-1 flex flex-col items-center justify-center text-center">
                   <GlowingEffect targetId="specialized-kanji-card" targetLabel="Specialized · Kanji Monolith" />
 
                   <div
@@ -908,22 +904,22 @@ export function SpecializedLessonArena({
                     </span>
                   </div>
 
-                  <div className="text-xs text-[#8f99ad] mb-1">
+                  <div className="text-xs text-[#8f99ad] mb-2">
                     {activeSituateKanji.category} · {activeSituateKanji.strokes} strokes · {activeSituateKanji.jlpt}
                   </div>
 
-                  <div
-                    data-testid="specialized-correlate-kanji"
-                    className="font-[var(--font-kanji)] text-[108px] leading-none my-2 select-none"
-                    lang="ja"
-                  >
-                    <LivingKanjiGlyph
+                  <div data-testid="specialized-correlate-kanji" className="my-1" lang="ja">
+                    <AuraEvolutionCard
                       char={activeSituateKanji.char}
-                      progress={progressMap[activeSituateKanji.char]}
+                      meaning={activeSituateKanji.meaning}
+                      tiers={evaluateLiveKanjiAura2(activeSituateKanji.char, progressMap[activeSituateKanji.char]).tiers}
+                      tuning={loadAura2CardTuning()}
+                      width={204}
+                      height={254}
                     />
                   </div>
 
-                  <div className="font-[var(--font-display)] text-2xl font-bold text-[#fde68a] capitalize mt-2">
+                  <div className="font-[var(--font-display)] text-2xl font-bold text-[#fde68a] capitalize mt-3">
                     {activeSituateKanji.meaning}
                   </div>
                   {activeSituateKanji.altMeanings.length > 0 && (
@@ -942,7 +938,7 @@ export function SpecializedLessonArena({
                         .join(' · ')}
                     </div>
                   </div>
-                </KanjiAuraFrame>
+                </div>
               </div>
 
               {/* Right: Uncovered Full 16:9 Scene Artwork (if matched) + Clean Sentence Only (if no picture) */}

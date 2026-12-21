@@ -29,8 +29,33 @@ import {
   updateKanjiPsychometrics,
 } from './mode2Psychometrics';
 import { updateMode1KanjiPsychometrics } from './mode1SmartEngine';
+import { type CognitiveObservation } from './viterbiCognitiveEngine';
 
 export const STORAGE_KEY = 'kurogane_kanji_save_v1';
+const MAX_VITERBI_HISTORY = 32;
+
+function appendViterbiObs(
+  prev: KanjiProgress,
+  obs: CognitiveObservation
+): NonNullable<KanjiProgress['viterbiHistory']> {
+  const existing = Array.isArray(prev.viterbiHistory) ? prev.viterbiHistory : [];
+  const compact: CognitiveObservation = {
+    timestamp: obs.timestamp,
+    mode: obs.mode,
+    correct: obs.correct,
+    wrongAttempts: obs.wrongAttempts,
+    lost: obs.lost,
+    ...(obs.gaveUp ? { gaveUp: true } : {}),
+    usedHint: obs.usedHint,
+    paceRatio: Number(Math.max(0.2, Math.min(4.0, obs.paceRatio || 1.0)).toFixed(2)),
+    choiceCount: obs.choiceCount,
+    ...(obs.isHardCrucible ? { isHardCrucible: true } : {}),
+    ...(typeof obs.stabilityDaysSnapshot === 'number'
+      ? { stabilityDaysSnapshot: Number(obs.stabilityDaysSnapshot.toFixed(2)) }
+      : {}),
+  };
+  return [...existing, compact].slice(-MAX_VITERBI_HISTORY);
+}
 
 export function createEmptySaveData(): PlayerSaveData {
   return {
@@ -135,6 +160,7 @@ export function createEmptyKanjiProgress(char: string): KanjiProgress {
     mode1FsrsStabilityDays: MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
     mode1FsrsDifficulty: MODE2_PSYCHOMETRIC_CONFIG.initialDifficulty,
     mode1LastLossAt: 0,
+    viterbiHistory: [],
   };
 }
 
@@ -267,6 +293,9 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
         ? raw.mode1FsrsDifficulty
         : MODE2_PSYCHOMETRIC_CONFIG.initialDifficulty,
     mode1LastLossAt: typeof raw.mode1LastLossAt === 'number' ? raw.mode1LastLossAt : 0,
+    viterbiHistory: Array.isArray(raw.viterbiHistory)
+      ? raw.viterbiHistory.slice(-MAX_VITERBI_HISTORY)
+      : [],
   };
 }
 
@@ -384,6 +413,8 @@ export function applyMode1Outcome(
     gaveUp?: boolean;
     paceRatio?: number;
     elapsedMs?: number;
+    choiceCount?: number;
+    isHardCrucible?: boolean;
     xpEarned?: number;
     testedMeanings?: string[];
     nowMs?: number;
@@ -485,6 +516,19 @@ export function applyMode1Outcome(
     mode1FsrsStabilityDays: psychoNext.stabilityDays,
     mode1FsrsDifficulty: psychoNext.difficulty,
     mode1LastLossAt: isLost ? now : prev.mode1LastLossAt ?? 0,
+    viterbiHistory: appendViterbiObs(prev, {
+      timestamp: now,
+      mode: 'mode1',
+      correct: solved,
+      wrongAttempts: params.wrongAttempts,
+      lost: isLost,
+      gaveUp: isGaveUp,
+      usedHint: params.hintsUsed > 0,
+      paceRatio: params.paceRatio ?? 1.0,
+      choiceCount: params.choiceCount ?? 8,
+      isHardCrucible: params.isHardCrucible,
+      stabilityDaysSnapshot: prev.mode1FsrsStabilityDays,
+    }),
   };
 
   return {
@@ -552,6 +596,17 @@ export function applyForgeEntryOutcome(
     forgePerfectEntries: prev.forgePerfectEntries + (params.isPerfectScript ? 1 : 0),
     lastForgeRound: save.roundCounter,
     lastForgeAt: now,
+    viterbiHistory: appendViterbiObs(prev, {
+      timestamp: now,
+      mode: 'typebar',
+      correct: true,
+      wrongAttempts: params.isPerfectScript ? 0 : 1,
+      lost: false,
+      usedHint: false,
+      paceRatio: params.isPerfectScript ? 0.78 : 1.05,
+      choiceCount: 64,
+      stabilityDaysSnapshot: prev.mode1FsrsStabilityDays,
+    }),
   };
 
   return {
@@ -650,6 +705,18 @@ export function applyMode2Outcome(
     historicalStrugglePeak: Math.max(prev.historicalStrugglePeak, nextConsecutiveFailures),
     noAidCleanCount: prev.noAidCleanCount + (isNoAidClean ? 1 : 0),
     kanjiXp: prev.kanjiXp + xpDelta,
+    viterbiHistory: appendViterbiObs(prev, {
+      timestamp: now,
+      mode: 'mode2',
+      correct: solved,
+      wrongAttempts: wrongs,
+      lost: params.skipped,
+      gaveUp: params.skipped,
+      usedHint: Boolean(params.usedHint),
+      paceRatio: 1.0,
+      choiceCount: 12,
+      stabilityDaysSnapshot: prev.mode2FsrsStabilityDays,
+    }),
   };
 
   return {
@@ -779,6 +846,18 @@ export function applySpecializedOutcome(
     mode2EwmaMisses: m2EwmaNext,
     mode1FsrsStabilityDays: m1StabilityNext,
     mode2FsrsStabilityDays: m2StabilityNext,
+    viterbiHistory: appendViterbiObs(prev, {
+      timestamp: now,
+      mode: 'rescue',
+      correct: redeemed,
+      wrongAttempts: params.wrongTaps,
+      lost: isLost,
+      gaveUp: params.timedOut,
+      usedHint: false,
+      paceRatio: params.isFastSolve ? 0.75 : isLost ? 1.85 : 1.05,
+      choiceCount: 6,
+      stabilityDaysSnapshot: prevM1S,
+    }),
   };
 
   return {
@@ -832,6 +911,18 @@ export function applyMode3Outcome(
     consecutiveFailures: params.masteryEarned ? 0 : prev.consecutiveFailures,
     lastSeenAt: now,
     kanjiXp: prev.kanjiXp + xpDelta,
+    viterbiHistory: appendViterbiObs(prev, {
+      timestamp: now,
+      mode: 'kiwami',
+      correct: params.masteryEarned,
+      wrongAttempts: params.masteryEarned ? 0 : 2,
+      lost: !params.masteryEarned,
+      usedHint: false,
+      paceRatio: params.score >= 92 ? 0.65 : 0.9,
+      choiceCount: 64,
+      isHardCrucible: true,
+      stabilityDaysSnapshot: Math.max(prev.mode1FsrsStabilityDays ?? 1, prev.mode2FsrsStabilityDays ?? 1),
+    }),
   };
 
   return {
@@ -1187,6 +1278,19 @@ export function applyMode2WordOutcome(
     mode2FsrsStabilityDays: psychoNext.stabilityDays,
     mode2FsrsDifficulty: psychoNext.difficulty,
     mode2LastLossAt: isLost ? now : prevKanji.mode2LastLossAt ?? 0,
+    viterbiHistory: appendViterbiObs(prevKanji, {
+      timestamp: now,
+      mode: 'mode2',
+      correct: !isLost,
+      wrongAttempts: params.wrongAttempts,
+      lost: isLost,
+      gaveUp: isGaveUp,
+      usedHint: params.usedHint,
+      paceRatio: evalPerf.paceRatio,
+      choiceCount: optionCount,
+      isHardCrucible: optionCount >= 16,
+      stabilityDaysSnapshot: prevKanji.mode2FsrsStabilityDays,
+    }),
   };
 
   const promoAfter = computeMode2PromotionStatus(draftKanji, cfg);
@@ -1291,6 +1395,17 @@ export function applyMode2PromotionGateResult(
     typedReadings: nextTypedReadings,
     typedWordIds: nextTypedWords,
     lastSeenAt: now,
+    viterbiHistory: appendViterbiObs(prevKanji, {
+      timestamp: now,
+      mode: 'typebar',
+      correct: true,
+      wrongAttempts: 0,
+      lost: false,
+      usedHint: false,
+      paceRatio: 0.78,
+      choiceCount: 64,
+      stabilityDaysSnapshot: prevKanji.mode2FsrsStabilityDays,
+    }),
   };
 
   return {
@@ -1463,6 +1578,19 @@ export function applyMode25ReverseOutcome(
     mode2FsrsStabilityDays: psychoNext.stabilityDays,
     mode2FsrsDifficulty: psychoNext.difficulty,
     mode2LastLossAt: isLost ? now : prevKanji.mode2LastLossAt ?? 0,
+    viterbiHistory: appendViterbiObs(prevKanji, {
+      timestamp: now,
+      mode: 'mode25',
+      correct: !isLost,
+      wrongAttempts: params.wrongAttempts,
+      lost: isLost,
+      gaveUp: isGaveUp,
+      usedHint,
+      paceRatio: evalPerf.paceRatio,
+      choiceCount: sentenceCount,
+      isHardCrucible: Boolean(params.enhancedChallenge),
+      stabilityDaysSnapshot: prevKanji.mode2FsrsStabilityDays,
+    }),
   };
 
   const promoAfter = computeMode2PromotionStatus(draftKanji, cfg);

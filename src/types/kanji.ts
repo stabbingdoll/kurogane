@@ -387,6 +387,20 @@ export interface KanjiProgress {
   mode1FsrsStabilityDays?: number;
   mode1FsrsDifficulty?: number;
   mode1LastLossAt?: number;
+  /** v8 Viterbi HMM × FSRS chronological observation log (compact last 32 events) */
+  viterbiHistory?: Array<{
+    timestamp: number;
+    mode: 'mode1' | 'mode2' | 'mode25' | 'rescue' | 'typebar' | 'kiwami';
+    correct: boolean;
+    wrongAttempts: number;
+    lost: boolean;
+    gaveUp?: boolean;
+    usedHint: boolean;
+    paceRatio: number;
+    choiceCount: number;
+    isHardCrucible?: boolean;
+    stabilityDaysSnapshot?: number;
+  }>;
 }
 
 export type Mode2HintLockState = 'unlocked_free' | 'graduated_locked' | 'reenabled_after_miss';

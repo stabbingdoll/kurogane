@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Award, BookMarked, Languages, Search, Sparkles, X } from 'lucide-react';
+import { Award, BookMarked, Brain, Languages, Search, Sparkles, X } from 'lucide-react';
 import { ALL_KANJI, getKanjiByChar, STAGE_METADATA } from '../data/kanjiCatalog';
 import {
   ALL_LEXICON_ENTRIES,
@@ -8,7 +8,17 @@ import {
   LEXICON_TOTAL_COUNT,
 } from '../data/lexiconIndex';
 import { buildContextSentence, getUnifiedReadings } from '../data/sentenceEngine';
-import { AURA_META, evaluateKanjiAuras } from '../engine/auras';
+import {
+  AURA2_CLASS_SPECS,
+  evaluateLiveKanjiAura2,
+  loadAura2CardTuning,
+} from '../engine/aura2Engine';
+import {
+  CONDENSED_ESSENCES,
+  getMaxTier,
+  PRESTIGE_RANK_GROUPS,
+} from '../engine/auraEssencePrototype';
+import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
 import {
   getMode1Average,
   getMode2Average,
@@ -19,8 +29,8 @@ import {
 import { KanjiEntry, KanjiProgress, LexiconDomain, StageNumber } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
-import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 import { StrokePracticePad } from './StrokePracticePad';
+import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 
 interface KanjiCodexModalProps {
   progressMap: Record<string, KanjiProgress>;
@@ -53,7 +63,8 @@ export function KanjiCodexModal({
   const [query, setQuery] = useState('');
   const [selectedChar, setSelectedChar] = useState<string | null>(initialSelectedChar);
   const [showSentenceRomaji, setShowSentenceRomaji] = useState(true);
-  const [visibleLimit, setVisibleLimit] = useState(120);
+  const [visibleLimit, setVisibleLimit] = useState(64);
+  const cardTuning = useMemo(() => loadAura2CardTuning(), []);
 
   // Lexicon tab state
   const [lexiconQuery, setLexiconQuery] = useState('');
@@ -63,8 +74,8 @@ export function KanjiCodexModal({
   const discoveredSet = useMemo(() => new Set(discoveredWordIds), [discoveredWordIds]);
   const selectedKanji: KanjiEntry | null = selectedChar ? getKanjiByChar(selectedChar) ?? null : null;
 
-  const selectedAuraProfile = useMemo(
-    () => (selectedKanji ? evaluateKanjiAuras(progressMap[selectedKanji.char]) : null),
+  const selectedAura2 = useMemo(
+    () => (selectedKanji ? evaluateLiveKanjiAura2(selectedKanji.char, progressMap[selectedKanji.char]) : null),
     [selectedKanji, progressMap]
   );
 
@@ -84,7 +95,7 @@ export function KanjiCodexModal({
       if (stageFilter !== 0 && k.stage !== stageFilter) return false;
       const p = progressMap[k.char];
       if (statusFilter === 'unseen' && p && p.seenCount > 0) return false;
-      if (statusFilter === 'evolved' && !evaluateKanjiAuras(p).isEvolved) return false;
+      if (statusFilter === 'evolved' && evaluateLiveKanjiAura2(k.char, p).activeAuraCount === 0) return false;
       if (statusFilter === 'acquainted' && (!isKanjiAcquainted(p) || p?.mastered)) return false;
       if (statusFilter === 'mastered' && !p?.mastered) return false;
 
@@ -221,28 +232,48 @@ export function KanjiCodexModal({
         {/* VIEW 1: KANJI DETAIL DOSSIER & WRITING STUDIO */}
         {selectedKanji ? (
           <div className="p-5 sm:p-7 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left: Living Glyph Monolith & Stroke Practice Pad */}
+            {/* Left: Live 3D-Tilt Aura 2.0 Kanji Card & Stroke Practice Pad */}
             <div className="lg:col-span-5 flex flex-col items-center gap-5">
-              <KanjiAuraFrame
-                progress={progressMap[selectedKanji.char]}
-                size="lg"
-                interactiveBadge
-                className="kanji-monolith w-full p-6 flex flex-col items-center text-center"
-              >
-                <div
-                  className={`text-xs font-medium mb-2 ${
-                    getStatusInfo(progressMap[selectedKanji.char]).color
-                  }`}
-                >
-                  {getStatusInfo(progressMap[selectedKanji.char]).label}
+              <div className="squircle-card bg-[#050508] border border-white/[0.10] w-full p-5 sm:p-6 flex flex-col items-center text-center">
+                <div className="flex flex-wrap items-center justify-center gap-1.5 mb-3">
+                  <span
+                    className={`text-xs font-medium ${
+                      getStatusInfo(progressMap[selectedKanji.char]).color
+                    }`}
+                  >
+                    {getStatusInfo(progressMap[selectedKanji.char]).label}
+                  </span>
+                  {selectedAura2 && (
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold"
+                      style={{
+                        borderColor: `${COGNITIVE_STATES[selectedAura2.viterbi.currentState].accentHex}55`,
+                        backgroundColor: `${COGNITIVE_STATES[selectedAura2.viterbi.currentState].accentHex}16`,
+                        color: COGNITIVE_STATES[selectedAura2.viterbi.currentState].accentHex,
+                      }}
+                    >
+                      <Brain className="w-3 h-3" />
+                      {COGNITIVE_STATES[selectedAura2.viterbi.currentState].code} ·{' '}
+                      {COGNITIVE_STATES[selectedAura2.viterbi.currentState].name}
+                    </span>
+                  )}
                 </div>
-                <div className="font-[var(--font-kanji)] text-8xl leading-none my-2" lang="ja">
-                  <LivingKanjiGlyph
-                    char={selectedKanji.char}
-                    progress={progressMap[selectedKanji.char]}
-                  />
-                </div>
-                <div className="text-lg font-medium text-white capitalize mt-2">
+
+                {selectedAura2 && (
+                  <div className="my-1" lang="ja">
+                    <AuraEvolutionCard
+                      char={selectedKanji.char}
+                      meaning={selectedKanji.meaning}
+                      reading={selectedReadings[0] || ''}
+                      tiers={selectedAura2.tiers}
+                      tuning={cardTuning}
+                      width={236}
+                      height={296}
+                    />
+                  </div>
+                )}
+
+                <div className="text-lg font-medium text-white capitalize mt-3">
                   {selectedKanji.meaning}
                 </div>
                 {selectedKanji.allMeanings.length > 1 && (
@@ -251,7 +282,7 @@ export function KanjiCodexModal({
                   </div>
                 )}
 
-                <div className="relative z-10 grid grid-cols-4 gap-2 w-full mt-5 rounded-[14px] bg-[#0b0e16]/85 border border-white/[0.08] px-3 py-2.5 text-xs font-mono tabular-nums backdrop-blur-sm">
+                <div className="relative z-10 grid grid-cols-4 gap-2 w-full mt-4 rounded-[14px] bg-[#0b0e16]/85 border border-white/[0.08] px-3 py-2.5 text-xs font-mono tabular-nums backdrop-blur-sm">
                   <div>
                     <div className="text-[#8a94a8]">Mode 1</div>
                     <div className="text-white mt-0.5">
@@ -265,9 +296,9 @@ export function KanjiCodexModal({
                     </div>
                   </div>
                   <div>
-                    <div className="text-[#8a94a8]">XP</div>
+                    <div className="text-[#8a94a8]">Prestige</div>
                     <div className="text-[#f5d076] mt-0.5">
-                      {progressMap[selectedKanji.char]?.kanjiXp ?? 0}
+                      {selectedAura2?.prestigeScore ?? 0}
                     </div>
                   </div>
                   <div>
@@ -279,7 +310,7 @@ export function KanjiCodexModal({
                     </div>
                   </div>
                 </div>
-              </KanjiAuraFrame>
+              </div>
 
               <div className="squircle-card w-full p-5 flex flex-col items-center">
                 <div className="text-xs text-[#9aa5ba] mb-3">
@@ -294,74 +325,111 @@ export function KanjiCodexModal({
               </div>
             </div>
 
-            {/* Right: Evolution Story, Clean Common Readings, Cross-Indexed Lexicon Words, Sentences */}
+            {/* Right: Live Viterbi HMM × Aura 2.0 5-Rank Dossier, Readings, Lexicon, Sentences */}
             <div className="lg:col-span-7 space-y-5">
-              {/* Active Evolution Auras Breakdown */}
-              {selectedAuraProfile && selectedAuraProfile.isEvolved && (
-                <div className="squircle-card p-5 space-y-3">
+              {/* Viterbi Cognitive Telemetry + Aura 2.0 5-Rank Progression */}
+              {selectedAura2 && (
+                <div className="squircle-card p-5 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                      <Sparkles
-                        className="w-4 h-4"
-                        style={{
-                          color:
-                            selectedAuraProfile.fusion?.primaryHex ??
-                            selectedAuraProfile.primaryAura?.accentHex ??
-                            '#9ad8ff',
-                        }}
-                      />
-                      <span>
-                        {selectedAuraProfile.fusion
-                          ? `Aura Fusion · ${selectedAuraProfile.fusion.title}`
-                          : 'Active Evolution Auras'}
-                      </span>
+                      <Sparkles className="w-4 h-4 text-[#38bdf8]" />
+                      <span>Viterbi HMM × Aura 2.0 Prestige Profile</span>
                     </div>
                     <span className="text-xs font-mono text-[#9aa5ba]">
-                      {selectedAuraProfile.auras.length} active · Peak Tier{' '}
-                      {selectedAuraProfile.highestTier}/5
+                      {selectedAura2.activeAuraCount} / 10 Auras · Peak T
+                      {getMaxTier(selectedAura2.tiers)} · Prestige {selectedAura2.prestigeScore}
                     </span>
                   </div>
 
-                  {selectedAuraProfile.fusion && (
-                    <p className="text-xs text-[#c5cedf]">
-                      {selectedAuraProfile.fusion.subtitle}
-                    </p>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {selectedAuraProfile.auras.map((aura) => (
+                  {/* Viterbi State & FSRS Metrics */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+                    <div className="rounded-[10px] bg-[#0e1118] border border-white/[0.07] px-2.5 py-2">
+                      <div className="text-[10px] text-[#7c869b]">Viterbi State</div>
                       <div
-                        key={aura.type}
-                        className="rounded-[14px] bg-[#11151e] border border-white/[0.07] p-3"
+                        className="font-bold mt-0.5"
+                        style={{ color: COGNITIVE_STATES[selectedAura2.viterbi.currentState].accentHex }}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                            <span style={{ color: aura.accentHex }}>
-                              {AURA_META[aura.type].symbol}
-                            </span>
-                            {aura.label}
-                          </span>
-                          <span
-                            className="font-mono text-[10px] font-semibold"
-                            style={{ color: aura.secondaryHex }}
-                          >
-                            {aura.tierName} {aura.romanTier}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-[#b4bfd2] mt-1 leading-snug">
-                          {aura.reason}
-                        </p>
-                        <div className="mt-2 h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${aura.progressPct}%`,
-                              background: `linear-gradient(90deg, ${aura.accentHex}, ${aura.secondaryHex})`,
-                            }}
-                          />
-                        </div>
+                        {COGNITIVE_STATES[selectedAura2.viterbi.currentState].code} ·{' '}
+                        {COGNITIVE_STATES[selectedAura2.viterbi.currentState].jpName}
                       </div>
-                    ))}
+                    </div>
+                    <div className="rounded-[10px] bg-[#0e1118] border border-white/[0.07] px-2.5 py-2">
+                      <div className="text-[10px] text-[#7c869b]">Expected E[S]</div>
+                      <div className="text-white font-semibold mt-0.5">
+                        {selectedAura2.viterbi.expectedMastery.toFixed(2)} / 5.0
+                      </div>
+                    </div>
+                    <div className="rounded-[10px] bg-[#0e1118] border border-white/[0.07] px-2.5 py-2">
+                      <div className="text-[10px] text-[#7c869b]">FSRS Stability</div>
+                      <div className="text-[#38bdf8] font-semibold mt-0.5">
+                        {selectedAura2.viterbi.coupledFsrsStabilityDays.toFixed(1)}d
+                      </div>
+                    </div>
+                    <div className="rounded-[10px] bg-[#0e1118] border border-white/[0.07] px-2.5 py-2">
+                      <div className="text-[10px] text-[#7c869b]">Entropy H(S)</div>
+                      <div className="text-[#c084fc] font-semibold mt-0.5">
+                        {selectedAura2.viterbi.stateEntropyBits.toFixed(2)} bits
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-[#b4bfd2] leading-snug">
+                    {selectedAura2.recommendedAction}
+                  </p>
+
+                  {/* Active & In-Progress 5-Rank Aura Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {PRESTIGE_RANK_GROUPS.flatMap((group) =>
+                      group.auraIds.map((id) => {
+                        const def = CONDENSED_ESSENCES[id];
+                        const m = selectedAura2.details[id];
+                        const spec = AURA2_CLASS_SPECS[id];
+                        return (
+                          <div
+                            key={id}
+                            className={`rounded-[12px] border p-2.5 space-y-1 ${
+                              m.tier > 0
+                                ? 'bg-[#11151e] border-white/[0.12]'
+                                : 'bg-[#0b0d13] border-white/[0.05] opacity-70'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-white flex items-center gap-1.5 truncate">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ background: def.primaryHex }}
+                                />
+                                {def.name}
+                                <span className="text-[9.5px] font-mono opacity-55">
+                                  R{group.roman}
+                                </span>
+                              </span>
+                              <span
+                                className="font-mono text-[10px] font-bold shrink-0"
+                                style={{ color: m.tier > 0 ? def.secondaryHex : '#7c869b' }}
+                              >
+                                {m.tier > 0 ? `T${m.tier}` : 'T0'}
+                              </span>
+                            </div>
+                            <p className="text-[10px] font-mono text-[#9aa5ba] truncate">
+                              {m.formulaSummary}
+                            </p>
+                            <div className="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                              <div
+                                className="h-full rounded-full"
+                                style={{
+                                  width: `${m.tier === 5 ? 100 : Math.max(3, m.nextTierProgressPct)}%`,
+                                  background: `linear-gradient(90deg, ${def.primaryHex}, ${def.secondaryHex})`,
+                                }}
+                              />
+                            </div>
+                            <div className="text-[9.5px] text-[#7c869b] truncate">
+                              {m.tier < 5 ? `Next: ${m.nextRequirement}` : `+${spec.prestigeWeightPerTier * 5} Apex Prestige`}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
               )}
@@ -608,11 +676,12 @@ export function KanjiCodexModal({
                                     onClick={() => setSelectedChar(ch)}
                                     className="w-8 h-8 rounded-[10px] bg-[#0c0f15] hover:bg-[#1e2536] border border-white/10 hover:border-[#f5d076]/50 flex items-center justify-center cursor-pointer transition-colors"
                                   >
-                                    <LivingKanjiGlyph
-                                      char={ch}
-                                      progress={progressMap[ch]}
-                                      className="font-[var(--font-kanji)] text-base leading-none"
-                                    />
+                                    <span
+                                      className="font-[var(--font-kanji)] text-base leading-none text-white"
+                                      lang="ja"
+                                    >
+                                      {ch}
+                                    </span>
                                   </button>
                                 );
                               })}
@@ -717,55 +786,58 @@ export function KanjiCodexModal({
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
+                  <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-3 justify-items-center">
                     {filteredKanji.slice(0, visibleLimit).map((k) => {
                       const p = progressMap[k.char];
-                      const auraProfile = evaluateKanjiAuras(p);
-                      const isMastered = p?.mastered;
-                      const isAcq = isKanjiAcquainted(p);
-                      const seen = Boolean(p && p.seenCount > 0);
+                      const a2 = evaluateLiveKanjiAura2(k.char, p);
+                      const evolved = a2.activeAuraCount > 0;
+                      const isMastered = Boolean(p?.mastered);
                       return (
                         <button
                           key={k.char}
                           type="button"
                           onClick={() => setSelectedChar(k.char)}
                           aria-label={`Inspect kanji ${k.char}, meaning ${k.meaning}${
-                            auraProfile.isEvolved ? `, evolved aura ${auraProfile.badgeTitle}` : ''
+                            evolved ? `, Aura 2.0 Peak Tier ${getMaxTier(a2.tiers)}` : ''
                           }`}
-                          className="group rounded-[18px] p-0 bg-transparent border-0 text-center cursor-pointer block w-full transition-transform active:scale-[0.97]"
+                          className="group flex flex-col items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.97]"
                         >
-                          <KanjiAuraFrame
-                            progress={p}
-                            size="sm"
-                            interactiveBadge={false}
-                            className={`w-full h-full rounded-[18px] p-3 border flex flex-col items-center justify-between gap-1 transition-colors ${
-                              isMastered
-                                ? 'bg-[#d9a441]/12 border-[#d9a441]/45 group-hover:border-[#d9a441]'
-                                : isAcq
-                                  ? 'bg-[#2ec486]/10 border-[#2ec486]/35 group-hover:border-[#2ec486]/70'
-                                  : seen
-                                    ? 'bg-[#1b212e] border-white/15 group-hover:border-white/30'
-                                    : 'bg-[#12151e] border-white/[0.06] group-hover:border-white/20'
-                            }`}
-                          >
-                            <div className="w-full flex items-center justify-between text-[10px] font-mono text-[#7c869b]">
-                              <span>S{k.stage}</span>
-                              {!auraProfile.isEvolved &&
-                                (isMastered ? (
-                                  <Award className="w-3 h-3 text-[#d9a441]" />
-                                ) : (
-                                  <span>{k.strokes}</span>
-                                ))}
-                            </div>
-                            <LivingKanjiGlyph
+                          {evolved ? (
+                            <AuraEvolutionCard
                               char={k.char}
-                              progress={p}
-                              className="font-[var(--font-kanji)] text-3xl my-0.5 leading-none"
+                              meaning={k.meaning}
+                              tiers={a2.tiers}
+                              tuning={cardTuning}
+                              width={96}
+                              height={120}
+                              compact
                             />
-                            <span className="text-[11px] text-[#a7b2c6] truncate w-full capitalize">
-                              {k.meaning}
-                            </span>
-                          </KanjiAuraFrame>
+                          ) : (
+                            <div
+                              className="w-[96px] h-[120px] rounded-[10px] bg-[#06060a] border border-white/[0.16] group-hover:border-white/40 flex flex-col items-center justify-center relative transition-colors"
+                              style={{ boxShadow: '0 8px 20px -10px rgba(0,0,0,0.75)' }}
+                            >
+                              <span className="absolute top-1.5 left-2 text-[9px] font-mono text-white/30">
+                                S{k.stage}
+                              </span>
+                              {isMastered && (
+                                <Award className="w-3 h-3 text-[#d9a441] absolute top-1.5 right-2" />
+                              )}
+                              <span
+                                className="font-[var(--font-kanji)] text-[42px] leading-none select-none"
+                                lang="ja"
+                                style={{
+                                  color: 'transparent',
+                                  WebkitTextStroke: '1.25px rgba(255,255,255,0.85)',
+                                }}
+                              >
+                                {k.char}
+                              </span>
+                            </div>
+                          )}
+                          <span className="text-[11px] text-[#a7b2c6] group-hover:text-white truncate max-w-[96px] capitalize">
+                            {k.meaning}
+                          </span>
                         </button>
                       );
                     })}
