@@ -18,7 +18,8 @@ import {
 import { ALL_STARTER_WORDS } from '../data/characterWorlds/characterWorlds';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
 import { LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
-import { ALL_AURA_TYPES, evaluateKanjiAuras } from '../engine/auras';
+import { evaluateLiveKanjiAura2 } from '../engine/aura2Engine';
+import { CONDENSED_ESSENCE_ORDER } from '../engine/auraEssencePrototype';
 import { getMasteryRank } from '../engine/masteryXp';
 import { getEligibleMode25Memories } from '../engine/mode2SmartEngine';
 import { getStrugglingKanji } from '../engine/scheduler';
@@ -145,10 +146,12 @@ export function ReflectStageHub({
       if (!p) continue;
       if (p.seenCount > 0) seen++;
       if (isKanjiAcquainted(p)) acquainted++;
-      const auraProf = evaluateKanjiAuras(p);
-      if (auraProf.isEvolved) {
+      const aura2 = evaluateLiveKanjiAura2(k.char, p);
+      if (aura2.activeAuraCount > 0) {
         evolved++;
-        for (const a of auraProf.auras) unlockedAuraTypes.add(a.type);
+        for (const id of CONDENSED_ESSENCE_ORDER) {
+          if (aura2.tiers[id] > 0) unlockedAuraTypes.add(id);
+        }
       }
       if (p.mastered) mastered++;
     }
@@ -286,7 +289,7 @@ export function ReflectStageHub({
               <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" />
               <span className="hidden sm:inline">Auras</span>
               <span className="font-mono text-[11px] text-[#cfb8ff] tabular-nums">
-                {globalStats.unlockedAuraTypes}/{ALL_AURA_TYPES.length}
+                {globalStats.unlockedAuraTypes}/{CONDENSED_ESSENCE_ORDER.length}
               </span>
             </button>
 

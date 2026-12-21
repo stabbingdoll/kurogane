@@ -19,7 +19,9 @@ import {
   StageNumber,
 } from '../types/kanji';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
-import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
+import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
+import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
+import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 
 interface Mode2QueueItem {
   kanji: KanjiEntry;
@@ -363,75 +365,87 @@ export function Mode2Arena({
           </div>
         </div>
       ) : (
-        /* MODE 2.5: Kanji Presenter + 5-6 Japanese Sentences */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <KanjiAuraFrame
-            progress={progressMap[currentItem.kanji.char]}
-            size="lg"
-            interactiveBadge
-            className="lg:col-span-4 kanji-monolith p-6 sm:p-8 flex flex-col items-center text-center"
-          >
-            <div className="text-xs text-[#8f99ad] mb-2 pt-3">Match this Kanji to its sentence</div>
-            <div
-              data-testid="mode25-kanji"
-              className="font-[var(--font-kanji)] text-[104px] sm:text-[124px] leading-none my-3 select-none"
-              lang="ja"
-            >
-              <LivingKanjiGlyph
-                char={currentItem.kanji.char}
-                progress={progressMap[currentItem.kanji.char]}
-              />
-            </div>
-            <div className="text-xs text-[#8f99ad] font-mono tabular-nums">
-              {currentItem.kanji.strokes} strokes · {currentItem.kanji.category}
-            </div>
+        /* MODE 2.5: Live Aura 2.0 Kanji Presenter + 5-6 Japanese Sentences */
+        (() => {
+          const aura2 = evaluateLiveKanjiAura2(
+            currentItem.kanji.char,
+            progressMap[currentItem.kanji.char]
+          );
+          const vState = COGNITIVE_STATES[aura2.viterbi.currentState];
+          return (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-4 squircle-panel bg-[#060609]/95 border border-white/[0.10] p-6 sm:p-7 flex flex-col items-center text-center">
+                <span
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-semibold mb-2"
+                  style={{
+                    borderColor: `${vState.accentHex}55`,
+                    backgroundColor: `${vState.accentHex}16`,
+                    color: vState.accentHex,
+                  }}
+                >
+                  {vState.code} · {vState.name}
+                </span>
+                <div className="text-xs text-[#8f99ad] mb-3">Match this Kanji to its sentence</div>
+                <div data-testid="mode25-kanji" className="my-1 select-none" lang="ja">
+                  <AuraEvolutionCard
+                    char={currentItem.kanji.char}
+                    meaning={resolved ? currentItem.kanji.meaning : ''}
+                    tiers={aura2.tiers}
+                    tuning={loadAura2CardTuning()}
+                    width={196}
+                    height={244}
+                  />
+                </div>
+                <div className="text-xs text-[#8f99ad] font-mono tabular-nums mt-3">
+                  {currentItem.kanji.strokes} strokes · {currentItem.kanji.category}
+                </div>
 
-            <div className="mt-5 pt-4 border-t border-white/[0.07] w-full flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
-                onClick={toggleRomaji}
-                aria-pressed={showRomaji}
-                className={`squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border whitespace-nowrap ${
-                  showRomaji
-                    ? 'bg-[#7e9bc8]/20 border-[#7e9bc8]/50 text-[#c9defa]'
-                    : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/10 text-[#cfd6e3]'
-                }`}
-              >
-                <Languages className="w-3.5 h-3.5" />
-                {showRomaji ? 'Romaji On' : 'Romaji'}
-              </button>
-
-              {!resolved && (
-                <>
+                <div className="mt-5 pt-4 border-t border-white/[0.07] w-full flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowHint(true)}
-                    disabled={showHint}
-                    className="squircle-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs text-[#d9a441] bg-[#d9a441]/10 hover:bg-[#d9a441]/18 disabled:opacity-35 border border-[#d9a441]/25 whitespace-nowrap"
+                    onClick={toggleRomaji}
+                    aria-pressed={showRomaji}
+                    className={`squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border whitespace-nowrap ${
+                      showRomaji
+                        ? 'bg-[#7e9bc8]/20 border-[#7e9bc8]/50 text-[#c9defa]'
+                        : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/10 text-[#cfd6e3]'
+                    }`}
                   >
-                    <Lightbulb className="w-3.5 h-3.5" />
-                    Hint ({showHint ? 1 : 0}/1)
+                    <Languages className="w-3.5 h-3.5" />
+                    {showRomaji ? 'Romaji On' : 'Romaji'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleSkip}
-                    className="squircle-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs text-[#a6b0c4] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap"
-                  >
-                    <SkipForward className="w-3.5 h-3.5" />
-                    Skip
-                  </button>
-                </>
-              )}
-            </div>
 
-            {showHint && !resolved && (
-              <div className="mt-4 w-full text-left px-3.5 py-2.5 rounded-[14px] bg-[#d9a441]/[0.08] border border-[#d9a441]/25 text-xs text-[#ecd29b] leading-relaxed animate-fade-up">
-                {currentItem.sentence.hint}
+                  {!resolved && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowHint(true)}
+                        disabled={showHint}
+                        className="squircle-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs text-[#d9a441] bg-[#d9a441]/10 hover:bg-[#d9a441]/18 disabled:opacity-35 border border-[#d9a441]/25 whitespace-nowrap"
+                      >
+                        <Lightbulb className="w-3.5 h-3.5" />
+                        Hint ({showHint ? 1 : 0}/1)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSkip}
+                        className="squircle-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs text-[#a6b0c4] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                        Skip
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {showHint && !resolved && (
+                  <div className="mt-4 w-full text-left px-3.5 py-2.5 rounded-[14px] bg-[#d9a441]/[0.08] border border-[#d9a441]/25 text-xs text-[#ecd29b] leading-relaxed animate-fade-up">
+                    {currentItem.sentence.hint}
+                  </div>
+                )}
               </div>
-            )}
-          </KanjiAuraFrame>
 
-          <div className="lg:col-span-8 squircle-panel p-5 sm:p-6">
+              <div className="lg:col-span-8 squircle-panel p-5 sm:p-6">
             <h2 className="font-[var(--font-display)] text-base font-medium text-[#e8ecf2] mb-4">
               Which Japanese sentence fits 「{currentItem.kanji.char}」?
             </h2>
@@ -480,7 +494,9 @@ export function Mode2Arena({
               })}
             </div>
           </div>
-        </div>
+            </div>
+          );
+        })()
       )}
 
       {/* Completion Showcase: Completed Sentence + Full Hiragana + Full Romaji + English Translation */}

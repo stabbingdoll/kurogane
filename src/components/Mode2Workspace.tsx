@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  Brain,
   CheckCircle2,
   Compass,
   Eye,
@@ -62,10 +63,13 @@ import {
 } from '../data/characterWorlds/sceneAssetRegistry';
 import { CharacterSceneSpec, StarterCharacterId } from '../data/characterWorlds/sceneManifest';
 import {
-  AuraEvolutionEvent,
-  detectAuraEvolution,
-  evaluateKanjiAuras,
-} from '../engine/auras';
+  type Aura2UpgradeEvent,
+  detectAura2Upgrade,
+  evaluateLiveKanjiAura2,
+  loadAura2CardTuning,
+} from '../engine/aura2Engine';
+import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
+import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
 import {
   buildMode2StudyActionPlan,
   computeMode2AdaptiveProfile,
@@ -116,7 +120,7 @@ import {
 import { PlayerSaveData } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { CharacterWorldsFoundation, R2SyncUiState } from './CharacterWorldsFoundation';
-import { LivingKanjiGlyph } from './KanjiAuraFrame';
+import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { ChibiOverrideBubble, ChibiSkin, KurohaChibiMascot } from './KurohaChibiMascot';
 import { Mode25IntegratedPanel } from './Mode25IntegratedPanel';
 import { Mode2PromotionGateModal } from './Mode2PromotionGateModal';
@@ -293,7 +297,9 @@ export function Mode2Workspace({
   const [roundLost, setRoundLost] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [justBrightened, setJustBrightened] = useState(false);
-  const [evolutionBanner, setEvolutionBanner] = useState<AuraEvolutionEvent | null>(null);
+  const [cardBurstKey, setCardBurstKey] = useState(0);
+  const [evolutionBanner, setEvolutionBanner] = useState<Aura2UpgradeEvent | null>(null);
+  const cardTuning = useMemo(() => loadAura2CardTuning(), []);
   const [peekedToken, setPeekedToken] = useState<BetaSentenceToken | null>(null);
   const [imgError, setImgError] = useState<Record<string, boolean>>({});
   const [r2ImgError, setR2ImgError] = useState<Record<string, boolean>>({});
@@ -410,6 +416,17 @@ export function Mode2Workspace({
     () => getKanjiVisualStatus(card.targetChar, save),
     [card.targetChar, save]
   );
+  const targetAura2 = useMemo(
+    () => evaluateLiveKanjiAura2(card.targetChar, save.progress[card.targetChar]),
+    [card.targetChar, save.progress]
+  );
+  const targetAura2Accent = useMemo(() => {
+    if (targetAura2.dominantAuraId) {
+      return CONDENSED_ESSENCES[targetAura2.dominantAuraId].primaryHex;
+    }
+    return targetVisualStatus.accentHex;
+  }, [targetAura2, targetVisualStatus.accentHex]);
+  const targetViterbiState = COGNITIVE_STATES[targetAura2.viterbi.currentState];
   const targetPsychometrics = useMemo(
     () => evaluateKanjiPsychometrics(save.progress[card.targetChar]),
     [save.progress, card.targetChar]
@@ -885,7 +902,7 @@ export function Mode2Workspace({
       elapsedMs,
     });
 
-    const beforeAura = evaluateKanjiAuras(save.progress[card.targetChar]);
+    const beforeAura2 = evaluateLiveKanjiAura2(card.targetChar, save.progress[card.targetChar]);
     const wordKey = `${cardCharacterId}:${card.featuredWord}`;
     const outcomeParams = {
       wordKey,
@@ -908,8 +925,8 @@ export function Mode2Workspace({
     };
 
     const projected = applyMode2WordOutcome(save, outcomeParams);
-    const afterAura = evaluateKanjiAuras(projected.progress[card.targetChar]);
-    const ev = perf.lost ? null : detectAuraEvolution(beforeAura, afterAura);
+    const afterAura2 = evaluateLiveKanjiAura2(card.targetChar, projected.progress[card.targetChar]);
+    const ev = perf.lost ? null : detectAura2Upgrade(beforeAura2, afterAura2);
     const xpDelta = perf.lost ? 0 : Math.max(0, projected.totalXp - save.totalXp);
     const projectedPromo = computeMode2PromotionStatus(projected.progress[card.targetChar]);
     const enhancedBonus = !perf.lost && isEnhancedLocked && params.wrongCount === 0;
@@ -963,10 +980,9 @@ export function Mode2Workspace({
       }
 
       if (ev) {
-        const isRare =
-          ev.isFusion || /IV|V|Apex|Radiant|Prism|Singularity|Mode 2/i.test(ev.headline);
-        window.setTimeout(() => playAuraUnlockSound(isRare), 300);
-      } else if (isCleanPerfect && afterAura.auras.length > 0) {
+        setCardBurstKey((k) => k + 1);
+        window.setTimeout(() => playAuraUnlockSound(ev.isRare), 300);
+      } else if (isCleanPerfect && afterAura2.activeAuraCount > 0) {
         window.setTimeout(() => playSound('auraTrigger'), 300);
       }
       setSolved(true);
@@ -1020,7 +1036,7 @@ export function Mode2Workspace({
         paceRatio: perf.paceRatio,
         elapsedMs,
         ratingLabel: perf.ratingLabel,
-        auraEvolvedLabel: ev ? `${ev.symbol} ${ev.headline}` : null,
+        auraEvolvedLabel: ev ? `✦ ${ev.headline}` : null,
       };
       setSessionResults((prev) => [...prev, entry]);
     }
@@ -1716,9 +1732,9 @@ export function Mode2Workspace({
                     )}
                   </div>
 
-                  {/* 4 Key Stat Cards */}
+                  {/* 4 Key Stat Cards (Obsidian Noir) */}
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                    <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1">
+                    <div className="rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4 space-y-1">
                       <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Session Score</div>
                       <div className="font-mono text-2xl font-semibold text-[#f5d076] tabular-nums">
                         {sessionGrade.totalPoints}{' '}
@@ -1730,7 +1746,7 @@ export function Mode2Workspace({
                       </div>
                     </div>
 
-                    <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1.5">
+                    <div className="rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4 space-y-1.5">
                       <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Mastery XP Earned</div>
                       <div className="font-mono text-2xl font-semibold text-[#68e6b0] tabular-nums">
                         +{sessionGrade.totalXpEarned} XP
@@ -1752,7 +1768,7 @@ export function Mode2Workspace({
                       </div>
                     </div>
 
-                    <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1">
+                    <div className="rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4 space-y-1">
                       <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Accuracy &amp; Losses</div>
                       <div className="font-mono text-2xl font-semibold text-[#7dd3fc] tabular-nums flex items-baseline gap-2">
                         <span>{sessionGrade.cleanCount}/{sessionGrade.totalRounds}</span>
@@ -1767,7 +1783,7 @@ export function Mode2Workspace({
                       </div>
                     </div>
 
-                    <div className="rounded-[16px] bg-[#121620] border border-white/[0.08] p-4 space-y-1">
+                    <div className="rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4 space-y-1">
                       <div className="text-[11px] uppercase tracking-wider text-[#8994a9]">Psychometric Pace</div>
                       <div className="font-mono text-2xl font-semibold text-[#22d3ee] tabular-nums">
                         {sessionGrade.avgMissesPerRound.toFixed(1)}{' '}
@@ -1842,10 +1858,13 @@ export function Mode2Workspace({
                         <span className="font-semibold text-white">Round-by-Round Breakdown</span>
                         <span className="font-mono tabular-nums">{sessionResults.length} sentences</span>
                       </div>
-                      <div className="divide-y divide-white/[0.06] rounded-[16px] bg-[#10141e] border border-white/[0.08] max-h-72 overflow-y-auto">
+                      <div className="divide-y divide-white/[0.06] rounded-[14px] bg-[#07070b] border border-white/[0.09] max-h-80 overflow-y-auto">
                         {sessionResults.map((res, idx) => {
                           const world = STARTER_CHARACTER_WORLDS[res.characterId];
                           const kPsycho = evaluateKanjiPsychometrics(save.progress[res.targetChar]);
+                          const kAura2 = evaluateLiveKanjiAura2(res.targetChar, save.progress[res.targetChar]);
+                          const kVState = COGNITIVE_STATES[kAura2.viterbi.currentState];
+                          const kDom = kAura2.dominantAuraId ? CONDENSED_ESSENCES[kAura2.dominantAuraId] : null;
                           return (
                             <div
                               key={`${res.cardId}-${idx}`}
@@ -1855,16 +1874,17 @@ export function Mode2Workspace({
                                 <span className="font-mono text-[#6d7688] w-5 tabular-nums">
                                   {idx + 1}.
                                 </span>
-                                <span
-                                  className={`font-[var(--font-kanji)] text-xl font-semibold ${
-                                    res.lost ? 'text-[#f87171]' : 'text-white'
-                                  }`}
-                                  lang="ja"
-                                >
-                                  {res.targetChar}
-                                </span>
+                                <div className="shrink-0">
+                                  <AuraEvolutionCard
+                                    char={res.targetChar}
+                                    tiers={kAura2.tiers}
+                                    tuning={cardTuning}
+                                    width={42}
+                                    height={52}
+                                  />
+                                </div>
                                 <div className="min-w-0">
-                                  <div className="text-white font-medium truncate flex items-center gap-2">
+                                  <div className="text-white font-medium flex flex-wrap items-center gap-1.5">
                                     <span>
                                       <span className="font-[var(--font-jp)]" lang="ja">
                                         {res.featuredWord}
@@ -1875,6 +1895,32 @@ export function Mode2Workspace({
                                       — {res.meaning}
                                     </span>
                                     <span
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono border shrink-0"
+                                      style={{
+                                        color: kVState.accentHex,
+                                        borderColor: `${kVState.accentHex}55`,
+                                        backgroundColor: `${kVState.accentHex}16`,
+                                      }}
+                                    >
+                                      <Brain className="w-2.5 h-2.5" />
+                                      {kVState.code}
+                                    </span>
+                                    {kAura2.activeAuraCount > 0 && kDom ? (
+                                      <span
+                                        className="px-1.5 py-0.5 rounded-full text-[10px] font-mono border shrink-0"
+                                        style={{
+                                          color: kDom.secondaryHex,
+                                          borderColor: `${kDom.primaryHex}55`,
+                                          backgroundColor: `${kDom.primaryHex}18`,
+                                        }}
+                                      >
+                                        {kDom.name} T{getMaxTier(kAura2.tiers)}
+                                        {kAura2.activeAuraCount > 1 ? ` +${kAura2.activeAuraCount - 1}` : ''}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-mono text-[#7c869b]">T0 Hollow</span>
+                                    )}
+                                    <span
                                       className="px-1.5 py-0.5 rounded text-[10px] font-mono border shrink-0"
                                       style={{
                                         color: kPsycho.accentHex,
@@ -1882,7 +1928,7 @@ export function Mode2Workspace({
                                         backgroundColor: `${kPsycho.accentHex}16`,
                                       }}
                                     >
-                                      {kPsycho.statusLabel} · {kPsycho.recallPct}%
+                                      {kPsycho.recallPct}%
                                     </span>
                                   </div>
                                   <div className="text-[11px] text-[#8994a9] flex flex-wrap items-center gap-2">
@@ -2640,9 +2686,9 @@ export function Mode2Workspace({
                                   style={
                                     solved
                                       ? {
-                                          borderColor: `${targetVisualStatus.accentHex}99`,
-                                          backgroundColor: `${targetVisualStatus.accentHex}22`,
-                                          boxShadow: `0 0 22px -4px ${targetVisualStatus.accentHex}66`,
+                                          borderColor: `${targetAura2Accent}99`,
+                                          backgroundColor: `${targetAura2Accent}22`,
+                                          boxShadow: `0 0 22px -4px ${targetAura2Accent}66`,
                                         }
                                       : roundLost
                                         ? {
@@ -2659,16 +2705,19 @@ export function Mode2Workspace({
                                         : 'text-white'
                                       : roundLost
                                         ? 'text-[#fecaca]'
-                                        : 'bg-[#0c0f16]/85 border-[#f5d076]/55 text-[#f5d076]'
+                                        : 'bg-[#07070b]/90 border-[#f5d076]/55 text-[#f5d076]'
                                   }`}
                                 >
                                   {solved ? (
-                                    <LivingKanjiGlyph
-                                      char={card.targetChar}
-                                      progress={save.progress[card.targetChar]}
-                                      justEvolved={justBrightened}
-                                      className="font-[var(--font-kanji)] leading-none"
-                                    />
+                                    <span
+                                      className="font-[var(--font-kanji)] font-semibold leading-none"
+                                      style={{
+                                        color: '#ffffff',
+                                        textShadow: `0 0 14px ${targetAura2Accent}cc`,
+                                      }}
+                                    >
+                                      {card.targetChar}
+                                    </span>
                                   ) : (
                                     <span>{resolved.text}</span>
                                   )}
@@ -2903,6 +2952,15 @@ export function Mode2Workspace({
                       const isDisabled = roundEnded || isWrong;
                       const enableFlame = !isDisabled && !isSolvedTarget && !isLostTarget;
 
+                      const optAura2 = isSolvedTarget
+                        ? evaluateLiveKanjiAura2(opt.char, save.progress[opt.char])
+                        : null;
+                      const optDom =
+                        optAura2 && optAura2.dominantAuraId
+                          ? CONDENSED_ESSENCES[optAura2.dominantAuraId]
+                          : null;
+                      const solvedAccent = optDom?.primaryHex ?? targetAura2Accent;
+
                       return (
                         <FlameInteractiveTile
                           key={opt.char}
@@ -2918,9 +2976,9 @@ export function Mode2Workspace({
                           style={
                             isSolvedTarget
                               ? {
-                                  borderColor: `${optStatus.accentHex}bb`,
-                                  background: `radial-gradient(circle at 50% 35%, ${optStatus.accentHex}30, rgba(16,22,34,0.95) 85%)`,
-                                  boxShadow: `0 0 26px -4px ${optStatus.accentHex}75`,
+                                  borderColor: `${solvedAccent}bb`,
+                                  background: `radial-gradient(circle at 50% 35%, ${solvedAccent}2e, rgba(7,7,11,0.96) 85%)`,
+                                  boxShadow: `0 0 26px -4px ${solvedAccent}75`,
                                 }
                               : undefined
                           }
@@ -2931,25 +2989,27 @@ export function Mode2Workspace({
                           <span className="absolute top-1 left-1.5 text-[9px] font-mono text-white/25 tabular-nums select-none">
                             {idx + 1}
                           </span>
-                          {isSolvedTarget ? (
-                            <LivingKanjiGlyph
-                              char={opt.char}
-                              progress={save.progress[opt.char]}
-                              justEvolved={justBrightened}
-                              className="font-[var(--font-kanji)] text-2xl sm:text-3xl leading-none"
-                            />
-                          ) : (
-                            <span className="font-[var(--font-kanji)] text-2xl sm:text-3xl leading-none" lang="ja">
-                              {opt.char}
-                            </span>
-                          )}
+                          <span
+                            className="font-[var(--font-kanji)] text-2xl sm:text-3xl leading-none"
+                            style={
+                              isSolvedTarget
+                                ? {
+                                    color: '#ffffff',
+                                    textShadow: `0 0 14px ${solvedAccent}cc`,
+                                  }
+                                : undefined
+                            }
+                            lang="ja"
+                          >
+                            {opt.char}
+                          </span>
                           {isSolvedTarget && (
                             <span
-                              className="text-[10px] font-medium truncate max-w-[92%]"
-                              style={{ color: optStatus.accentHex }}
+                              className="text-[10px] font-mono font-medium truncate max-w-[92%]"
+                              style={{ color: optDom?.secondaryHex ?? solvedAccent }}
                             >
-                              {optStatus.auraProfile.isEvolved
-                                ? `${optStatus.auraProfile.badgeSymbol} ${optStatus.auraProfile.badgeTitle}`
+                              {optAura2 && optAura2.activeAuraCount > 0 && optDom
+                                ? `${optDom.name} T${getMaxTier(optAura2.tiers)}`
                                 : opt.meaning}
                             </span>
                           )}
@@ -2965,16 +3025,18 @@ export function Mode2Workspace({
                   </div>
                 </div>
 
-                {/* Post-Round Outcome Reveal (Win OR Loss), Points/Speed/XP & Bayesian Psychometrics */}
+                {/* Post-Round Outcome Reveal (Aura 2.0 Evolving Card + Viterbi HMM + Points/XP) */}
                 {roundEnded && (
                   <div
                     data-testid="mode2-solve-reveal"
                     data-round-outcome={roundLost ? 'lost' : 'won'}
-                    className={`squircle-panel p-5 sm:p-6 space-y-4 animate-pop ${
-                      roundLost ? 'border-[#f06464]/50 bg-[#171117]' : 'border-[#2ec486]/35'
+                    className={`relative squircle-panel p-5 sm:p-6 space-y-4 animate-pop bg-[#060609]/95 ${
+                      roundLost ? 'border-[#f06464]/50' : 'border-white/[0.14]'
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+                    <GlowingEffect targetId="mode2-reveal-panel" targetLabel="Mode 2 · Outcome Card" />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
                       <div
                         className={`flex items-center gap-2 font-semibold ${
                           roundLost ? 'text-[#f87171]' : 'text-[#68e6b0]'
@@ -3045,91 +3107,142 @@ export function Mode2Workspace({
                       </div>
                     </div>
 
-                    {/* Kanji Bayesian Status + Mode 2 Stage XP Bar */}
-                    <div className="rounded-[12px] bg-[#101521] border border-white/[0.07] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                      <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
-                        <span
-                          data-testid="mode2-kanji-psycho-badge"
-                          className="px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold border whitespace-nowrap"
-                          style={{
-                            color: targetPsychometrics.accentHex,
-                            borderColor: `${targetPsychometrics.accentHex}55`,
-                            backgroundColor: `${targetPsychometrics.accentHex}18`,
-                          }}
-                        >
-                          {targetPsychometrics.summaryLine}
-                        </span>
-                        <span className="font-mono text-[11px] text-[#9aa5ba] tabular-nums whitespace-nowrap">
-                          Stage {promoStatus.currentStage} ({promoStatus.stageXp}/{promoStatus.stageXpCap} XP) · S={targetPsychometrics.stabilityDays}d
-                        </span>
-                      </div>
-                      {promoStatus.promotionReady ? (
-                        <button
-                          type="button"
-                          onClick={() => setPromotionModalChar(card.targetChar)}
-                          className="px-2.5 py-1 rounded-[8px] font-semibold text-[#0e1017] bg-[#f5d076] hover:brightness-105 cursor-pointer whitespace-nowrap"
-                        >
-                          Take Type-Bar Promotion Trial
-                        </button>
-                      ) : roundLost ? (
-                        <span className="text-[11px] text-[#fca5a5]">
-                          Lapse recorded · Free Hint restored for next time
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-[#8994a9]">
-                          {lastSolveFeedback?.ratingLabel}
-                        </span>
-                      )}
-                    </div>
-
-                    {evolutionBanner && (
+                    {/* Live Aura 2.0 Evolving Card + Viterbi HMM Telemetry + Sentence Breakdown */}
+                    <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
                       <div
-                        data-testid="mode2-aura-evolution-banner"
-                        className="rounded-[14px] px-4 py-3 bg-[#111928] border flex items-center gap-3 animate-pop"
-                        style={{ borderColor: `${evolutionBanner.accentHex}75` }}
+                        data-testid="mode2-aura2-card"
+                        className="flex flex-col items-center gap-1.5 shrink-0"
                       >
-                        <span
-                          className="text-lg leading-none shrink-0"
-                          style={{ color: evolutionBanner.accentHex }}
-                        >
-                          {evolutionBanner.symbol}
-                        </span>
-                        <div className="min-w-0 text-xs">
-                          <div className="font-semibold text-white">{evolutionBanner.headline}</div>
-                          <div className="text-[#b4bfd2] mt-0.5">{evolutionBanner.detail}</div>
+                        <AuraEvolutionCard
+                          char={card.targetChar}
+                          meaning={card.featuredWordMeaning}
+                          reading={card.featuredWordReading}
+                          tiers={targetAura2.tiers}
+                          tuning={cardTuning}
+                          upgradeBurstKey={cardBurstKey}
+                          width={136}
+                          height={170}
+                        />
+                        <div className="flex flex-wrap items-center justify-center gap-1 text-[10px] font-mono">
+                          <span
+                            data-testid="mode2-viterbi-pill"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-semibold"
+                            style={{
+                              borderColor: `${targetViterbiState.accentHex}55`,
+                              backgroundColor: `${targetViterbiState.accentHex}16`,
+                              color: targetViterbiState.accentHex,
+                            }}
+                          >
+                            <Brain className="w-2.5 h-2.5" />
+                            {targetViterbiState.code} · {targetViterbiState.name}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono text-[#9aa5ba]">
+                          {targetAura2.activeAuraCount > 0 && targetAura2.dominantAuraId ? (
+                            <span
+                              style={{
+                                color: CONDENSED_ESSENCES[targetAura2.dominantAuraId].secondaryHex,
+                              }}
+                            >
+                              {CONDENSED_ESSENCES[targetAura2.dominantAuraId].name} T
+                              {getMaxTier(targetAura2.tiers)}
+                              {targetAura2.activeAuraCount > 1
+                                ? ` +${targetAura2.activeAuraCount - 1}`
+                                : ''}
+                            </span>
+                          ) : (
+                            <span>T0 Hollow Vessel</span>
+                          )}
                         </div>
                       </div>
-                    )}
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-1">
-                        <div className="text-xs text-[#8994a9]">Full Native Japanese</div>
-                        <div className="text-lg sm:text-xl font-[var(--font-jp)] text-white" lang="ja">
-                          {variant.fullNative}
+                      <div className="flex-1 min-w-0 w-full space-y-3">
+                        {/* Kanji Viterbi × Bayesian Status + Mode 2 Stage XP Bar */}
+                        <div className="rounded-[12px] bg-[#07070b] border border-white/[0.09] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                            <span
+                              data-testid="mode2-kanji-psycho-badge"
+                              className="px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold border whitespace-nowrap"
+                              style={{
+                                color: targetPsychometrics.accentHex,
+                                borderColor: `${targetPsychometrics.accentHex}55`,
+                                backgroundColor: `${targetPsychometrics.accentHex}18`,
+                              }}
+                            >
+                              {targetPsychometrics.summaryLine}
+                            </span>
+                            <span className="font-mono text-[11px] text-[#9aa5ba] tabular-nums whitespace-nowrap">
+                              Stage {promoStatus.currentStage} ({promoStatus.stageXp}/{promoStatus.stageXpCap} XP) · S={targetPsychometrics.stabilityDays}d
+                            </span>
+                          </div>
+                          {promoStatus.promotionReady ? (
+                            <button
+                              type="button"
+                              onClick={() => setPromotionModalChar(card.targetChar)}
+                              className="px-2.5 py-1 rounded-[8px] font-semibold text-[#0e1017] bg-[#f5d076] hover:brightness-105 cursor-pointer whitespace-nowrap"
+                            >
+                              Take Type-Bar Promotion Trial
+                            </button>
+                          ) : roundLost ? (
+                            <span className="text-[11px] text-[#fca5a5]">
+                              Lapse recorded · Free Hint restored
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-[#8994a9]">
+                              {lastSolveFeedback?.ratingLabel}
+                            </span>
+                          )}
                         </div>
-                        <div className="text-xs font-[var(--font-jp)] text-[#9bb0d4]" lang="ja">
-                          {variant.fullHiragana}
-                        </div>
-                      </div>
 
-                      <div className="space-y-1">
-                        <div className="text-xs text-[#8994a9]">Natural Meaning &amp; Note</div>
-                        <div className="text-sm sm:text-base text-[#f0f4fa] font-medium">
-                          {variant.english}
-                        </div>
-                        <div className="text-xs text-[#c7b88d] leading-relaxed">
-                          {variant.nuanceNote}
+                        {evolutionBanner && (
+                          <div
+                            data-testid="mode2-aura-evolution-banner"
+                            className="rounded-[12px] px-3.5 py-2.5 bg-[#07070b] border flex items-center gap-2.5 animate-pop"
+                            style={{ borderColor: `${evolutionBanner.accentHex}75` }}
+                          >
+                            <Sparkles
+                              className="w-4 h-4 shrink-0"
+                              style={{ color: evolutionBanner.accentHex }}
+                            />
+                            <div className="min-w-0 text-xs">
+                              <div className="font-semibold text-white">{evolutionBanner.headline}</div>
+                              <div className="text-[#b4bfd2] mt-0.5">{evolutionBanner.detail}</div>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
+                          <div className="space-y-1">
+                            <div className="text-xs text-[#8994a9]">Full Native Japanese</div>
+                            <div className="text-base sm:text-lg font-[var(--font-jp)] text-white" lang="ja">
+                              {variant.fullNative}
+                            </div>
+                            <div className="text-xs font-[var(--font-jp)] text-[#9bb0d4]" lang="ja">
+                              {variant.fullHiragana}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-xs text-[#8994a9]">Natural Meaning &amp; Note</div>
+                            <div className="text-sm text-[#f0f4fa] font-medium">
+                              {variant.english}
+                            </div>
+                            <div className="text-xs text-[#c7b88d] leading-relaxed">
+                              {variant.nuanceNote}
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
                       <button
                         type="button"
                         data-testid="mode2-drill-same-kanji"
                         onClick={() => resetCardState(true)}
-                        className="squircle-btn py-3 px-4 text-sm font-medium text-[#e2e8f0] bg-white/[0.05] hover:bg-white/[0.11] border border-white/12 inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                        className="relative squircle-btn py-3 px-4 text-sm font-medium text-[#e2e8f0] bg-white/[0.05] hover:bg-white/[0.11] border border-white/12 inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                       >
+                        <GlowingEffect targetId="mode2-drill-btn" targetLabel="Mode 2 · Drill Again" />
                         <RotateCcw className="w-4 h-4 text-[#f5d076]" />
                         <span>
                           Drill 「{card.targetChar}」 Again (
@@ -3144,8 +3257,9 @@ export function Mode2Workspace({
                         type="button"
                         data-testid="mode2-next-scene"
                         onClick={handleNext}
-                        className="squircle-btn flex-1 py-3 px-5 text-sm font-semibold text-[#0e1017] bg-gradient-to-r from-[#f5d076] to-[#e5b64c] hover:brightness-105 inline-flex items-center justify-center gap-2 cursor-pointer"
+                        className="relative squircle-btn flex-1 py-3 px-5 text-sm font-semibold text-white bg-white/[0.10] hover:bg-white/[0.18] border border-white/25 hover:border-white/40 inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
                       >
+                        <GlowingEffect targetId="mode2-next-btn" targetLabel="Mode 2 · Next Sentence" />
                         <span>
                           {activeRoundIndex + 1 >= activeTotalRounds
                             ? 'View Graded Session Summary'

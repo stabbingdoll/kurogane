@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, CheckCircle2, Keyboard, ShieldAlert, X } from 'lucide-react';
+import { Award, Brain, CheckCircle2, Keyboard, ShieldAlert, X } from 'lucide-react';
 import { getUnifiedKanjiSummary } from '../data/expansionKanji';
 import { getKanjiByChar } from '../data/kanjiCatalog';
-import { evaluateKanjiAuras } from '../engine/auras';
+import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
+import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
+import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
 import {
   computeMode2PromotionStatus,
   Mode2PromotionValidationResult,
@@ -10,7 +12,7 @@ import {
 } from '../engine/mode2AdaptiveEngine';
 import { PlayerSaveData } from '../types/kanji';
 import { romajiToHiragana } from '../utils/japanese';
-import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
+import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { playSound } from '../engine/soundEngine';
 
 interface Mode2PromotionGateModalProps {
@@ -37,7 +39,10 @@ export function Mode2PromotionGateModal({
 
   const progress = save.progress[targetChar];
   const promo = useMemo(() => computeMode2PromotionStatus(progress), [progress]);
-  const auraProfile = useMemo(() => evaluateKanjiAuras(progress), [progress]);
+  const aura2 = useMemo(() => evaluateLiveKanjiAura2(targetChar, progress), [targetChar, progress]);
+  const vState = COGNITIVE_STATES[aura2.viterbi.currentState];
+  const domEssence = aura2.dominantAuraId ? CONDENSED_ESSENCES[aura2.dominantAuraId] : null;
+  const cardTuning = useMemo(() => loadAura2CardTuning(), []);
   const catalogEntry = useMemo(() => getKanjiByChar(targetChar), [targetChar]);
   const unified = useMemo(() => getUnifiedKanjiSummary(targetChar), [targetChar]);
 
@@ -111,10 +116,10 @@ export function Mode2PromotionGateModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-[20px] bg-[#10141f] border border-white/[0.12] shadow-2xl overflow-hidden"
+        className="w-full max-w-xl rounded-[20px] bg-[#07070b] border border-white/[0.14] shadow-2xl overflow-hidden"
       >
         {/* Header */}
-        <div className="px-6 py-4 bg-[#0d1018] border-b border-white/[0.08] flex items-center justify-between gap-4">
+        <div className="px-6 py-4 bg-[#050508] border-b border-white/[0.08] flex items-center justify-between gap-4">
           <div className="space-y-0.5 min-w-0">
             <div className="text-xs text-[#f5d076] font-medium">
               Mode 2.0 Type-Bar Promotion Trial · Zero Hints
@@ -135,19 +140,47 @@ export function Mode2PromotionGateModal({
 
         {/* Body */}
         <div className="p-6 space-y-5">
-          {/* Kanji Anchor Row */}
+          {/* Kanji Anchor Row (Live Aura 2.0 Card + Viterbi State) */}
           <div className="flex flex-col sm:flex-row items-center gap-5 pb-5 border-b border-white/[0.08]">
-            <KanjiAuraFrame profile={auraProfile} size="md">
-              <div className="w-24 h-24 rounded-[16px] bg-[#151a28] flex items-center justify-center">
-                <LivingKanjiGlyph
-                  char={targetChar}
-                  profile={auraProfile}
-                  className="text-5xl font-semibold text-white"
-                />
-              </div>
-            </KanjiAuraFrame>
+            <div className="shrink-0">
+              <AuraEvolutionCard
+                char={targetChar}
+                meaning={meaningText}
+                tiers={aura2.tiers}
+                tuning={cardTuning}
+                width={116}
+                height={146}
+              />
+            </div>
 
             <div className="flex-1 space-y-1.5 text-center sm:text-left">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5">
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold"
+                  style={{
+                    borderColor: `${vState.accentHex}55`,
+                    backgroundColor: `${vState.accentHex}16`,
+                    color: vState.accentHex,
+                  }}
+                >
+                  <Brain className="w-2.5 h-2.5" />
+                  {vState.code} · {vState.name}
+                </span>
+                {aura2.activeAuraCount > 0 && domEssence ? (
+                  <span
+                    className="px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold"
+                    style={{
+                      borderColor: `${domEssence.primaryHex}55`,
+                      backgroundColor: `${domEssence.primaryHex}18`,
+                      color: domEssence.secondaryHex,
+                    }}
+                  >
+                    {domEssence.name} T{getMaxTier(aura2.tiers)}
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-mono text-[#8d98ad]">T0 Hollow Vessel</span>
+                )}
+              </div>
               <div className="text-xs text-[#9aa5ba] tabular-nums">
                 Current Stage {promo.currentStage} · {promo.stageXp}/{promo.stageXpCap} XP (Capped) ·{' '}
                 {promo.cleanReps} clean reps

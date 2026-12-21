@@ -54,7 +54,8 @@ import {
 } from '../engine/mode2SmartEngine';
 import { computeMode2PromotionStatus } from '../engine/mode2AdaptiveEngine';
 import { PlayerSaveData } from '../types/kanji';
-import { LivingKanjiGlyph } from './KanjiAuraFrame';
+import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
+import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
 
 export interface R2SyncUiState {
   syncing: boolean;
@@ -850,14 +851,22 @@ export function CharacterWorldsFoundation({
                                     );
                                   }
                                   const st = getKanjiVisualStatus(ch, save);
-                                  if (st.auraProfile.isEvolved) {
+                                  if (st.aura2.activeAuraCount > 0 && st.aura2.dominantAuraId) {
+                                    const dom = CONDENSED_ESSENCES[st.aura2.dominantAuraId];
+                                    const vCode = COGNITIVE_STATES[st.aura2.viterbi.currentState].code;
                                     return (
-                                      <LivingKanjiGlyph
+                                      <span
                                         key={cIdx}
-                                        char={ch}
-                                        profile={st.auraProfile}
-                                        className="font-[var(--font-kanji)] text-[19px] px-[1px]"
-                                      />
+                                        title={`Aura 2.0 「${ch}」 · ${dom.name} T${getMaxTier(st.aura2.tiers)} (${st.aura2.activeAuraCount} Auras · ${vCode})`}
+                                        style={{
+                                          color: '#ffffff',
+                                          textShadow: `0 0 12px ${dom.primaryHex}, 0 0 22px ${dom.glowHex}88`,
+                                          textDecorationColor: dom.primaryHex,
+                                        }}
+                                        className="font-[var(--font-kanji)] text-[19px] font-semibold underline decoration-2 underline-offset-4 px-[1px]"
+                                      >
+                                        {ch}
+                                      </span>
                                     );
                                   }
                                   if (st.isKnown) {
