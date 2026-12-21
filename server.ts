@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { StarterCharacterId } from './src/data/characterWorlds/sceneManifest';
@@ -28,6 +29,81 @@ const SAFE_FILENAME_RE = /^[a-z0-9_.-]+\.(webp|jpg|jpeg|png)$/i;
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
+
+  // Dev-only 1-click UI Styler Universal Default Baker (mounted before 64kb JSON limit)
+  if (process.env.NODE_ENV !== 'production') {
+    app.post('/__kurogane/bake-ui-defaults', express.json({ limit: '2mb' }), (req, res) => {
+      try {
+        const body = req.body as {
+          effectsState?: Record<string, unknown>;
+          aura2Tuning?: Record<string, unknown> | null;
+        };
+        if (!body || typeof body !== 'object' || !body.effectsState || typeof body.effectsState !== 'object') {
+          res.status(400).json({ ok: false, error: 'Missing effectsState object.' });
+          return;
+        }
+
+        const targetPath = path.resolve(__dirname, 'src/config/uiStyleDefaults.ts');
+        let prevRevision = 0;
+        if (fs.existsSync(targetPath)) {
+          const existing = fs.readFileSync(targetPath, 'utf8');
+          const match = existing.match(/export const UI_STYLE_DEFAULTS_REVISION\s*=\s*(\d+)/);
+          if (match) {
+            prevRevision = Number(match[1]) || 0;
+          }
+        }
+        const nextRevision = prevRevision + 1;
+
+        const effects = body.effectsState as {
+          glow?: { dark?: { boxes?: Record<string, unknown> }; light?: { boxes?: Record<string, unknown> } };
+          flame?: { boxes?: { dark?: Record<string, unknown>; light?: Record<string, unknown> } };
+        };
+        const lockedBoxesCount =
+          Object.keys(effects.glow?.dark?.boxes ?? {}).length +
+          Object.keys(effects.glow?.light?.boxes ?? {}).length +
+          Object.keys(effects.flame?.boxes?.dark ?? {}).length +
+          Object.keys(effects.flame?.boxes?.light ?? {}).length;
+
+        const auraJson =
+          body.aura2Tuning && typeof body.aura2Tuning === 'object'
+            ? JSON.stringify(body.aura2Tuning, null, 2)
+            : 'null';
+
+        const fileContent = [
+          '/**',
+          ' * Universal Default UI Styler Configuration (Committed to Git & Deployed to All Users).',
+          ' *',
+          ` * Baked from Kurogane UI Effects Studio — Revision #${nextRevision} (${new Date().toISOString()}).`,
+          ' */',
+          "import type { Profile2EffectsState } from '../engine/profile2EffectsStore';",
+          "import type { PrototypeCardTuning } from '../engine/auraEssencePrototype';",
+          '',
+          `export const UI_STYLE_DEFAULTS_REVISION = ${nextRevision};`,
+          '',
+          `export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = ${JSON.stringify(body.effectsState, null, 2)};`,
+          '',
+          `export const BAKED_AURA2_CARD_TUNING: Partial<PrototypeCardTuning> | null = ${auraJson};`,
+          '',
+        ].join('\n');
+
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, fileContent, 'utf8');
+
+        res.json({
+          ok: true,
+          revision: nextRevision,
+          path: 'src/config/uiStyleDefaults.ts',
+          lockedBoxesCount,
+        });
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to bake UI defaults.',
+        });
+      }
+    });
+  }
+
   app.use(express.json({ limit: '64kb' }));
 
   // 1. Safe R2 configuration & connectivity status (never exposes secrets)

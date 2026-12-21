@@ -4,6 +4,7 @@ import {
   Copy,
   Crosshair,
   Flame,
+  Globe,
   GripHorizontal,
   Lock,
   Moon,
@@ -17,6 +18,11 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { UI_STYLE_DEFAULTS_REVISION } from '../../config/uiStyleDefaults';
+import {
+  loadAura2CardTuning,
+  syncAura2TuningRevisionAfterBake,
+} from '../../engine/aura2Engine';
 import { useColorMode } from '../../engine/colorMode';
 import { lockDevMode, useDevModeUnlocked } from '../../engine/devAuth';
 import { playSound } from '../../engine/soundEngine';
@@ -30,6 +36,7 @@ import {
   FLAME_TUNING_PRESETS,
   getEffectiveFlameTuning,
   getEffectiveGlowTuning,
+  getEffectsSnapshot,
   GLOWING_TUNING_PRESETS,
   lockBoxFlame,
   lockBoxGlow,
@@ -39,6 +46,7 @@ import {
   saveCustomGlowPreset,
   saveCustomShaderPreset,
   selectAndInspectBox,
+  syncEffectsRevisionAfterBake,
   unlockBoxFlame,
   unlockBoxGlow,
   updateEffectsRuntime,
@@ -136,6 +144,10 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
   const { state, runtime } = useProfile2Effects();
   const [copiedPreset, setCopiedPreset] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [bakeStatus, setBakeStatus] = useState<{
+    kind: 'idle' | 'saving' | 'success' | 'fallback' | 'error';
+    message: string;
+  }>({ kind: 'idle', message: '' });
   const [shaderPreviewSeq, setShaderPreviewSeq] = useState(0);
   const [presetNameDraft, setPresetNameDraft] = useState('');
 
@@ -368,6 +380,70 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
     }
     setSavedToast(true);
     window.setTimeout(() => setSavedToast(false), 1800);
+  };
+
+  const handleBakeToDefaultBuild = async () => {
+    // First lock/persist any currently active box edit locally
+    if (runtime.editorTab === 'glow' && selectedBoxId && selectedBoxLabel) {
+      lockBoxGlow(activeTheme, selectedBoxId, selectedBoxLabel, activeGlow);
+    } else if (runtime.editorTab === 'flame' && selectedBoxId && selectedBoxLabel) {
+      lockBoxFlame(activeTheme, selectedBoxId, selectedBoxLabel, activeFlame);
+    } else {
+      persistEffectsState(true);
+    }
+
+    const latestEffectsState = getEffectsSnapshot().state;
+    const latestAura2Tuning = loadAura2CardTuning();
+
+    setBakeStatus({ kind: 'saving', message: 'Writing to src/config/uiStyleDefaults.ts…' });
+
+    try {
+      const response = await fetch('/__kurogane/bake-ui-defaults', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          effectsState: latestEffectsState,
+          aura2Tuning: latestAura2Tuning,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const data = (await response.json()) as {
+        ok?: boolean;
+        revision?: number;
+        path?: string;
+        lockedBoxesCount?: number;
+        error?: string;
+      };
+
+      if (!data.ok || typeof data.revision !== 'number') {
+        throw new Error(data.error || 'Unexpected server response');
+      }
+
+      syncEffectsRevisionAfterBake(data.revision);
+      syncAura2TuningRevisionAfterBake(data.revision);
+      playSound('perfect');
+      setBakeStatus({
+        kind: 'success',
+        message: `Baked Rev #${data.revision} to repo (${data.lockedBoxesCount ?? totalLockedCount} locked boxes) — ready to push!`,
+      });
+    } catch {
+      // Production / static hosting has no local Vite middleware: copy full JSON to clipboard cleanly
+      const exportBundle = JSON.stringify(
+        { effectsState: latestEffectsState, aura2Tuning: latestAura2Tuning },
+        null,
+        2
+      );
+      navigator.clipboard?.writeText(exportBundle).catch(() => {});
+      setBakeStatus({
+        kind: 'fallback',
+        message:
+          'Live static site: copied full UI config JSON to clipboard. Open localhost:3000 to write directly to repo.',
+      });
+    }
   };
 
   const handleCopyJson = () => {
@@ -1549,34 +1625,76 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
             </div>
           )}
 
-          {/* Drawer Footer: Explicit Save, Copy JSON & Reset */}
-          <div className="flex items-center gap-1.5 pt-2.5 border-t border-white/[0.09]">
+          {/* Drawer Footer: Local Save, Copy JSON, Reset & 1-Click Universal Default Build Baker */}
+          <div className="space-y-2 pt-2.5 border-t border-white/[0.09]">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="save-ui-editor-settings-btn"
+                onClick={handleSaveAll}
+                data-keep-white="true"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold cursor-pointer"
+              >
+                {savedToast ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                <span>{savedToast ? 'Saved Locally!' : 'Save Local'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyJson}
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-[8px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-xs text-[#e4e4e7] cursor-pointer"
+                title="Copy active tab settings as JSON"
+              >
+                {copiedPreset ? <Check className="w-3.5 h-3.5 text-[#68e6b0]" /> : <Copy className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleResetActiveTab}
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-[8px] bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs text-[#d4d4d8] cursor-pointer"
+                title="Reset current tab to default"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* 1-Click Universal Default Build Baker (writes directly into src/config/uiStyleDefaults.ts) */}
             <button
               type="button"
-              data-testid="save-ui-editor-settings-btn"
-              onClick={handleSaveAll}
+              data-testid="bake-default-build-btn"
+              disabled={bakeStatus.kind === 'saving'}
+              onClick={handleBakeToDefaultBuild}
               data-keep-white="true"
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-[8px] bg-gradient-to-r from-[#059669] to-[#0d9488] hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold shadow-lg shadow-emerald-950/40 cursor-pointer transition-all"
+              title="Writes all Dark/Light glow borders, locked per-box colors, hover lights, shader bursts, and presets into src/config/uiStyleDefaults.ts for all users"
             >
-              {savedToast ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-              <span>{savedToast ? 'Saved!' : 'Save Settings'}</span>
+              {bakeStatus.kind === 'success' ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <Globe className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {bakeStatus.kind === 'saving'
+                  ? 'Saving to Default Build…'
+                  : 'Save to Default Build (All Users)'}
+              </span>
+              <span className="ml-auto font-mono text-[10px] opacity-85">
+                Rev #{UI_STYLE_DEFAULTS_REVISION}
+              </span>
             </button>
-            <button
-              type="button"
-              onClick={handleCopyJson}
-              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-[8px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-xs text-[#e4e4e7] cursor-pointer"
-              title="Copy current settings as JSON"
-            >
-              {copiedPreset ? <Check className="w-3.5 h-3.5 text-[#68e6b0]" /> : <Copy className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={handleResetActiveTab}
-              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-[8px] bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs text-[#d4d4d8] cursor-pointer"
-              title="Reset current tab to default"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
+
+            {bakeStatus.message && (
+              <div
+                data-testid="bake-default-build-status"
+                className={`px-2.5 py-1.5 rounded-[6px] text-[10px] leading-snug border ${
+                  bakeStatus.kind === 'success'
+                    ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                    : bakeStatus.kind === 'fallback'
+                      ? 'bg-amber-500/12 border-amber-400/35 text-amber-200'
+                      : 'bg-white/[0.05] border-white/15 text-[#cbd5e1]'
+                }`}
+              >
+                {bakeStatus.message}
+              </div>
+            )}
           </div>
         </aside>
       )}

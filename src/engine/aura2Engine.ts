@@ -24,6 +24,10 @@ import {
   type PrototypeCardTuning,
   resolveDominantStackColors,
 } from './auraEssencePrototype';
+import {
+  BAKED_AURA2_CARD_TUNING,
+  UI_STYLE_DEFAULTS_REVISION,
+} from '../config/uiStyleDefaults';
 import { MODE2_PSYCHOMETRIC_CONFIG } from './mode2Psychometrics';
 import {
   type CognitiveObservation,
@@ -1011,18 +1015,39 @@ export interface Aura2UpgradeEvent {
 }
 
 const AURA2_TUNING_KEY = 'kurogane_aura_prototype_v4';
+const AURA2_TUNING_REV_KEY = 'kurogane_aura_prototype_rev_v1';
 
-/** Loads the user's persisted Aura 2.0 visual tuning (falls back cleanly to defaults). */
+/** Loads the user's persisted Aura 2.0 visual tuning (auto-adopting newly baked default revisions). */
 export function loadAura2CardTuning(): PrototypeCardTuning {
+  const base: PrototypeCardTuning = {
+    ...DEFAULT_PROTOTYPE_TUNING,
+    ...(BAKED_AURA2_CARD_TUNING ?? {}),
+  };
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return { ...DEFAULT_PROTOTYPE_TUNING };
+      return base;
+    }
+    const savedRev = Number(window.localStorage.getItem(AURA2_TUNING_REV_KEY) ?? '0') || 0;
+    if (BAKED_AURA2_CARD_TUNING && UI_STYLE_DEFAULTS_REVISION > savedRev) {
+      window.localStorage.setItem(AURA2_TUNING_REV_KEY, String(UI_STYLE_DEFAULTS_REVISION));
+      window.localStorage.setItem(AURA2_TUNING_KEY, JSON.stringify(base));
+      return base;
     }
     const raw = window.localStorage.getItem(AURA2_TUNING_KEY);
-    if (!raw) return { ...DEFAULT_PROTOTYPE_TUNING };
-    return { ...DEFAULT_PROTOTYPE_TUNING, ...(JSON.parse(raw) as Partial<PrototypeCardTuning>) };
+    if (!raw) return base;
+    return { ...base, ...(JSON.parse(raw) as Partial<PrototypeCardTuning>) };
   } catch {
-    return { ...DEFAULT_PROTOTYPE_TUNING };
+    return base;
+  }
+}
+
+export function syncAura2TuningRevisionAfterBake(revision: number): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(AURA2_TUNING_REV_KEY, String(revision));
+    }
+  } catch {
+    // ignore
   }
 }
 

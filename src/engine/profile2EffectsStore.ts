@@ -8,6 +8,10 @@ import {
   DEFAULT_NEON_KATAKANA_PALETTE,
   type NeonKatakanaPalette,
 } from '../components/ui/NeonKatakanaPreloader';
+import {
+  BAKED_UI_EFFECTS_STATE,
+  UI_STYLE_DEFAULTS_REVISION,
+} from '../config/uiStyleDefaults';
 
 // ---------------------------------------------------------------------------
 // 1. Glow Border Types & Dual-Theme Defaults
@@ -422,9 +426,60 @@ export interface EffectsUiRuntime {
 }
 
 const EFFECTS_STORAGE_KEY = 'kurogane_profile2_effects_v2';
+const EFFECTS_REVISION_KEY = 'kurogane_profile2_effects_rev_v1';
+
+function mergeEffectsState(
+  base: Profile2EffectsState,
+  override?: Partial<Profile2EffectsState> | null
+): Profile2EffectsState {
+  if (!override) return base;
+  return {
+    glow: {
+      dark: {
+        global: { ...base.glow.dark.global, ...(override.glow?.dark?.global ?? {}) },
+        boxes: { ...base.glow.dark.boxes, ...(override.glow?.dark?.boxes ?? {}) },
+      },
+      light: {
+        global: { ...base.glow.light.global, ...(override.glow?.light?.global ?? {}) },
+        boxes: { ...base.glow.light.boxes, ...(override.glow?.light?.boxes ?? {}) },
+      },
+    },
+    flame: {
+      dark: { ...base.flame.dark, ...(override.flame?.dark ?? {}) },
+      light: { ...base.flame.light, ...(override.flame?.light ?? {}) },
+      boxes: {
+        dark: { ...(base.flame.boxes?.dark ?? {}), ...(override.flame?.boxes?.dark ?? {}) },
+        light: { ...(base.flame.boxes?.light ?? {}), ...(override.flame?.boxes?.light ?? {}) },
+      },
+    },
+    shader: {
+      dark: { ...base.shader.dark, ...(override.shader?.dark ?? {}) },
+      light: { ...base.shader.light, ...(override.shader?.light ?? {}) },
+    },
+    neon: {
+      ...base.neon,
+      ...(override.neon ?? {}),
+      palettes: {
+        dark: { ...base.neon.palettes.dark, ...(override.neon?.palettes?.dark ?? {}) },
+        light: { ...base.neon.palettes.light, ...(override.neon?.palettes?.light ?? {}) },
+      },
+    },
+    customPresets: {
+      glow: Array.isArray(override.customPresets?.glow)
+        ? override.customPresets.glow
+        : base.customPresets.glow,
+      flame: Array.isArray(override.customPresets?.flame)
+        ? override.customPresets.flame
+        : base.customPresets.flame,
+      shader: Array.isArray(override.customPresets?.shader)
+        ? override.customPresets.shader
+        : base.customPresets.shader,
+    },
+  };
+}
 
 export function createDefaultEffectsState(): Profile2EffectsState {
-  return {
+  const baseDefaults: Profile2EffectsState = {
     glow: {
       dark: { global: { ...DEFAULT_GLOW_DARK }, boxes: {} },
       light: { global: { ...DEFAULT_GLOW_LIGHT }, boxes: {} },
@@ -451,52 +506,44 @@ export function createDefaultEffectsState(): Profile2EffectsState {
       shader: [],
     },
   };
+  return mergeEffectsState(baseDefaults, BAKED_UI_EFFECTS_STATE);
+}
+
+/** Called immediately after baking UI defaults into src/config/uiStyleDefaults.ts so local browser stays synced. */
+export function syncEffectsRevisionAfterBake(revision: number): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(EFFECTS_REVISION_KEY, String(revision));
+      window.localStorage.setItem(EFFECTS_STORAGE_KEY, JSON.stringify(currentState));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 function loadInitialState(): Profile2EffectsState {
   const defaults = createDefaultEffectsState();
   try {
     if (typeof window === 'undefined' || !window.localStorage) return defaults;
+
+    // When a newly baked universal default revision is deployed to the live site,
+    // automatically adopt it for returning visitors so everyone sees the updated default build.
+    const savedRev = Number(window.localStorage.getItem(EFFECTS_REVISION_KEY) ?? '0') || 0;
+    if (BAKED_UI_EFFECTS_STATE && UI_STYLE_DEFAULTS_REVISION > savedRev) {
+      window.localStorage.setItem(EFFECTS_REVISION_KEY, String(UI_STYLE_DEFAULTS_REVISION));
+      window.localStorage.setItem(EFFECTS_STORAGE_KEY, JSON.stringify(defaults));
+      return defaults;
+    }
+
     const raw = window.localStorage.getItem(EFFECTS_STORAGE_KEY);
-    if (!raw) return defaults;
+    if (!raw) {
+      if (UI_STYLE_DEFAULTS_REVISION > 0) {
+        window.localStorage.setItem(EFFECTS_REVISION_KEY, String(UI_STYLE_DEFAULTS_REVISION));
+      }
+      return defaults;
+    }
     const parsed = JSON.parse(raw) as Partial<Profile2EffectsState>;
-    return {
-      glow: {
-        dark: {
-          global: { ...defaults.glow.dark.global, ...(parsed.glow?.dark?.global ?? {}) },
-          boxes: parsed.glow?.dark?.boxes ?? {},
-        },
-        light: {
-          global: { ...defaults.glow.light.global, ...(parsed.glow?.light?.global ?? {}) },
-          boxes: parsed.glow?.light?.boxes ?? {},
-        },
-      },
-      flame: {
-        dark: { ...defaults.flame.dark, ...(parsed.flame?.dark ?? {}) },
-        light: { ...defaults.flame.light, ...(parsed.flame?.light ?? {}) },
-        boxes: {
-          dark: parsed.flame?.boxes?.dark ?? {},
-          light: parsed.flame?.boxes?.light ?? {},
-        },
-      },
-      shader: {
-        dark: { ...defaults.shader.dark, ...(parsed.shader?.dark ?? {}) },
-        light: { ...defaults.shader.light, ...(parsed.shader?.light ?? {}) },
-      },
-      neon: {
-        ...defaults.neon,
-        ...(parsed.neon ?? {}),
-        palettes: {
-          dark: { ...defaults.neon.palettes.dark, ...(parsed.neon?.palettes?.dark ?? {}) },
-          light: { ...defaults.neon.palettes.light, ...(parsed.neon?.palettes?.light ?? {}) },
-        },
-      },
-      customPresets: {
-        glow: Array.isArray(parsed.customPresets?.glow) ? parsed.customPresets.glow : [],
-        flame: Array.isArray(parsed.customPresets?.flame) ? parsed.customPresets.flame : [],
-        shader: Array.isArray(parsed.customPresets?.shader) ? parsed.customPresets.shader : [],
-      },
-    };
+    return mergeEffectsState(defaults, parsed);
   } catch {
     return defaults;
   }
