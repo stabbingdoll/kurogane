@@ -131,6 +131,8 @@ export interface SentenceToken {
   text: string;
   /** Hiragana/katakana reading for romaji generation (empty for punctuation) */
   reading: string;
+  /** Optional pre-spaced Hepburn romaji (preserved verbatim for multi-word clauses like "shinchuu ranpu no tsukue de") */
+  romaji?: string;
   /** True if this token is the missing target kanji slot */
   isBlank?: boolean;
   /** True if this token contains non-focused kanji */

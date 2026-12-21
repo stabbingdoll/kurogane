@@ -920,6 +920,163 @@ export function updateShaderForTheme(theme: ResolvedTheme, patch: Partial<Shader
   }));
 }
 
+// ---------------------------------------------------------------------------
+// 6. Global Sync Helpers (Apply motion/speed OR full style across ALL locked
+//    boxes/buttons & themes — automatically persisted & baked by Default Build!)
+// ---------------------------------------------------------------------------
+
+export function applyGlowPatchGlobally(
+  theme: ResolvedTheme,
+  patch: Partial<GlowingEffectTuning>,
+  includeBothThemes = false
+): number {
+  let updatedLocked = 0;
+  const targetThemes: ResolvedTheme[] = includeBothThemes ? ['dark', 'light'] : [theme];
+
+  updateEffectsState((prev) => {
+    const nextGlow = { ...prev.glow };
+    for (const t of targetThemes) {
+      const bucket = prev.glow[t];
+      const nextBoxes: Record<string, LockedBoxGlowEntry> = {};
+      for (const [id, entry] of Object.entries(bucket.boxes)) {
+        updatedLocked += 1;
+        nextBoxes[id] = {
+          ...entry,
+          tuning: { ...entry.tuning, ...patch },
+        };
+      }
+      nextGlow[t] = {
+        global: { ...bucket.global, ...patch },
+        boxes: nextBoxes,
+      };
+    }
+    return { ...prev, glow: nextGlow };
+  });
+
+  return updatedLocked;
+}
+
+export function applyGlowMotionGlobally(
+  theme: ResolvedTheme,
+  source: GlowingEffectTuning,
+  includeBothThemes = false
+): number {
+  const motionPatch: Partial<GlowingEffectTuning> = {
+    enabled: source.enabled,
+    glow: source.glow,
+    blur: source.blur,
+    inactiveZone: source.inactiveZone,
+    proximity: source.proximity,
+    spread: source.spread,
+    movementDuration: source.movementDuration,
+    borderWidth: source.borderWidth,
+  };
+  return applyGlowPatchGlobally(theme, motionPatch, includeBothThemes);
+}
+
+export function applyGlowAllGlobally(
+  theme: ResolvedTheme,
+  source: GlowingEffectTuning,
+  includeBothThemes = false
+): number {
+  return applyGlowPatchGlobally(theme, { ...source }, includeBothThemes);
+}
+
+export function applyFlamePatchGlobally(
+  theme: ResolvedTheme,
+  patch: Partial<FlameTuningParams>,
+  includeBothThemes = false
+): number {
+  let updatedLocked = 0;
+  const targetThemes: ResolvedTheme[] = includeBothThemes ? ['dark', 'light'] : [theme];
+
+  updateEffectsState((prev) => {
+    const prevBoxes = prev.flame.boxes ?? { dark: {}, light: {} };
+    const nextFlame: Profile2EffectsState['flame'] = {
+      dark: prev.flame.dark,
+      light: prev.flame.light,
+      boxes: {
+        dark: prevBoxes.dark ?? {},
+        light: prevBoxes.light ?? {},
+      },
+    };
+
+    for (const t of targetThemes) {
+      nextFlame[t] = { ...prev.flame[t], ...patch };
+      const bucket = prevBoxes[t] ?? {};
+      const nextBucket: Record<string, LockedBoxFlameEntry> = {};
+      for (const [id, entry] of Object.entries(bucket)) {
+        updatedLocked += 1;
+        nextBucket[id] = {
+          ...entry,
+          tuning: { ...entry.tuning, ...patch },
+        };
+      }
+      nextFlame.boxes![t] = nextBucket;
+    }
+
+    return { ...prev, flame: nextFlame };
+  });
+
+  return updatedLocked;
+}
+
+export function applyFlameMotionGlobally(
+  theme: ResolvedTheme,
+  source: FlameTuningParams,
+  includeBothThemes = false
+): number {
+  const motionPatch: Partial<FlameTuningParams> = {
+    enabled: source.enabled,
+    coreSize: source.coreSize,
+    haloWidth: source.haloWidth,
+    haloHeight: source.haloHeight,
+    innerOpacity: source.innerOpacity,
+    edgeOpacity: source.edgeOpacity,
+    blurPx: source.blurPx,
+    fadeDurationMs: source.fadeDurationMs,
+  };
+  return applyFlamePatchGlobally(theme, motionPatch, includeBothThemes);
+}
+
+export function applyFlameAllGlobally(
+  theme: ResolvedTheme,
+  source: FlameTuningParams,
+  includeBothThemes = false
+): number {
+  return applyFlamePatchGlobally(theme, { ...source }, includeBothThemes);
+}
+
+export function applyShaderPatchBothThemes(patch: Partial<ShaderTuningParams>): void {
+  updateEffectsState((prev) => ({
+    ...prev,
+    shader: {
+      dark: { ...prev.shader.dark, ...patch },
+      light: { ...prev.shader.light, ...patch },
+    },
+  }));
+}
+
+export function applyShaderMotionBothThemes(source: ShaderTuningParams): void {
+  const motionPatch: Partial<ShaderTuningParams> = {
+    zoom: source.zoom,
+    cellSize: source.cellSize,
+    speed: source.speed,
+    brightness: source.brightness,
+    lineWidth: source.lineWidth,
+    chromaSplit: source.chromaSplit,
+    contrast: source.contrast,
+    opacity: source.opacity,
+    durationMs: source.durationMs,
+    continuousLoop: source.continuousLoop,
+  };
+  applyShaderPatchBothThemes(motionPatch);
+}
+
+export function applyShaderAllBothThemes(source: ShaderTuningParams): void {
+  applyShaderPatchBothThemes({ ...source });
+}
+
 export function updateNeonConfig(patch: Partial<Omit<NeonKatakanaThemeConfig, 'palettes'>>): void {
   updateEffectsState((prev) => ({
     ...prev,

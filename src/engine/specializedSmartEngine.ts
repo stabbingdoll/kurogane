@@ -374,6 +374,7 @@ function convertBetaCardToContextSentence(
       tokens.push({
         text: tok.kanjiForm,
         reading: tok.hiragana,
+        romaji: tok.romaji,
         isBlank: true,
         isKanji: false,
         isPunct: false,
@@ -390,6 +391,7 @@ function convertBetaCardToContextSentence(
         tokens.push({
           text: tok.kanjiForm,
           reading: tok.hiragana,
+          romaji: tok.romaji,
           isBlank: true,
           isKanji: false,
           isPunct: false,
@@ -426,6 +428,7 @@ function convertBetaCardToContextSentence(
     tokens.push({
       text: tok.kanjiForm,
       reading: tok.hiragana,
+      romaji: tok.romaji,
       isBlank: false,
       isKanji: !tok.isPunct && /[\u4e00-\u9faf]/.test(tok.kanjiForm),
       isPunct: Boolean(tok.isPunct),
@@ -436,13 +439,19 @@ function convertBetaCardToContextSentence(
     return buildSimpleSpecializedSentence(kanji);
   }
 
+  const spacedFullRomaji = variant.tokens
+    .filter((t) => !t.isPunct)
+    .map((t) => (t.romaji && t.romaji.trim()) || kanaToRomaji(t.hiragana))
+    .filter(Boolean)
+    .join(' ');
+
   return {
     id: `spec_m2_${card.id}_${kanji.char}`,
     kanjiChar: kanji.char,
     tokens,
     fullJapanese: variant.fullNative,
     fullHiragana: variant.fullHiragana,
-    fullRomaji: kanaToRomaji(variant.fullHiragana),
+    fullRomaji: spacedFullRomaji || kanaToRomaji(variant.fullHiragana),
     english: variant.english,
     targetReading: card.targetChar === kanji.char ? card.targetReading : kanji.kun[0] || kanji.on[0] || '',
     featuredWord: card.featuredWord,
