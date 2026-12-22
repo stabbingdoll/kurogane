@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Sparkles } from 'lucide-react';
+import { BookOpen, History, Sparkles } from 'lucide-react';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from './data/kanjiCatalog';
+import { synthesizeAiriSessionDebrief } from './engine/airiFormula';
 import {
   getMasteryRankProfileByIndex,
   MasteryRankProfile,
@@ -16,6 +17,7 @@ import {
   selectSpecializedLessonQueue,
 } from './engine/scheduler';
 import {
+  applyAiriMemoryUpdate,
   applyForgeEntryOutcome,
   applyForgeTriggered,
   applyMode1Outcome,
@@ -31,10 +33,14 @@ import {
   loadPlayerSave,
   normalizePlayerSave,
   savePlayerSave,
+  setAiriPreferredOutfit,
 } from './engine/storage';
 import { useColorMode } from './engine/colorMode';
 import { loadSavedUiSkin, saveUiSkin, UiSkinId } from './engine/uiSkin';
 import {
+  AiriDebriefSnapshot,
+  AiriOutfitId,
+  AiriSessionKanjiHighlight,
   ContextSentence,
   GameMode,
   KanjiEntry,
@@ -61,9 +67,11 @@ import { Profile2BlackShader3Hub } from './components/skins/checkpoints/Profile2
 import { Profile2BlackShader4Hub } from './components/skins/checkpoints/Profile2BlackShader4Hub';
 import { Profile2BlackShader5Hub } from './components/skins/checkpoints/Profile2BlackShader5Hub';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
+import { DisplayTweakerToggle } from './components/ui/DisplayTweakerToggle';
 import { GlobalEffectsEditor } from './components/ui/GlobalEffectsEditor';
 import { LiquidGlassFilterDefs } from './components/ui/LiquidButton';
 import { RankUpCelebrationOverlay } from './components/ui/RankUpCelebrationOverlay';
+import { SessionHistoryModal } from './components/ui/SessionHistoryModal';
 
 type ActiveScreen =
   | { view: 'hub' }
@@ -83,6 +91,7 @@ type ActiveScreen =
       mode: GameMode;
       results: RoundResultItem[];
       roundCount: number;
+      airiDebrief?: AiriDebriefSnapshot;
     };
 
 export default function App() {
@@ -95,6 +104,7 @@ export default function App() {
   const [codexChar, setCodexChar] = useState<string | null>(null);
   const [codexTab, setCodexTab] = useState<'kanji' | 'lexicon'>('kanji');
   const [auraShowcaseOpen, setAuraShowcaseOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [rankUpBanner, setRankUpBanner] = useState<{
     fromProfile: MasteryRankProfile;
     toProfile: MasteryRankProfile;
@@ -223,7 +233,7 @@ export default function App() {
 
   // Enter key on hub starts Mode 1 for selected stage
   useEffect(() => {
-    if (screen.view !== 'hub' || codexOpen || auraShowcaseOpen) return;
+    if (screen.view !== 'hub' || codexOpen || auraShowcaseOpen || historyOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement) return;
       if (e.key === 'Enter') {
@@ -233,7 +243,18 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen.view, codexOpen, auraShowcaseOpen, selectedStage, startMode]);
+  }, [screen.view, codexOpen, auraShowcaseOpen, historyOpen, selectedStage, startMode]);
+
+  const handleSelectAiriOutfit = useCallback((outfit: AiriOutfitId) => {
+    setSave((prev) => setAiriPreferredOutfit(prev, outfit));
+  }, []);
+
+  const handleRecordAiriTelemetry = useCallback(
+    (patch: Parameters<typeof applyAiriMemoryUpdate>[1]) => {
+      setSave((prev) => applyAiriMemoryUpdate(prev, patch));
+    },
+    []
+  );
 
   const handleMode1Answer = useCallback(
     (params: {
@@ -324,8 +345,20 @@ export default function App() {
       grade?: string;
       avgMisses?: number;
     }) => {
-      setSave((prev) =>
-        applySessionCompletion(prev, {
+      setSave((prev) => {
+        const debrief = synthesizeAiriSessionDebrief({
+          mode: 'mode2',
+          results: [],
+          grade: params.grade ?? (params.averageScore >= 90 ? 'S' : params.averageScore >= 75 ? 'A' : 'B'),
+          averageScore: params.averageScore,
+          perfectCount: params.perfectCount,
+          lostCount: params.lostCount ?? 0,
+          hintsUsed: 0,
+          fastSlips: 0,
+          outfitId: prev.airiMemory?.preferredOutfit ?? 'tactical_operator',
+          prevSessionAvg: prev.sessions[0]?.averageScore ?? null,
+        });
+        return applySessionCompletion(prev, {
           stage: selectedStage,
           mode: 'mode2',
           rounds: params.rounds,
@@ -336,8 +369,9 @@ export default function App() {
           lostCount: params.lostCount,
           grade: params.grade,
           avgMisses: params.avgMisses,
-        })
-      );
+          airiDebrief: debrief,
+        });
+      });
     },
     [selectedStage]
   );
@@ -353,8 +387,20 @@ export default function App() {
       grade?: string;
       avgMisses?: number;
     }) => {
-      setSave((prev) =>
-        applySessionCompletion(prev, {
+      setSave((prev) => {
+        const debrief = synthesizeAiriSessionDebrief({
+          mode: 'mode2_5',
+          results: [],
+          grade: params.grade ?? (params.averageScore >= 90 ? 'S' : params.averageScore >= 75 ? 'A' : 'B'),
+          averageScore: params.averageScore,
+          perfectCount: params.perfectCount,
+          lostCount: params.lostCount ?? 0,
+          hintsUsed: 0,
+          fastSlips: 0,
+          outfitId: prev.airiMemory?.preferredOutfit ?? 'tactical_operator',
+          prevSessionAvg: prev.sessions[0]?.averageScore ?? null,
+        });
+        return applySessionCompletion(prev, {
           stage: selectedStage,
           mode: 'mode2_5',
           rounds: params.rounds,
@@ -365,8 +411,9 @@ export default function App() {
           lostCount: params.lostCount,
           grade: params.grade,
           avgMisses: params.avgMisses,
-        })
-      );
+          airiDebrief: debrief,
+        });
+      });
     },
     [selectedStage]
   );
@@ -394,14 +441,49 @@ export default function App() {
   );
 
   const handleFinishSession = useCallback(
-    (stage: StageNumber, mode: GameMode, roundCount: number, results: RoundResultItem[]) => {
+    (
+      stage: StageNumber,
+      mode: GameMode,
+      roundCount: number,
+      results: RoundResultItem[],
+      sessionMeta?: {
+        durationSec?: number;
+        hintsUsed?: number;
+        fastSlips?: number;
+        partialCreditCount?: number;
+      }
+    ) => {
       const totalPoints = results.reduce((s, r) => s + r.score, 0);
       const totalXpEarned = results.reduce((s, r) => s + (r.xpEarned ?? 0), 0);
       const averageScore = results.length > 0 ? Math.round(totalPoints / results.length) : 0;
       const perfectThreshold = mode === 'specialized' ? 100 : 95;
       const perfectCount = results.filter((r) => !r.lost && r.score >= perfectThreshold).length;
-      const gradeReport =
-        mode === 'mode1' || mode === 'specialized' ? computeMode1SessionGrade(results) : null;
+      const gradeReport = computeMode1SessionGrade(results);
+      const hintsUsed = sessionMeta?.hintsUsed ?? results.reduce((s, r) => s + r.hintsUsed, 0);
+      const fastSlips = sessionMeta?.fastSlips ?? 0;
+
+      const kanjiHighlights: AiriSessionKanjiHighlight[] = results.slice(0, 20).map((r) => ({
+        char: r.kanji.char,
+        meaning: r.kanji.meaning,
+        score: r.score,
+        wrongAttempts: r.wrongAttempts,
+        hintsUsed: r.hintsUsed,
+        ...(r.lost ? { lost: true } : {}),
+      }));
+
+      const outfitId = save.airiMemory?.preferredOutfit ?? 'tactical_operator';
+      const airiDebrief = synthesizeAiriSessionDebrief({
+        mode,
+        results,
+        grade: gradeReport.grade,
+        averageScore,
+        perfectCount,
+        lostCount: gradeReport.lostCount,
+        hintsUsed,
+        fastSlips,
+        outfitId,
+        prevSessionAvg: save.sessions[0]?.averageScore ?? null,
+      });
 
       setSave((prev) =>
         applySessionCompletion(prev, {
@@ -412,15 +494,21 @@ export default function App() {
           perfectCount,
           totalPoints,
           xpEarned: totalXpEarned,
-          lostCount: gradeReport?.lostCount,
-          grade: gradeReport?.grade,
-          avgMisses: gradeReport?.avgMisses,
+          lostCount: gradeReport.lostCount,
+          grade: gradeReport.grade,
+          avgMisses: gradeReport.avgMisses,
+          durationSec: sessionMeta?.durationSec,
+          hintsUsed,
+          fastSlips,
+          partialCreditCount: sessionMeta?.partialCreditCount,
+          kanjiHighlights,
+          airiDebrief,
         })
       );
 
-      setScreen({ view: 'summary', stage, mode, results, roundCount });
+      setScreen({ view: 'summary', stage, mode, results, roundCount, airiDebrief });
     },
-    []
+    [save.airiMemory?.preferredOutfit, save.sessions]
   );
 
   const handleExportSave = () => {
@@ -505,6 +593,15 @@ export default function App() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setHistoryOpen(true)}
+                className="reflect-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium cursor-pointer"
+              >
+                <History className="w-3.5 h-3.5 text-[#38bdf8]" />
+                <span className="hidden sm:inline">History</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setAuraShowcaseOpen(true)}
                 className="reflect-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium cursor-pointer"
               >
@@ -548,6 +645,7 @@ export default function App() {
                 setCodexOpen(true);
               },
               onOpenAuraShowcase: () => setAuraShowcaseOpen(true),
+              onOpenSessionHistory: () => setHistoryOpen(true),
               onPreviewRankUp: (fromProfile: MasteryRankProfile, toProfile: MasteryRankProfile) =>
                 setRankUpBanner({ fromProfile, toProfile, isPreview: true }),
               activeSkin: uiSkin,
@@ -589,16 +687,23 @@ export default function App() {
             dailyStreak={save.dailyStreak}
             roundCounter={save.roundCounter}
             initialPhase={screen.initialPhase ?? 'setup'}
+            mode2WordMemory={save.mode2WordMemory}
+            airiMemory={save.airiMemory}
+            sessionCount={save.sessions.length}
+            onSelectAiriOutfit={handleSelectAiriOutfit}
+            onRecordAiriTelemetry={handleRecordAiriTelemetry}
+            onOpenSessionHistory={() => setHistoryOpen(true)}
             onChangeStage={setSelectedStage}
             onRecordAnswer={handleMode1Answer}
             onForgeTriggered={handleForgeTriggered}
             onForgeEntry={handleForgeEntry}
-            onFinishSession={(results, finishedStage) =>
+            onFinishSession={(results, finishedStage, meta) =>
               handleFinishSession(
                 finishedStage ?? screen.stage,
                 'mode1',
                 results.length || screen.roundCount,
-                results
+                results,
+                meta
               )
             }
             onExitToMenu={() => setScreen({ view: 'hub' })}
@@ -654,6 +759,9 @@ export default function App() {
             totalXp={save.totalXp}
             dailyStreak={save.dailyStreak}
             strugglingCount={strugglingCount}
+            airiDebrief={screen.airiDebrief}
+            airiOutfit={save.airiMemory?.preferredOutfit ?? 'tactical_operator'}
+            onOpenSessionHistory={() => setHistoryOpen(true)}
             onStartSpecialized={startSpecializedLesson}
             onPlayAgain={() => startMode(screen.stage, screen.mode, screen.roundCount)}
             onReturnToMenu={() => setScreen({ view: 'hub' })}
@@ -688,6 +796,19 @@ export default function App() {
         />
       )}
 
+      {historyOpen && (
+        <SessionHistoryModal
+          save={save}
+          onClose={() => setHistoryOpen(false)}
+          onInspectKanji={(char) => {
+            setHistoryOpen(false);
+            setCodexChar(char);
+            setCodexTab('kanji');
+            setCodexOpen(true);
+          }}
+        />
+      )}
+
       {rankUpBanner && (
         <RankUpCelebrationOverlay
           fromProfile={rankUpBanner.fromProfile}
@@ -695,6 +816,13 @@ export default function App() {
           isPreview={rankUpBanner.isPreview}
           onDismiss={() => setRankUpBanner(null)}
         />
+      )}
+
+      {/* Universal User Display & Kanji Size Tweaker Pill across all inner screens */}
+      {screen.view !== 'hub' && (
+        <div className="fixed bottom-4 left-4 z-40">
+          <DisplayTweakerToggle popoverDirection="up" popoverAlign="left" variant="pill" />
+        </div>
       )}
 
       {/* Persistent In-Editor Studio across Main Menu AND All Kanji Lessons on Profile 2 & Saved Snapshots #2–#5 */}

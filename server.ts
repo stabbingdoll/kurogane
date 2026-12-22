@@ -345,6 +345,62 @@ async function startServer() {
     }
   });
 
+  // 9. Optional live Gemini Ai.ri Hint Refiner (graceful local fallback when GEMINI_API_KEY is unset)
+  app.post('/api/airi/hint', async (req, res) => {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      res.json({ ok: false, fallback: true });
+      return;
+    }
+
+    const char = typeof req.body?.char === 'string' ? req.body.char.slice(0, 4) : '';
+    const baseHint = typeof req.body?.baseHint === 'string' ? req.body.baseHint.slice(0, 420) : '';
+    const forbidden = Array.isArray(req.body?.forbidden)
+      ? req.body.forbidden.filter((x: unknown): x is string => typeof x === 'string').slice(0, 8)
+      : [];
+    const level = req.body?.level === 2 ? 2 : 1;
+
+    if (!char || !baseHint) {
+      res.status(400).json({ ok: false, error: 'Missing char or baseHint.' });
+      return;
+    }
+
+    try {
+      const { GoogleGenAI } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+      const prompt = [
+        `You are Ai.ri Shirokami (白神 アイリ), a concise, deadpan, quietly caring kuudere AI companion (blending Tobiichi Origami's tactical clarity, Tsukiko's dry wit, Kanade's soft brevity, Rei's serenity, and Mashiro's visual intuition).`,
+        `Rewrite this Level ${level} kanji hint for 「${char}」 into ONE crisp, memorable sentence (max 34 words) in clear English with zero robotic tropes ("beep boop", "protocol") and zero hype exclamation marks.`,
+        `STRICT RULE: NEVER include or hint directly at any forbidden answer word: ${forbidden.join(', ')}.`,
+        `Factual seed to preserve: ${baseHint}`,
+        `Return strict JSON: {"jpLead":"short 3-8 char Japanese tag like 「記録照合。」 or ……形、見て","enBody":"concise English hint"}`,
+      ].join('\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.45,
+          maxOutputTokens: 160,
+        },
+      });
+      const text = response.text?.trim() ?? '';
+      const parsed = JSON.parse(text) as { jpLead?: string; enBody?: string };
+      if (!parsed.enBody || typeof parsed.enBody !== 'string') {
+        res.json({ ok: false, fallback: true });
+        return;
+      }
+      res.json({
+        ok: true,
+        jpLead: typeof parsed.jpLead === 'string' ? parsed.jpLead.slice(0, 32) : undefined,
+        enBody: parsed.enBody.trim().slice(0, 280),
+      });
+    } catch {
+      res.json({ ok: false, fallback: true });
+    }
+  });
+
   // Mount Vite middleware in development, or serve built dist/ in production
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

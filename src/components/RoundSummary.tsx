@@ -5,12 +5,18 @@ import {
   Brain,
   CheckCircle2,
   Flame,
+  History,
   RotateCcw,
   Sparkles,
   XCircle,
   Zap,
 } from 'lucide-react';
 import { STAGE_METADATA } from '../data/kanjiCatalog';
+import {
+  AIRI_ARCHETYPE_LABELS,
+  AIRI_MOOD_META,
+  getAiriSpriteUrl,
+} from '../engine/airiFormula';
 import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
 import { getMasteryRank } from '../engine/masteryXp';
@@ -22,7 +28,14 @@ import {
 } from '../engine/scoring';
 import { playGradeSound } from '../engine/soundEngine';
 import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
-import { GameMode, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
+import {
+  AiriDebriefSnapshot,
+  AiriOutfitId,
+  GameMode,
+  KanjiProgress,
+  RoundResultItem,
+  StageNumber,
+} from '../types/kanji';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import GlowingEffect from './ui/GlowingEffect';
 
@@ -34,6 +47,9 @@ interface RoundSummaryProps {
   totalXp: number;
   dailyStreak: number;
   strugglingCount?: number;
+  airiDebrief?: AiriDebriefSnapshot;
+  airiOutfit?: AiriOutfitId;
+  onOpenSessionHistory?: () => void;
   onStartSpecialized?: () => void;
   onPlayAgain: () => void;
   onReturnToMenu: () => void;
@@ -56,6 +72,9 @@ export function RoundSummary({
   totalXp,
   dailyStreak,
   strugglingCount = 0,
+  airiDebrief,
+  airiOutfit = 'tactical_operator',
+  onOpenSessionHistory,
   onStartSpecialized,
   onPlayAgain,
   onReturnToMenu,
@@ -198,6 +217,83 @@ export function RoundSummary({
             )}
           </div>
         </div>
+
+        {/* Project Ai.ri Saved Session Debrief Card */}
+        {airiDebrief && (
+          <div
+            data-testid="round-summary-airi-debrief"
+            className="relative rounded-[16px] border border-[#38bdf8]/30 bg-[#070b14]/95 p-4 flex flex-col sm:flex-row items-center sm:items-start justify-between gap-4"
+          >
+            <GlowingEffect targetId="summary-airi-debrief" targetLabel="Session Report · Ai.ri Debrief" />
+            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-3.5 min-w-0 flex-1">
+              <div
+                className="relative shrink-0 flex items-center justify-center transition-[width,height] duration-200"
+                style={{
+                  width: 'clamp(92px, calc(6.75rem * var(--kurogane-chibi-scale, 1)), 176px)',
+                  height: 'clamp(92px, calc(6.75rem * var(--kurogane-chibi-scale, 1)), 176px)',
+                }}
+              >
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-1 rounded-full blur-lg"
+                  style={{ background: AIRI_MOOD_META[airiDebrief.mood].auraColor }}
+                />
+                <img
+                  src={getAiriSpriteUrl(airiDebrief.outfitId ?? airiOutfit, airiDebrief.mood)}
+                  alt="Ai.ri session debrief chibi"
+                  className={`relative z-10 w-full h-full object-contain ${AIRI_MOOD_META[airiDebrief.mood].animClass}`}
+                />
+              </div>
+              <div className="min-w-0 flex-1 text-center sm:text-left space-y-1">
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                  <span className="font-[var(--font-jp)] text-xs font-semibold text-white" lang="ja">
+                    白神 アイリ · Ai.ri Debrief
+                  </span>
+                  {airiDebrief.tag && (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] font-mono border"
+                      style={{
+                        borderColor: `${AIRI_MOOD_META[airiDebrief.mood].accentHex}50`,
+                        backgroundColor: `${AIRI_MOOD_META[airiDebrief.mood].accentHex}15`,
+                        color: AIRI_MOOD_META[airiDebrief.mood].accentHex,
+                      }}
+                    >
+                      {airiDebrief.tag}
+                    </span>
+                  )}
+                  <span
+                    className="text-[10px] font-mono opacity-75"
+                    style={{ color: AIRI_ARCHETYPE_LABELS[airiDebrief.archetype].color }}
+                  >
+                    {AIRI_ARCHETYPE_LABELS[airiDebrief.archetype].name}
+                  </span>
+                </div>
+                <div
+                  className="font-[var(--font-jp)] text-sm font-semibold"
+                  style={{ color: AIRI_MOOD_META[airiDebrief.mood].accentHex }}
+                  lang="ja"
+                >
+                  {airiDebrief.jpLead}
+                </div>
+                <p className="text-xs sm:text-sm text-[#d7dfec] leading-relaxed">
+                  {airiDebrief.enBody}
+                </p>
+              </div>
+            </div>
+
+            {onOpenSessionHistory && (
+              <button
+                type="button"
+                data-testid="summary-open-history-btn"
+                onClick={onOpenSessionHistory}
+                className="squircle-btn shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#38bdf8]/12 hover:bg-[#38bdf8]/22 border border-[#38bdf8]/35 text-[#7dd3fc] whitespace-nowrap cursor-pointer"
+              >
+                <History className="w-3.5 h-3.5" />
+                Session History
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Key Metrics Strip (Obsidian Noir + Glowing Borders) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">

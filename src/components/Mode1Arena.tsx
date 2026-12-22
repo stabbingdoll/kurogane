@@ -19,7 +19,20 @@ import {
   Zap,
 } from 'lucide-react';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
-import { buildMode1Hints, getUnifiedReadings } from '../data/sentenceEngine';
+import { getUnifiedReadings } from '../data/sentenceEngine';
+import {
+  AIRI_OUTFITS,
+  type AiriCardContext,
+  type AiriSpeechPacket,
+  buildSpoilerFilter,
+  getAiriSpriteUrl,
+  synthesizeAiriCardGreeting,
+  synthesizeAiriForgeReaction,
+  synthesizeAiriHesitationNudge,
+  synthesizeAiriLiveHint,
+  synthesizeAiriResolveReaction,
+  synthesizeAiriWrongReaction,
+} from '../engine/airiFormula';
 import {
   type Aura2KanjiEvaluation,
   type Aura2UpgradeEvent,
@@ -59,14 +72,18 @@ import {
 } from '../engine/soundEngine';
 import { ForgeAcceptedEntry, predictGoldenForgeTrigger } from '../engine/typingForge';
 import {
+  AiriMemoryProfile,
+  AiriOutfitId,
   KanjiEntry,
   KanjiProgress,
   MasteryXpBreakdown,
+  Mode2WordMemory,
   RoundResultItem,
   StageNumber,
 } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { GoldenTypingBar } from './GoldenTypingBar';
+import { AiriCompanion } from './ui/AiriCompanion';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { FlameButton, FlameInteractiveTile } from './ui/FlameButton';
 import GlowingEffect from './ui/GlowingEffect';
@@ -80,6 +97,19 @@ interface Mode1ArenaProps {
   roundCounter: number;
   /** Opens pre-game customizer by default; set 'playing' for ?autostart=1 or Play Again */
   initialPhase?: 'setup' | 'playing';
+  mode2WordMemory?: Record<string, Mode2WordMemory>;
+  airiMemory?: AiriMemoryProfile;
+  sessionCount?: number;
+  onSelectAiriOutfit?: (outfit: AiriOutfitId) => void;
+  onRecordAiriTelemetry?: (patch: {
+    hintsDelta?: number;
+    fastSlipsDelta?: number;
+    hesitationsDelta?: number;
+    cleanStreak?: number;
+    phraseUsed?: string;
+    confusionPair?: { char: string; confusedWith: string };
+  }) => void;
+  onOpenSessionHistory?: () => void;
   onChangeStage?: (stage: StageNumber) => void;
   onRecordAnswer: (params: {
     char: string;
@@ -104,7 +134,16 @@ interface Mode1ArenaProps {
     xpAwarded: number;
     isPerfectScript: boolean;
   }) => void;
-  onFinishSession: (results: RoundResultItem[], activeStage?: StageNumber) => void;
+  onFinishSession: (
+    results: RoundResultItem[],
+    activeStage?: StageNumber,
+    meta?: {
+      durationSec: number;
+      hintsUsed: number;
+      fastSlips: number;
+      partialCreditCount: number;
+    }
+  ) => void;
   onExitToMenu: () => void;
 }
 
@@ -115,6 +154,12 @@ export function Mode1Arena({
   dailyStreak,
   roundCounter,
   initialPhase = 'setup',
+  mode2WordMemory,
+  airiMemory,
+  sessionCount = 0,
+  onSelectAiriOutfit,
+  onRecordAiriTelemetry,
+  onOpenSessionHistory,
   onChangeStage,
   onRecordAnswer,
   onForgeTriggered,
@@ -163,10 +208,33 @@ export function Mode1Arena({
   const prevAura2Ref = useRef<Aura2KanjiEvaluation | null>(null);
   const cardTuning = useMemo(() => loadAura2CardTuning(), []);
 
+  // Project Ai.ri Live Companion & Telemetry state
+  const [localAiriOutfit, setLocalAiriOutfit] = useState<AiriOutfitId>(
+    airiMemory?.preferredOutfit ?? 'tactical_operator'
+  );
+  const activeAiriOutfit = airiMemory?.preferredOutfit ?? localAiriOutfit;
+  const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket | null>(null);
+  const [airiNonce, setAiriNonce] = useState(0);
+  const [revealedHintTexts, setRevealedHintTexts] = useState<string[]>([]);
+  const [aiEnhancedTag, setAiEnhancedTag] = useState(false);
+
+  const sessionStartRef = useRef<number>(Date.now());
+  const sessionFastSlipsRef = useRef<number>(0);
+  const lastActivityRef = useRef<number>(Date.now());
+  const hesitationFiredRef = useRef<boolean>(false);
+  const serverGeminiAvailableRef = useRef<boolean | null>(null);
+  const hintAbortRef = useRef<AbortController | null>(null);
   const questionStartRef = useRef<number>(Date.now());
   const lossStreakRef = useRef<number>(0);
   const progressMapRef = useRef(progressMap);
   progressMapRef.current = progressMap;
+  const airiMemoryRef = useRef(airiMemory);
+  airiMemoryRef.current = airiMemory;
+
+  const handleSelectAiriOutfit = (next: AiriOutfitId) => {
+    setLocalAiriOutfit(next);
+    onSelectAiriOutfit?.(next);
+  };
 
   const stageMeta = STAGE_METADATA[activeStage];
   const stagePool = KANJI_BY_STAGE[activeStage];
@@ -214,6 +282,8 @@ export function Mode1Arena({
     setResults([]);
     setLiveCombo(0);
     setForgeTriggersInRound(0);
+    sessionStartRef.current = Date.now();
+    sessionFastSlipsRef.current = 0;
     resetQuestionState();
     setPhase('playing');
   };
@@ -275,17 +345,22 @@ export function Mode1Arena({
       setCardBurstKey((k) => k + 1);
       prevAura2Ref.current = currentAura2;
       playAuraUnlockSound(upgrade.isRare);
+      setAiriSpeech((prev) => ({
+        mood: 'sparkle_surge',
+        archetype: 'mashiro',
+        jpLead: '……きれい。共鳴を確認。',
+        enBody: `${upgrade.headline}. 「${currentKanji.char}」 (${currentKanji.meaning}) just evolved.`,
+        tag: 'Aura Evolution',
+        contextClass: prev?.contextClass ?? 'steady_climb',
+      }));
+      setAiriNonce((n) => n + 1);
     }
   }, [phase, currentKanji, currentAura2]);
 
   const choices = question?.choices ?? [];
   const isSelectAll = question?.variant === 'select-all';
   const targetMeanings = question?.targetMeanings ?? (currentKanji ? [currentKanji.meaning] : []);
-
-  const hints = useMemo(() => {
-    if (!currentKanji) return ['', ''] as [string, string];
-    return buildMode1Hints(currentKanji, targetMeanings);
-  }, [currentKanji, targetMeanings]);
+  const sessionEarlierChars = useMemo(() => results.map((r) => r.kanji.char), [results]);
 
   const unifiedReadings = useMemo(() => {
     if (!currentKanji) return [];
@@ -300,12 +375,171 @@ export function Mode1Arena({
   const hintsAllowed = config.difficulty !== 'hard';
   const giveUpUnlocked = config.difficulty === 'guided' || hasAttemptedOnce;
 
+  const buildAiriContext = (overrides?: Partial<AiriCardContext>): AiriCardContext | null => {
+    if (!currentKanji) return null;
+    return {
+      kanji: currentKanji,
+      progress: progressMapRef.current[currentKanji.char],
+      choices,
+      targetMeanings,
+      wrongChoices,
+      lockedCorrectMulti,
+      isSelectAll,
+      hintsRevealed,
+      attemptsLeft,
+      maxAttempts,
+      liveCombo,
+      lossStreak: lossStreakRef.current,
+      sessionEarlierChars,
+      mode2WordMemory,
+      airiMemory: airiMemoryRef.current,
+      cardIndex: index,
+      ...overrides,
+    };
+  };
+
+  // Fire Ai.ri's live-board & history-aware greeting whenever a new card appears
+  useEffect(() => {
+    if (phase !== 'playing' || !currentKanji || !question) return;
+    const ctx: AiriCardContext = {
+      kanji: currentKanji,
+      progress: progressMapRef.current[currentKanji.char],
+      choices: question.choices,
+      targetMeanings: question.targetMeanings,
+      wrongChoices: [],
+      lockedCorrectMulti: [],
+      isSelectAll: question.variant === 'select-all',
+      hintsRevealed: 0,
+      attemptsLeft: maxAttempts,
+      maxAttempts,
+      liveCombo,
+      lossStreak: lossStreakRef.current,
+      sessionEarlierChars: results.map((r) => r.kanji.char),
+      mode2WordMemory,
+      airiMemory: airiMemoryRef.current,
+      cardIndex: index,
+    };
+    const greeting = synthesizeAiriCardGreeting(ctx);
+    setAiriSpeech(greeting);
+    setAiriNonce((n) => n + 1);
+    setRevealedHintTexts([]);
+    setAiEnhancedTag(false);
+    lastActivityRef.current = Date.now();
+    hesitationFiredRef.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, currentKanji?.char, index, question]);
+
+  // Passive hesitation watcher: if user pauses >9.5s (or >7.5s mid Select-All), Ai.ri gently offers a hint
+  useEffect(() => {
+    if (phase !== 'playing' || resolved || !currentKanji || !question) return;
+    const delayMs = isSelectAll && lockedCorrectMulti.length > 0 ? 7500 : 9500;
+    const timer = window.setTimeout(() => {
+      if (hesitationFiredRef.current) return;
+      hesitationFiredRef.current = true;
+      const ctx = buildAiriContext();
+      if (!ctx) return;
+      const elapsedSec = Math.max(7, (Date.now() - questionStartRef.current) / 1000);
+      const nudge = synthesizeAiriHesitationNudge(ctx, elapsedSec);
+      setAiriSpeech(nudge);
+      setAiriNonce((n) => n + 1);
+      onRecordAiriTelemetry?.({ hesitationsDelta: 1, phraseUsed: nudge.jpLead });
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, resolved, currentKanji?.char, index, wrongAttemptCount, hintsRevealed, lockedCorrectMulti.length]);
+
+  const triggerAiriHint = (
+    overrideCtx?: Partial<AiriCardContext>,
+    updateBubble = true
+  ) => {
+    if (!hintsAllowed || !currentKanji) return;
+    const nextLevelNum = Math.min(2, hintsRevealed + 1);
+    if (nextLevelNum <= hintsRevealed) return;
+    const level = nextLevelNum as 1 | 2;
+    const ctx = buildAiriContext({ hintsRevealed: level, ...overrideCtx });
+    if (!ctx) return;
+
+    const hintResult = synthesizeAiriLiveHint(ctx, level);
+    setHintsRevealed(level);
+    setRevealedHintTexts((prev) => {
+      const next = [...prev];
+      next[level - 1] = hintResult.hintText;
+      return next;
+    });
+    lastActivityRef.current = Date.now();
+    hesitationFiredRef.current = false;
+    onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: hintResult.speech.jpLead });
+
+    if (updateBubble) {
+      setAiriSpeech(hintResult.speech);
+      setAiriNonce((n) => n + 1);
+
+      // Optional non-blocking live Gemini enhancement (auto-skips after first fallback response)
+      if (serverGeminiAvailableRef.current !== false) {
+        hintAbortRef.current?.abort();
+        const controller = new AbortController();
+        hintAbortRef.current = controller;
+        const cardCharAtRequest = currentKanji.char;
+        const cardIdxAtRequest = index;
+        const spoiler = buildSpoilerFilter(currentKanji, targetMeanings);
+        fetch('/api/airi/hint', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            char: currentKanji.char,
+            jlpt: currentKanji.jlpt,
+            strokes: currentKanji.strokes,
+            level,
+            baseHint: hintResult.hintText,
+            wrongChoices: ctx.wrongChoices,
+            lockedCorrect: ctx.lockedCorrectMulti,
+            isSelectAll: ctx.isSelectAll,
+            forbidden: [currentKanji.meaning, ...targetMeanings],
+          }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: { ok?: boolean; fallback?: boolean; jpLead?: string; enBody?: string } | null) => {
+            if (!data || data.fallback) {
+              serverGeminiAvailableRef.current = false;
+              return;
+            }
+            if (
+              !data.ok ||
+              !data.enBody ||
+              currentKanji.char !== cardCharAtRequest ||
+              index !== cardIdxAtRequest ||
+              spoiler.hasLeak(data.enBody)
+            ) {
+              return;
+            }
+            serverGeminiAvailableRef.current = true;
+            setAiEnhancedTag(true);
+            setAiriSpeech((curr) =>
+              curr
+                ? {
+                    ...curr,
+                    jpLead: data.jpLead || curr.jpLead,
+                    enBody: data.enBody!,
+                  }
+                : curr
+            );
+          })
+          .catch(() => {
+            // Local deterministic Ai.ri Formula already rendered instantly
+          });
+      }
+    }
+  };
+
   const resetQuestionState = () => {
     setWrongChoices([]);
     setSelectedMulti([]);
     setLockedCorrectMulti([]);
     setMultiWrongSubmits(0);
     setHintsRevealed(0);
+    setRevealedHintTexts([]);
+    setAiEnhancedTag(false);
     setUsedIDontKnow(false);
     setShowIDontKnowPrompt(false);
     setLastWrongShake(null);
@@ -315,6 +549,8 @@ export function Mode1Arena({
     setForgeSessionXp(0);
     setEvolutionEvent(null);
     questionStartRef.current = Date.now();
+    lastActivityRef.current = Date.now();
+    hesitationFiredRef.current = false;
   };
 
   const finalizeQuestion = (params: {
@@ -425,6 +661,14 @@ export function Mode1Arena({
       (prevProgress?.correctCount ?? 0) + 1 >= 5 &&
       evaluation.totalScore >= 90;
 
+    const wasSlumpingBefore = lossStreakRef.current >= 2;
+    const nextComboForAiri =
+      evaluation.lost || isPartialCredit
+        ? 0
+        : params.wrongAttempts === 0
+          ? liveCombo + 1
+          : 0;
+
     // Dynamic MiSide × Frutiger Aero acoustic choreography!
     if (evaluation.lost) {
       setLiveCombo(0);
@@ -530,11 +774,35 @@ export function Mode1Arena({
       totalCardsInRound: activeQueue.length,
     });
 
+    // Live Ai.ri Resolve Reaction & Telemetry
+    const resolveAiriCtx = buildAiriContext({ hintsRevealed: params.hintsUsed });
+    if (resolveAiriCtx) {
+      const resolveSpeech = synthesizeAiriResolveReaction(resolveAiriCtx, {
+        lost: evaluation.lost,
+        gaveUp: evaluation.gaveUp,
+        partialCredit: isPartialCredit,
+        matchedCount: isPartialCredit ? matchedMeanings.length : undefined,
+        wrongAttempts: params.wrongAttempts,
+        hintsUsed: params.hintsUsed,
+        speedBonus: evaluation.speedBonus,
+        nextCombo: nextComboForAiri,
+        wasSlumping: wasSlumpingBefore,
+      });
+      setAiriSpeech(resolveSpeech);
+      setAiriNonce((n) => n + 1);
+      onRecordAiriTelemetry?.({
+        cleanStreak: nextComboForAiri,
+        phraseUsed: resolveSpeech.jpLead,
+      });
+    }
+
     if (forgePrediction.shouldTrigger) {
       setForgeActive(true);
       setForgeTriggersInRound((c) => c + 1);
       onForgeTriggered(currentKanji.char);
       window.setTimeout(() => playSound('forgeOpen'), 420);
+      setAiriSpeech(synthesizeAiriForgeReaction(currentKanji));
+      setAiriNonce((n) => n + 1);
     }
 
     setResults((prev) => [
@@ -572,6 +840,8 @@ export function Mode1Arena({
     });
 
     setForgeSessionXp((prev) => prev + entry.xpAwarded);
+    setAiriSpeech(synthesizeAiriForgeReaction(currentKanji, entry.displayText));
+    setAiriNonce((n) => n + 1);
     setResults((prev) => {
       if (prev.length === 0) return prev;
       const next = [...prev];
@@ -633,8 +903,40 @@ export function Mode1Arena({
       }
 
       playSound('wrong');
-      if (hintsAllowed && hintsRevealed < 2) {
-        setHintsRevealed((prev) => Math.min(2, prev + 1));
+      const elapsedSinceCardMs = Date.now() - questionStartRef.current;
+      const wasFastSlip = elapsedSinceCardMs < 1300 && wrongChoices.length === 0;
+      if (wasFastSlip) {
+        sessionFastSlipsRef.current += 1;
+      }
+      lastActivityRef.current = Date.now();
+      hesitationFiredRef.current = false;
+
+      const nextAttemptsLeft = Math.max(0, maxAttempts - nextWrong.length);
+      const willAutoHint = hintsAllowed && hintsRevealed < 2;
+      if (willAutoHint) {
+        triggerAiriHint(
+          { wrongChoices: nextWrong, attemptsLeft: nextAttemptsLeft },
+          false
+        );
+      }
+      const wrongCtx = buildAiriContext({
+        wrongChoices: nextWrong,
+        attemptsLeft: nextAttemptsLeft,
+        hintsRevealed: willAutoHint ? Math.min(2, hintsRevealed + 1) : hintsRevealed,
+      });
+      if (wrongCtx) {
+        const reaction = synthesizeAiriWrongReaction(wrongCtx, {
+          clickedChoice: choice,
+          elapsedSinceCardMs,
+          wasFastSlip,
+        });
+        setAiriSpeech(reaction);
+        setAiriNonce((n) => n + 1);
+        onRecordAiriTelemetry?.({
+          fastSlipsDelta: wasFastSlip ? 1 : 0,
+          phraseUsed: reaction.jpLead,
+          confusionPair: { char: currentKanji.char, confusedWith: choice },
+        });
       }
     }
   };
@@ -689,8 +991,49 @@ export function Mode1Arena({
     } else {
       playSound('wrong');
     }
-    if (hintsAllowed && hintsRevealed < 2) {
-      setHintsRevealed((prev) => Math.min(2, prev + 1));
+    const elapsedSinceCardMs = Date.now() - questionStartRef.current;
+    const wasFastSlip = elapsedSinceCardMs < 1300 && newlyWrong.length > 0 && multiWrongSubmits === 0;
+    if (wasFastSlip) {
+      sessionFastSlipsRef.current += 1;
+    }
+    lastActivityRef.current = Date.now();
+    hesitationFiredRef.current = false;
+
+    const mergedWrong = Array.from(new Set([...wrongChoices, ...newlyWrong]));
+    const nextAttemptsLeft = Math.max(0, maxAttempts - nextMisses);
+    const willAutoHint = hintsAllowed && hintsRevealed < 2;
+    if (willAutoHint) {
+      triggerAiriHint(
+        {
+          wrongChoices: mergedWrong,
+          lockedCorrectMulti: newlyRight,
+          attemptsLeft: nextAttemptsLeft,
+        },
+        false
+      );
+    }
+    const multiCtx = buildAiriContext({
+      wrongChoices: mergedWrong,
+      lockedCorrectMulti: newlyRight,
+      attemptsLeft: nextAttemptsLeft,
+      hintsRevealed: willAutoHint ? Math.min(2, hintsRevealed + 1) : hintsRevealed,
+    });
+    if (multiCtx) {
+      const reaction = synthesizeAiriWrongReaction(multiCtx, {
+        clickedChoice: newlyWrong[0] ?? 'incomplete selection',
+        elapsedSinceCardMs,
+        wasFastSlip,
+        lockedNewSelectAllCount: Math.max(0, newlyRight.length - prevLockedCount),
+      });
+      setAiriSpeech(reaction);
+      setAiriNonce((n) => n + 1);
+      onRecordAiriTelemetry?.({
+        fastSlipsDelta: wasFastSlip ? 1 : 0,
+        phraseUsed: reaction.jpLead,
+        ...(newlyWrong[0] && currentKanji
+          ? { confusionPair: { char: currentKanji.char, confusedWith: newlyWrong[0] } }
+          : {}),
+      });
     }
   };
 
@@ -705,7 +1048,7 @@ export function Mode1Arena({
     setShowIDontKnowPrompt(false);
     if (hintsAllowed && hintsRevealed < 2) {
       playSound('hint');
-      setHintsRevealed((prev) => Math.min(2, prev + 1));
+      triggerAiriHint(undefined, true);
     }
   };
 
@@ -725,13 +1068,26 @@ export function Mode1Arena({
     if (resolved || !hintsAllowed || hintsRevealed >= 2) return;
     playSound('hint');
     setShowIDontKnowPrompt(false);
-    setHintsRevealed((prev) => Math.min(2, prev + 1));
+    triggerAiriHint(undefined, true);
   };
 
   const handleNext = () => {
     playSound('uiClick');
+    if (typeof window !== 'undefined' && window.scrollY > 80) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
     if (index + 1 >= activeQueue.length) {
-      onFinishSession(results, activeStage);
+      const durationSec = Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 1000));
+      const hintsUsed = results.reduce((sum, r) => sum + r.hintsUsed, 0);
+      const partialCreditCount = results.filter(
+        (r) => !r.lost && r.questionVariant === 'select-all' && r.ratingLabel.includes('Partial')
+      ).length;
+      onFinishSession(results, activeStage, {
+        durationSec,
+        hintsUsed,
+        fastSlips: sessionFastSlipsRef.current,
+        partialCreditCount,
+      });
     } else {
       setIndex((prev) => prev + 1);
       resetQuestionState();
@@ -1106,13 +1462,20 @@ export function Mode1Arena({
 
           {/* Launch Bar */}
           <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
-            <div className="text-xs font-mono text-[#9aa5ba] space-y-0.5">
-              <div>
-                <strong className="text-white">{stageMeta.title}</strong> · {config.roundCount} rounds ·{' '}
-                {effectiveChoiceCount} choices · {maxAttempts} attempts/card
-              </div>
-              <div className="text-[11px] opacity-80">
-                Real S–F Session Grading · FSRS stability &amp; Bayesian recall update every card
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={getAiriSpriteUrl(activeAiriOutfit, 'idle_deadpan')}
+                alt={`Ai.ri (${AIRI_OUTFITS[activeAiriOutfit].name})`}
+                className="w-12 h-12 object-contain shrink-0 airi-anim-idle"
+              />
+              <div className="text-xs font-mono text-[#9aa5ba] space-y-0.5 min-w-0">
+                <div className="truncate">
+                  <strong className="text-white">{stageMeta.title}</strong> · {config.roundCount} rounds ·{' '}
+                  {effectiveChoiceCount} choices · {maxAttempts} attempts/card
+                </div>
+                <div className="text-[11px] text-[#7dd3fc] truncate">
+                  Ai.ri ({AIRI_OUTFITS[activeAiriOutfit].shortName}) online · Live compound hints, trap alerts &amp; session archive
+                </div>
               </div>
             </div>
 
@@ -1136,9 +1499,9 @@ export function Mode1Arena({
   const resolvedTotalXp = (resolved?.xpBreakdown.totalXp ?? 0) + forgeSessionXp;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 animate-fade-up">
       {/* Compact Gamified Psychometric Session HUD */}
-      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2 mb-4 min-w-0">
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2 mb-2.5 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -1208,7 +1571,7 @@ export function Mode1Arena({
       </div>
 
       {/* Slim Metallic / Neon Progress Rail */}
-      <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden mb-6">
+      <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden mb-4">
         <div
           className="h-full rounded-full transition-all duration-300 ease-out"
           style={{
@@ -1220,10 +1583,10 @@ export function Mode1Arena({
       </div>
 
       {/* Primary Arena Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Live Evolving Viterbi × Aura 2.0 Kanji Card + Telemetry + Guided Hints */}
-        <div className="lg:col-span-5 min-w-0 flex flex-col gap-4">
-          <div className="relative w-full squircle-panel p-5 sm:p-6 flex flex-col items-center text-center bg-[#060609]/95 border border-white/[0.10]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Left: Live Evolving Viterbi × Aura 2.0 Kanji Card + Next Kanji + Lightning Recall Breakdown */}
+        <div className="lg:col-span-5 min-w-0 flex flex-col gap-3">
+          <div className="relative w-full squircle-panel p-4 sm:p-5 flex flex-col items-center text-center bg-[#060609]/95 border border-white/[0.10]">
             <GlowingEffect targetId="mode1-kanji-monolith" targetLabel="Mode 1 · Kanji Card" />
 
             {/* Top Meta + Live Viterbi × FSRS Pill */}
@@ -1259,7 +1622,7 @@ export function Mode1Arena({
               </div>
             </div>
 
-            <div className="text-[11px] text-[#8f99ad] mb-3 flex items-center gap-2">
+            <div className="text-[11px] text-[#8f99ad] mb-2 flex items-center gap-2">
               <span>{currentKanji.category}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">{currentKanji.strokes} strokes</span>
@@ -1268,7 +1631,7 @@ export function Mode1Arena({
             </div>
 
             {/* LIVE EVOLVING AURA 2.0 CARD (Hollow T0 when unseen -> Full Evolving Auras as learned!) */}
-            <div data-testid="active-kanji" lang="ja" className="my-1 flex justify-center">
+            <div data-testid="active-kanji" lang="ja" className="my-0.5 flex justify-center">
               {currentAura2 && (
                 <AuraEvolutionCard
                   char={currentKanji.char}
@@ -1277,14 +1640,14 @@ export function Mode1Arena({
                   tiers={currentAura2.tiers}
                   tuning={cardTuning}
                   upgradeBurstKey={cardBurstKey}
-                  width={244}
-                  height={306}
+                  width={220}
+                  height={274}
                 />
               )}
             </div>
 
             {/* Live Aura Stack + Speed Par Footer */}
-            <div className="text-[11px] text-[#7c869b] mt-3 flex items-center gap-2 flex-wrap justify-center">
+            <div className="text-[11px] text-[#7c869b] mt-2 flex items-center gap-2 flex-wrap justify-center">
               <span>Rank #{currentKanji.freqRank}</span>
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1 font-mono">
@@ -1343,43 +1706,172 @@ export function Mode1Arena({
                 </p>
               </div>
             )}
+
+            {/* Instant Zero-Scroll Next Kanji CTA right underneath the Kanji Card */}
+            {resolved && (
+              <button
+                type="button"
+                data-testid="next-kanji-card-btn"
+                data-sfx="custom"
+                onClick={handleNext}
+                data-keep-white="true"
+                style={{
+                  background: 'linear-gradient(90deg, #38bdf8 0%, #67e8f9 52%, #68e6b0 100%)',
+                  color: '#041019',
+                  boxShadow: '0 0 26px -6px rgba(56, 189, 248, 0.75)',
+                }}
+                className="relative mt-3 w-full rounded-[14px] py-2.5 px-4 font-[var(--font-display)] font-bold text-sm hover:brightness-110 active:scale-[0.98] flex items-center justify-center gap-2 transition-all cursor-pointer animate-pop border border-[#a5f3fc]/60"
+              >
+                <span>
+                  {index + 1 >= activeQueue.length
+                    ? 'Finish Session & View Report'
+                    : forgeActive
+                      ? 'Skip Forge · Next Kanji'
+                      : 'Next Kanji'}
+                </span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+                {!forgeActive && (
+                  <kbd className="hidden sm:inline-block ml-1 px-1.5 py-0.5 rounded bg-black/15 text-[10px] font-mono uppercase tracking-wider text-[#041019]">
+                    Enter
+                  </kbd>
+                )}
+              </button>
+            )}
           </div>
 
-          {hintsRevealed > 0 && (
-            <div className="relative squircle-card p-5 space-y-3 animate-fade-up">
-              <GlowingEffect targetId="mode1-hints-card" targetLabel="Mode 1 · Hints Card" />
-              <div className="flex items-center justify-between text-xs text-[#d9a441]">
-                <span className="font-medium flex items-center gap-1.5">
-                  <Lightbulb className="w-3.5 h-3.5" />
-                  Guided Hints ({hintsRevealed} / 2)
-                </span>
-                {hasAttemptedOnce && !resolved && (
-                  <span className="text-[#9aa5ba] font-mono">
-                    {attemptsLeft} attempt{attemptsLeft === 1 ? '' : 's'} left
-                  </span>
-                )}
+          {/* Instant Psychometric Feedback, Points, XP & Reading Breakdown (Seamlessly nestled directly under the Kanji Card & Next Kanji!) */}
+          {resolved && (
+            <div
+              data-testid="mode1-result-card-panel"
+              className="relative squircle-panel p-4 animate-pop space-y-2.5 bg-[#060609]/95 border border-white/[0.10]"
+            >
+              <GlowingEffect targetId="mode1-result-card" targetLabel="Mode 1 · Result Card" />
+              <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-white/[0.07]">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      data-testid="mode1-result-label"
+                      className={`font-[var(--font-display)] text-base font-semibold ${
+                        resolved.evaluation.lost
+                          ? 'text-[#fb7185]'
+                          : resolved.evaluation.partialCredit
+                            ? 'text-[#fbbf24]'
+                            : resolved.evaluation.tier === 'perfect'
+                              ? 'text-[#68e6b0]'
+                              : 'text-[#e5b355]'
+                      }`}
+                    >
+                      {resolved.evaluation.label}
+                    </span>
+                    <span aria-hidden="true" className="text-[#6d7688]">·</span>
+                    <span
+                      data-testid="mode1-result-pts"
+                      className="font-mono tabular-nums text-xs font-semibold text-[#9ad8ff]"
+                    >
+                      {resolved.evaluation.totalScore} pts
+                    </span>
+                    <span
+                      data-testid="mode1-result-xp"
+                      className="font-mono tabular-nums text-sm font-semibold text-[#f5d076]"
+                    >
+                      +{resolvedTotalXp} XP
+                    </span>
+                    {resolved.evaluation.speedBonus > 0 && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#38bdf8]/16 border border-[#38bdf8]/40 text-[#7dd3fc]">
+                        <Zap className="w-2.5 h-2.5" />
+                        +{resolved.evaluation.speedBonus}
+                      </span>
+                    )}
+                    {resolved.newlyAcquainted && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#34d399]/18 border border-[#34d399]/40 text-[#68e6b0]">
+                        <Sparkles className="w-2.5 h-2.5" />
+                        Acquainted!
+                      </span>
+                    )}
+                    {forgeSessionXp > 0 && (
+                      <span className="font-mono text-[11px] text-[#fde68a]">
+                        (+{forgeSessionXp} Forge)
+                      </span>
+                    )}
+                  </div>
+
+                  {resolved.xpBreakdown.notes.length > 0 && (
+                    <div className="text-[11px] text-[#98a4ba] mt-0.5 leading-snug break-words">
+                      {resolved.xpBreakdown.notes.join(' · ')}
+                    </div>
+                  )}
+
+                  <p className="text-xs text-[#b4bfd2] mt-1 break-words">
+                    Full Meanings:{' '}
+                    <span className="text-white font-medium capitalize">
+                      {currentKanji.allMeanings.join(', ')}
+                    </span>
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowWritingPad((v) => !v)}
+                  className="relative squircle-btn shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[#d5dce8] bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 whitespace-nowrap cursor-pointer"
+                >
+                  <GlowingEffect targetId="mode1-practice-writing-btn" targetLabel="Mode 1 · Practice Writing" />
+                  <PenTool className="w-3 h-3" />
+                  {showWritingPad ? 'Hide Pad' : 'Write'}
+                </button>
               </div>
 
-              <div className="space-y-2.5 text-sm leading-relaxed text-[#d7dfec]">
-                <p>
-                  <span className="font-mono text-xs text-[#d9a441] mr-2">01. </span>
-                  {hints[0]}
-                </p>
-                {hintsRevealed >= 2 && (
-                  <p className="pt-2 border-t border-white/[0.06]">
-                    <span className="font-mono text-xs text-[#d9a441] mr-2">02. </span>
-                    {hints[1]}
-                  </p>
-                )}
-              </div>
+              {!forgeActive && (
+                <>
+                  <div className="text-xs">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-[#8994a9] mb-0.5">
+                      Common Readings
+                    </div>
+                    <div className="text-[#eef2f8] font-[var(--font-jp)] leading-snug break-words" lang="ja">
+                      {unifiedReadings.length > 0
+                        ? unifiedReadings.map((r) => `${r} (${kanaToRomaji(r)})`).join(' · ')
+                        : '—'}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {currentKanji.examples.map((ex, eIdx) => (
+                      <div
+                        key={eIdx}
+                        className="relative min-w-0 rounded-[12px] bg-[#07070b] border border-white/[0.08] px-3 py-2 text-xs"
+                      >
+                        <GlowingEffect targetId="mode1-example-word" targetLabel="Mode 1 · Example Word" />
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                          <span className="text-sm font-[var(--font-jp)] font-semibold text-white" lang="ja">
+                            {ex.word}
+                          </span>
+                          <span className="text-[11px] text-[#9bb0d4] font-[var(--font-jp)] break-all" lang="ja">
+                            {ex.reading}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#8d98ad] mt-0.5 break-words">{ex.english}</div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {showWritingPad && (
+                <div className="pt-3 border-t border-white/[0.07] flex justify-center">
+                  <StrokePracticePad
+                    kanjiChar={currentKanji.char}
+                    targetStrokes={currentKanji.strokes}
+                    compact
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* Right: Scaled Choices + Golden Active Recall Forge + Psychometric Breakdown */}
-        <div className="lg:col-span-7 min-w-0 flex flex-col gap-4">
+        {/* Right: Scaled Choices + Live Ai.ri Companion + Golden Forge */}
+        <div className="lg:col-span-7 min-w-0 flex flex-col gap-3">
           <div
-            className={`relative squircle-panel p-5 sm:p-6 ${
+            className={`relative squircle-panel p-4 sm:p-5 ${
               isSelectAll && !resolved ? 'border-[#f5d076]/40' : ''
             }`}
           >
@@ -1516,6 +2008,59 @@ export function Mode1Arena({
               </div>
             )}
 
+            {/* Instant Zero-Scroll Verdict + Next Kanji Bar right inside the Choices Panel */}
+            {resolved && (
+              <div
+                data-testid="mode1-inline-next-bar"
+                className="mt-4 pt-4 border-t border-white/[0.09] flex flex-wrap items-center justify-between gap-3 animate-pop"
+              >
+                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm min-w-0">
+                  <span
+                    className={`font-[var(--font-display)] font-bold ${
+                      resolved.evaluation.lost
+                        ? 'text-[#fb7185]'
+                        : resolved.evaluation.partialCredit
+                          ? 'text-[#fbbf24]'
+                          : resolved.evaluation.tier === 'perfect'
+                            ? 'text-[#68e6b0]'
+                            : 'text-[#e5b355]'
+                    }`}
+                  >
+                    {resolved.evaluation.label}
+                  </span>
+                  <span aria-hidden="true" className="text-[#6d7688]">·</span>
+                  <span className="font-mono tabular-nums font-semibold text-[#9ad8ff]">
+                    {resolved.evaluation.totalScore} pts
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-[#f5d076]">
+                    +{resolvedTotalXp} XP
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="next-kanji-btn"
+                  data-sfx="custom"
+                  onClick={handleNext}
+                  data-keep-white="true"
+                  style={{
+                    background: 'linear-gradient(90deg, #38bdf8 0%, #67e8f9 52%, #68e6b0 100%)',
+                    color: '#041019',
+                    boxShadow: '0 0 22px -6px rgba(56, 189, 248, 0.72)',
+                  }}
+                  className="relative rounded-[14px] inline-flex items-center gap-2 px-5 py-2.5 font-[var(--font-display)] font-bold text-xs sm:text-sm hover:brightness-110 active:scale-[0.98] whitespace-nowrap cursor-pointer transition-all border border-[#a5f3fc]/60"
+                >
+                  <GlowingEffect targetId="mode1-next-btn" targetLabel="Mode 1 · Next Kanji Button" />
+                  <span>
+                    {index + 1 >= activeQueue.length
+                      ? 'Finish & View Report'
+                      : 'Next Kanji'}
+                  </span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            )}
+
             {/* Psychometric Pretesting Assist Bar (Mandatory First Try Before Give Up!) */}
             {!resolved && (
               <div className="mt-4 pt-4 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-2.5">
@@ -1621,6 +2166,27 @@ export function Mode1Arena({
             )}
           </div>
 
+          {/* LIVE PROJECT AI.RI COMPANION & ZERO-BOILERPLATE AWARE HINT CONSOLE (Above-the-fold right under Choices!) */}
+          {airiSpeech && (
+            <AiriCompanion
+              outfit={activeAiriOutfit}
+              onSelectOutfit={handleSelectAiriOutfit}
+              speech={airiSpeech}
+              reactionNonce={airiNonce}
+              revealedHints={revealedHintTexts}
+              maxHints={2}
+              hintsAllowed={hintsAllowed}
+              canRequestHint={!resolved && hintsAllowed && hintsRevealed < 2}
+              onRequestHint={handleDirectHint}
+              attemptsLeft={attemptsLeft}
+              hasAttemptedOnce={hasAttemptedOnce}
+              resolved={Boolean(resolved)}
+              sessionCount={sessionCount}
+              onOpenSessionHistory={onOpenSessionHistory}
+              aiEnhancedTag={aiEnhancedTag}
+            />
+          )}
+
           {/* GOLDEN ACTIVE RECALL FORGE */}
           {resolved && forgeActive && (
             <GoldenTypingBar
@@ -1630,141 +2196,6 @@ export function Mode1Arena({
               onEntryAccepted={handleForgeAccepted}
               onDone={() => setForgeActive(false)}
             />
-          )}
-
-          {/* Instant Psychometric Feedback, Points, XP & Reading Breakdown */}
-          {resolved && (
-            <div className="relative squircle-panel p-5 animate-pop">
-              <GlowingEffect targetId="mode1-result-card" targetLabel="Mode 1 · Result Card" />
-              <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-white/[0.07]">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      data-testid="mode1-result-label"
-                      className={`font-[var(--font-display)] text-lg font-semibold ${
-                        resolved.evaluation.lost
-                          ? 'text-[#fb7185]'
-                          : resolved.evaluation.partialCredit
-                            ? 'text-[#fbbf24]'
-                            : resolved.evaluation.tier === 'perfect'
-                              ? 'text-[#68e6b0]'
-                              : 'text-[#e5b355]'
-                      }`}
-                    >
-                      {resolved.evaluation.label}
-                    </span>
-                    <span aria-hidden="true" className="text-[#6d7688]">·</span>
-                    <span
-                      data-testid="mode1-result-pts"
-                      className="font-mono tabular-nums text-sm font-semibold text-[#9ad8ff]"
-                    >
-                      {resolved.evaluation.totalScore} pts
-                    </span>
-                    <span
-                      data-testid="mode1-result-xp"
-                      className="font-mono tabular-nums text-base font-semibold text-[#f5d076]"
-                    >
-                      +{resolvedTotalXp} XP
-                    </span>
-                    {resolved.evaluation.speedBonus > 0 && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#38bdf8]/16 border border-[#38bdf8]/40 text-[#7dd3fc]">
-                        <Zap className="w-3 h-3" />
-                        +{resolved.evaluation.speedBonus} Speed
-                      </span>
-                    )}
-                    {resolved.newlyAcquainted && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#34d399]/18 border border-[#34d399]/40 text-[#68e6b0]">
-                        <Sparkles className="w-3 h-3" />
-                        Acquainted!
-                      </span>
-                    )}
-                    {forgeSessionXp > 0 && (
-                      <span className="font-mono text-xs text-[#fde68a]">
-                        (incl. +{forgeSessionXp} Forge)
-                      </span>
-                    )}
-                  </div>
-
-                  {resolved.xpBreakdown.notes.length > 0 && (
-                    <div className="text-xs text-[#98a4ba] mt-0.5 leading-relaxed break-words">
-                      {resolved.xpBreakdown.notes.join(' · ')}
-                    </div>
-                  )}
-
-                  <p className="text-sm text-[#b4bfd2] mt-1.5 break-words">
-                    Full Meanings:{' '}
-                    <span className="text-white font-medium capitalize">
-                      {currentKanji.allMeanings.join(', ')}
-                    </span>
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowWritingPad((v) => !v)}
-                  className="relative squircle-btn shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d5dce8] bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 whitespace-nowrap cursor-pointer"
-                >
-                  <GlowingEffect targetId="mode1-practice-writing-btn" targetLabel="Mode 1 · Practice Writing" />
-                  <PenTool className="w-3.5 h-3.5" />
-                  {showWritingPad ? 'Hide Stroke Pad' : 'Practice Writing'}
-                </button>
-              </div>
-
-              {!forgeActive && (
-                <>
-                  <div className="py-3 text-sm">
-                    <div className="text-xs text-[#8994a9] mb-1">Common Readings</div>
-                    <div className="text-[#eef2f8] font-[var(--font-jp)] leading-relaxed break-words" lang="ja">
-                      {unifiedReadings.length > 0
-                        ? unifiedReadings.map((r) => `${r} (${kanaToRomaji(r)})`).join(' · ')
-                        : '—'}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pb-4">
-                    {currentKanji.examples.map((ex, eIdx) => (
-                      <div
-                        key={eIdx}
-                        className="relative min-w-0 rounded-[14px] bg-[#07070b] border border-white/[0.08] px-3.5 py-2.5 text-xs"
-                      >
-                        <GlowingEffect targetId="mode1-example-word" targetLabel="Mode 1 · Example Word" />
-                        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                          <span className="text-base font-[var(--font-jp)] text-white" lang="ja">
-                            {ex.word}
-                          </span>
-                          <span className="text-[#9bb0d4] font-[var(--font-jp)] break-all" lang="ja">
-                            {ex.reading}
-                          </span>
-                        </div>
-                        <div className="text-[#8d98ad] mt-0.5 break-words">{ex.english}</div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-
-              {showWritingPad && (
-                <div className="py-4 border-t border-white/[0.07] flex justify-center">
-                  <StrokePracticePad
-                    kanjiChar={currentKanji.char}
-                    targetStrokes={currentKanji.strokes}
-                    compact
-                  />
-                </div>
-              )}
-
-              <button
-                type="button"
-                data-testid="next-kanji-btn"
-                data-sfx="custom"
-                onClick={handleNext}
-                className="relative squircle-btn w-full py-3 px-5 font-[var(--font-display)] font-semibold text-sm text-white bg-white/[0.09] hover:bg-white/[0.16] border border-white/25 hover:border-white/40 flex items-center justify-center gap-2 transition-all cursor-pointer"
-              >
-                <GlowingEffect targetId="mode1-next-btn" targetLabel="Mode 1 · Next Kanji Button" />
-                {index + 1 >= activeQueue.length ? 'Finish Session & View S–F Report' : 'Next Kanji'}
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
           )}
         </div>
       </div>

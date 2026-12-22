@@ -577,8 +577,14 @@ export function KurohaChibiMascot({
         />
       </div>
 
-      {/* Frameless Floating Cel-Shaded Chibi Silhouette (NO box, NO border, NO frame) */}
-      <div className="relative mt-4 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center">
+      {/* Frameless Floating Cel-Shaded Chibi Silhouette (NO box, NO border, NO frame — scales with Chibi Size slider!) */}
+      <div
+        className="relative mt-4 flex items-center justify-center transition-[width,height] duration-200"
+        style={{
+          width: 'clamp(132px, calc(10.75rem * var(--kurogane-chibi-scale, 1)), 340px)',
+          height: 'clamp(132px, calc(10.75rem * var(--kurogane-chibi-scale, 1)), 340px)',
+        }}
+      >
         {/* Soft ambient air glow (edge-less, strictly atmospheric) */}
         <div
           aria-hidden="true"

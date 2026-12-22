@@ -2478,7 +2478,178 @@ html[data-theme="light"] body {
   backdrop-filter: blur(8px);
 }
 
+/* =========================================================================
+   USER DISPLAY & KANJI READABILITY TWEAKER (Zoom · Kanji Boost · Hint Scale)
+   ========================================================================= */
+html[data-text-scaled="true"] .text-xs:not([data-fixed-size="true"]),
+html[data-text-scaled="true"] p.text-xs {
+  font-size: calc(0.75rem * var(--kurogane-text-scale, 1));
+}
+html[data-text-scaled="true"] .text-\[13px\]:not([data-fixed-size="true"]) {
+  font-size: calc(0.8125rem * var(--kurogane-text-scale, 1));
+}
+html[data-text-scaled="true"] .text-sm:not([data-fixed-size="true"]) {
+  font-size: calc(0.875rem * var(--kurogane-text-scale, 1));
+}
+html[data-text-scaled="true"] .text-base:not([data-fixed-size="true"]) {
+  font-size: calc(1rem * var(--kurogane-text-scale, 1));
+}
+
+/* Targeted Kanji & Japanese Text Scaling (keeps hero canvas cards untouched) */
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-\[10px\],
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-\[10px\]:not(.font-mono) {
+  font-size: calc(0.625rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-\[11px\],
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-\[11px\]:not(.font-mono) {
+  font-size: calc(0.6875rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-xs,
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-xs:not(.font-mono) {
+  font-size: calc(0.75rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-\[13px\],
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-\[13px\]:not(.font-mono) {
+  font-size: calc(0.8125rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-sm,
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-sm:not(.font-mono) {
+  font-size: calc(0.875rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-base,
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-base:not(.font-mono) {
+  font-size: calc(1rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-lg,
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-lg:not(.font-mono) {
+  font-size: calc(1.125rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-xl,
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-xl:not(.font-mono) {
+  font-size: calc(1.25rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-2xl,
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-2xl:not(.font-mono) {
+  font-size: calc(1.5rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]):not([data-testid="active-kanji"]):not([data-testid="active-kanji"] *).text-3xl,
+html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-3xl:not(.font-mono) {
+  font-size: calc(1.875rem * var(--kurogane-jp-scale, 1));
+}
+html[data-jp-scaled="true"] .kurogane-inline-jp {
+  font-size: calc(1.06em * var(--kurogane-jp-scale, 1));
+}
+
+html[data-crisp-weight="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]) {
+  font-weight: 600;
+}
+
+/* =========================================================================
+   PROJECT AI.RI (白神 アイリ) — 12 ANIME CHIBI EXPRESSION ANIMATIONS
+   ========================================================================= */
+@keyframes airiIdleFloat {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-4px) scale(1.008); }
+}
+
+@keyframes airiScanTilt {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  35% { transform: translateY(-3px) rotate(-1.6deg); }
+  75% { transform: translateY(-2px) rotate(1.2deg); }
+}
+
+@keyframes airiExplainPop {
+  0% { transform: translateY(6px) scale(0.95); }
+  45% { transform: translateY(-5px) scale(1.03); }
+  100% { transform: translateY(-2px) scale(1); }
+}
+
+@keyframes airiTeaseSway {
+  0%, 100% { transform: translateX(0px) rotate(0deg); }
+  40% { transform: translateX(-2px) rotate(-2deg); }
+  80% { transform: translateX(2px) rotate(1.5deg); }
+}
+
+@keyframes airiSweatTremor {
+  0% { transform: translate(0, 0) scale(1); }
+  20% { transform: translate(-3px, -2px) rotate(-2deg); }
+  40% { transform: translate(3px, 0px) rotate(2deg); }
+  60% { transform: translate(-2px, -1px) rotate(-1.2deg); }
+  80% { transform: translate(2px, 0px) rotate(1deg); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+
+@keyframes airiAlertSnap {
+  0% { transform: scale(0.92) translateY(5px); }
+  35% { transform: scale(1.045) translateY(-6px); }
+  70% { transform: scale(0.99) translateY(-1px); }
+  100% { transform: scale(1) translateY(0px); }
+}
+
+@keyframes airiApproveNod {
+  0% { transform: translateY(0px) scale(1); }
+  30% { transform: translateY(4px) scale(0.985, 0.97); }
+  65% { transform: translateY(-4px) scale(1.015); }
+  100% { transform: translateY(0px) scale(1); }
+}
+
+@keyframes airiPraiseBounce {
+  0% { transform: translateY(3px) scale(0.97); }
+  45% { transform: translateY(-6px) scale(1.03) rotate(-1.5deg); }
+  75% { transform: translateY(-1px) scale(1.01) rotate(1deg); }
+  100% { transform: translateY(0px) scale(1) rotate(0deg); }
+}
+
+@keyframes airiSparkleHop {
+  0% { transform: translateY(4px) scale(0.94); }
+  35% { transform: translateY(-9px) scale(1.05); }
+  65% { transform: translateY(-2px) scale(0.99); }
+  85% { transform: translateY(-5px) scale(1.02); }
+  100% { transform: translateY(0px) scale(1); }
+}
+
+@keyframes airiCareDrift {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-4px) rotate(1.1deg); }
+}
+
+@keyframes airiCoffeeSway {
+  0%, 100% { transform: translateY(0px) rotate(-0.8deg); }
+  50% { transform: translateY(-3px) rotate(1.1deg); }
+}
+
+@keyframes airiCuriousTilt {
+  0% { transform: rotate(0deg) translateY(0px); }
+  45% { transform: rotate(-3.2deg) translateY(-4px); }
+  100% { transform: rotate(-1.5deg) translateY(-2px); }
+}
+
+.airi-anim-idle { animation: airiIdleFloat 4.2s ease-in-out infinite; }
+.airi-anim-scan { animation: airiScanTilt 3.2s ease-in-out infinite; }
+.airi-anim-explain { animation: airiExplainPop 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards, airiIdleFloat 4s ease-in-out 0.5s infinite; }
+.airi-anim-tease { animation: airiTeaseSway 3.4s ease-in-out infinite; }
+.airi-anim-sweat { animation: airiSweatTremor 0.52s ease-out 1, airiIdleFloat 4s ease-in-out 0.55s infinite; }
+.airi-anim-alert { animation: airiAlertSnap 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards, airiScanTilt 3.4s ease-in-out 0.45s infinite; }
+.airi-anim-approve { animation: airiApproveNod 0.52s ease-out 1, airiIdleFloat 4.2s ease-in-out 0.55s infinite; }
+.airi-anim-praise { animation: airiPraiseBounce 0.6s cubic-bezier(0.22, 1, 0.36, 1) 1, airiIdleFloat 4s ease-in-out 0.65s infinite; }
+.airi-anim-sparkle { animation: airiSparkleHop 0.72s cubic-bezier(0.22, 1, 0.36, 1) 1, airiIdleFloat 3.6s ease-in-out 0.75s infinite; }
+.airi-anim-care { animation: airiCareDrift 4.6s ease-in-out infinite; }
+.airi-anim-coffee { animation: airiCoffeeSway 4.8s ease-in-out infinite; }
+.airi-anim-curious { animation: airiCuriousTilt 0.5s ease-out forwards, airiIdleFloat 4.2s ease-in-out 0.55s infinite; }
+
 @media (prefers-reduced-motion: reduce) {
+  .airi-anim-idle,
+  .airi-anim-scan,
+  .airi-anim-explain,
+  .airi-anim-tease,
+  .airi-anim-sweat,
+  .airi-anim-alert,
+  .airi-anim-approve,
+  .airi-anim-praise,
+  .airi-anim-sparkle,
+  .airi-anim-care,
+  .airi-anim-coffee,
+  .airi-anim-curious,
   .animate-fade-up,
   .animate-pop,
   .animate-shake,

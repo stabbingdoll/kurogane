@@ -1,4 +1,8 @@
 import {
+  AiriDebriefSnapshot,
+  AiriMemoryProfile,
+  AiriOutfitId,
+  AiriSessionKanjiHighlight,
   GameMode,
   KanjiProgress,
   Mode2AttemptSnapshot,
@@ -57,9 +61,76 @@ function appendViterbiObs(
   return [...existing, compact].slice(-MAX_VITERBI_HISTORY);
 }
 
+const VALID_AIRI_OUTFITS: ReadonlySet<string> = new Set([
+  'tactical_operator',
+  'casual_tech',
+  'white_dress',
+  'cyber_academy',
+  'midnight_lounge',
+]);
+
+export function createDefaultAiriMemory(): AiriMemoryProfile {
+  return {
+    preferredOutfit: 'tactical_operator',
+    totalHintsGiven: 0,
+    totalFastSlips: 0,
+    totalHesitations: 0,
+    lateNightSessions: 0,
+    bestCleanStreak: 0,
+    recentPhrases: [],
+    recurringConfusions: [],
+    lastGreetingAt: 0,
+  };
+}
+
+export function normalizeAiriMemory(
+  raw?: Partial<AiriMemoryProfile> | null
+): AiriMemoryProfile {
+  const base = createDefaultAiriMemory();
+  if (!raw || typeof raw !== 'object') return base;
+  const preferredOutfit =
+    typeof raw.preferredOutfit === 'string' && VALID_AIRI_OUTFITS.has(raw.preferredOutfit)
+      ? (raw.preferredOutfit as AiriOutfitId)
+      : base.preferredOutfit;
+  const recentPhrases = Array.isArray(raw.recentPhrases)
+    ? raw.recentPhrases.filter((p): p is string => typeof p === 'string').slice(-16)
+    : [];
+  const recurringConfusions = Array.isArray(raw.recurringConfusions)
+    ? raw.recurringConfusions
+        .filter(
+          (c) =>
+            c &&
+            typeof c === 'object' &&
+            typeof c.char === 'string' &&
+            typeof c.confusedWith === 'string'
+        )
+        .map((c) => ({
+          char: c.char,
+          confusedWith: c.confusedWith,
+          count: typeof c.count === 'number' && c.count > 0 ? c.count : 1,
+          lastAt: typeof c.lastAt === 'number' ? c.lastAt : 0,
+        }))
+        .slice(0, 24)
+    : [];
+
+  return {
+    preferredOutfit,
+    totalHintsGiven: typeof raw.totalHintsGiven === 'number' ? Math.max(0, raw.totalHintsGiven) : 0,
+    totalFastSlips: typeof raw.totalFastSlips === 'number' ? Math.max(0, raw.totalFastSlips) : 0,
+    totalHesitations:
+      typeof raw.totalHesitations === 'number' ? Math.max(0, raw.totalHesitations) : 0,
+    lateNightSessions:
+      typeof raw.lateNightSessions === 'number' ? Math.max(0, raw.lateNightSessions) : 0,
+    bestCleanStreak: typeof raw.bestCleanStreak === 'number' ? Math.max(0, raw.bestCleanStreak) : 0,
+    recentPhrases,
+    recurringConfusions,
+    lastGreetingAt: typeof raw.lastGreetingAt === 'number' ? raw.lastGreetingAt : 0,
+  };
+}
+
 export function createEmptySaveData(): PlayerSaveData {
   return {
-    version: 4,
+    version: 5,
     progress: {},
     sessions: [],
     totalSessionsCompleted: 0,
@@ -70,6 +141,7 @@ export function createEmptySaveData(): PlayerSaveData {
     discoveredWordIds: [],
     roundCounter: 0,
     mode2WordMemory: {},
+    airiMemory: createDefaultAiriMemory(),
   };
 }
 
@@ -350,9 +422,9 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
   }
 
   return {
-    version: 4,
+    version: 5,
     progress: normalizedProgress,
-    sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+    sessions: Array.isArray(parsed.sessions) ? parsed.sessions.slice(0, 120) : [],
     totalSessionsCompleted:
       typeof parsed.totalSessionsCompleted === 'number' ? parsed.totalSessionsCompleted : 0,
     lastPlayedStage:
@@ -374,6 +446,7 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
           ? parsed.totalSessionsCompleted
           : 0,
     mode2WordMemory,
+    airiMemory: normalizeAiriMemory(parsed.airiMemory),
   };
 }
 
@@ -970,10 +1043,20 @@ export function applySessionCompletion(
     lostCount?: number;
     grade?: string;
     avgMisses?: number;
+    durationSec?: number;
+    hintsUsed?: number;
+    fastSlips?: number;
+    partialCreditCount?: number;
+    kanjiHighlights?: AiriSessionKanjiHighlight[];
+    airiDebrief?: AiriDebriefSnapshot;
     nowMs?: number;
   }
 ): PlayerSaveData {
   const now = params.nowMs ?? Date.now();
+  const hour = new Date(now).getHours();
+  const isLateNight = hour >= 23 || hour < 5;
+  const prevAiri = normalizeAiriMemory(save.airiMemory);
+
   const record: SessionRecord = {
     id: `${params.stage}_${params.mode}_${now}`,
     timestamp: now,
@@ -987,6 +1070,14 @@ export function applySessionCompletion(
     lostCount: params.lostCount,
     grade: params.grade,
     avgMisses: params.avgMisses,
+    ...(typeof params.durationSec === 'number' ? { durationSec: Math.max(1, Math.round(params.durationSec)) } : {}),
+    ...(typeof params.hintsUsed === 'number' ? { hintsUsed: params.hintsUsed } : {}),
+    ...(typeof params.fastSlips === 'number' ? { fastSlips: params.fastSlips } : {}),
+    ...(typeof params.partialCreditCount === 'number' ? { partialCreditCount: params.partialCreditCount } : {}),
+    ...(Array.isArray(params.kanjiHighlights) && params.kanjiHighlights.length > 0
+      ? { kanjiHighlights: params.kanjiHighlights.slice(0, 20) }
+      : {}),
+    ...(params.airiDebrief ? { airiDebrief: params.airiDebrief } : {}),
   };
 
   return {
@@ -994,7 +1085,78 @@ export function applySessionCompletion(
     lastPlayedStage: params.stage,
     totalSessionsCompleted: save.totalSessionsCompleted + 1,
     roundCounter: save.roundCounter + 1,
-    sessions: [record, ...save.sessions].slice(0, 40),
+    sessions: [record, ...save.sessions].slice(0, 120),
+    airiMemory: {
+      ...prevAiri,
+      lateNightSessions: prevAiri.lateNightSessions + (isLateNight ? 1 : 0),
+    },
+  };
+}
+
+export function setAiriPreferredOutfit(
+  save: PlayerSaveData,
+  outfit: AiriOutfitId
+): PlayerSaveData {
+  const prev = normalizeAiriMemory(save.airiMemory);
+  if (prev.preferredOutfit === outfit) return save;
+  return {
+    ...save,
+    airiMemory: {
+      ...prev,
+      preferredOutfit: outfit,
+    },
+  };
+}
+
+export function applyAiriMemoryUpdate(
+  save: PlayerSaveData,
+  patch: {
+    hintsDelta?: number;
+    fastSlipsDelta?: number;
+    hesitationsDelta?: number;
+    cleanStreak?: number;
+    phraseUsed?: string;
+    confusionPair?: { char: string; confusedWith: string };
+    nowMs?: number;
+  }
+): PlayerSaveData {
+  const now = patch.nowMs ?? Date.now();
+  const prev = normalizeAiriMemory(save.airiMemory);
+
+  let nextPhrases = prev.recentPhrases;
+  if (patch.phraseUsed) {
+    nextPhrases = [...prev.recentPhrases.filter((p) => p !== patch.phraseUsed), patch.phraseUsed].slice(-16);
+  }
+
+  let nextConfusions = prev.recurringConfusions;
+  if (patch.confusionPair && patch.confusionPair.char && patch.confusionPair.confusedWith) {
+    const { char, confusedWith } = patch.confusionPair;
+    const idx = prev.recurringConfusions.findIndex(
+      (c) => c.char === char && c.confusedWith.toLowerCase() === confusedWith.toLowerCase()
+    );
+    if (idx >= 0) {
+      nextConfusions = prev.recurringConfusions.map((c, i) =>
+        i === idx ? { ...c, count: c.count + 1, lastAt: now } : c
+      );
+    } else {
+      nextConfusions = [{ char, confusedWith, count: 1, lastAt: now }, ...prev.recurringConfusions]
+        .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt)
+        .slice(0, 24);
+    }
+  }
+
+  return {
+    ...save,
+    airiMemory: {
+      ...prev,
+      totalHintsGiven: prev.totalHintsGiven + Math.max(0, patch.hintsDelta ?? 0),
+      totalFastSlips: prev.totalFastSlips + Math.max(0, patch.fastSlipsDelta ?? 0),
+      totalHesitations: prev.totalHesitations + Math.max(0, patch.hesitationsDelta ?? 0),
+      bestCleanStreak: Math.max(prev.bestCleanStreak, patch.cleanStreak ?? 0),
+      recentPhrases: nextPhrases,
+      recurringConfusions: nextConfusions,
+      lastGreetingAt: now,
+    },
   };
 }
 

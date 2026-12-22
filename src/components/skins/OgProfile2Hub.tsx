@@ -7,6 +7,7 @@ import {
   Crosshair,
   Download,
   Flame,
+  History,
   Layers,
   Lock,
   RotateCcw,
@@ -70,6 +71,7 @@ interface OgProfile2HubProps {
   onStartSpecialized: () => void;
   onOpenCodex: (focusChar?: string | null, initialTab?: 'kanji' | 'lexicon') => void;
   onOpenAuraShowcase: () => void;
+  onOpenSessionHistory?: () => void;
   onPreviewRankUp?: (fromProfile: MasteryRankProfile, toProfile: MasteryRankProfile) => void;
   onExportSave: () => void;
   onImportSave: (jsonText: string) => boolean;
@@ -87,6 +89,7 @@ export function OgProfile2Hub({
   onStartSpecialized,
   onOpenCodex,
   onOpenAuraShowcase,
+  onOpenSessionHistory,
   onPreviewRankUp,
   onExportSave,
   onImportSave,
@@ -265,6 +268,7 @@ export function OgProfile2Hub({
         onSelectSkin={onSelectSkin}
         onOpenCodex={onOpenCodex}
         onOpenAuraShowcase={onOpenAuraShowcase}
+        onOpenSessionHistory={onOpenSessionHistory}
       />
 
       {/* INTERACTIVE CYBERPUNK TELEMETRY COMMAND STRIP */}
@@ -744,6 +748,22 @@ export function OgProfile2Hub({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenSessionHistory && (
+            <button
+              type="button"
+              data-testid="hub-open-session-history-btn"
+              data-sfx="custom"
+              onClick={() => {
+                playSound('modalOpen');
+                onOpenSessionHistory();
+              }}
+              className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#38bdf8]/10 hover:bg-[#38bdf8]/18 border border-[#38bdf8]/30 text-[#7dd3fc] hover:text-white whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <History className="w-3.5 h-3.5 text-[#38bdf8]" />
+              <span>Session History ({save.sessions.length})</span>
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="toggle-dev-only-btn"

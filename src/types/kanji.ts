@@ -431,6 +431,66 @@ export interface Mode2WordMemory {
   sourceCardId?: string;
 }
 
+export type AiriOutfitId =
+  | 'tactical_operator'
+  | 'casual_tech'
+  | 'white_dress'
+  | 'cyber_academy'
+  | 'midnight_lounge';
+
+export type AiriMoodId =
+  | 'idle_deadpan'
+  | 'thinking_scan'
+  | 'explain_holo'
+  | 'deadpan_tease'
+  | 'flustered_sweat'
+  | 'tactical_alert'
+  | 'quiet_approve'
+  | 'reluctant_praise'
+  | 'sparkle_surge'
+  | 'gentle_care'
+  | 'midnight_coffee'
+  | 'curious_tilt';
+
+export type AiriArchetypeId = 'origami' | 'tsukiko' | 'kanade' | 'rei' | 'mashiro';
+
+export interface AiriDebriefSnapshot {
+  mood: AiriMoodId;
+  archetype: AiriArchetypeId;
+  jpLead: string;
+  enBody: string;
+  tag?: string;
+  outfitId?: AiriOutfitId;
+}
+
+export interface AiriSessionKanjiHighlight {
+  char: string;
+  meaning: string;
+  score: number;
+  wrongAttempts: number;
+  hintsUsed: number;
+  lost?: boolean;
+}
+
+export interface AiriConfusionRecord {
+  char: string;
+  confusedWith: string;
+  count: number;
+  lastAt: number;
+}
+
+export interface AiriMemoryProfile {
+  preferredOutfit: AiriOutfitId;
+  totalHintsGiven: number;
+  totalFastSlips: number;
+  totalHesitations: number;
+  lateNightSessions: number;
+  bestCleanStreak: number;
+  recentPhrases: string[];
+  recurringConfusions: AiriConfusionRecord[];
+  lastGreetingAt: number;
+}
+
 export interface SessionRecord {
   id: string;
   timestamp: number;
@@ -444,6 +504,13 @@ export interface SessionRecord {
   lostCount?: number;
   grade?: string;
   avgMisses?: number;
+  /** v5 Project Ai.ri rich session telemetry & saved debrief */
+  durationSec?: number;
+  hintsUsed?: number;
+  fastSlips?: number;
+  partialCreditCount?: number;
+  kanjiHighlights?: AiriSessionKanjiHighlight[];
+  airiDebrief?: AiriDebriefSnapshot;
 }
 
 export interface PlayerSaveData {
@@ -460,6 +527,8 @@ export interface PlayerSaveData {
   roundCounter: number;
   /** v4 Per-word Mode 2 & Mode 2.5 memory & adaptive free-hint states */
   mode2WordMemory?: Record<string, Mode2WordMemory>;
+  /** v5 Persistent Ai.ri cross-session memory, outfit & player telemetry profile */
+  airiMemory?: AiriMemoryProfile;
 }
 
 export interface StageMetadata {

@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   HelpCircle,
+  History,
   Layers,
   Moon,
   Play,
@@ -34,6 +35,7 @@ import { type PlayerSaveData } from '../../types/kanji';
 import { containsKanji } from '../../utils/japanese';
 import { SkinSwitcherBar } from '../SkinSwitcherBar';
 import { AppGuideModal } from './AppGuideModal';
+import { DisplayTweakerToggle } from './DisplayTweakerToggle';
 import GlowingEffect from './GlowingEffect';
 import NeonKatakanaPreloader, {
   DEFAULT_NEON_KATAKANA_PALETTE,
@@ -279,6 +281,7 @@ export interface NeonKatakanaTopBannerProps {
   onSelectSkin?: (skin: UiSkinId) => void;
   onOpenCodex?: (focusChar?: string | null) => void;
   onOpenAuraShowcase?: () => void;
+  onOpenSessionHistory?: () => void;
 }
 
 /**
@@ -295,6 +298,7 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
   onSelectSkin,
   onOpenCodex,
   onOpenAuraShowcase,
+  onOpenSessionHistory,
 }) => {
   const { resolvedTheme } = useColorMode();
   const devUnlocked = useDevModeUnlocked();
@@ -447,6 +451,25 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
                   <span>Codex ({LEXICON_TOTAL_COUNT.toLocaleString()})</span>
                 </button>
               )}
+
+              {onOpenSessionHistory && (
+                <button
+                  type="button"
+                  data-testid="banner-open-history-btn"
+                  onClick={() => {
+                    setKuroganeMenuOpen(false);
+                    onOpenSessionHistory();
+                  }}
+                  className={`col-span-2 squircle-btn inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold border cursor-pointer ${
+                    isLight
+                      ? 'bg-sky-50 hover:bg-sky-100 border-sky-200 text-slate-900'
+                      : 'bg-[#38bdf8]/12 hover:bg-[#38bdf8]/22 border-[#38bdf8]/35 text-[#7dd3fc]'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5 text-[#38bdf8]" />
+                  <span>Session History &amp; Ai.ri Archive ({save?.sessions.length ?? 0})</span>
+                </button>
+              )}
             </div>
 
             {devUnlocked && activeSkin && onSelectSkin && (
@@ -496,6 +519,7 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
         >
           <HelpCircle className="w-4 h-4" />
         </button>
+        <DisplayTweakerToggle popoverDirection="down" popoverAlign="right" variant="icon" />
         <SoundToggle />
         <ThemeModeToggle compact />
       </div>

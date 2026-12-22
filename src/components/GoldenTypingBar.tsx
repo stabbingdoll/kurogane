@@ -84,7 +84,7 @@ export function GoldenTypingBar({
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     }, 0);
     return () => window.clearTimeout(timer);
   }, [kanji.id]);
