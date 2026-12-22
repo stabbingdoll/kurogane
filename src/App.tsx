@@ -357,6 +357,7 @@ export default function App() {
           fastSlips: 0,
           outfitId: prev.airiMemory?.preferredOutfit ?? 'tactical_operator',
           prevSessionAvg: prev.sessions[0]?.averageScore ?? null,
+          airiMemory: prev.airiMemory,
         });
         return applySessionCompletion(prev, {
           stage: selectedStage,
@@ -399,6 +400,7 @@ export default function App() {
           fastSlips: 0,
           outfitId: prev.airiMemory?.preferredOutfit ?? 'tactical_operator',
           prevSessionAvg: prev.sessions[0]?.averageScore ?? null,
+          airiMemory: prev.airiMemory,
         });
         return applySessionCompletion(prev, {
           stage: selectedStage,
@@ -483,6 +485,7 @@ export default function App() {
         fastSlips,
         outfitId,
         prevSessionAvg: save.sessions[0]?.averageScore ?? null,
+        airiMemory: save.airiMemory,
       });
 
       setSave((prev) =>
@@ -508,7 +511,7 @@ export default function App() {
 
       setScreen({ view: 'summary', stage, mode, results, roundCount, airiDebrief });
     },
-    [save.airiMemory?.preferredOutfit, save.sessions]
+    [save.airiMemory, save.sessions]
   );
 
   const handleExportSave = () => {
@@ -689,6 +692,7 @@ export default function App() {
             initialPhase={screen.initialPhase ?? 'setup'}
             mode2WordMemory={save.mode2WordMemory}
             airiMemory={save.airiMemory}
+            recentSessions={save.sessions}
             sessionCount={save.sessions.length}
             onSelectAiriOutfit={handleSelectAiriOutfit}
             onRecordAiriTelemetry={handleRecordAiriTelemetry}

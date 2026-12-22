@@ -14,6 +14,7 @@ import {
   Mode1Question,
 } from '../types/kanji';
 import { cleanReading, katakanaToHiragana } from '../utils/japanese';
+import { isDistractorTooCloseToTargets } from './airi/airiSemantics';
 import {
   computeStruggleIndex,
   getMode1Average,
@@ -130,24 +131,14 @@ function pickSafeDistractors(
   neededCount: number,
   rng: () => number
 ): string[] {
-  const forbidden = new Set<string>(
-    (target.allMeanings.length > 0 ? target.allMeanings : [target.meaning, ...target.altMeanings]).map((m) =>
-      m.toLowerCase()
-    )
-  );
-  const targetTokens = new Set<string>(
-    Array.from(forbidden)
-      .join(' ')
-      .split(/[^a-z]+/)
-      .filter((w) => w.length > 3)
-  );
+  const targetAll =
+    target.allMeanings.length > 0 ? target.allMeanings : [target.meaning, ...target.altMeanings];
+  const forbidden = new Set<string>(targetAll.map((m) => m.toLowerCase()));
 
   const isSafeGloss = (gloss: string): boolean => {
     const lower = gloss.toLowerCase();
     if (forbidden.has(lower)) return false;
-    const words = lower.split(/[^a-z]+/).filter((w) => w.length > 3);
-    // Avoid obvious overlap with target's core senses
-    if (words.length === 1 && targetTokens.has(words[0])) return false;
+    if (isDistractorTooCloseToTargets(gloss, targetAll)) return false;
     return true;
   };
 
@@ -245,9 +236,30 @@ export function buildMode1Question(params: {
         (params.questionIndex % 4 === 2 || (params.questionIndex > 0 && rng() < 0.24))));
 
   if (shouldSelectAll) {
+    // Deduplicate redundant slash-compound duplicates (e.g. "heart / spirit" when "spirit" is already in the pool)
+    const dedupedPool: string[] = [];
+    for (const candidate of shuffleArray(meaningsPool, rng)) {
+      const candParts = candidate
+        .toLowerCase()
+        .split(/[/,]/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const overlapsExisting = dedupedPool.some((picked) => {
+        const pickedParts = picked
+          .toLowerCase()
+          .split(/[/,]/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        return candParts.some((cp) => pickedParts.includes(cp));
+      });
+      if (!overlapsExisting) {
+        dedupedPool.push(candidate);
+      }
+    }
+    const usablePool = dedupedPool.length >= 2 ? dedupedPool : shuffleArray(meaningsPool, rng);
     const desiredCorrect =
-      meaningsPool.length >= 3 && params.choiceCount >= 8 && rng() < 0.45 ? 3 : 2;
-    const pickedTargets = shuffleArray(meaningsPool, rng).slice(0, desiredCorrect);
+      usablePool.length >= 3 && params.choiceCount >= 8 && rng() < 0.45 ? 3 : 2;
+    const pickedTargets = usablePool.slice(0, desiredCorrect);
     const neededDistractors = Math.max(3, params.choiceCount - pickedTargets.length);
     const distractors = pickSafeDistractors(
       params.target,

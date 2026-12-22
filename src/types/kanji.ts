@@ -479,6 +479,42 @@ export interface AiriConfusionRecord {
   lastAt: number;
 }
 
+export type AiriLearnerStyle =
+  | 'fresh_observer'
+  | 'calm_precision'
+  | 'impulsive_sprinter'
+  | 'careful_analyst'
+  | 'persistent_climber';
+
+export interface AiriUserBehaviorProfile {
+  totalCardsAnswered: number;
+  totalCorrectFirstTry: number;
+  totalWrongClicks: number;
+  totalSkips: number;
+  totalPartialCredits: number;
+  totalMultiMeaningRounds: number;
+  totalMultiMeaningPerfect: number;
+  avgResponseMs: number;
+  recoveryAfterMissCount: number;
+  impulsivenessIndex: number;
+  deliberationIndex: number;
+  hintRelianceIndex: number;
+  recoveryGritIndex: number;
+  dominantStyle: AiriLearnerStyle;
+  updatedAt: number;
+}
+
+export interface AiriKanjiEncounterRecord {
+  char: string;
+  seenCount: number;
+  lastSeenAt: number;
+  lastMode: GameMode;
+  lastOutcome: 'clean' | 'recovered' | 'partial' | 'lost' | 'skipped';
+  lastHeroine?: HeroineId;
+  missCount: number;
+  skipCount: number;
+}
+
 export interface AiriMemoryProfile {
   preferredOutfit: AiriOutfitId;
   totalHintsGiven: number;
@@ -489,6 +525,8 @@ export interface AiriMemoryProfile {
   recentPhrases: string[];
   recurringConfusions: AiriConfusionRecord[];
   lastGreetingAt: number;
+  behaviorProfile?: AiriUserBehaviorProfile;
+  kanjiEncounters?: Record<string, AiriKanjiEncounterRecord>;
 }
 
 export interface SessionRecord {

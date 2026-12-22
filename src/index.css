@@ -2537,7 +2537,9 @@ html[data-jp-scaled="true"] [lang="ja"]:not([data-testid="active-kanji"]) .text-
   font-size: calc(1.875rem * var(--kurogane-jp-scale, 1));
 }
 html[data-jp-scaled="true"] .kurogane-inline-jp {
-  font-size: calc(1.06em * var(--kurogane-jp-scale, 1));
+  font-size: calc(1em + (var(--kurogane-jp-scale, 1) - 1) * 0.34em);
+  line-height: 1.15;
+  vertical-align: baseline;
 }
 
 html[data-crisp-weight="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .font-\[var\(--font-kanji\)\]) {
@@ -2637,7 +2639,68 @@ html[data-crisp-weight="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .fon
 .airi-anim-coffee { animation: airiCoffeeSway 4.8s ease-in-out infinite; }
 .airi-anim-curious { animation: airiCuriousTilt 0.5s ease-out forwards, airiIdleFloat 4.2s ease-in-out 0.55s infinite; }
 
+/* Composed Deadpan Kuudere Thinking Animations (Zero Frantic Bouncing!) */
+@keyframes airiThinkPulse {
+  0%, 100% { transform: translateY(0px) rotate(-0.6deg); filter: drop-shadow(0 0 1.4px rgba(125, 211, 252, 0.5)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72)); }
+  50% { transform: translateY(-2.5px) rotate(0.6deg); filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.42)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72)); }
+}
+
+@keyframes airiThinkDot {
+  0%, 80%, 100% { opacity: 0.25; transform: translateY(0px); }
+  40% { opacity: 1; transform: translateY(-1.5px); }
+}
+
+@keyframes airiShimmerSweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes airiBubbleFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2px); }
+}
+
+.airi-anim-thinking-live {
+  animation: airiThinkPulse 2.6s ease-in-out infinite;
+}
+
+.airi-thinking-bubble-float {
+  animation: airiBubbleFloat 2.4s ease-in-out infinite;
+}
+
+.airi-think-dot {
+  display: inline-block;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 9999px;
+  background-color: #7dd3fc;
+  animation: airiThinkDot 1.35s ease-in-out infinite;
+}
+
+.airi-think-dot:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.airi-think-dot:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+.airi-shimmer-bar {
+  background: linear-gradient(
+    90deg,
+    rgba(56, 189, 248, 0.08) 0%,
+    rgba(125, 211, 252, 0.24) 48%,
+    rgba(56, 189, 248, 0.08) 100%
+  );
+  background-size: 220% 100%;
+  animation: airiShimmerSweep 2.1s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .airi-anim-thinking-live,
+  .airi-thinking-bubble-float,
+  .airi-think-dot,
+  .airi-shimmer-bar,
   .airi-anim-idle,
   .airi-anim-scan,
   .airi-anim-explain,

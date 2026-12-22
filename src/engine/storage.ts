@@ -1,5 +1,6 @@
 import {
   AiriDebriefSnapshot,
+  AiriKanjiEncounterRecord,
   AiriMemoryProfile,
   AiriOutfitId,
   AiriSessionKanjiHighlight,
@@ -11,6 +12,11 @@ import {
   SessionRecord,
   StageNumber,
 } from '../types/kanji';
+import {
+  createDefaultBehaviorProfile,
+  normalizeBehaviorProfile,
+  updateBehaviorProfileFromCard,
+} from './airi/airiMemoryProfile';
 import { getActiveAuraConfig } from './auraConfig';
 import { MODE2_BALANCE_CONFIG } from './balanceConfig';
 import {
@@ -80,6 +86,8 @@ export function createDefaultAiriMemory(): AiriMemoryProfile {
     recentPhrases: [],
     recurringConfusions: [],
     lastGreetingAt: 0,
+    behaviorProfile: createDefaultBehaviorProfile(),
+    kanjiEncounters: {},
   };
 }
 
@@ -113,6 +121,23 @@ export function normalizeAiriMemory(
         .slice(0, 24)
     : [];
 
+  const kanjiEncounters: Record<string, AiriKanjiEncounterRecord> = {};
+  if (raw.kanjiEncounters && typeof raw.kanjiEncounters === 'object') {
+    for (const [ch, rec] of Object.entries(raw.kanjiEncounters)) {
+      if (!rec || typeof rec !== 'object' || typeof rec.char !== 'string') continue;
+      kanjiEncounters[ch] = {
+        char: rec.char,
+        seenCount: typeof rec.seenCount === 'number' ? Math.max(0, rec.seenCount) : 1,
+        lastSeenAt: typeof rec.lastSeenAt === 'number' ? rec.lastSeenAt : 0,
+        lastMode: rec.lastMode ?? 'mode1',
+        lastOutcome: rec.lastOutcome ?? 'clean',
+        ...(rec.lastHeroine ? { lastHeroine: rec.lastHeroine } : {}),
+        missCount: typeof rec.missCount === 'number' ? Math.max(0, rec.missCount) : 0,
+        skipCount: typeof rec.skipCount === 'number' ? Math.max(0, rec.skipCount) : 0,
+      };
+    }
+  }
+
   return {
     preferredOutfit,
     totalHintsGiven: typeof raw.totalHintsGiven === 'number' ? Math.max(0, raw.totalHintsGiven) : 0,
@@ -125,6 +150,8 @@ export function normalizeAiriMemory(
     recentPhrases,
     recurringConfusions,
     lastGreetingAt: typeof raw.lastGreetingAt === 'number' ? raw.lastGreetingAt : 0,
+    behaviorProfile: normalizeBehaviorProfile(raw.behaviorProfile),
+    kanjiEncounters,
   };
 }
 
@@ -1117,6 +1144,17 @@ export function applyAiriMemoryUpdate(
     cleanStreak?: number;
     phraseUsed?: string;
     confusionPair?: { char: string; confusedWith: string };
+    cardBehaviorObs?: {
+      char: string;
+      elapsedMs: number;
+      wrongClicks: number;
+      hintsUsed: number;
+      fastSlipOccurred: boolean;
+      lost: boolean;
+      skipped: boolean;
+      partialCredit: boolean;
+      isMultiMeaning: boolean;
+    };
     nowMs?: number;
   }
 ): PlayerSaveData {
@@ -1145,6 +1183,39 @@ export function applyAiriMemoryUpdate(
     }
   }
 
+  let nextBehavior = prev.behaviorProfile;
+  let nextEncounters = prev.kanjiEncounters ?? {};
+  if (patch.cardBehaviorObs) {
+    const obs = patch.cardBehaviorObs;
+    nextBehavior = updateBehaviorProfileFromCard(prev.behaviorProfile, {
+      ...obs,
+      nowMs: now,
+    });
+    const prevRec = nextEncounters[obs.char];
+    const outcome: AiriKanjiEncounterRecord['lastOutcome'] = obs.skipped
+      ? 'skipped'
+      : obs.lost
+        ? 'lost'
+        : obs.partialCredit
+          ? 'partial'
+          : obs.wrongClicks > 0
+            ? 'recovered'
+            : 'clean';
+    nextEncounters = {
+      ...nextEncounters,
+      [obs.char]: {
+        char: obs.char,
+        seenCount: (prevRec?.seenCount ?? 0) + 1,
+        lastSeenAt: now,
+        lastMode: 'mode1',
+        lastOutcome: outcome,
+        ...(prevRec?.lastHeroine ? { lastHeroine: prevRec.lastHeroine } : {}),
+        missCount: (prevRec?.missCount ?? 0) + obs.wrongClicks,
+        skipCount: (prevRec?.skipCount ?? 0) + (obs.skipped ? 1 : 0),
+      },
+    };
+  }
+
   return {
     ...save,
     airiMemory: {
@@ -1156,6 +1227,8 @@ export function applyAiriMemoryUpdate(
       recentPhrases: nextPhrases,
       recurringConfusions: nextConfusions,
       lastGreetingAt: now,
+      behaviorProfile: nextBehavior,
+      kanjiEncounters: nextEncounters,
     },
   };
 }

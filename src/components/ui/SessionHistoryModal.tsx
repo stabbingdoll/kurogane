@@ -111,9 +111,9 @@ export function SessionHistoryModal({
       };
     }
     return {
-      mood: overview.avgScore >= 85 ? ('reluctant_praise' as const) : ('thinking_scan' as const),
-      jp: overview.avgScore >= 85 ? '……悪くない推移。' : '「記録照合済み。」',
-      en: `${overview.total} sessions archived (${overview.avgScore} avg pts across ${overview.totalRounds} cards). I'm tracking your pace, hints, and recurring slips automatically.`,
+      mood: 'idle_deadpan' as const,
+      jp: overview.avgScore >= 85 ? '「記録照合済み。」' : '「観測継続中。」',
+      en: `${overview.total} sessions archived (${overview.avgScore} avg pts across ${overview.totalRounds} cards). I am tracking your pace, hints, and recurring slips automatically.`,
     };
   }, [sessions, overview]);
 

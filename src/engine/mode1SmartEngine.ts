@@ -228,9 +228,10 @@ export function evaluateMode1PsychometricRound(params: {
           : 35;
 
   if (misses === 0 && params.hintsUsed > 0) {
-    baseScore = Math.max(68, baseScore - params.hintsUsed * 10);
+    // Smooth 4-step Ai.ri coaching curve: 90 -> 80 -> 70 -> 62 pts (rewards learning hard kanji!)
+    baseScore = Math.max(62, baseScore - params.hintsUsed * 10);
   } else if (misses > 0 && params.hintsUsed > 0) {
-    baseScore = Math.max(25, baseScore - params.hintsUsed * 6);
+    baseScore = Math.max(25, baseScore - params.hintsUsed * 5);
   }
 
   // Speed Par Bonus (+0..20) awarded strictly on 1st-try hintless clean solves
