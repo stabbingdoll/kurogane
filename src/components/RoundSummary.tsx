@@ -1,30 +1,17 @@
-import { useEffect, useMemo } from 'react';
-import {
-  ArrowLeft,
-  Award,
-  Brain,
-  CheckCircle2,
-  Flame,
-  RotateCcw,
-  Sparkles,
-  XCircle,
-  Zap,
-} from 'lucide-react';
+import { useEffect } from 'react';
+import { ArrowLeft, Award, Flame, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import { STAGE_METADATA } from '../data/kanjiCatalog';
-import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
-import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
+import { evaluateKanjiAuras } from '../engine/auras';
 import { getMasteryRank } from '../engine/masteryXp';
 import { computeMode1SessionGrade } from '../engine/mode1SmartEngine';
+import { playGradeSound } from '../engine/soundEngine';
 import {
   isKanjiAcquainted,
   isKanjiMode3Eligible,
   SPECIALIZED_UNLOCK_THRESHOLD,
 } from '../engine/scoring';
-import { playGradeSound } from '../engine/soundEngine';
-import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
 import { GameMode, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
-import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
-import GlowingEffect from './ui/GlowingEffect';
+import { KanjiAuraFrame, LivingKanjiGlyph } from './KanjiAuraFrame';
 
 interface RoundSummaryProps {
   stage: StageNumber;
@@ -45,7 +32,7 @@ const MODE_TITLES: Record<GameMode, string> = {
   mode2: 'Mode 2 · Sentence Fill 「　」',
   mode2_5: 'Mode 2.5 · Match Kanji to Sentence',
   mode3: 'Mode 3 · Kiwami Mastery Trial',
-  specialized: 'Specialized Situational Rescue · Redemption Crucible',
+  specialized: 'Specialized Lesson · Visual Sprint',
 };
 
 export function RoundSummary({
@@ -67,7 +54,6 @@ export function RoundSummary({
   const totalPoints = results.reduce((sum, r) => sum + r.score, 0);
   const avgScore = results.length > 0 ? Math.round(totalPoints / results.length) : 0;
   const perfectCount = results.filter((r) => !r.lost && r.score >= (isSpecialized ? 100 : 95)).length;
-  const rescuedCount = isSpecialized ? results.filter((r) => !r.lost).length : 0;
 
   // Aggregate Mastery XP ledger
   const roundXpTotal = results.reduce((sum, r) => sum + (r.xpEarned ?? 0), 0);
@@ -88,7 +74,6 @@ export function RoundSummary({
 
   const rankInfo = getMasteryRank(totalXp);
   const gradeReport = computeMode1SessionGrade(results);
-  const cardTuning = useMemo(() => loadAura2CardTuning(), []);
 
   useEffect(() => {
     playGradeSound(gradeReport.grade);
@@ -100,31 +85,17 @@ export function RoundSummary({
     !isSpecialized && strugglingCount >= SPECIALIZED_UNLOCK_THRESHOLD && Boolean(onStartSpecialized);
 
   return (
-    <div
-      data-testid="round-summary-2-0"
-      className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-9 animate-fade-up"
-    >
-      <div className="relative squircle-panel p-6 sm:p-8 bg-[#060609]/95 border border-white/[0.11] space-y-6">
-        <GlowingEffect targetId="summary-main-panel" targetLabel="Session Report · Main Panel" />
-
-        {/* Neon Top Hairline */}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-6 right-6 h-[1.5px]"
-          style={{
-            background: `linear-gradient(90deg, transparent, ${gradeReport.accentHex}, #a855f7, transparent)`,
-          }}
-        />
-
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10 animate-fade-up">
+      <div className="squircle-panel p-6 sm:p-8">
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-4 pb-6 border-b border-white/[0.08]">
-          <div className="flex items-center gap-4 min-w-0">
+          <div className="flex items-center gap-4">
             <div
               data-testid="session-grade-badge"
               className="w-16 h-16 rounded-[12px] border flex flex-col items-center justify-center shrink-0 shadow-lg"
               style={{
                 borderColor: `${gradeReport.accentHex}70`,
-                background: `radial-gradient(circle at 30% 25%, ${gradeReport.accentHex}28, rgba(6,6,10,0.96))`,
+                background: `radial-gradient(circle at 30% 25%, ${gradeReport.accentHex}28, rgba(8,10,16,0.92))`,
               }}
             >
               <span
@@ -138,28 +109,16 @@ export function RoundSummary({
               </span>
             </div>
 
-            <div className="min-w-0">
-              <div className="text-xs text-[#9aa5ba] flex flex-wrap items-center gap-2 mb-1">
+            <div>
+              <div className="text-xs text-[#9aa5ba] flex items-center gap-2 mb-1">
                 <span>{isSpecialized ? 'Adaptive Rescue' : stageMeta.title}</span>
                 <span aria-hidden="true">·</span>
                 <span>{MODE_TITLES[mode]}</span>
               </div>
               <h1 className="font-[var(--font-display)] text-2xl sm:text-3xl font-semibold text-white">
-                {isSpecialized ? 'Redemption Crucible Complete' : gradeReport.gradeLabel}
+                {isSpecialized ? 'Specialized Lesson Complete' : gradeReport.gradeLabel}
               </h1>
               <div className="text-xs font-mono text-[#8d98ad] mt-1 flex flex-wrap items-center gap-2">
-                {isSpecialized && (
-                  <span
-                    data-testid="specialized-saved-pill"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#34d399]/14 border border-[#34d399]/40 text-[#6ee7b7]"
-                  >
-                    <CheckCircle2 className="w-3 h-3" />
-                    {rescuedCount}/{results.length} Rescued &amp; Saved
-                    {strugglingCount === 0
-                      ? ' · Queue Cleared!'
-                      : ` · ${strugglingCount} remaining`}
-                  </span>
-                )}
                 <span>{gradeReport.avgMisses.toFixed(2)} avg misses/round</span>
                 {gradeReport.lostCount > 0 && (
                   <span className="text-[#fb7185]">· {gradeReport.lostCount} lost</span>
@@ -173,78 +132,61 @@ export function RoundSummary({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
-              data-testid="summary-return-menu-btn"
               onClick={onReturnToMenu}
-              className="relative squircle-btn inline-flex items-center gap-2 px-4 py-2.5 text-sm text-[#cfd6e3] hover:text-white bg-white/[0.05] hover:bg-white/[0.10] border border-white/12 whitespace-nowrap cursor-pointer"
+              className="squircle-btn inline-flex items-center gap-2 px-4 py-2.5 text-sm text-[#cfd6e3] hover:text-white bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 whitespace-nowrap cursor-pointer"
             >
-              <GlowingEffect targetId="summary-menu-btn" targetLabel="Session Report · Main Menu" />
               <ArrowLeft className="w-4 h-4" />
-              Main Menu
+              Stage Hub
             </button>
             {(!isSpecialized || strugglingCount > 0) && (
               <button
                 type="button"
-                data-testid="summary-play-again-btn"
                 onClick={onPlayAgain}
-                className="relative squircle-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-white/[0.10] hover:bg-white/[0.18] border border-white/25 hover:border-white/40 whitespace-nowrap cursor-pointer transition-all"
+                data-start="true"
+                className="squircle-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-[#d4473c] to-[#e05b46] hover:brightness-110 shadow-lg shadow-[#e05246]/20 whitespace-nowrap cursor-pointer"
               >
-                <GlowingEffect targetId="summary-again-btn" targetLabel="Session Report · Play Again" />
                 <RotateCcw className="w-4 h-4" />
-                {isSpecialized ? `Next Rescue Batch (${strugglingCount} left)` : 'Play Again'}
+                {isSpecialized ? 'Next Rescue Batch' : 'Play Again'}
               </button>
             )}
           </div>
         </div>
 
-        {/* Key Metrics Strip (Obsidian Noir + Glowing Borders) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-          <div className="relative rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4">
-            <GlowingEffect targetId="summary-metric-xp" targetLabel="Session Report · XP Metric" />
+        {/* Key Metrics Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 py-6">
+          <div className="rounded-[18px] bg-[#11151e] border border-white/[0.06] p-4">
             <div className="text-xs text-[#8994a9]">Mastery XP Earned</div>
             <div className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-[#f5d076] mt-1">
               +{roundXpTotal > 0 ? roundXpTotal : totalPoints}
             </div>
           </div>
 
-          <div className="relative rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4">
-            <GlowingEffect targetId="summary-metric-avg" targetLabel="Session Report · Accuracy" />
-            <div className="text-xs text-[#8994a9]">Average Score</div>
+          <div className="rounded-[18px] bg-[#11151e] border border-white/[0.06] p-4">
+            <div className="text-xs text-[#8994a9]">Average Accuracy</div>
             <div className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-white mt-1">
               {avgScore}
               <span className="text-sm text-[#7f899e] font-normal"> / {maxPerCard}</span>
             </div>
           </div>
 
-          <div className="relative rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4">
-            <GlowingEffect targetId="summary-metric-perfect" targetLabel="Session Report · Flawless" />
+          <div className="rounded-[18px] bg-[#11151e] border border-white/[0.06] p-4">
             <div className="text-xs text-[#8994a9]">
-              {isSpecialized ? 'Rescued Cleanly' : 'Flawless Cards'}
+              {isSpecialized ? 'Rapid Locks' : 'Flawless Cards'}
             </div>
             <div className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-[#68e6b0] mt-1">
-              {isSpecialized ? rescuedCount : perfectCount}
+              {perfectCount}
               <span className="text-sm text-[#7f899e] font-normal"> / {results.length}</span>
             </div>
           </div>
 
-          <div className="relative rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4">
-            <GlowingEffect targetId="summary-metric-acq" targetLabel="Session Report · Acquainted" />
-            <div className="text-xs text-[#8994a9]">
-              {isSpecialized ? 'Flagged Remaining' : 'Acquainted in Set'}
-            </div>
+          <div className="rounded-[18px] bg-[#11151e] border border-white/[0.06] p-4">
+            <div className="text-xs text-[#8994a9]">Acquainted in Set</div>
             <div className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-[#9bb0d4] mt-1">
-              {isSpecialized ? (
-                <span className={strugglingCount === 0 ? 'text-[#68e6b0]' : 'text-[#fbbf24]'}>
-                  {strugglingCount}
-                </span>
-              ) : (
-                <>
-                  {acquaintedNow}
-                  <span className="text-sm text-[#7f899e] font-normal"> / {results.length}</span>
-                </>
-              )}
+              {acquaintedNow}
+              <span className="text-sm text-[#7f899e] font-normal"> / {results.length}</span>
             </div>
           </div>
         </div>
@@ -252,9 +194,8 @@ export function RoundSummary({
         {/* Mastery XP Ledger & Rank Progression */}
         <div
           data-testid="mastery-xp-ledger"
-          className="relative rounded-[16px] bg-[#07070b] border border-[#f5d076]/25 p-4 sm:p-5 space-y-4"
+          className="mb-6 rounded-[20px] bg-[#11151f] border border-[#f5d076]/25 p-4 sm:p-5 space-y-4"
         >
-          <GlowingEffect targetId="summary-xp-ledger" targetLabel="Session Report · Rank Ledger" />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-[11px] uppercase tracking-[0.14em] text-[#f5d076] font-semibold">
@@ -312,11 +253,11 @@ export function RoundSummary({
 
         {/* Specialized Lesson Unlocked Callout */}
         {showSpecializedBanner && (
-          <div className="rounded-[14px] bg-[#07070b] border border-[#f59e0b]/40 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="mb-5 rounded-[18px] bg-gradient-to-r from-[#f97316]/14 via-[#eab308]/10 to-transparent border border-[#f59e0b]/40 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3 text-sm text-[#fde68a]">
               <Flame className="w-4 h-4 shrink-0 text-[#fb923c]" />
               <span>
-                Specialized Rescue ready: {strugglingCount} flagged kanji are queued for Mode 2 situational lock-in &amp; timed sprint.
+                Specialized Lesson unlocked: {strugglingCount} tricky kanji are ready for visual correlation &amp; a timed 10-kanji sentence sprint.
               </span>
             </div>
             <button
@@ -324,13 +265,13 @@ export function RoundSummary({
               onClick={onStartSpecialized}
               className="squircle-btn px-4 py-2 text-xs font-semibold text-[#0c0e14] bg-gradient-to-r from-[#f59e0b] to-[#fde047] hover:brightness-105 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Launch Specialized Rescue
+              Launch Specialized Lesson
             </button>
           </div>
         )}
 
         {mode3ReadyNow > 0 && mode !== 'mode3' && (
-          <div className="rounded-[14px] bg-[#d9a441]/[0.08] border border-[#d9a441]/30 px-4 py-3.5 flex items-center gap-3 text-sm text-[#f2d085]">
+          <div className="mb-6 rounded-[18px] bg-[#d9a441]/[0.09] border border-[#d9a441]/30 px-4 py-3.5 flex items-center gap-3 text-sm text-[#f2d085]">
             <Sparkles className="w-4 h-4 shrink-0 text-[#d9a441]" />
             <span>
               {mode3ReadyNow} kanji from this round now meet the high-score threshold for Mode 3 Kiwami Mastery!
@@ -338,97 +279,60 @@ export function RoundSummary({
           </div>
         )}
 
-        {/* Per-Kanji Breakdown with Live Aura 2.0 Evolving Cards & Viterbi State */}
+        {/* Per-Kanji Breakdown with Living Kanji Glyph Typography FX */}
         <div>
           <h2 className="font-[var(--font-display)] text-base font-medium text-[#dce3f0] mb-3">
-            Round Breakdown (click any kanji to inspect Aura 2.0 stack, Viterbi telemetry &amp; lexicon)
+            Round Breakdown (click any kanji to inspect living auras, lexicon words &amp; stroke pad)
           </h2>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {results.map((item, idx) => {
               const p = progressMap[item.kanji.char];
-              const aura2 = evaluateLiveKanjiAura2(item.kanji.char, p);
-              const vState = COGNITIVE_STATES[aura2.viterbi.currentState];
-              const dominantEssence = aura2.dominantAuraId
-                ? CONDENSED_ESSENCES[aura2.dominantAuraId]
-                : null;
-              const peakTier = getMaxTier(aura2.tiers);
+              const auraProfile = evaluateKanjiAuras(p);
               const isMastered = p?.mastered;
-              const cardMax = item.maxScore ?? maxPerCard;
-
               return (
                 <button
                   key={`${item.kanji.char}_${idx}`}
                   type="button"
                   onClick={() => onInspectKanji(item.kanji.char)}
-                  className="relative squircle-card squircle-card-interactive bg-[#07070b] border border-white/[0.09] hover:border-white/[0.22] p-3.5 text-left flex items-center justify-between gap-3 cursor-pointer min-w-0"
+                  className="squircle-card squircle-card-interactive p-3.5 text-left flex items-center justify-between gap-3 cursor-pointer"
                 >
-                  <GlowingEffect targetId="summary-kanji-card" targetLabel="Session Report · Kanji Card" />
-                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                    <div className="shrink-0">
-                      <AuraEvolutionCard
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <KanjiAuraFrame
+                      progress={p}
+                      size="sm"
+                      showBadge={false}
+                      className="w-12 h-12 rounded-[14px] bg-[#0e1118] border border-white/[0.08] flex items-center justify-center shrink-0"
+                    >
+                      <LivingKanjiGlyph
                         char={item.kanji.char}
-                        tiers={aura2.tiers}
-                        tuning={cardTuning}
-                        width={54}
-                        height={68}
+                        progress={p}
+                        className="font-[var(--font-kanji)] text-2xl leading-none"
                       />
-                    </div>
-                    <div className="min-w-0 flex-1">
+                    </KanjiAuraFrame>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-sm font-semibold text-white capitalize truncate">
+                        <span className="text-sm font-medium text-white capitalize truncate">
                           {item.testedMeanings && item.testedMeanings.length > 0
                             ? item.testedMeanings.join(' / ')
                             : item.kanji.meaning}
                         </span>
                         {isMastered && <Award className="w-3.5 h-3.5 text-[#d9a441] shrink-0" />}
-                        {isSpecialized && (
-                          item.lost ? (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#f43f5e]/15 border border-[#f43f5e]/35 text-[#fda4af]">
-                              <XCircle className="w-2.5 h-2.5" />
-                              Flagged
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#34d399]/15 border border-[#34d399]/35 text-[#6ee7b7]">
-                              <CheckCircle2 className="w-2.5 h-2.5" />
-                              Rescued
-                            </span>
-                          )
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                        <span
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-mono font-semibold"
-                          style={{
-                            borderColor: `${vState.accentHex}55`,
-                            backgroundColor: `${vState.accentHex}16`,
-                            color: vState.accentHex,
-                          }}
-                        >
-                          <Brain className="w-2.5 h-2.5" />
-                          {vState.code}
-                        </span>
-                        {aura2.activeAuraCount > 0 && dominantEssence ? (
+                        {auraProfile.isEvolved && (
                           <span
-                            className="text-[10px] font-mono px-1.5 py-0.5 rounded-full border"
+                            className="text-[11px] font-mono truncate"
                             style={{
-                              borderColor: `${dominantEssence.primaryHex}55`,
-                              backgroundColor: `${dominantEssence.primaryHex}18`,
-                              color: dominantEssence.secondaryHex,
+                              color:
+                                auraProfile.fusion?.primaryHex ??
+                                auraProfile.primaryAura?.secondaryHex ??
+                                '#9ad8ff',
                             }}
                           >
-                            {dominantEssence.name} T{peakTier}
-                            {aura2.activeAuraCount > 1 ? ` +${aura2.activeAuraCount - 1}` : ''}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-mono text-[#7c869b]">
-                            T0 Hollow Vessel
+                            {auraProfile.badgeSymbol} {auraProfile.badgeTitle}
                           </span>
                         )}
                       </div>
-
-                      <div className="text-xs text-[#8d98ad] truncate mt-1">
+                      <div className="text-xs text-[#8d98ad] truncate">
                         {item.detailNote ??
                           `${item.ratingLabel}${
                             item.questionVariant === 'select-all' ? ' · Select-All' : ''
@@ -444,22 +348,24 @@ export function RoundSummary({
                   <div className="text-right shrink-0">
                     <div
                       className={`font-mono tabular-nums text-sm font-semibold ${
-                        item.lost
-                          ? 'text-[#fb7185]'
-                          : (item.xpEarned ?? item.score) >= 60
-                            ? 'text-[#f5d076]'
-                            : item.score >= (isSpecialized ? 100 : 95)
-                              ? 'text-[#68e6b0]'
-                              : item.score >= 55
-                                ? 'text-[#e5b355]'
-                                : 'text-[#9ad8ff]'
+                        (item.xpEarned ?? item.score) >= 60
+                          ? 'text-[#f5d076]'
+                          : item.score >= (isSpecialized ? 120 : 95)
+                            ? 'text-[#68e6b0]'
+                            : item.score >= 60
+                              ? 'text-[#e5b355]'
+                              : item.score === 0
+                                ? 'text-[#8994a9]'
+                                : 'text-[#f06464]'
                       }`}
                     >
                       {typeof item.xpEarned === 'number' ? `+${item.xpEarned} XP` : `+${item.score}`}
                     </div>
-                    <div className="font-mono text-[10px] text-[#7c869b] tabular-nums">
-                      {item.score}/{cardMax} pts
-                    </div>
+                    {typeof item.xpEarned === 'number' && (
+                      <div className="font-mono text-[10px] text-[#7c869b] tabular-nums">
+                        {item.score}/100
+                      </div>
+                    )}
                   </div>
                 </button>
               );

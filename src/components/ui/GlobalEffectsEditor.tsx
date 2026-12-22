@@ -4,9 +4,7 @@ import {
   Copy,
   Crosshair,
   Flame,
-  Globe,
   GripHorizontal,
-  Layers,
   Lock,
   Moon,
   Plus,
@@ -19,24 +17,10 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { UI_STYLE_DEFAULTS_REVISION } from '../../config/uiStyleDefaults';
-import {
-  loadAura2CardTuning,
-  syncAura2TuningRevisionAfterBake,
-} from '../../engine/aura2Engine';
 import { useColorMode } from '../../engine/colorMode';
 import { lockDevMode, useDevModeUnlocked } from '../../engine/devAuth';
 import { playSound } from '../../engine/soundEngine';
 import {
-  applyFlameAllGlobally,
-  applyFlameMotionGlobally,
-  applyFlamePatchGlobally,
-  applyGlowAllGlobally,
-  applyGlowMotionGlobally,
-  applyGlowPatchGlobally,
-  applyShaderAllBothThemes,
-  applyShaderMotionBothThemes,
-  applyShaderPatchBothThemes,
   DEFAULT_FLAME_DARK,
   DEFAULT_FLAME_LIGHT,
   DEFAULT_GLOW_DARK,
@@ -46,7 +30,6 @@ import {
   FLAME_TUNING_PRESETS,
   getEffectiveFlameTuning,
   getEffectiveGlowTuning,
-  getEffectsSnapshot,
   GLOWING_TUNING_PRESETS,
   lockBoxFlame,
   lockBoxGlow,
@@ -56,7 +39,6 @@ import {
   saveCustomGlowPreset,
   saveCustomShaderPreset,
   selectAndInspectBox,
-  syncEffectsRevisionAfterBake,
   unlockBoxFlame,
   unlockBoxGlow,
   updateEffectsRuntime,
@@ -154,14 +136,6 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
   const { state, runtime } = useProfile2Effects();
   const [copiedPreset, setCopiedPreset] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
-  // Strictly separated from single-box Inspect Mode: defaults OFF and only applies when on Global scope
-  const [globalSyncMode, setGlobalSyncMode] = useState(false);
-  const [syncBothThemes, setSyncBothThemes] = useState(false);
-  const [globalToast, setGlobalToast] = useState('');
-  const [bakeStatus, setBakeStatus] = useState<{
-    kind: 'idle' | 'saving' | 'success' | 'fallback' | 'error';
-    message: string;
-  }>({ kind: 'idle', message: '' });
   const [shaderPreviewSeq, setShaderPreviewSeq] = useState(0);
   const [presetNameDraft, setPresetNameDraft] = useState('');
 
@@ -213,15 +187,6 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
   const lockedFlameBoxes = Object.entries(flameBoxBucket);
   const totalLockedCount = lockedGlowBoxes.length + lockedFlameBoxes.length;
   const registeredBoxEntries = Object.entries(runtime.registeredBoxes);
-  const isSingleBoxScope = Boolean(selectedBoxId) && runtime.editorTab !== 'shader';
-
-  // Whenever the user inspects or selects a specific box, automatically disengage Global Slider Sync
-  // so single-box edits NEVER bleed into Global or other locked boxes!
-  useEffect(() => {
-    if (selectedBoxId) {
-      setGlobalSyncMode(false);
-    }
-  }, [selectedBoxId]);
 
   // Keep draggable studio inside viewport on resize
   useEffect(() => {
@@ -393,47 +358,6 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
     window.setTimeout(() => setSavedToast(false), 1600);
   };
 
-  const triggerGlobalToast = (msg: string) => {
-    setGlobalToast(msg);
-    window.setTimeout(() => {
-      setGlobalToast((cur) => (cur === msg ? '' : cur));
-    }, 2600);
-  };
-
-  const handleGlowMotionChange = (patch: Partial<import('../../engine/profile2EffectsStore').GlowingEffectTuning>) => {
-    // Hard separation: if a specific box is selected via Inspect Element, ONLY edit that single box!
-    if (selectedBoxId) {
-      updateGlowForTarget(activeTheme, selectedBoxId, selectedBoxLabel, patch);
-      return;
-    }
-    if (globalSyncMode) {
-      applyGlowPatchGlobally(activeTheme, patch, syncBothThemes);
-    } else {
-      updateGlowForTarget(activeTheme, null, null, patch);
-    }
-  };
-
-  const handleFlameMotionChange = (patch: Partial<import('../../engine/profile2EffectsStore').FlameTuningParams>) => {
-    // Hard separation: if a specific button is selected via Inspect Element, ONLY edit that single button!
-    if (selectedBoxId) {
-      updateFlameForTarget(activeTheme, selectedBoxId, selectedBoxLabel, patch);
-      return;
-    }
-    if (globalSyncMode) {
-      applyFlamePatchGlobally(activeTheme, patch, syncBothThemes);
-    } else {
-      updateFlameForTarget(activeTheme, null, null, patch);
-    }
-  };
-
-  const handleShaderMotionChange = (patch: Partial<import('./ShaderAnimation').ShaderTuningParams>) => {
-    if (syncBothThemes) {
-      applyShaderPatchBothThemes(patch);
-    } else {
-      updateShaderForTheme(activeTheme, patch);
-    }
-  };
-
   const handleSaveAll = () => {
     if (runtime.editorTab === 'glow' && selectedBoxId && selectedBoxLabel) {
       lockBoxGlow(activeTheme, selectedBoxId, selectedBoxLabel, activeGlow);
@@ -444,70 +368,6 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
     }
     setSavedToast(true);
     window.setTimeout(() => setSavedToast(false), 1800);
-  };
-
-  const handleBakeToDefaultBuild = async () => {
-    // First lock/persist any currently active box edit locally
-    if (runtime.editorTab === 'glow' && selectedBoxId && selectedBoxLabel) {
-      lockBoxGlow(activeTheme, selectedBoxId, selectedBoxLabel, activeGlow);
-    } else if (runtime.editorTab === 'flame' && selectedBoxId && selectedBoxLabel) {
-      lockBoxFlame(activeTheme, selectedBoxId, selectedBoxLabel, activeFlame);
-    } else {
-      persistEffectsState(true);
-    }
-
-    const latestEffectsState = getEffectsSnapshot().state;
-    const latestAura2Tuning = loadAura2CardTuning();
-
-    setBakeStatus({ kind: 'saving', message: 'Writing to src/config/uiStyleDefaults.ts…' });
-
-    try {
-      const response = await fetch('/__kurogane/bake-ui-defaults', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          effectsState: latestEffectsState,
-          aura2Tuning: latestAura2Tuning,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = (await response.json()) as {
-        ok?: boolean;
-        revision?: number;
-        path?: string;
-        lockedBoxesCount?: number;
-        error?: string;
-      };
-
-      if (!data.ok || typeof data.revision !== 'number') {
-        throw new Error(data.error || 'Unexpected server response');
-      }
-
-      syncEffectsRevisionAfterBake(data.revision);
-      syncAura2TuningRevisionAfterBake(data.revision);
-      playSound('perfect');
-      setBakeStatus({
-        kind: 'success',
-        message: `Baked Rev #${data.revision} to repo (${data.lockedBoxesCount ?? totalLockedCount} locked boxes) — ready to push!`,
-      });
-    } catch {
-      // Production / static hosting has no local Vite middleware: copy full JSON to clipboard cleanly
-      const exportBundle = JSON.stringify(
-        { effectsState: latestEffectsState, aura2Tuning: latestAura2Tuning },
-        null,
-        2
-      );
-      navigator.clipboard?.writeText(exportBundle).catch(() => {});
-      setBakeStatus({
-        kind: 'fallback',
-        message:
-          'Live static site: copied full UI config JSON to clipboard. Open localhost:3000 to write directly to repo.',
-      });
-    }
   };
 
   const handleCopyJson = () => {
@@ -822,106 +682,6 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
             </div>
           </div>
 
-          {/* Scope Isolation Bar: Strictly Separates Single-Box Inspect Edits vs Global Sync */}
-          {isSingleBoxScope ? (
-            <div
-              data-testid="edit-scope-single"
-              className="rounded-[8px] border border-[#38bdf8]/45 bg-[#071320]/95 px-2.5 py-2 space-y-1.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-[#7dd3fc]">
-                  <Crosshair className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Single Box: {selectedBoxLabel}</span>
-                </div>
-                <button
-                  type="button"
-                  data-testid="switch-to-global-scope-btn"
-                  onClick={() => {
-                    updateEffectsRuntime({ selectedBoxId: null, selectedBoxLabel: null, pickMode: false });
-                  }}
-                  className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white whitespace-nowrap cursor-pointer"
-                >
-                  Back to Global
-                </button>
-              </div>
-              <div className="text-[10px] text-[#9bb0d4] leading-snug">
-                Inspect Mode isolated — sliders &amp; colors ONLY edit <strong>{selectedBoxLabel}</strong> (Global &amp; other boxes untouched).
-              </div>
-              {globalToast && (
-                <div data-testid="global-sync-toast" className="text-[10px] font-mono text-[#6ee7b7] pt-0.5">
-                  ✓ {globalToast}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div
-              data-testid="global-sync-bar"
-              className={`rounded-[8px] border px-2.5 py-2 space-y-1.5 ${
-                globalSyncMode
-                  ? 'border-emerald-400/35 bg-[#06120f]/90'
-                  : 'border-white/[0.12] bg-black/80'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  data-testid="global-sync-toggle"
-                  onClick={() => {
-                    updateEffectsRuntime({ selectedBoxId: null, selectedBoxLabel: null, pickMode: false });
-                    setGlobalSyncMode((v) => !v);
-                  }}
-                  className="flex items-center gap-1.5 text-[11px] font-semibold text-white cursor-pointer"
-                  title="When ON (in Global Scope), dragging Speed, Spread, Border, Fade, or Motion sliders updates Global + ALL locked boxes live without overwriting their custom colors"
-                >
-                  <Layers
-                    className={`w-3.5 h-3.5 ${globalSyncMode ? 'text-[#34d399]' : 'text-[#71717a]'}`}
-                  />
-                  <span>Sync Locked Boxes</span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono uppercase ${
-                      globalSyncMode
-                        ? 'bg-[#34d399]/20 border border-[#34d399]/45 text-[#6ee7b7]'
-                        : 'bg-white/[0.06] border border-white/15 text-[#a1a1aa]'
-                    }`}
-                  >
-                    {globalSyncMode ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="sync-both-themes-toggle"
-                  onClick={() => setSyncBothThemes((v) => !v)}
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono border cursor-pointer transition-colors ${
-                    syncBothThemes
-                      ? 'bg-[#38bdf8]/18 border-[#38bdf8]/45 text-[#7dd3fc] font-semibold'
-                      : 'bg-white/[0.04] border-white/12 text-[#a1a1aa] hover:text-white'
-                  }`}
-                  title="Mirror global edits across both Dark and Light themes"
-                >
-                  Dark+Light: {syncBothThemes ? 'ON' : 'OFF'}
-                </button>
-              </div>
-              <div className="text-[10px] text-[#9aa5ba] leading-snug">
-                {runtime.editorTab === 'shader'
-                  ? syncBothThemes
-                    ? 'Shader sliders update both Dark & Light themes live.'
-                    : `Shader sliders edit ${activeTheme} theme only (use buttons below to sync Dark+Light).`
-                  : globalSyncMode
-                    ? `Global Mode · Sliders update Global + all ${totalLockedCount} locked boxes live (custom colors kept).`
-                    : 'Global Mode · Sliders edit unlocked boxes only. Turn ON "Sync Locked Boxes" to change speed everywhere.'}
-              </div>
-              {globalToast && (
-                <div
-                  data-testid="global-sync-toast"
-                  className="text-[10px] font-mono text-[#6ee7b7] pt-0.5"
-                >
-                  ✓ {globalToast}
-                </div>
-              )}
-            </div>
-          )}
-
           {/* 3-Tab Switcher */}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-[8px] bg-black border border-white/[0.10] text-[11px]">
             {(
@@ -1077,7 +837,11 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
               <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                 <button
                   type="button"
-                  onClick={() => handleGlowMotionChange({ enabled: !activeGlow.enabled })}
+                  onClick={() =>
+                    updateGlowForTarget(activeTheme, selectedBoxId, selectedBoxLabel, {
+                      enabled: !activeGlow.enabled,
+                    })
+                  }
                   className={`px-2.5 py-1.5 rounded-[6px] border cursor-pointer ${
                     activeGlow.enabled
                       ? 'bg-white/15 border-white/35 text-white font-medium'
@@ -1088,7 +852,11 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleGlowMotionChange({ glow: !activeGlow.glow })}
+                  onClick={() =>
+                    updateGlowForTarget(activeTheme, selectedBoxId, selectedBoxLabel, {
+                      glow: !activeGlow.glow,
+                    })
+                  }
                   className={`px-2.5 py-1.5 rounded-[6px] border cursor-pointer ${
                     activeGlow.glow
                       ? 'bg-white/15 border-white/35 text-white font-medium'
@@ -1098,40 +866,6 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                   Always Lit: {activeGlow.glow ? 'ON' : 'OFF'}
                 </button>
               </div>
-
-              {/* 1-Click Global Apply Actions for Glow Border (Only shown in Global Scope!) */}
-              {!isSingleBoxScope && (
-                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                  <button
-                    type="button"
-                    data-testid="glow-apply-motion-all-btn"
-                    onClick={() => {
-                      const count = applyGlowMotionGlobally(activeTheme, activeGlow, syncBothThemes);
-                      playSound('choiceSelect');
-                      triggerGlobalToast(
-                        `Applied Glow Speed & Motion to Global + ${count} locked box${count === 1 ? '' : 'es'} (colors kept)`
-                      );
-                    }}
-                    className="px-2 py-1.5 rounded-[6px] bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/35 text-[#6ee7b7] font-semibold cursor-pointer text-center"
-                  >
-                    Apply Speed/Motion to All ({lockedGlowBoxes.length})
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="glow-apply-full-all-btn"
-                    onClick={() => {
-                      const count = applyGlowAllGlobally(activeTheme, activeGlow, syncBothThemes);
-                      playSound('choiceSelect');
-                      triggerGlobalToast(
-                        `Applied Full Glow (incl. colors) to Global + ${count} locked box${count === 1 ? '' : 'es'}`
-                      );
-                    }}
-                    className="px-2 py-1.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-[#e4e4e7] font-medium cursor-pointer text-center"
-                  >
-                    Apply Full + Colors to All
-                  </button>
-                </div>
-              )}
 
               {/* Built-In + Custom Saved Presets */}
               <div className="space-y-2">
@@ -1302,7 +1036,7 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                       step={s.step}
                       value={activeGlow[s.key]}
                       onChange={(e) =>
-                        handleGlowMotionChange({
+                        updateGlowForTarget(activeTheme, selectedBoxId, selectedBoxLabel, {
                           [s.key]: Number(e.target.value),
                         })
                       }
@@ -1402,7 +1136,11 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
 
               <button
                 type="button"
-                onClick={() => handleFlameMotionChange({ enabled: !activeFlame.enabled })}
+                onClick={() =>
+                  updateFlameForTarget(activeTheme, selectedBoxId, selectedBoxLabel, {
+                    enabled: !activeFlame.enabled,
+                  })
+                }
                 className={`w-full px-2.5 py-1.5 rounded-[6px] border text-[11px] cursor-pointer ${
                   activeFlame.enabled
                     ? 'bg-white/15 border-white/35 text-white font-medium'
@@ -1411,40 +1149,6 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
               >
                 Hover Light Effect: {activeFlame.enabled ? 'ON' : 'OFF'}
               </button>
-
-              {/* 1-Click Global Apply Actions for Hover Light (Only shown in Global Scope!) */}
-              {!isSingleBoxScope && (
-                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                  <button
-                    type="button"
-                    data-testid="flame-apply-motion-all-btn"
-                    onClick={() => {
-                      const count = applyFlameMotionGlobally(activeTheme, activeFlame, syncBothThemes);
-                      playSound('choiceSelect');
-                      triggerGlobalToast(
-                        `Applied Hover Light Speed & Size to Global + ${count} locked button${count === 1 ? '' : 's'} (colors kept)`
-                      );
-                    }}
-                    className="px-2 py-1.5 rounded-[6px] bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/35 text-[#6ee7b7] font-semibold cursor-pointer text-center"
-                  >
-                    Apply Speed/Size to All ({lockedFlameBoxes.length})
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="flame-apply-full-all-btn"
-                    onClick={() => {
-                      const count = applyFlameAllGlobally(activeTheme, activeFlame, syncBothThemes);
-                      playSound('choiceSelect');
-                      triggerGlobalToast(
-                        `Applied Full Hover Light (incl. colors) to Global + ${count} locked button${count === 1 ? '' : 's'}`
-                      );
-                    }}
-                    className="px-2 py-1.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-[#e4e4e7] font-medium cursor-pointer text-center"
-                  >
-                    Apply Full + Colors to All
-                  </button>
-                </div>
-              )}
 
               {/* Built-In + Custom Saved Hover Light Presets */}
               <div className="space-y-2">
@@ -1623,7 +1327,7 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                       step={s.step}
                       value={activeFlame[s.key]}
                       onChange={(e) =>
-                        handleFlameMotionChange({
+                        updateFlameForTarget(activeTheme, selectedBoxId, selectedBoxLabel, {
                           [s.key]: Number(e.target.value),
                         })
                       }
@@ -1674,36 +1378,6 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                   Click to Replay Burst ({activeTheme})
                 </span>
               </button>
-
-              {/* 1-Click Global Apply Actions for Shader Burst (Across Dark & Light Themes) */}
-              <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                <button
-                  type="button"
-                  data-testid="shader-apply-motion-all-btn"
-                  onClick={() => {
-                    applyShaderMotionBothThemes(activeShader);
-                    playSound('choiceSelect');
-                    triggerGlobalToast(
-                      'Applied Shader Speed, Zoom & Motion globally across Dark + Light themes (RGB tints kept)'
-                    );
-                  }}
-                  className="px-2 py-1.5 rounded-[6px] bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/35 text-[#6ee7b7] font-semibold cursor-pointer text-center"
-                >
-                  Apply Motion → Dark+Light
-                </button>
-                <button
-                  type="button"
-                  data-testid="shader-apply-full-all-btn"
-                  onClick={() => {
-                    applyShaderAllBothThemes(activeShader);
-                    playSound('choiceSelect');
-                    triggerGlobalToast('Applied Full Shader Burst (incl. RGB tint) to Dark + Light themes');
-                  }}
-                  className="px-2 py-1.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-[#e4e4e7] font-medium cursor-pointer text-center"
-                >
-                  Apply Full + RGB → Both
-                </button>
-              </div>
 
               {/* Custom RGB Color Controls */}
               <div className="space-y-2 pt-1 pb-2 border-b border-white/[0.08]">
@@ -1838,7 +1512,7 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                       step={s.step}
                       value={activeShader[s.key]}
                       onChange={(e) =>
-                        handleShaderMotionChange({ [s.key]: Number(e.target.value) })
+                        updateShaderForTheme(activeTheme, { [s.key]: Number(e.target.value) })
                       }
                       className="w-full accent-white h-1.5 rounded-lg cursor-pointer"
                     />
@@ -1875,76 +1549,34 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
             </div>
           )}
 
-          {/* Drawer Footer: Local Save, Copy JSON, Reset & 1-Click Universal Default Build Baker */}
-          <div className="space-y-2 pt-2.5 border-t border-white/[0.09]">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                data-testid="save-ui-editor-settings-btn"
-                onClick={handleSaveAll}
-                data-keep-white="true"
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold cursor-pointer"
-              >
-                {savedToast ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-                <span>{savedToast ? 'Saved Locally!' : 'Save Local'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyJson}
-                className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-[8px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-xs text-[#e4e4e7] cursor-pointer"
-                title="Copy active tab settings as JSON"
-              >
-                {copiedPreset ? <Check className="w-3.5 h-3.5 text-[#68e6b0]" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={handleResetActiveTab}
-                className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-[8px] bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs text-[#d4d4d8] cursor-pointer"
-                title="Reset current tab to default"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* 1-Click Universal Default Build Baker (writes directly into src/config/uiStyleDefaults.ts) */}
+          {/* Drawer Footer: Explicit Save, Copy JSON & Reset */}
+          <div className="flex items-center gap-1.5 pt-2.5 border-t border-white/[0.09]">
             <button
               type="button"
-              data-testid="bake-default-build-btn"
-              disabled={bakeStatus.kind === 'saving'}
-              onClick={handleBakeToDefaultBuild}
+              data-testid="save-ui-editor-settings-btn"
+              onClick={handleSaveAll}
               data-keep-white="true"
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-[8px] bg-gradient-to-r from-[#059669] to-[#0d9488] hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold shadow-lg shadow-emerald-950/40 cursor-pointer transition-all"
-              title="Writes all Dark/Light glow borders, locked per-box colors, hover lights, shader bursts, and presets into src/config/uiStyleDefaults.ts for all users"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold cursor-pointer"
             >
-              {bakeStatus.kind === 'success' ? (
-                <Check className="w-3.5 h-3.5" />
-              ) : (
-                <Globe className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {bakeStatus.kind === 'saving'
-                  ? 'Saving to Default Build…'
-                  : 'Save to Default Build (All Users)'}
-              </span>
-              <span className="ml-auto font-mono text-[10px] opacity-85">
-                Rev #{UI_STYLE_DEFAULTS_REVISION}
-              </span>
+              {savedToast ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+              <span>{savedToast ? 'Saved!' : 'Save Settings'}</span>
             </button>
-
-            {bakeStatus.message && (
-              <div
-                data-testid="bake-default-build-status"
-                className={`px-2.5 py-1.5 rounded-[6px] text-[10px] leading-snug border ${
-                  bakeStatus.kind === 'success'
-                    ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
-                    : bakeStatus.kind === 'fallback'
-                      ? 'bg-amber-500/12 border-amber-400/35 text-amber-200'
-                      : 'bg-white/[0.05] border-white/15 text-[#cbd5e1]'
-                }`}
-              >
-                {bakeStatus.message}
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={handleCopyJson}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-[8px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-xs text-[#e4e4e7] cursor-pointer"
+              title="Copy current settings as JSON"
+            >
+              {copiedPreset ? <Check className="w-3.5 h-3.5 text-[#68e6b0]" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleResetActiveTab}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-[8px] bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs text-[#d4d4d8] cursor-pointer"
+              title="Reset current tab to default"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
           </div>
         </aside>
       )}

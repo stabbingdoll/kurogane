@@ -779,49 +779,29 @@ export function applySpecializedOutcome(
   const prevM2S = prev.mode2FsrsStabilityDays ?? cfg.initialStabilityDays;
 
   const cleanRescue = redeemed && params.wrongTaps === 0;
-  // Decisive rescue recovery: passing a timed Specialized Redemption Crucible
-  // lifts Bayesian recall out of the red zone and decays EWMA struggle alarms cleanly.
-  const m1AlphaNext = Number((prevM1A + (cleanRescue ? 1.65 : redeemed ? 1.05 : 0)).toFixed(3));
-  const m1BetaNext = Number(
-    (isLost
-      ? prevM1B + 0.9
-      : cleanRescue
-        ? Math.max(cfg.priorBeta * 0.85, prevM1B * 0.72)
-        : Math.max(cfg.priorBeta * 0.95, prevM1B * 0.84)
-    ).toFixed(3)
-  );
+  const m1AlphaNext = Number((prevM1A + (cleanRescue ? 1.15 : redeemed ? 0.65 : 0)).toFixed(3));
+  const m1BetaNext = Number((prevM1B + (isLost ? 0.9 : redeemed ? 0 : 0.35)).toFixed(3));
   const m2AlphaNext =
     prev.mode2Attempts > 0
-      ? Number((prevM2A + (cleanRescue ? 1.4 : redeemed ? 0.9 : 0)).toFixed(3))
+      ? Number((prevM2A + (cleanRescue ? 0.95 : redeemed ? 0.5 : 0)).toFixed(3))
       : prevM2A;
   const m2BetaNext =
     prev.mode2Attempts > 0
-      ? Number(
-          (isLost
-            ? prevM2B + 0.75
-            : cleanRescue
-              ? Math.max(cfg.priorBeta * 0.85, prevM2B * 0.72)
-              : Math.max(cfg.priorBeta * 0.95, prevM2B * 0.84)
-          ).toFixed(3)
-        )
+      ? Number((prevM2B + (isLost ? 0.75 : 0)).toFixed(3))
       : prevM2B;
 
   const m1EwmaNext = Number(
-    (isLost
-      ? (prev.mode1EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) + 2.5 * cfg.ewmaLambda
-      : cleanRescue
-        ? Math.min(0.85, (prev.mode1EwmaMisses ?? 0) * 0.42)
-        : Math.min(1.1, (prev.mode1EwmaMisses ?? 0) * 0.62 + params.wrongTaps * 0.12)
+    (
+      (prev.mode1EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) +
+      (isLost ? 2.5 : params.wrongTaps) * cfg.ewmaLambda
     ).toFixed(3)
   );
   const m2EwmaNext =
     prev.mode2Attempts > 0
       ? Number(
-          (isLost
-            ? (prev.mode2EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) + 2.5 * cfg.ewmaLambda
-            : cleanRescue
-              ? Math.min(0.85, (prev.mode2EwmaMisses ?? 0) * 0.42)
-              : Math.min(1.1, (prev.mode2EwmaMisses ?? 0) * 0.62 + params.wrongTaps * 0.12)
+          (
+            (prev.mode2EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) +
+            (isLost ? 2.5 : params.wrongTaps) * cfg.ewmaLambda
           ).toFixed(3)
         )
       : prev.mode2EwmaMisses ?? 0;

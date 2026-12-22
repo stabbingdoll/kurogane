@@ -16,6 +16,11 @@ import {
 } from 'lucide-react';
 import { ALL_KANJI } from '../data/kanjiCatalog';
 import { getUnifiedReadings } from '../data/sentenceEngine';
+import {
+  AuraEvolutionEvent,
+  detectAuraEvolution,
+  evaluateKanjiAuras,
+} from '../engine/auras';
 import { useColorMode } from '../engine/colorMode';
 import {
   buildSpecializedGridScaled,
@@ -40,16 +45,10 @@ import {
   playSound,
   playWinStreakSound,
 } from '../engine/soundEngine';
-import { KanjiEntry, KanjiProgress, RoundResultItem } from '../types/kanji';
+import { KanjiAuraProfile, KanjiEntry, KanjiProgress, RoundResultItem } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
-import {
-  type Aura2KanjiEvaluation,
-  type Aura2UpgradeEvent,
-  detectAura2Upgrade,
-  evaluateLiveKanjiAura2,
-  loadAura2CardTuning,
-} from '../engine/aura2Engine';
+import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { FlameButton, FlameHoverCard, FlameInteractiveTile } from './ui/FlameButton';
 import GlowingEffect from './ui/GlowingEffect';
@@ -117,17 +116,15 @@ export function SpecializedLessonArena({
   const [showRomaji, setShowRomaji] = useState<boolean>(config.showRomaji);
   const [combo, setCombo] = useState(0);
   const [results, setResults] = useState<RoundResultItem[]>([]);
-  const resultsRef = useRef<RoundResultItem[]>([]);
   const [resolved, setResolved] = useState<{
     evaluation: SpecializedPsychometricEval;
   } | null>(null);
 
-  // Live Aura 2.0 Evolution Surge (e.g. Eclipse Kintsugi / Starlight)
-  const [evolutionEvent, setEvolutionEvent] = useState<Aura2UpgradeEvent | null>(null);
-  const prevAura2Ref = useRef<Aura2KanjiEvaluation | null>(null);
+  // Live Aura Evolution Surge (e.g. Tempered Gold)
+  const [evolutionEvent, setEvolutionEvent] = useState<AuraEvolutionEvent | null>(null);
+  const prevAuraRef = useRef<KanjiAuraProfile | null>(null);
   const progressMapRef = useRef(progressMap);
   progressMapRef.current = progressMap;
-  const cardTuning = useMemo(() => loadAura2CardTuning(), []);
 
   const rippleSeq = useRef(0);
   const deadlineRef = useRef<number>(Date.now() + durationSec * 1000);
@@ -171,7 +168,6 @@ export function SpecializedLessonArena({
     setSituateIdx(0);
     setSprintIdx(0);
     setResults([]);
-    resultsRef.current = [];
     setCombo(0);
     setShowRomaji(config.difficulty === 'blitz' ? false : config.showRomaji);
     setPhase(config.includeSituationPhase ? 'situate' : 'sprint');
@@ -191,27 +187,23 @@ export function SpecializedLessonArena({
     return buildSpecializedGridScaled(activeSprintKanji, ALL_KANJI, config.gridSize);
   }, [phase, activeSprintKanji, sprintIdx, config.gridSize]);
 
-  // Aura 2.0 evolution detector for Sprint
+  // Aura evolution detector for Sprint
   useEffect(() => {
     if (phase !== 'sprint' || !activeSprintKanji) return;
-    prevAura2Ref.current = evaluateLiveKanjiAura2(
-      activeSprintKanji.char,
-      progressMapRef.current[activeSprintKanji.char]
-    );
+    prevAuraRef.current = evaluateKanjiAuras(progressMapRef.current[activeSprintKanji.char]);
     setEvolutionEvent(null);
   }, [phase, activeSprintKanji, sprintIdx]);
 
   useEffect(() => {
-    if (phase !== 'sprint' || !activeSprintKanji || !prevAura2Ref.current) return;
-    const latest = evaluateLiveKanjiAura2(
-      activeSprintKanji.char,
-      progressMap[activeSprintKanji.char]
-    );
-    const upgrade = detectAura2Upgrade(prevAura2Ref.current, latest);
+    if (phase !== 'sprint' || !activeSprintKanji || !prevAuraRef.current) return;
+    const latest = evaluateKanjiAuras(progressMap[activeSprintKanji.char]);
+    const upgrade = detectAuraEvolution(prevAuraRef.current, latest);
     if (upgrade) {
       setEvolutionEvent(upgrade);
-      prevAura2Ref.current = latest;
-      playAuraUnlockSound(upgrade.isRare);
+      prevAuraRef.current = latest;
+      const isRare =
+        upgrade.isFusion || /IV|V|Apex|Radiant|Prism|Singularity/i.test(upgrade.headline);
+      playAuraUnlockSound(isRare);
     }
   }, [phase, activeSprintKanji, progressMap]);
 
@@ -284,25 +276,24 @@ export function SpecializedLessonArena({
         xpEarned: evaluation.xpEarned,
       });
 
-      const nextResultItem: RoundResultItem = {
-        kanji: activeSprintKanji,
-        score: evaluation.totalScore,
-        maxScore: evaluation.maxScore,
-        ratingLabel: evaluation.label,
-        wrongAttempts: params.wrongs,
-        hintsUsed: 0,
-        skipped: evaluation.lost,
-        lost: evaluation.lost,
-        speedBonus: evaluation.speedBonus,
-        xpEarned: evaluation.xpEarned,
-        detailNote: evaluation.lost
-          ? `${activeSprintAnchor.situationTitle} · Needs another pass`
-          : `${activeSprintAnchor.featuredWord} · ${evaluation.label}${
-              evaluation.speedBonus > 0 ? ` (+${evaluation.speedBonus} speed)` : ''
-            }`,
-      };
-      resultsRef.current = [...resultsRef.current, nextResultItem];
-      setResults(resultsRef.current);
+      setResults((prev) => [
+        ...prev,
+        {
+          kanji: activeSprintKanji,
+          score: evaluation.totalScore,
+          maxScore: evaluation.maxScore,
+          ratingLabel: evaluation.label,
+          wrongAttempts: params.wrongs,
+          hintsUsed: 0,
+          skipped: evaluation.lost,
+          lost: evaluation.lost,
+          speedBonus: evaluation.speedBonus,
+          xpEarned: evaluation.xpEarned,
+          detailNote: evaluation.lost
+            ? `${activeSprintAnchor.situationTitle} · Needs another pass`
+            : `${activeSprintAnchor.featuredWord} · ${evaluation.label} (+${evaluation.speedBonus} speed)`,
+        },
+      ]);
     },
     [
       activeSprintKanji,
@@ -388,11 +379,11 @@ export function SpecializedLessonArena({
   const handleNextSprintCard = useCallback(() => {
     playSound('uiClick');
     if (sprintIdx + 1 >= activeQueue.length) {
-      onFinishSession(resultsRef.current);
+      onFinishSession(results);
     } else {
       setSprintIdx((prev) => prev + 1);
     }
-  }, [sprintIdx, activeQueue.length, onFinishSession]);
+  }, [sprintIdx, activeQueue.length, onFinishSession, results]);
 
   // Keyboard support for advancing smoothly
   useEffect(() => {
@@ -922,7 +913,7 @@ export function SpecializedLessonArena({
                       char={activeSituateKanji.char}
                       meaning={activeSituateKanji.meaning}
                       tiers={evaluateLiveKanjiAura2(activeSituateKanji.char, progressMap[activeSituateKanji.char]).tiers}
-                      tuning={cardTuning}
+                      tuning={loadAura2CardTuning()}
                       width={204}
                       height={254}
                     />
@@ -970,7 +961,7 @@ export function SpecializedLessonArena({
                 {/* Featured Word & Live Contextual Japanese Sentence (Cleanly BELOW the picture) */}
                 <div
                   className={`rounded-[10px] border p-4 sm:p-5 space-y-3 ${
-                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#07070b] border-white/[0.08]'
+                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0b0e16] border-white/[0.08]'
                   }`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 border-b border-white/[0.07]">
@@ -1156,7 +1147,7 @@ export function SpecializedLessonArena({
                       ? 'bg-[#f43f5e]/[0.08] border-[#f43f5e]/40'
                       : isLight
                         ? 'bg-slate-50 border-slate-200'
-                        : 'bg-[#07070b]/95 border-white/[0.08]'
+                        : 'bg-[#0b0e16]/90 border-white/[0.08]'
                 }`}
               >
                 <JapaneseSentenceView
@@ -1176,11 +1167,10 @@ export function SpecializedLessonArena({
               </div>
             </div>
 
-            {/* Live Aura 2.0 Evolution Banner */}
+            {/* Live Aura Evolution Banner */}
             {evolutionEvent && (
               <div
-                data-testid="specialized-evolution-banner"
-                className="rounded-[10px] bg-[#07070b]/95 border px-3.5 py-2.5 flex items-center gap-2.5 animate-spring-reward"
+                className="rounded-[10px] bg-[#0e121c]/90 border px-3.5 py-2.5 flex items-center gap-2.5 animate-spring-reward"
                 style={{ borderColor: `${evolutionEvent.accentHex}66` }}
               >
                 <Sparkles className="w-4 h-4 shrink-0" style={{ color: evolutionEvent.accentHex }} />
@@ -1230,7 +1220,7 @@ export function SpecializedLessonArena({
                 } else if (isWrong) {
                   stateClasses = 'bg-[#f43f5e]/12 border-[#f43f5e]/35 text-[#fda4af] opacity-45';
                 } else if (resolved) {
-                  stateClasses = 'bg-[#07070b] border-white/[0.05] text-[#6d7688] opacity-45';
+                  stateClasses = 'bg-[#12161f] border-white/[0.04] text-[#6d7688] opacity-40';
                 }
 
                 return (

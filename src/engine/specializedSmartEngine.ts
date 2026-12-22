@@ -1,5 +1,4 @@
 import { BETA_MODE2_CARDS, BetaMode2Card } from '../data/betaMode2Mock';
-import { ALL_KANJI } from '../data/kanjiCatalog';
 import {
   ALL_STARTER_WORDS,
   buildCharacterWordMode2Card,
@@ -283,84 +282,6 @@ function stripHeroineNames(label: string): string {
     .trim();
 }
 
-let kanjiLookupCache: Map<string, KanjiEntry> | null = null;
-function getKanjiLookup(): Map<string, KanjiEntry> {
-  if (!kanjiLookupCache) {
-    kanjiLookupCache = new Map(ALL_KANJI.map((k) => [k.char, k]));
-  }
-  return kanjiLookupCache;
-}
-
-/**
- * Splits a multi-character compound token (e.g. `専門用語` / `せんもんようご`)
- * into per-character readings by greedily aligning each character against the
- * compound's hiragana reading, falling back cleanly to each kanji's catalog reading.
- */
-function inferCompoundCharReadings(chars: string[], fullHiragana: string): string[] {
-  const hira = katakanaToHiragana(fullHiragana || '').trim();
-  const lookup = getKanjiLookup();
-  const readings = new Array<string>(chars.length).fill('');
-  let cursor = 0;
-
-  for (let i = 0; i < chars.length; i++) {
-    const ch = chars[i];
-    // Kana characters map directly to themselves
-    if (/^[\u3040-\u30ffー]$/.test(ch)) {
-      const chHira = katakanaToHiragana(ch);
-      readings[i] = chHira;
-      if (hira.startsWith(chHira, cursor)) {
-        cursor += chHira.length;
-      }
-      continue;
-    }
-
-    const entry = lookup.get(ch);
-    const candidates = entry
-      ? [...entry.on, ...entry.kun]
-          .map((r) => katakanaToHiragana(cleanReading(r)).replace(/\..*$/, '').replace(/-.*$/, ''))
-          .filter((r) => r.length > 0)
-      : [];
-
-    // Try matching at exact cursor first (including rendaku/sokuon variants like っ/濁点)
-    let matched = '';
-    const remaining = hira.slice(cursor);
-    const sorted = [...new Set(candidates)].sort((a, b) => b.length - a.length);
-    for (const cand of sorted) {
-      if (remaining.startsWith(cand)) {
-        matched = cand;
-        cursor += cand.length;
-        break;
-      }
-    }
-
-    // If not matched at exact cursor, try matching anywhere in the remaining slice near cursor
-    if (!matched && remaining.length > 0) {
-      for (const cand of sorted) {
-        const pos = remaining.indexOf(cand);
-        if (pos >= 0 && pos <= 2) {
-          matched = remaining.slice(0, pos + cand.length);
-          cursor += pos + cand.length;
-          break;
-        }
-      }
-    }
-
-    // Final single-char fallback: if last char, take remaining hiragana slice; otherwise catalog primary reading
-    if (!matched) {
-      if (i === chars.length - 1 && cursor < hira.length) {
-        matched = hira.slice(cursor);
-        cursor = hira.length;
-      } else if (sorted.length > 0) {
-        matched = sorted[0];
-      }
-    }
-
-    readings[i] = matched;
-  }
-
-  return readings;
-}
-
 function convertBetaCardToContextSentence(
   card: BetaMode2Card,
   kanji: KanjiEntry
@@ -374,7 +295,6 @@ function convertBetaCardToContextSentence(
       tokens.push({
         text: tok.kanjiForm,
         reading: tok.hiragana,
-        romaji: tok.romaji,
         isBlank: true,
         isKanji: false,
         isPunct: false,
@@ -383,28 +303,23 @@ function convertBetaCardToContextSentence(
       continue;
     }
 
-    // If rescuing another kanji inside the featured word (e.g. 門 inside 専門用語), split and blank ONLY kanji.char
-    // while preserving real contextual readings for every sibling kanji!
+    // If rescuing another kanji inside the featured word (e.g. 計 inside 会計), split and blank ONLY kanji.char!
     if (!blanked && tok.kanjiForm.includes(kanji.char)) {
       const chars = Array.from(tok.kanjiForm);
       if (chars.length === 1) {
         tokens.push({
           text: tok.kanjiForm,
           reading: tok.hiragana,
-          romaji: tok.romaji,
           isBlank: true,
           isKanji: false,
           isPunct: false,
         });
       } else {
-        const charReadings = inferCompoundCharReadings(chars, tok.hiragana);
-        for (let ci = 0; ci < chars.length; ci++) {
-          const ch = chars[ci];
-          const charReading = charReadings[ci] || '';
+        for (const ch of chars) {
           if (!blanked && ch === kanji.char) {
             tokens.push({
               text: ch,
-              reading: charReading || cleanReading(kanji.on[0] || kanji.kun[0] || tok.hiragana),
+              reading: kanji.kun[0] || kanji.on[0] || tok.hiragana,
               isBlank: true,
               isKanji: false,
               isPunct: false,
@@ -413,7 +328,7 @@ function convertBetaCardToContextSentence(
           } else {
             tokens.push({
               text: ch,
-              reading: charReading,
+              reading: '',
               isBlank: false,
               isKanji: /[\u4e00-\u9faf]/.test(ch),
               isPunct: false,
@@ -428,7 +343,6 @@ function convertBetaCardToContextSentence(
     tokens.push({
       text: tok.kanjiForm,
       reading: tok.hiragana,
-      romaji: tok.romaji,
       isBlank: false,
       isKanji: !tok.isPunct && /[\u4e00-\u9faf]/.test(tok.kanjiForm),
       isPunct: Boolean(tok.isPunct),
@@ -439,19 +353,13 @@ function convertBetaCardToContextSentence(
     return buildSimpleSpecializedSentence(kanji);
   }
 
-  const spacedFullRomaji = variant.tokens
-    .filter((t) => !t.isPunct)
-    .map((t) => (t.romaji && t.romaji.trim()) || kanaToRomaji(t.hiragana))
-    .filter(Boolean)
-    .join(' ');
-
   return {
     id: `spec_m2_${card.id}_${kanji.char}`,
     kanjiChar: kanji.char,
     tokens,
     fullJapanese: variant.fullNative,
     fullHiragana: variant.fullHiragana,
-    fullRomaji: spacedFullRomaji || kanaToRomaji(variant.fullHiragana),
+    fullRomaji: kanaToRomaji(variant.fullHiragana),
     english: variant.english,
     targetReading: card.targetChar === kanji.char ? card.targetReading : kanji.kun[0] || kanji.on[0] || '',
     featuredWord: card.featuredWord,

@@ -23,9 +23,6 @@ import {
   PlayerSaveData,
 } from '../types/kanji';
 import { evaluateKanjiAuras } from './auras';
-import { type Aura2KanjiEvaluation, evaluateLiveKanjiAura2 } from './aura2Engine';
-import { CONDENSED_ESSENCES, getMaxTier } from './auraEssencePrototype';
-import { COGNITIVE_STATES } from './viterbiCognitiveEngine';
 import { evaluateKanjiPsychometrics } from './mode2Psychometrics';
 import { isKanjiAcquainted } from './scoring';
 
@@ -196,20 +193,15 @@ export interface KanjiVisualStatus {
   isMastered: boolean;
   isForged: boolean;
   auraProfile: KanjiAuraProfile;
-  aura2: Aura2KanjiEvaluation;
   understanding: KanjiUnderstandingSummary;
   statusLabel: string;
   accentHex: string;
 }
 
-/** Evaluates a single kanji's real Mode 1 + Mode 2 + Viterbi × Aura 2.0 visual highlight status. */
+/** Evaluates a single kanji's real Mode 1 + Mode 2 visual highlight status. */
 export function getKanjiVisualStatus(char: string, save: PlayerSaveData): KanjiVisualStatus {
   const p = save.progress[char];
   const auraProfile = evaluateKanjiAuras(p);
-  const aura2 = evaluateLiveKanjiAura2(char, p);
-  const domEssence = aura2.dominantAuraId ? CONDENSED_ESSENCES[aura2.dominantAuraId] : null;
-  const peakTier = getMaxTier(aura2.tiers);
-  const vState = COGNITIVE_STATES[aura2.viterbi.currentState];
   const understanding = computeKanjiUnderstanding(p);
 
   if (!p) {
@@ -221,7 +213,6 @@ export function getKanjiVisualStatus(char: string, save: PlayerSaveData): KanjiV
       isMastered: false,
       isForged: false,
       auraProfile,
-      aura2,
       understanding,
       statusLabel: 'New',
       accentHex: '#94a3b8',
@@ -242,14 +233,13 @@ export function getKanjiVisualStatus(char: string, save: PlayerSaveData): KanjiV
       isMastered: true,
       isForged,
       auraProfile,
-      aura2,
       understanding,
-      statusLabel: domEssence ? `${domEssence.name} T${peakTier} · 「極」` : 'Mastered 「極」',
-      accentHex: domEssence?.primaryHex ?? '#f5d076',
+      statusLabel: auraProfile.badgeTitle || 'Mastered 「極」',
+      accentHex: auraProfile.primaryAura?.accentHex ?? '#f5d076',
     };
   }
 
-  if (aura2.activeAuraCount > 0 && domEssence) {
+  if (auraProfile.isEvolved) {
     return {
       char,
       tier: 'evolved',
@@ -258,10 +248,9 @@ export function getKanjiVisualStatus(char: string, save: PlayerSaveData): KanjiV
       isMastered: false,
       isForged,
       auraProfile,
-      aura2,
       understanding,
-      statusLabel: `${domEssence.name} T${peakTier} · ${vState.code}`,
-      accentHex: domEssence.primaryHex,
+      statusLabel: auraProfile.badgeTitle,
+      accentHex: auraProfile.fusion?.primaryHex ?? auraProfile.primaryAura?.accentHex ?? '#9ad8ff',
     };
   }
 
@@ -274,9 +263,8 @@ export function getKanjiVisualStatus(char: string, save: PlayerSaveData): KanjiV
       isMastered: false,
       isForged: true,
       auraProfile,
-      aura2,
       understanding,
-      statusLabel: `Forged · ${vState.code}`,
+      statusLabel: 'Forged',
       accentHex: '#f5d076',
     };
   }
@@ -290,9 +278,8 @@ export function getKanjiVisualStatus(char: string, save: PlayerSaveData): KanjiV
       isMastered: false,
       isForged: false,
       auraProfile,
-      aura2,
       understanding,
-      statusLabel: `Known · ${vState.code}`,
+      statusLabel: 'Known',
       accentHex: '#68e6b0',
     };
   }
@@ -305,7 +292,6 @@ export function getKanjiVisualStatus(char: string, save: PlayerSaveData): KanjiV
     isMastered: false,
     isForged: false,
     auraProfile,
-    aura2,
     understanding,
     statusLabel: 'Seen',
     accentHex: '#94a3b8',

@@ -323,20 +323,12 @@ export function Mode1Arena({
     idontKnow: boolean;
     lost: boolean;
     gaveUp: boolean;
-    partialMatchedMeanings?: string[];
   }) => {
     if (!currentKanji || !question) return;
 
     const elapsedMs = Math.max(350, Date.now() - questionStartRef.current);
     const prevProgress = progressMap[currentKanji.char];
     const wasAcquainted = isKanjiAcquainted(prevProgress);
-
-    const matchedMeanings = params.partialMatchedMeanings ?? [];
-    const isPartialCandidate =
-      question.variant === 'select-all' &&
-      targetMeanings.length > 1 &&
-      matchedMeanings.length > 0 &&
-      matchedMeanings.length < targetMeanings.length;
 
     const evaluation = evaluateMode1PsychometricRound({
       wrongAttempts: params.wrongAttempts,
@@ -347,50 +339,28 @@ export function Mode1Arena({
       choiceCount: effectiveChoiceCount,
       baselineChoiceCount: stageMeta.mode1ChoiceCount,
       difficulty: config.difficulty,
-      partialMatchedCount: isPartialCandidate ? matchedMeanings.length : undefined,
-      totalTargetCount: isPartialCandidate ? targetMeanings.length : undefined,
     });
-
-    const isPartialCredit = Boolean(evaluation.partialCredit);
-    const testedForXp = isPartialCredit ? matchedMeanings : question.targetMeanings;
 
     const baseXpBreakdown = computeMode1MasteryXp({
       score: evaluation.baseScore,
-      wrongAttempts: isPartialCredit ? Math.max(1, params.wrongAttempts) : params.wrongAttempts,
+      wrongAttempts: params.wrongAttempts,
       hintsUsed: params.hintsUsed,
       skipped: evaluation.lost,
-      variant: isPartialCredit ? 'single' : question.variant,
-      testedMeanings: testedForXp,
+      variant: question.variant,
+      testedMeanings: question.targetMeanings,
       prevProgress,
       dailyStreak: Math.max(1, dailyStreak),
     });
 
-    // Apply Shannon Choice Density & Difficulty scaling cleanly (strictly 0 on loss, proportional on partial!)
+    // Apply Shannon Choice Density & Difficulty scaling cleanly (strictly 0 on loss!)
     const scaledMult = evaluation.choiceMultiplier * evaluation.difficultyMultiplier;
-    const speedXpBonus =
-      !isPartialCredit && evaluation.speedBonus >= 12
-        ? 8
-        : !isPartialCredit && evaluation.speedBonus >= 6
-          ? 4
-          : 0;
-    const partialXpFactor = isPartialCredit
-      ? Math.max(0.32, (evaluation.partialRatio ?? 0.5) * 0.78)
-      : 1;
+    const speedXpBonus = evaluation.speedBonus >= 12 ? 8 : evaluation.speedBonus >= 6 ? 4 : 0;
     const scaledTotalXp = evaluation.lost
       ? 0
-      : Math.max(1, Math.round(baseXpBreakdown.totalXp * scaledMult * partialXpFactor) + speedXpBonus);
+      : Math.max(1, Math.round(baseXpBreakdown.totalXp * scaledMult) + speedXpBonus);
 
     const notes = [...baseXpBreakdown.notes];
-    if (isPartialCredit) {
-      notes.splice(
-        0,
-        notes.length,
-        `Matched ${matchedMeanings.length}/${targetMeanings.length} meanings — partial recall credit (${Math.round((evaluation.partialRatio ?? 0.5) * 100)}%)`
-      );
-      if (effectiveChoiceCount > stageMeta.mode1ChoiceCount) {
-        notes.push(`${effectiveChoiceCount}-choice density ×${evaluation.choiceMultiplier.toFixed(2)}`);
-      }
-    } else if (!evaluation.lost) {
+    if (!evaluation.lost) {
       if (evaluation.speedBonus > 0) {
         notes.push(`Speed Par +${evaluation.speedBonus} pts (${(elapsedMs / 1000).toFixed(1)}s)`);
       }
@@ -420,7 +390,6 @@ export function Mode1Arena({
       !evaluation.lost && !wasAcquainted && (prevProgress?.correctCount ?? 0) + 1 >= 2;
     const newlyMastered =
       !evaluation.lost &&
-      !isPartialCredit &&
       (prevProgress?.correctCount ?? 0) < 5 &&
       (prevProgress?.correctCount ?? 0) + 1 >= 5 &&
       evaluation.totalScore >= 90;
@@ -434,10 +403,6 @@ export function Mode1Arena({
       } else {
         playSound('roundLost');
       }
-    } else if (isPartialCredit) {
-      setLiveCombo(0);
-      lossStreakRef.current = 0;
-      playSound('correct', { combo: 0 });
     } else {
       const wasSlumping = lossStreakRef.current >= 2;
       lossStreakRef.current = 0;
@@ -496,34 +461,30 @@ export function Mode1Arena({
     });
     setShowIDontKnowPrompt(false);
 
-    const recordedWrongAttempts = isPartialCredit
-      ? Math.max(1, params.wrongAttempts)
-      : params.wrongAttempts;
-
     onRecordAnswer({
       char: currentKanji.char,
       score: evaluation.totalScore,
-      wrongAttempts: recordedWrongAttempts,
+      wrongAttempts: params.wrongAttempts,
       hintsUsed: params.hintsUsed,
       skipped: evaluation.lost,
       lost: evaluation.lost,
-      gaveUp: evaluation.lost && evaluation.gaveUp,
+      gaveUp: evaluation.gaveUp,
       paceRatio: evaluation.paceRatio,
       elapsedMs,
       choiceCount: effectiveChoiceCount,
       isHardCrucible: config.difficulty === 'hard',
       xpEarned: xpBreakdown.totalXp,
-      testedMeanings: testedForXp,
+      testedMeanings: question.targetMeanings,
     });
 
     // Golden Active Recall Forge triggers on clean zero-hint first-guess solves
     const forgePrediction = predictGoldenForgeTrigger({
       kanji: currentKanji,
       progress: prevProgress,
-      wrongAttempts: recordedWrongAttempts,
+      wrongAttempts: params.wrongAttempts,
       hintsUsed: params.hintsUsed,
-      usedIDontKnow: params.idontKnow || isPartialCredit,
-      skipped: evaluation.lost || isPartialCredit,
+      usedIDontKnow: params.idontKnow,
+      skipped: evaluation.lost,
       roundCounter,
       triggersInThisRound: forgeTriggersInRound,
       cardIndexInRound: index,
@@ -667,28 +628,21 @@ export function Mode1Arena({
       setLastWrongShake(newlyWrong[0]);
       window.setTimeout(() => setLastWrongShake(null), 320);
     }
-    const prevLockedCount = lockedCorrectMulti.length;
     setLockedCorrectMulti(newlyRight);
     setSelectedMulti([]);
 
     if (nextMisses >= maxAttempts) {
-      // Honest Partial Credit: if the user locked at least 1 valid meaning (e.g. 2/3), award proportional credit instead of 0!
       finalizeQuestion({
         wrongAttempts: nextMisses,
         hintsUsed: hintsRevealed,
         idontKnow: usedIDontKnow,
-        lost: newlyRight.length === 0,
+        lost: true,
         gaveUp: false,
-        partialMatchedMeanings: newlyRight,
       });
       return;
     }
 
-    if (newlyWrong.length === 0 && newlyRight.length > prevLockedCount) {
-      playSound('choiceSelect');
-    } else {
-      playSound('wrong');
-    }
+    playSound('wrong');
     if (hintsAllowed && hintsRevealed < 2) {
       setHintsRevealed((prev) => Math.min(2, prev + 1));
     }
@@ -710,14 +664,12 @@ export function Mode1Arena({
   };
 
   const handleGiveUpLoss = () => {
-    const hasPartialLocks = isSelectAll && lockedCorrectMulti.length > 0;
     finalizeQuestion({
       wrongAttempts: wrongAttemptCount,
       hintsUsed: hintsRevealed,
       idontKnow: true,
-      lost: !hasPartialLocks,
+      lost: true,
       gaveUp: true,
-      partialMatchedMeanings: hasPartialLocks ? lockedCorrectMulti : undefined,
     });
   };
 
@@ -1136,7 +1088,7 @@ export function Mode1Arena({
   const resolvedTotalXp = (resolved?.xpBreakdown.totalXp ?? 0) + forgeSessionXp;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
       {/* Compact Gamified Psychometric Session HUD */}
       <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2 mb-4 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
@@ -1222,7 +1174,7 @@ export function Mode1Arena({
       {/* Primary Arena Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: Live Evolving Viterbi × Aura 2.0 Kanji Card + Telemetry + Guided Hints */}
-        <div className="lg:col-span-5 min-w-0 flex flex-col gap-4">
+        <div className="lg:col-span-5 flex flex-col gap-4">
           <div className="relative w-full squircle-panel p-5 sm:p-6 flex flex-col items-center text-center bg-[#060609]/95 border border-white/[0.10]">
             <GlowingEffect targetId="mode1-kanji-monolith" targetLabel="Mode 1 · Kanji Card" />
 
@@ -1331,7 +1283,7 @@ export function Mode1Arena({
             {evolutionEvent && (
               <div
                 data-testid="evolution-surge-banner"
-                className="mt-3 w-full rounded-[12px] bg-[#07070b]/95 border px-3 py-2 text-left animate-spring-reward"
+                className="mt-3 w-full rounded-[12px] bg-[#0e121c]/95 border px-3 py-2 text-left animate-spring-reward"
                 style={{ borderColor: `${evolutionEvent.accentHex}77` }}
               >
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
@@ -1377,7 +1329,7 @@ export function Mode1Arena({
         </div>
 
         {/* Right: Scaled Choices + Golden Active Recall Forge + Psychometric Breakdown */}
-        <div className="lg:col-span-7 min-w-0 flex flex-col gap-4">
+        <div className="lg:col-span-7 flex flex-col gap-4">
           <div
             className={`relative squircle-panel p-5 sm:p-6 ${
               isSelectAll && !resolved ? 'border-[#f5d076]/40' : ''
@@ -1407,17 +1359,15 @@ export function Mode1Arena({
               </div>
 
               {isSelectAll && (
-                <span className="text-xs font-mono tabular-nums text-[#8d98ad] shrink-0">
-                  {resolved
-                    ? `${resolved.evaluation.partialCredit ? resolved.evaluation.matchedCount ?? lockedCorrectMulti.length : resolved.evaluation.lost ? 0 : targetMeanings.length}/${targetMeanings.length} matched`
-                    : `${activeMultiCount}/${targetMeanings.length} picked`}
+                <span className="text-xs font-mono tabular-nums text-[#8d98ad]">
+                  {activeMultiCount}/{targetMeanings.length} picked
                 </span>
               )}
             </div>
 
             <div
               className={`grid grid-cols-1 ${
-                choices.length >= 16 ? 'sm:grid-cols-2 xl:grid-cols-3' : 'sm:grid-cols-2'
+                choices.length >= 12 ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2'
               } gap-2.5`}
               role="group"
               aria-label={isSelectAll ? 'Select all matching meanings' : 'Meaning choices'}
@@ -1427,28 +1377,18 @@ export function Mode1Arena({
                 const isTarget = targetMeanings.includes(choice);
                 const isLockedRight = lockedCorrectMulti.includes(choice);
                 const isPicked = selectedMulti.includes(choice);
-                const wasMissedTarget =
-                  Boolean(resolved) &&
-                  isTarget &&
-                  isSelectAll &&
-                  (resolved?.evaluation.partialCredit || resolved?.evaluation.lost) &&
-                  !isLockedRight;
-                const showAsCorrect =
-                  isLockedRight || (Boolean(resolved) && isTarget && !wasMissedTarget);
+                const showAsCorrect = (Boolean(resolved) && isTarget) || isLockedRight;
                 const isShaking = lastWrongShake === choice;
 
                 let stateClasses = '';
                 if (showAsCorrect) {
                   stateClasses = 'bg-[#2ec486]/15 border-[#2ec486]/55 text-[#8ff2c6]';
-                } else if (wasMissedTarget) {
-                  stateClasses =
-                    'bg-[#f59e0b]/12 border-[#f59e0b]/55 border-dashed text-[#fde68a]';
                 } else if (isPicked) {
                   stateClasses = 'bg-[#f5d076]/16 border-[#f5d076]/70 text-[#fef3c7]';
                 } else if (isWrong) {
-                  stateClasses = 'bg-[#f06464]/10 border-[#f06464]/35 text-[#e49696] opacity-65';
+                  stateClasses = 'bg-[#f06464]/10 border-[#f06464]/35 text-[#e49696] opacity-60';
                 } else if (resolved) {
-                  stateClasses = 'bg-[#07070b] border-white/[0.06] text-[#6d7688] opacity-55';
+                  stateClasses = 'bg-[#131720] border-white/[0.04] text-[#6d7688] opacity-55';
                 }
 
                 const isDisabled = Boolean(resolved) || isWrong || isLockedRight;
@@ -1467,23 +1407,18 @@ export function Mode1Arena({
                     aria-pressed={isSelectAll ? isPicked || isLockedRight : undefined}
                     data-choice-target={isTarget ? 'true' : 'false'}
                     onClick={() => handleSelectChoice(choice)}
-                    className={`w-full min-w-0 min-h-[46px] px-3.5 py-2.5 border text-center cursor-pointer disabled:cursor-default ${stateClasses} ${
+                    className={`w-full min-h-[46px] px-5 py-2.5 border text-center cursor-pointer disabled:cursor-default ${stateClasses} ${
                       isShaking ? 'animate-shake' : ''
                     }`}
                   >
-                    <span className="text-xs sm:text-[13px] font-semibold uppercase tracking-wide leading-snug break-words">
+                    <span className="text-xs sm:text-sm font-semibold uppercase tracking-wider truncate">
                       {choice}
                     </span>
 
                     {showAsCorrect && (
                       <CheckCircle2 className="w-4 h-4 text-[#68e6b0] shrink-0" aria-label="Correct" />
                     )}
-                    {wasMissedTarget && (
-                      <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#f59e0b]/20 text-[#fcd34d] shrink-0">
-                        Missed
-                      </span>
-                    )}
-                    {!showAsCorrect && !wasMissedTarget && isPicked && (
+                    {!showAsCorrect && isPicked && (
                       <Check className="w-4 h-4 text-[#f5d076] shrink-0" aria-label="Selected" />
                     )}
                     {isWrong && (
@@ -1496,11 +1431,9 @@ export function Mode1Arena({
 
             {/* Confirm Selection CTA for Select-All Multi-Meaning Bonus */}
             {isSelectAll && !resolved && (
-              <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-3.5 flex items-center justify-between gap-3">
                 <span className="text-xs text-[#a5b0c4]">
-                  {lockedCorrectMulti.length > 0
-                    ? `${lockedCorrectMulti.length}/${targetMeanings.length} locked — find the remaining ${targetMeanings.length - lockedCorrectMulti.length} or finish for partial credit.`
-                    : `Toggle all ${targetMeanings.length} meanings, then confirm.`}
+                  Toggle all {targetMeanings.length} meanings, then confirm.
                 </span>
                 <button
                   type="button"
@@ -1525,23 +1458,11 @@ export function Mode1Arena({
                     data-testid="mode1-idk-btn"
                     data-sfx="custom"
                     onClick={handleIDontKnowClick}
-                    className={`relative squircle-btn inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium border whitespace-nowrap cursor-pointer ${
-                      isSelectAll && lockedCorrectMulti.length > 0
-                        ? 'bg-[#f59e0b]/12 hover:bg-[#f59e0b]/20 border-[#f59e0b]/35 text-[#fde68a]'
-                        : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/12 text-[#e4eaf5]'
-                    }`}
+                    className="relative squircle-btn inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium bg-[#222836] hover:bg-[#2a3142] border border-white/10 text-[#e4eaf5] whitespace-nowrap cursor-pointer"
                   >
                     <GlowingEffect targetId="mode1-idk-btn" targetLabel="Mode 1 · I Don't Know" />
-                    <HelpCircle
-                      className={`w-4 h-4 ${
-                        isSelectAll && lockedCorrectMulti.length > 0
-                          ? 'text-[#fbbf24]'
-                          : 'text-[#fb7185]'
-                      }`}
-                    />
-                    {isSelectAll && lockedCorrectMulti.length > 0
-                      ? `Finish Partial (${lockedCorrectMulti.length}/${targetMeanings.length})`
-                      : "I Don't Know (0 pts)"}
+                    <HelpCircle className="w-4 h-4 text-[#fb7185]" />
+                    I Don&apos;t Know (0 pts)
                   </button>
                 ) : (
                   <div className="inline-flex items-center gap-1.5 text-xs font-mono text-[#8d98ad]">
@@ -1573,21 +1494,13 @@ export function Mode1Arena({
               </div>
             )}
 
-            {/* "I Don't Know" / Partial Credit Interactive Confirmation Prompt */}
+            {/* "I Don't Know" Interactive Confirmation Prompt */}
             {showIDontKnowPrompt && !resolved && (
-              <div
-                className={`mt-4 p-4 rounded-[18px] bg-[#0a0a0f] border animate-pop ${
-                  isSelectAll && lockedCorrectMulti.length > 0
-                    ? 'border-[#f59e0b]/40'
-                    : 'border-[#fb7185]/35'
-                }`}
-              >
+              <div className="mt-4 p-4 rounded-[18px] bg-[#141822] border border-[#fb7185]/35 animate-pop">
                 <p className="text-sm text-[#e8ecf2] font-medium mb-3">
-                  {isSelectAll && lockedCorrectMulti.length > 0
-                    ? `You already nailed ${lockedCorrectMulti.length} of ${targetMeanings.length} meanings! Take a hint to find the rest, or claim proportional Partial Credit now?`
-                    : hintsAllowed && hintsRevealed < 2
-                      ? 'Take a guided hint to keep trying, or reveal the answer as a Loss (0 pts · 0 XP)?'
-                      : 'Reveal the correct meaning and log this round as a Loss (0 pts · 0 XP)?'}
+                  {hintsAllowed && hintsRevealed < 2
+                    ? 'Take a guided hint to keep trying, or reveal the answer as a Loss (0 pts · 0 XP)?'
+                    : 'Reveal the correct meaning and log this round as a Loss (0 pts · 0 XP)?'}
                 </p>
                 <div className="flex flex-wrap items-center gap-2.5">
                   {hintsAllowed && hintsRevealed < 2 && (
@@ -1603,18 +1516,11 @@ export function Mode1Arena({
                   )}
                   <button
                     type="button"
-                    data-testid="mode1-confirm-giveup-btn"
                     data-sfx="custom"
                     onClick={handleGiveUpLoss}
-                    className={`squircle-btn inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium border whitespace-nowrap cursor-pointer ${
-                      isSelectAll && lockedCorrectMulti.length > 0
-                        ? 'text-[#fde68a] bg-[#f59e0b]/15 hover:bg-[#f59e0b]/25 border-[#f59e0b]/40'
-                        : 'text-[#fda4af] bg-[#f43f5e]/15 hover:bg-[#f43f5e]/25 border-[#f43f5e]/35'
-                    }`}
+                    className="squircle-btn inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-[#fda4af] bg-[#f43f5e]/15 hover:bg-[#f43f5e]/25 border border-[#f43f5e]/35 whitespace-nowrap cursor-pointer"
                   >
-                    {isSelectAll && lockedCorrectMulti.length > 0
-                      ? `Claim Partial Credit (${lockedCorrectMulti.length}/${targetMeanings.length})`
-                      : 'Reveal Answer (0 pts)'}
+                    Reveal Answer (0 pts)
                   </button>
                 </div>
               </div>
@@ -1636,34 +1542,25 @@ export function Mode1Arena({
           {resolved && (
             <div className="relative squircle-panel p-5 animate-pop">
               <GlowingEffect targetId="mode1-result-card" targetLabel="Mode 1 · Result Card" />
-              <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-white/[0.07]">
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.07]">
+                <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      data-testid="mode1-result-label"
                       className={`font-[var(--font-display)] text-lg font-semibold ${
                         resolved.evaluation.lost
                           ? 'text-[#fb7185]'
-                          : resolved.evaluation.partialCredit
-                            ? 'text-[#fbbf24]'
-                            : resolved.evaluation.tier === 'perfect'
-                              ? 'text-[#68e6b0]'
-                              : 'text-[#e5b355]'
+                          : resolved.evaluation.tier === 'perfect'
+                            ? 'text-[#68e6b0]'
+                            : 'text-[#e5b355]'
                       }`}
                     >
                       {resolved.evaluation.label}
                     </span>
                     <span aria-hidden="true" className="text-[#6d7688]">·</span>
-                    <span
-                      data-testid="mode1-result-pts"
-                      className="font-mono tabular-nums text-sm font-semibold text-[#9ad8ff]"
-                    >
+                    <span className="font-mono tabular-nums text-sm font-semibold text-[#9ad8ff]">
                       {resolved.evaluation.totalScore} pts
                     </span>
-                    <span
-                      data-testid="mode1-result-xp"
-                      className="font-mono tabular-nums text-base font-semibold text-[#f5d076]"
-                    >
+                    <span className="font-mono tabular-nums text-base font-semibold text-[#f5d076]">
                       +{resolvedTotalXp} XP
                     </span>
                     {resolved.evaluation.speedBonus > 0 && (
@@ -1686,12 +1583,12 @@ export function Mode1Arena({
                   </div>
 
                   {resolved.xpBreakdown.notes.length > 0 && (
-                    <div className="text-xs text-[#98a4ba] mt-0.5 leading-relaxed break-words">
+                    <div className="text-xs text-[#98a4ba] mt-0.5">
                       {resolved.xpBreakdown.notes.join(' · ')}
                     </div>
                   )}
 
-                  <p className="text-sm text-[#b4bfd2] mt-1.5 break-words">
+                  <p className="text-sm text-[#b4bfd2] mt-1.5">
                     Full Meanings:{' '}
                     <span className="text-white font-medium capitalize">
                       {currentKanji.allMeanings.join(', ')}
@@ -1702,7 +1599,7 @@ export function Mode1Arena({
                 <button
                   type="button"
                   onClick={() => setShowWritingPad((v) => !v)}
-                  className="relative squircle-btn shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d5dce8] bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 whitespace-nowrap cursor-pointer"
+                  className="relative squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d5dce8] bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 whitespace-nowrap cursor-pointer"
                 >
                   <GlowingEffect targetId="mode1-practice-writing-btn" targetLabel="Mode 1 · Practice Writing" />
                   <PenTool className="w-3.5 h-3.5" />
@@ -1714,7 +1611,7 @@ export function Mode1Arena({
                 <>
                   <div className="py-3 text-sm">
                     <div className="text-xs text-[#8994a9] mb-1">Common Readings</div>
-                    <div className="text-[#eef2f8] font-[var(--font-jp)] leading-relaxed break-words" lang="ja">
+                    <div className="text-[#eef2f8] font-[var(--font-jp)] leading-relaxed" lang="ja">
                       {unifiedReadings.length > 0
                         ? unifiedReadings.map((r) => `${r} (${kanaToRomaji(r)})`).join(' · ')
                         : '—'}
@@ -1725,18 +1622,18 @@ export function Mode1Arena({
                     {currentKanji.examples.map((ex, eIdx) => (
                       <div
                         key={eIdx}
-                        className="relative min-w-0 rounded-[14px] bg-[#07070b] border border-white/[0.08] px-3.5 py-2.5 text-xs"
+                        className="relative rounded-[14px] bg-[#11151e] border border-white/[0.06] px-3.5 py-2 text-xs"
                       >
                         <GlowingEffect targetId="mode1-example-word" targetLabel="Mode 1 · Example Word" />
-                        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                        <div className="flex items-baseline justify-between gap-2">
                           <span className="text-base font-[var(--font-jp)] text-white" lang="ja">
                             {ex.word}
                           </span>
-                          <span className="text-[#9bb0d4] font-[var(--font-jp)] break-all" lang="ja">
+                          <span className="text-[#9bb0d4] font-[var(--font-jp)]" lang="ja">
                             {ex.reading}
                           </span>
                         </div>
-                        <div className="text-[#8d98ad] mt-0.5 break-words">{ex.english}</div>
+                        <div className="text-[#8d98ad] mt-0.5">{ex.english}</div>
                       </div>
                     ))}
                   </div>
@@ -1757,8 +1654,9 @@ export function Mode1Arena({
                 type="button"
                 data-testid="next-kanji-btn"
                 data-sfx="custom"
+                data-keep-white="true"
                 onClick={handleNext}
-                className="relative squircle-btn w-full py-3 px-5 font-[var(--font-display)] font-semibold text-sm text-white bg-white/[0.09] hover:bg-white/[0.16] border border-white/25 hover:border-white/40 flex items-center justify-center gap-2 transition-all cursor-pointer"
+                className="relative squircle-btn w-full py-3 px-5 font-[var(--font-display)] font-semibold text-sm text-white bg-gradient-to-r from-[#d4473c] to-[#e05b46] hover:brightness-110 flex items-center justify-center gap-2 shadow-lg shadow-[#e05246]/20 cursor-pointer"
               >
                 <GlowingEffect targetId="mode1-next-btn" targetLabel="Mode 1 · Next Kanji Button" />
                 {index + 1 >= activeQueue.length ? 'Finish Session & View S–F Report' : 'Next Kanji'}
