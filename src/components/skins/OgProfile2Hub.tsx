@@ -18,7 +18,8 @@ import {
 } from 'lucide-react';
 import { ALL_STARTER_WORDS } from '../../data/characterWorlds/characterWorlds';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../../data/kanjiCatalog';
-import { evaluateKanjiAuras } from '../../engine/auras';
+import { evaluateLiveKanjiAura2 } from '../../engine/aura2Engine';
+import { CONDENSED_ESSENCE_ORDER } from '../../engine/auraEssencePrototype';
 import { useColorMode } from '../../engine/colorMode';
 import { lockDevMode, useDevModeUnlocked } from '../../engine/devAuth';
 import {
@@ -181,10 +182,12 @@ export function OgProfile2Hub({
       if (!p) continue;
       if (p.seenCount > 0) seen++;
       if (isKanjiAcquainted(p)) acquainted++;
-      const auraProf = evaluateKanjiAuras(p);
-      if (auraProf.isEvolved) {
+      const aura2 = evaluateLiveKanjiAura2(k.char, p);
+      if (aura2.activeAuraCount > 0) {
         evolved++;
-        for (const a of auraProf.auras) unlockedAuraTypes.add(a.type);
+        for (const id of CONDENSED_ESSENCE_ORDER) {
+          if (aura2.tiers[id] > 0) unlockedAuraTypes.add(id);
+        }
       }
       if (p.mastered) mastered++;
     }

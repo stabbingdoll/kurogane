@@ -10,6 +10,119 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      // Dev-only endpoint: lets the draggable UI Effects Studio bake live
+      // localStorage customizations directly into src/config/uiStyleDefaults.ts
+      // so git push ships them as the universal default for all visitors.
+      {
+        name: 'kurogane-bake-ui-defaults',
+        apply: 'serve',
+        configureServer(server) {
+          server.middlewares.use('/__kurogane/bake-ui-defaults', (req, res, next) => {
+            if (req.method !== 'POST') {
+              return next();
+            }
+
+            const chunks: Buffer[] = [];
+            let totalBytes = 0;
+            const MAX_BYTES = 2 * 1024 * 1024;
+
+            req.on('data', (chunk: Buffer) => {
+              totalBytes += chunk.length;
+              if (totalBytes <= MAX_BYTES) {
+                chunks.push(chunk);
+              }
+            });
+
+            req.on('end', () => {
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+              if (totalBytes > MAX_BYTES) {
+                res.statusCode = 413;
+                res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+                return;
+              }
+
+              try {
+                const rawBody = Buffer.concat(chunks).toString('utf8');
+                const parsed = JSON.parse(rawBody) as {
+                  effectsState?: Record<string, unknown>;
+                  aura2Tuning?: Record<string, unknown> | null;
+                };
+
+                if (!parsed || typeof parsed !== 'object' || !parsed.effectsState || typeof parsed.effectsState !== 'object') {
+                  res.statusCode = 400;
+                  res.end(JSON.stringify({ ok: false, error: 'Missing effectsState object' }));
+                  return;
+                }
+
+                const targetPath = path.resolve(__dirname, 'src/config/uiStyleDefaults.ts');
+                let prevRevision = 0;
+                if (fs.existsSync(targetPath)) {
+                  const existing = fs.readFileSync(targetPath, 'utf8');
+                  const match = existing.match(/export const UI_STYLE_DEFAULTS_REVISION\s*=\s*(\d+)/);
+                  if (match) {
+                    prevRevision = Number(match[1]) || 0;
+                  }
+                }
+                const nextRevision = prevRevision + 1;
+
+                const effects = parsed.effectsState as {
+                  glow?: { dark?: { boxes?: Record<string, unknown> }; light?: { boxes?: Record<string, unknown> } };
+                  flame?: { boxes?: { dark?: Record<string, unknown>; light?: Record<string, unknown> } };
+                };
+                const lockedBoxesCount =
+                  Object.keys(effects.glow?.dark?.boxes ?? {}).length +
+                  Object.keys(effects.glow?.light?.boxes ?? {}).length +
+                  Object.keys(effects.flame?.boxes?.dark ?? {}).length +
+                  Object.keys(effects.flame?.boxes?.light ?? {}).length;
+
+                const auraJson =
+                  parsed.aura2Tuning && typeof parsed.aura2Tuning === 'object'
+                    ? JSON.stringify(parsed.aura2Tuning, null, 2)
+                    : 'null';
+
+                const fileContent = [
+                  '/**',
+                  ' * Universal Default UI Styler Configuration (Committed to Git & Deployed to All Users).',
+                  ' *',
+                  ` * Baked from Kurogane UI Effects Studio — Revision #${nextRevision} (${new Date().toISOString()}).`,
+                  ' */',
+                  "import type { Profile2EffectsState } from '../engine/profile2EffectsStore';",
+                  "import type { PrototypeCardTuning } from '../engine/auraEssencePrototype';",
+                  '',
+                  `export const UI_STYLE_DEFAULTS_REVISION = ${nextRevision};`,
+                  '',
+                  `export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = ${JSON.stringify(parsed.effectsState, null, 2)};`,
+                  '',
+                  `export const BAKED_AURA2_CARD_TUNING: Partial<PrototypeCardTuning> | null = ${auraJson};`,
+                  '',
+                ].join('\n');
+
+                fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+                fs.writeFileSync(targetPath, fileContent, 'utf8');
+
+                res.statusCode = 200;
+                res.end(
+                  JSON.stringify({
+                    ok: true,
+                    revision: nextRevision,
+                    path: 'src/config/uiStyleDefaults.ts',
+                    lockedBoxesCount,
+                  })
+                );
+              } catch (err) {
+                res.statusCode = 500;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: err instanceof Error ? err.message : 'Failed to bake UI defaults',
+                  })
+                );
+              }
+            });
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

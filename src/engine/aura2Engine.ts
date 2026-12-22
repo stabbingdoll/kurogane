@@ -24,6 +24,10 @@ import {
   type PrototypeCardTuning,
   resolveDominantStackColors,
 } from './auraEssencePrototype';
+import {
+  BAKED_AURA2_CARD_TUNING,
+  UI_STYLE_DEFAULTS_REVISION,
+} from '../config/uiStyleDefaults';
 import { MODE2_PSYCHOMETRIC_CONFIG } from './mode2Psychometrics';
 import {
   type CognitiveObservation,
@@ -565,13 +569,33 @@ export function evaluateKanjiAura2(params: {
   const tiers = createEmptyTierMap();
   const details = {} as Record<EssenceId, Aura2MetricEvaluation>;
 
+  // Hard anti-bug guard: total genuine correct solves across all modes.
+  // A Kanji with 0 real correct solves (only losses / give-ups / misses) MUST remain
+  // Tier 0 Hollow Vessel with ZERO Auras!
+  const totalRealCorrect = Math.max(
+    (p?.correctCount ?? 0) +
+      (p?.mode2Correct ?? 0) +
+      (p?.specializedCompletions ?? 0) +
+      (p?.forgePerfectEntries ?? 0) +
+      (p?.mode2PromotionTestsPassed ?? 0),
+    obsMode1Clean +
+      obsMode2Clean +
+      obsMode25Clean +
+      obsTypebarClean +
+      obsRescueClean +
+      obsKiwamiClean
+  );
+
   // =========================================================================
   // 1. RANK I · STARLIGHT (Viterbi Core State × Mode 1 Recall × FSRS Stability)
   // =========================================================================
   {
-    const m1Hits = Math.max(p?.correctCount ?? 0, obsMode1Clean, obsList.length > 0 && qStar >= 1 ? 1 : 0);
+    const m1Hits = Math.max(
+      p?.correctCount ?? 0,
+      obsMode1Clean + obsTypebarClean + obsKiwamiClean
+    );
     let t: EvolutionTier = 0;
-    if (m1Hits >= 1 && (eMastery >= 0.85 || qStar >= 1)) t = 1;
+    if (totalRealCorrect >= 1 && m1Hits >= 1 && (eMastery >= 0.85 || qStar >= 1)) t = 1;
     if (t >= 1 && qStar >= 2 && pHat1 >= 0.56 && stability1 >= 1.2) t = 2;
     if (t >= 2 && qStar >= 3 && pHat1 >= 0.7 && stability1 >= 3.0) t = 3;
     if (t >= 3 && qStar >= 4 && pHat1 >= 0.82 && stability1 >= 7.5) t = 4;
@@ -846,7 +870,7 @@ export function evaluateKanjiAura2(params: {
     const spacedBonus = maxGap + heroinesImproved * 2.0;
 
     let t: EvolutionTier = 0;
-    if (stabilityMax >= 3.0 || viterbi.cleanSpacedReviewCount >= 1) t = 1;
+    if (totalRealCorrect >= 1 && (stabilityMax >= 3.0 || viterbi.cleanSpacedReviewCount >= 1)) t = 1;
     if (t >= 1 && (stabilityMax >= 7.0 || maxGap >= 3.0) && qStar >= 3) t = 2;
     if (t >= 2 && stabilityMax >= 15.0 && spacedBonus >= 5.0 && qStar >= 3) t = 3;
     if (t >= 3 && stabilityMax >= 35.0 && spacedBonus >= 10.0 && qStar >= 4) t = 4;
@@ -991,18 +1015,39 @@ export interface Aura2UpgradeEvent {
 }
 
 const AURA2_TUNING_KEY = 'kurogane_aura_prototype_v4';
+const AURA2_TUNING_REV_KEY = 'kurogane_aura_prototype_rev_v1';
 
-/** Loads the user's persisted Aura 2.0 visual tuning (falls back cleanly to defaults). */
+/** Loads the user's persisted Aura 2.0 visual tuning (auto-adopting newly baked default revisions). */
 export function loadAura2CardTuning(): PrototypeCardTuning {
+  const base: PrototypeCardTuning = {
+    ...DEFAULT_PROTOTYPE_TUNING,
+    ...(BAKED_AURA2_CARD_TUNING ?? {}),
+  };
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return { ...DEFAULT_PROTOTYPE_TUNING };
+      return base;
+    }
+    const savedRev = Number(window.localStorage.getItem(AURA2_TUNING_REV_KEY) ?? '0') || 0;
+    if (BAKED_AURA2_CARD_TUNING && UI_STYLE_DEFAULTS_REVISION > savedRev) {
+      window.localStorage.setItem(AURA2_TUNING_REV_KEY, String(UI_STYLE_DEFAULTS_REVISION));
+      window.localStorage.setItem(AURA2_TUNING_KEY, JSON.stringify(base));
+      return base;
     }
     const raw = window.localStorage.getItem(AURA2_TUNING_KEY);
-    if (!raw) return { ...DEFAULT_PROTOTYPE_TUNING };
-    return { ...DEFAULT_PROTOTYPE_TUNING, ...(JSON.parse(raw) as Partial<PrototypeCardTuning>) };
+    if (!raw) return base;
+    return { ...base, ...(JSON.parse(raw) as Partial<PrototypeCardTuning>) };
   } catch {
-    return { ...DEFAULT_PROTOTYPE_TUNING };
+    return base;
+  }
+}
+
+export function syncAura2TuningRevisionAfterBake(revision: number): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(AURA2_TUNING_REV_KEY, String(revision));
+    }
+  } catch {
+    // ignore
   }
 }
 
@@ -1063,7 +1108,13 @@ export function detectAura2Upgrade(
     };
   }
 
-  if (next.viterbi.currentState > prev.viterbi.currentState) {
+  // Only celebrate genuine upward cognitive mastery ascensions (S2+ with real recall, never S0->S1 loss!)
+  if (
+    next.viterbi.currentState > prev.viterbi.currentState &&
+    next.viterbi.currentState >= 2 &&
+    !next.viterbi.lapseDetected &&
+    next.activeAuraCount > 0
+  ) {
     const s = next.viterbi.currentState;
     return {
       headline: `Viterbi Cognitive Ascension → S${s}`,

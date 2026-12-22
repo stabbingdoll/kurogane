@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { ALL_KANJI, getKanjiByChar } from '../../data/kanjiCatalog';
 import { ALL_LEXICON_ENTRIES, LEXICON_TOTAL_COUNT } from '../../data/lexiconIndex';
-import { ALL_AURA_TYPES } from '../../engine/auras';
+import { CONDENSED_ESSENCE_ORDER } from '../../engine/auraEssencePrototype';
 import { type ResolvedTheme, useColorMode } from '../../engine/colorMode';
 import { useDevModeUnlocked } from '../../engine/devAuth';
 import { playSound } from '../../engine/soundEngine';
@@ -424,7 +424,7 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
                   <Sparkles className="w-3.5 h-3.5 text-[#a855f7]" />
                   <span>Auras</span>
                   <span className="font-mono text-[11px] opacity-80">
-                    {unlockedAuraTypes}/{ALL_AURA_TYPES.length}
+                    {unlockedAuraTypes}/{CONDENSED_ESSENCE_ORDER.length}
                   </span>
                 </button>
               )}

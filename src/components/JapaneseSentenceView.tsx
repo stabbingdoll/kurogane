@@ -33,7 +33,7 @@ export function JapaneseSentenceView({
 
   return (
     <div
-      className="flex flex-wrap items-end gap-x-1 gap-y-2.5 font-[var(--font-jp)]"
+      className="flex flex-wrap items-end gap-x-1.5 gap-y-2.5 font-[var(--font-jp)]"
       lang="ja"
     >
       {sentence.tokens.map((token, idx) => {
@@ -77,16 +77,16 @@ export function JapaneseSentenceView({
                     isFilled ? 'text-[#68e6b0]' : 'text-[#d9a441]/60'
                   }`}
                 >
-                  {isFilled ? kanaToRomaji(token.reading) : '???'}
+                  {isFilled ? (token.romaji?.trim() || kanaToRomaji(token.reading).trim()) : '???'}
                 </span>
               )}
             </span>
           );
         }
 
-        const romaji = kanaToRomaji(token.reading);
+        const romaji = (token.romaji?.trim() || kanaToRomaji(token.reading).trim());
         return (
-          <span key={idx} className="inline-flex flex-col items-center px-[1px]">
+          <span key={idx} className="inline-flex flex-col items-center px-[2px]">
             <span
               className={`${textSizeClass} ${
                 token.isKanji ? 'text-[#f3f6fc] font-medium' : 'text-[#cfd6e3]'
@@ -97,10 +97,14 @@ export function JapaneseSentenceView({
             {showRomaji && (
               <span
                 className={`${romajiSizeClass} font-mono mt-1 tracking-tight ${
-                  token.isKanji ? 'text-[#9bb0d4]' : 'text-[#7f899e]'
+                  romaji
+                    ? token.isKanji
+                      ? 'text-[#9bb0d4]'
+                      : 'text-[#7f899e]'
+                    : 'opacity-0 select-none'
                 }`}
               >
-                {romaji}
+                {romaji || '\u00A0'}
               </span>
             )}
           </span>

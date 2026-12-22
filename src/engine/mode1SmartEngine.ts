@@ -118,7 +118,7 @@ export function computeMode1ChoiceMultiplier(
 }
 
 export interface Mode1PsychometricEvaluation {
-  baseScore: number; // 0..100 (strictly 0 on loss/give-up)
+  baseScore: number; // 0..100 (strictly 0 on total 0-hit loss; proportional on partial Select-All!)
   speedBonus: number; // 0..20 (ONLY on 1st-try hintless clean solves)
   totalScore: number; // baseScore + speedBonus
   maxScore: number;
@@ -128,13 +128,18 @@ export interface Mode1PsychometricEvaluation {
   difficultyMultiplier: number;
   lost: boolean;
   gaveUp: boolean;
+  partialCredit?: boolean;
+  partialRatio?: number;
+  matchedCount?: number;
+  targetCount?: number;
   label: string;
   tier: 'perfect' | 'great' | 'good' | 'recover' | 'skipped';
 }
 
 /**
  * Evaluates a Mode 1 round using Pretesting / Productive Failure, Hick–Hyman speed par,
- * real loss consequences (0 pts / 0 XP on exhausting attempts or giving up), and Shannon scaling.
+ * real loss consequences (0 pts / 0 XP on total loss), honest proportional Partial Credit
+ * for Select-All multi-meaning rounds (e.g. 2/3 right), and Shannon scaling.
  */
 export function evaluateMode1PsychometricRound(params: {
   wrongAttempts: number;
@@ -145,6 +150,8 @@ export function evaluateMode1PsychometricRound(params: {
   choiceCount: number;
   baselineChoiceCount: number;
   difficulty: Mode1SessionDifficulty;
+  partialMatchedCount?: number;
+  totalTargetCount?: number;
 }): Mode1PsychometricEvaluation {
   const maxAttempts = getMode1MaxAttempts(params.difficulty);
   const parMs = computeMode1ParMs(params.choiceCount);
@@ -157,7 +164,38 @@ export function evaluateMode1PsychometricRound(params: {
   const difficultyMultiplier =
     params.difficulty === 'hard' ? 1.35 : params.difficulty === 'guided' ? 0.92 : 1.0;
 
+  const targetCount = Math.max(1, params.totalTargetCount ?? 1);
+  const matchedCount = Math.max(0, Math.min(targetCount, params.partialMatchedCount ?? 0));
+
   if (params.lost || params.gaveUp || params.wrongAttempts >= maxAttempts) {
+    // Honest Proportional Partial Credit for Select-All rounds where the learner knew >= 1 valid meaning!
+    if (targetCount > 1 && matchedCount > 0 && matchedCount < targetCount) {
+      const ratio = matchedCount / targetCount;
+      const penaltyFactor = Math.max(
+        0.55,
+        1 - 0.12 * Math.min(3, params.wrongAttempts) - 0.06 * params.hintsUsed
+      );
+      const partialBase = Math.max(18, Math.round(ratio * 82 * penaltyFactor));
+      return {
+        baseScore: partialBase,
+        speedBonus: 0,
+        totalScore: partialBase,
+        maxScore: 100,
+        parMs,
+        paceRatio,
+        choiceMultiplier,
+        difficultyMultiplier,
+        lost: false,
+        gaveUp: params.gaveUp,
+        partialCredit: true,
+        partialRatio: Number(ratio.toFixed(2)),
+        matchedCount,
+        targetCount,
+        label: `Partial Recall (${matchedCount}/${targetCount})`,
+        tier: 'recover',
+      };
+    }
+
     return {
       baseScore: 0,
       speedBonus: 0,
@@ -169,6 +207,9 @@ export function evaluateMode1PsychometricRound(params: {
       difficultyMultiplier,
       lost: true,
       gaveUp: params.gaveUp,
+      partialCredit: false,
+      matchedCount: 0,
+      targetCount,
       label: params.gaveUp ? 'Gave Up · 0 pts' : `Lost · ${maxAttempts} Misses`,
       tier: 'skipped',
     };

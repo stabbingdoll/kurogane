@@ -334,6 +334,18 @@ export function isKanjiStruggling(p?: KanjiProgress): boolean {
   const m2ConsecLoss = p.mode2ConsecutiveLosses ?? 0;
   if (p.consecutiveFailures >= 2 || m1ConsecLoss >= 1 || m2ConsecLoss >= 1) return true;
 
+  // If this kanji was cleanly redeemed in Specialized Rescue and has NOT failed since,
+  // respect the saved rescue clearance immediately! (Any future miss re-flags it cleanly.)
+  if (
+    p.lastStruggleClearedAt > 0 &&
+    p.consecutiveFailures === 0 &&
+    m1ConsecLoss === 0 &&
+    m2ConsecLoss === 0 &&
+    p.lastSeenAt <= p.lastStruggleClearedAt + 1000
+  ) {
+    return false;
+  }
+
   // Mode 1 enhanced psychometric failure check
   if (p.seenCount >= 2) {
     const m1Alpha = p.mode1BetaAlpha ?? 1.5;
