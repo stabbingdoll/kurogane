@@ -352,8 +352,56 @@ if (t5Aura.mood !== 'sparkle_surge') {
 }
 
 const midnightIdle = getAiriSpriteUrl('midnight_lounge', 'idle_deadpan');
-if (!midnightIdle.includes('curious_tilt')) {
-  fail(`Midnight Lounge idle_deadpan must fall back to neutral curious_tilt, got ${midnightIdle}`);
+if (!midnightIdle.includes('airi_midnight_lounge_idle_deadpan.png')) {
+  fail(`Midnight Lounge idle_deadpan should now use its native Sheet-A sprite, got ${midnightIdle}`);
+}
+const shrineNeural = getAiriSpriteUrl('shrine_cyber', 'neural_sync');
+if (!shrineNeural.includes('airi_shrine_cyber_thinking_scan.png')) {
+  fail(`Neo-Shrine Hakama neural_sync should fall back cleanly to thinking_scan, got ${shrineNeural}`);
+}
+// Verify EVERY single resolved sprite URL across all 7 outfits x 18 moods exists on disk!
+const fs = await import('node:fs');
+const path = await import('node:path');
+let missingSprites = 0;
+for (const outfitId of [
+  'tactical_operator',
+  'casual_tech',
+  'white_dress',
+  'cyber_academy',
+  'midnight_lounge',
+  'shrine_cyber',
+  'stargazer_coat',
+] as const) {
+  for (const moodId of [
+    'idle_deadpan',
+    'thinking_scan',
+    'explain_holo',
+    'deadpan_tease',
+    'flustered_sweat',
+    'tactical_alert',
+    'quiet_approve',
+    'reluctant_praise',
+    'sparkle_surge',
+    'gentle_care',
+    'midnight_coffee',
+    'curious_tilt',
+    'neural_sync',
+    'kanji_sketch',
+    'shared_memory',
+    'noise_dismiss',
+    'quiet_sigh',
+    'solemn_vow',
+  ] as const) {
+    const rel = getAiriSpriteUrl(outfitId, moodId).replace(/^\.\//, '');
+    const abs = path.resolve(process.cwd(), 'public', rel);
+    if (!fs.existsSync(abs)) {
+      missingSprites++;
+      fail(`Missing sprite on disk for ${outfitId}/${moodId}: ${abs}`);
+    }
+  }
+}
+if (missingSprites === 0) {
+  console.log('Verified all 7 outfits x 18 expressions (126 resolved sprite routes) exist on disk (0 missing).');
 }
 
 // 7. Behavioral Profile Evolution + Session Debrief Check

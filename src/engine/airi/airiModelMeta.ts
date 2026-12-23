@@ -6,8 +6,10 @@
  * and UI labels can never drift out of sync.
  */
 
-export const DEFAULT_AIRI_GEMINI_MODEL = 'gemini-4-hydrogen';
-export const DEFAULT_AIRI_FALLBACK_MODELS = ['gemini-3.5-flash-lite'] as const;
+export const DEFAULT_AIRI_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_AIRI_FALLBACK_MODELS = ['gemini-3.1-flash-lite'] as const;
+export const DEFAULT_AIRI_PRIMARY_TIMEOUT_MS = 8000;
+export const DEFAULT_AIRI_FALLBACK_TIMEOUT_MS = 6500;
 export const AIRI_RESPONSE_MODE_STORAGE_KEY = 'kurogane_airi_response_mode';
 
 export type AiriResponseMode = 'gemini' | 'offline';
@@ -57,8 +59,12 @@ export interface AiriThinkingState {
 const MODEL_DISPLAY_NAMES: Record<string, string> = {
   'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
   'gemini-3.8-flash': 'Gemini 3.8 Flash',
-  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+  'gemini-3.7-flash': 'Gemini 3.7 Flash',
+  'gemini-3.6-flash': 'Gemini 3.6 Flash',
+  'gemini-3-flash-preview': 'Gemini 3 Flash',
   'gemini-3.5-flash': 'Gemini 3.5 Flash',
+  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+  'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite',
 };
 
 /**

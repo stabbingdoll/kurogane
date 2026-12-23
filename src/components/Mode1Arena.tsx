@@ -280,7 +280,13 @@ export function Mode1Arena({
   coachingNotesRef.current = coachingNotes;
   const pendingTurnRef = useRef<{
     commitOffline: () => void;
-    dispatchGemini: () => void;
+    dispatchGemini: (skipCache?: boolean) => void;
+  } | null>(null);
+  const lastTurnRef = useRef<{
+    cardKey: string;
+    commitOffline: () => void;
+    dispatchGemini: (skipCache?: boolean) => void;
+    thinkingState: AiriThinkingState;
   } | null>(null);
   const pendingAuraMilestoneRef = useRef<{
     char: string;
@@ -392,16 +398,37 @@ export function Mode1Arena({
       (window as unknown as Record<string, unknown>).__AIRI_ENGINE_STATUS__ = updatedMeta;
     }
 
-    // If switching to Offline while Gemini is currently thinking, cancel the live request and show offline immediately
-    if (nextMode === 'offline' && airiThinkingRef.current?.active) {
-      hintAbortRef.current?.abort();
-      airiReqSeqRef.current += 1;
-      const pending = pendingTurnRef.current;
-      pendingTurnRef.current = null;
+    // Immediately re-render the current turn in the newly chosen mode so users see the live contrast right away!
+    hintAbortRef.current?.abort();
+    airiReqSeqRef.current += 1;
+    const pending = pendingTurnRef.current;
+    pendingTurnRef.current = null;
+
+    if (nextMode === 'offline') {
       setAiriThinking(null);
       if (pending) {
         pending.commitOffline();
+      } else if (
+        lastTurnRef.current &&
+        lastTurnRef.current.cardKey === currentCardKeyRef.current
+      ) {
+        lastTurnRef.current.commitOffline();
       }
+      return;
+    }
+
+    // Switched Offline -> Live Gemini: immediately compose a fresh live Gemini reply for the current turn!
+    if (
+      lastTurnRef.current &&
+      lastTurnRef.current.cardKey === currentCardKeyRef.current
+    ) {
+      const last = lastTurnRef.current;
+      pendingTurnRef.current = {
+        commitOffline: last.commitOffline,
+        dispatchGemini: last.dispatchGemini,
+      };
+      setAiriThinking(last.thinkingState);
+      last.dispatchGemini(true);
     }
   };
 
@@ -754,7 +781,7 @@ export function Mode1Arena({
     onCommitted?: (finalSpeech: AiriSpeechPacket) => void;
   }) => {
     hintAbortRef.current?.abort();
-    const seq = ++airiReqSeqRef.current;
+    airiReqSeqRef.current += 1;
     const cardKeyAtRequest = `${params.ctx.cardIndex}:${params.ctx.kanji.char}`;
 
     const applyPendingAuraMilestone = (speech: AiriSpeechPacket): AiriSpeechPacket => {
@@ -811,8 +838,26 @@ export function Mode1Arena({
       commitFinal(params.baseSpeech, params.coachingStepMeta?.hintText);
     };
 
-    const dispatchGemini = () => {
-      if (seq !== airiReqSeqRef.current || currentCardKeyRef.current !== cardKeyAtRequest) return;
+    const thinkingState = buildAiriThinkingState(params.event, {
+      isLastAttempt: params.isLastAttempt,
+      coachingStepMeta: params.coachingStepMeta,
+    });
+
+    const coachingFocus =
+      params.event === 'coaching_step_1'
+        ? 'Step 1 (Vivid Scene Deduction): Paint a concrete real-world image, physical contrast, or pointed question leading to the remaining target meaning(s) without using any forbidden word.'
+        : params.event === 'coaching_step_2'
+          ? 'Step 2 (Spoken Word & Sound Anchor): Anchor the kanji in a real everyday Japanese compound word and spoken reading from exampleWords/kanjiReadings (mention sharedCastDetail if present), without spoiling the target English word.'
+          : params.event === 'coaching_step_3'
+            ? 'Step 3 (Live Board Contrast): Contrast the real remaining target sense against 1 or 2 actual decoy tiles sitting in activeWrongPool (or liveBoardTrap if present) on THIS exact board, without leaking the target word.'
+            : params.event === 'coaching_step_4'
+              ? 'Step 4 (Final Stand Narrowing): Give a razor-sharp final deductive cue that narrows the exact remaining meaning down calmly with zero spoilers.'
+              : undefined;
+
+    const dispatchGemini = (skipCache = false) => {
+      const activeSeq = ++airiReqSeqRef.current;
+      if (currentCardKeyRef.current !== cardKeyAtRequest) return;
+      hintAbortRef.current?.abort();
       const controller = new AbortController();
       hintAbortRef.current = controller;
 
@@ -889,6 +934,8 @@ export function Mode1Arena({
           event: params.event,
           char: params.ctx.kanji.char,
           jlpt: params.ctx.kanji.jlpt,
+          category: params.ctx.kanji.category,
+          sessionProgress: `Card ${params.ctx.cardIndex + 1} of ${params.ctx.totalCards ?? activeQueue.length}`,
           kanjiReadings: {
             spokenKana: gt.spokenKana,
             spokenRomaji: gt.spokenRomaji,
@@ -905,6 +952,7 @@ export function Mode1Arena({
           lockedTargets: gt.lockedTargets,
           remainingTargets: gt.remainingTargets,
           targetRelation: gt.targetRelation,
+          activeWrongPool: gt.activeWrongPool.slice(0, 8),
           clickedChoice: params.clickedChoice,
           clickedChoiceInfo,
           eliminatedNow: params.eliminatedNow,
@@ -913,6 +961,7 @@ export function Mode1Arena({
           attemptsLeft: gt.attemptsLeft,
           isLastAttempt: Boolean(params.isLastAttempt ?? gt.attemptsLeft === 1),
           hintsRevealed: gt.hintsRevealed,
+          coachingFocus,
           priorHintsGiven,
           behaviorSummary: {
             dominantStyle: gt.behavior.dominantStyle,
@@ -934,9 +983,8 @@ export function Mode1Arena({
           roundOutcome: params.roundOutcome,
           auraMilestone: pendingAuraForPrompt,
           forgeDisplayText: params.forgeDisplayText,
-          baseJpLead: params.baseSpeech.jpLead,
           baseEnBody: params.baseSpeech.enBody,
-          baseNextTileText: params.baseSpeech.nextTileCue?.text,
+          skipCache,
           allowSpoilers: Boolean(params.allowSpoilers),
           forbidden: params.allowSpoilers
             ? []
@@ -962,7 +1010,7 @@ export function Mode1Arena({
               nextTileText?: string;
             } | null
           ) => {
-            if (seq !== airiReqSeqRef.current || currentCardKeyRef.current !== cardKeyAtRequest) {
+            if (activeSeq !== airiReqSeqRef.current || currentCardKeyRef.current !== cardKeyAtRequest) {
               return;
             }
             const curMeta = airiEngineMetaRef.current;
@@ -1058,7 +1106,7 @@ export function Mode1Arena({
         )
         .catch((err: unknown) => {
           if (
-            seq !== airiReqSeqRef.current ||
+            activeSeq !== airiReqSeqRef.current ||
             currentCardKeyRef.current !== cardKeyAtRequest ||
             (err instanceof Error && err.name === 'AbortError')
           ) {
@@ -1075,6 +1123,13 @@ export function Mode1Arena({
         });
     };
 
+    lastTurnRef.current = {
+      cardKey: cardKeyAtRequest,
+      commitOffline,
+      dispatchGemini,
+      thinkingState,
+    };
+
     const meta = airiEngineMetaRef.current;
     const wantsGemini = airiResponseModeRef.current === 'gemini';
 
@@ -1087,15 +1142,10 @@ export function Mode1Arena({
     // Gemini Mode Active (either ready OR waiting ~15ms for initial /api/airi/status probe)
     // Show composed Thinking state immediately — NEVER flash offline text first!
     pendingTurnRef.current = { commitOffline, dispatchGemini };
-    setAiriThinking(
-      buildAiriThinkingState(params.event, {
-        isLastAttempt: params.isLastAttempt,
-        coachingStepMeta: params.coachingStepMeta,
-      })
-    );
+    setAiriThinking(thinkingState);
 
     if (meta.serverStatus === 'ready' && meta.serverConfigured) {
-      dispatchGemini();
+      dispatchGemini(false);
     }
   };
 
@@ -1270,6 +1320,7 @@ export function Mode1Arena({
     hintAbortRef.current?.abort();
     airiReqSeqRef.current += 1;
     pendingTurnRef.current = null;
+    lastTurnRef.current = null;
     pendingAuraMilestoneRef.current = null;
     setAiriSpeech(null);
     if (

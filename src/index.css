@@ -2639,6 +2639,35 @@ html[data-crisp-weight="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .fon
 .airi-anim-coffee { animation: airiCoffeeSway 4.8s ease-in-out infinite; }
 .airi-anim-curious { animation: airiCuriousTilt 0.5s ease-out forwards, airiIdleFloat 4.2s ease-in-out 0.55s infinite; }
 
+@keyframes airiSketchDrift {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  45% { transform: translateY(-3.5px) rotate(-1.2deg); }
+  80% { transform: translateY(-1.5px) rotate(0.8deg); }
+}
+
+@keyframes airiDismissSweep {
+  0% { transform: translateX(4px) scale(0.97); }
+  45% { transform: translateX(-3px) scale(1.02); }
+  100% { transform: translateX(0px) scale(1); }
+}
+
+@keyframes airiQuietSigh {
+  0%, 100% { transform: translateY(0px) scaleY(1); }
+  50% { transform: translateY(2.5px) scaleY(0.985); }
+}
+
+@keyframes airiSolemnGlow {
+  0%, 100% { transform: translateY(0px); filter: drop-shadow(0 0 2px rgba(125, 211, 252, 0.45)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72)); }
+  50% { transform: translateY(-3px); filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.45)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72)); }
+}
+
+.airi-anim-neural { animation: airiThinkPulse 2.6s ease-in-out infinite; }
+.airi-anim-sketch { animation: airiSketchDrift 3.6s ease-in-out infinite; }
+.airi-anim-memory { animation: airiCuriousTilt 0.55s ease-out forwards, airiIdleFloat 4.4s ease-in-out 0.6s infinite; }
+.airi-anim-dismiss { animation: airiDismissSweep 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards, airiIdleFloat 4.0s ease-in-out 0.48s infinite; }
+.airi-anim-sigh { animation: airiQuietSigh 3.8s ease-in-out infinite; }
+.airi-anim-vow { animation: airiSolemnGlow 4.2s ease-in-out infinite; }
+
 /* Composed Deadpan Kuudere Thinking Animations (Zero Frantic Bouncing!) */
 @keyframes airiThinkPulse {
   0%, 100% { transform: translateY(0px) rotate(-0.6deg); filter: drop-shadow(0 0 1.4px rgba(125, 211, 252, 0.5)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72)); }
@@ -2697,6 +2726,12 @@ html[data-crisp-weight="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .fon
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .airi-anim-neural,
+  .airi-anim-sketch,
+  .airi-anim-memory,
+  .airi-anim-dismiss,
+  .airi-anim-sigh,
+  .airi-anim-vow,
   .airi-anim-thinking-live,
   .airi-thinking-bubble-float,
   .airi-think-dot,

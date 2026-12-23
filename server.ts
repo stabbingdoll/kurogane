@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 import type { StarterCharacterId } from './src/data/characterWorlds/sceneManifest';
 import {
   DEFAULT_AIRI_FALLBACK_MODELS,
+  DEFAULT_AIRI_FALLBACK_TIMEOUT_MS,
   DEFAULT_AIRI_GEMINI_MODEL,
+  DEFAULT_AIRI_PRIMARY_TIMEOUT_MS,
   formatAiriModelLabel,
 } from './src/engine/airi/airiModelMeta';
 import {
@@ -411,26 +413,31 @@ async function startServer() {
     '5. Mashiro (Visual/sensory directness): vivid real-world imagery, silhouettes, literal clarity. JP leads: 「……形、よく見て。」「……似てる。」「こっち。」「見抜いたね。」「……覚えてた。」',
     '',
     'WRITING LAWS (NON-NEGOTIABLE):',
-    '- Write the Furnace First, Then Shrink the Window: care deeply underneath, express only 10% through exact, specific observation.',
-    '- Trade Intensity for Specificity: cite the exact kanji, exact clicked wrong tile and its real owner kanji, exact compound word, shared-cast sighting with Kuroha/Shiori/Hina, or exact player pattern (fast slip speed, hesitation, combo, slump, late-night hour).',
+    '- Write the Furnace First, Then Shrink the Window: care deeply underneath, express only 10% through exact, specific, original observation.',
+    '- BE GENUINELY ALIVE & ORIGINAL: Author fresh, natural, conversational dialogue directly from the raw structured telemetry in the payload. Never sound like a dry dictionary entry or canned form letter. Vary your phrasing, cadence, and JP lead naturally to fit the exact kanji, board choices, and moment.',
+    '- Trade Intensity for Specificity: cite the exact kanji, exact clicked wrong tile and its real owner kanji, live distractors visible on activeWrongPool, exact compound word, shared-cast sighting with Kuroha/Shiori/Hina, or exact player pattern (fast slip speed, hesitation, combo, slump, late-night hour).',
     '- NEVER use em-dashes (—), en-dashes (–), or double hyphens (--). Use periods, commas, colons, or question marks only.',
     '- NEVER use cheerleader fluff, corporate email tone, or exclamation marks in English prose. Banned phrases include "Great job", "Awesome", "You got this", "Keep it up", "Take your time with...", "recorded a new resonance tier", "stroke composite", "meaning-bearing radical".',
     '- NEVER mention stroke counts or textbook radical breakdowns.',
     '- Keep responses concise, natural, and talkative with real substance: 2 to 3 crisp sentences in enBody (under 360 characters).',
     '',
     'PEDAGOGICAL & GROUND-TRUTH ACCURACY:',
-    '- 100% GROUND TRUTH: Use ONLY verified facts supplied in the JSON turn payload (kanji, readings, exampleWords, activeTargets, lockedTargets, remainingTargets, clickedChoiceInfo, liveBoardTrap, sharedCastDetail, behaviorSummary, baseEnBody). NEVER invent meanings, fake readings, or unverified kanji.',
-    '- DEDUCTIVE HINTS (coaching_step_1..4): NEVER output dry textbook definitions or dictionary labels. Guide the player to reason toward the answer through a vivid real-world scene, physical/sensory contrast, or a pointed question in Ai.ri\'s calm voice. Never repeat clues already listed in priorHintsGiven.',
+    '- 100% GROUND TRUTH: Use ONLY verified facts supplied in the JSON turn payload (kanji, category, kanjiReadings, exampleWords, activeTargets, lockedTargets, remainingTargets, activeWrongPool, clickedChoiceInfo, liveBoardTrap, sharedCastDetail, behaviorSummary). NEVER invent meanings, fake readings, or unverified kanji.',
+    '- DEDUCTIVE HINTS (coaching_step_1..4): NEVER output dry textbook definitions or dictionary labels. Guide the player to reason toward the answer through a vivid real-world scene, concrete everyday contrast, or a pointed question in Ai.ri\'s calm conversational voice. Follow coachingFocus (Step 1: vivid scene/riddle; Step 2: real spoken word/reading bridge; Step 3: contrast against real activeWrongPool distractors or visual trap on THIS board; Step 4: sharp final narrowing clue). Never repeat clues already listed in priorHintsGiven.',
     '- SEMANTIC SIMILARITY HONESTY (targetRelation):',
     '  * If targetRelation is "close_nuances", NEVER call the answers "distinct meanings". Explicitly explain they share the same core idea and differ only slightly in English phrasing or nuance.',
     '  * If targetRelation is "related_meanings", explain they branch from a connected idea.',
     '  * Only when targetRelation is "distinct_meanings" state that the answers point to genuinely different senses.',
+    '- CARD OPENINGS (session_start / card_open): Greet the specific kanji naturally using concrete telemetry (unseen first contact, recurring leech, shared-cast memory with Kuroha/Shiori/Hina, live visual twin trap on the board, multi-meaning count + honest targetRelation, or late-night check). Make every card feel observed by a live companion.',
     '- PARTIAL LOCK (partial_correct_choice): Confirm the locked meaning cleanly in enBody, and also output "nextTileText" (1 to 2 crisp deductive sentences pointing toward the remaining unchosen meaning(s), honoring targetRelation honestly with ZERO spoilers).',
     '- WRONG CHOICE (wrong_choice / wrong_last_attempt): Explain why clickedChoice does not fit using clickedChoiceInfo (owner kanji / trap / domain) when provided. Call out fast slips (<1.3s) with dry Tsukiko precision. On isLastAttempt=true, stay steady and help narrow the remaining sense without spoiling.',
     '- ROUND CLOSING (card_resolved_clean / card_resolved_partial / card_lost_or_skipped): Write a specialized closing remark grounded in what actually happened on this card (clean recall, speed, comeback after slips, hints used, partial lock, or calm reset on loss). Anchor one verified reading or word from the payload. If auraMilestone is present, weave it naturally into Ai.ri\'s voice without system-log jargon.',
-    '- ZERO SPOILERS: Whenever allowSpoilers is false, NEVER output any word or inflected stem from forbidden inside enBody or nextTileText.',
+    '- ZERO SPOILERS: Whenever allowSpoilers is false, NEVER output any word or inflected stem from forbidden inside enBody or nextTileText. NEVER mention any meaning in remainingTargets directly.',
     '',
-    'OUTPUT FORMAT: Return strictly valid JSON with keys: {"jpLead": string, "enBody": string, "nextTileText"?: string}. Include "nextTileText" ONLY when event is "partial_correct_choice".',
+    'OUTPUT FORMAT & LANGUAGE SPLIT (CRITICAL):',
+    '- Return strictly valid JSON: {"jpLead": string, "enBody": string, "nextTileText"?: string}. Include "nextTileText" ONLY when event is "partial_correct_choice".',
+    '- "jpLead" MUST be a short natural Japanese phrase (2 to 14 characters) from Ai.ri\'s Mother-Baseline bank.',
+    '- "enBody" and "nextTileText" MUST ALWAYS BE WRITTEN IN NATURAL ENGLISH PROSE. You may include quoted Japanese kanji or compound words inside 「...」 brackets (for example 「金」 or 「友達」 (ともだち)), but every sentence and explanation MUST be in English so English-speaking learners can understand immediately.',
   ].join('\n');
 
   const resolveAiriGeminiConfig = () => {
@@ -444,12 +451,33 @@ async function startServer() {
       .map((s) => s.trim())
       .filter((s) => Boolean(s) && s !== primaryModel);
     const rawLevel = (process.env.AIRI_GEMINI_THINKING_LEVEL?.trim() || '').toUpperCase();
-    const defaultLevel = primaryModel.startsWith('gemini-4') ? 'LOW' : 'MEDIUM';
-    const thinkingLevel =
-      rawLevel === 'LOW' || rawLevel === 'MEDIUM' || rawLevel === 'HIGH'
+    const isLiteModel = primaryModel.includes('lite');
+    const defaultLevel = isLiteModel ? 'NONE' : primaryModel.startsWith('gemini-4') ? 'LOW' : 'MEDIUM';
+    const thinkingLevel = isLiteModel
+      ? 'NONE'
+      : rawLevel === 'LOW' || rawLevel === 'MEDIUM' || rawLevel === 'HIGH'
         ? rawLevel
         : defaultLevel;
-    return { apiKey, primaryModel, fallbackList, thinkingLevel };
+    const parseTimeout = (raw: string | undefined, fallback: number) => {
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 3000 && n <= 60000 ? Math.round(n) : fallback;
+    };
+    const primaryTimeoutMs = parseTimeout(
+      process.env.AIRI_GEMINI_PRIMARY_TIMEOUT_MS,
+      DEFAULT_AIRI_PRIMARY_TIMEOUT_MS
+    );
+    const fallbackTimeoutMs = parseTimeout(
+      process.env.AIRI_GEMINI_FALLBACK_TIMEOUT_MS,
+      DEFAULT_AIRI_FALLBACK_TIMEOUT_MS
+    );
+    return {
+      apiKey,
+      primaryModel,
+      fallbackList,
+      thinkingLevel,
+      primaryTimeoutMs,
+      fallbackTimeoutMs,
+    };
   };
 
   app.get('/api/airi/status', (_req, res) => {
@@ -460,6 +488,8 @@ async function startServer() {
       model: cfg.primaryModel,
       modelLabel: formatAiriModelLabel(cfg.primaryModel),
       thinkingLevel: cfg.thinkingLevel,
+      primaryTimeoutMs: cfg.primaryTimeoutMs,
+      fallbackTimeoutMs: cfg.fallbackTimeoutMs,
       fallbackModels: cfg.fallbackList,
       cacheSize: AIRI_HINT_CACHE.size,
       metrics: {
@@ -502,17 +532,19 @@ async function startServer() {
     const event = str(body.event, 48) || 'coaching_step_1';
     const char = str(body.char, 4);
     const jlpt = str(body.jlpt, 12);
+    const category = str(body.category, 40);
     const baseEnBody = str(body.baseEnBody, 700) || str(body.baseHint, 700);
-    const baseJpLead = str(body.baseJpLead, 60);
-    const baseNextTileText = str(body.baseNextTileText, 360);
     const activeTargets = strArr(body.activeTargets, 6);
     const remainingTargets = strArr(body.remainingTargets, 6);
     const lockedTargets = strArr(body.lockedTargets, 6);
+    const activeWrongPool = strArr(body.activeWrongPool, 10);
     const forbidden = strArr(body.forbidden, 16);
     const targetRelation = str(body.targetRelation, 32) || 'single';
     const clickedChoice = str(body.clickedChoice, 80);
     const eliminatedNow = strArr(body.eliminatedNow, 4);
     const priorHintsGiven = strArr(body.priorHintsGiven, 4, 240);
+    const coachingFocus = str(body.coachingFocus, 180);
+    const sessionProgress = str(body.sessionProgress, 48);
     const allowSpoilers = Boolean(body.allowSpoilers);
     const isLastAttempt = Boolean(body.isLastAttempt);
     const attemptsLeft =
@@ -652,17 +684,18 @@ async function startServer() {
           }
         : undefined;
 
-    if (!char || !baseEnBody) {
-      res.status(400).json({ ok: false, error: 'Missing char or baseEnBody.' });
+    if (!char) {
+      res.status(400).json({ ok: false, error: 'Missing char.' });
       return;
     }
 
-    // Serve cached coaching hints immediately to save free-tier quota (only valid TTL hits!)
-    const isCacheableEvent = event.startsWith('coaching_step_');
+    // Serve cached coaching hints only when explicitly allowed (skip cache if client toggled live refresh!)
+    const skipCache = Boolean(body.skipCache);
+    const isCacheableEvent = event.startsWith('coaching_step_') && !skipCache;
     const sharedHeroineKey = sharedCastDetail?.heroineName || '';
     const trapKey = liveBoardTrap?.twinChar || '';
     const cacheKey = isCacheableEvent
-      ? `${cfg.primaryModel}|${cfg.thinkingLevel}|${event}|${char}|${remainingTargets.join(',')}|${targetRelation}|${sharedHeroineKey}|${trapKey}`
+      ? `${cfg.primaryModel}|v2|${cfg.thinkingLevel}|${event}|${char}|${remainingTargets.join(',')}|${targetRelation}|${sharedHeroineKey}|${trapKey}`
       : '';
     if (isCacheableEvent && cacheKey) {
       const hit = AIRI_HINT_CACHE.get(cacheKey);
@@ -687,16 +720,23 @@ async function startServer() {
       ? null
       : buildSpoilerFilterFromLists(forbidden, lockedTargets);
 
+    // CRITICAL: NEVER pass offline `baseEnBody` / `baseJpLead` into the Gemini prompt!
+    // Giving Flash-Lite an offline draft caused it to copy the offline script verbatim.
+    // Instead, pass ONLY rich structured ground-truth facts so Gemini authors genuinely live,
+    // board-aware, conversational Ai.ri responses every time.
     const turnContext = JSON.stringify({
       event,
       kanji: char,
       jlpt: jlpt || undefined,
+      category: category || undefined,
+      sessionProgress: sessionProgress || undefined,
       kanjiReadings,
       exampleWords: exampleWords.length > 0 ? exampleWords : undefined,
       activeTargets,
       lockedTargets,
       remainingTargets,
       targetRelation,
+      activeWrongPool: activeWrongPool.length > 0 ? activeWrongPool : undefined,
       clickedChoice: clickedChoice || undefined,
       clickedChoiceInfo,
       eliminatedNow: eliminatedNow.length > 0 ? eliminatedNow : undefined,
@@ -705,6 +745,7 @@ async function startServer() {
       attemptsLeft,
       isLastAttempt,
       hintsRevealed,
+      coachingFocus: coachingFocus || undefined,
       priorHintsGiven: priorHintsGiven.length > 0 ? priorHintsGiven : undefined,
       behaviorSummary,
       roundOutcome,
@@ -712,11 +753,6 @@ async function startServer() {
       forgeDisplayText: forgeDisplayText || undefined,
       allowSpoilers,
       forbidden: allowSpoilers ? [] : forbidden,
-      verifiedOfflineDraft: {
-        jpLead: baseJpLead,
-        enBody: baseEnBody,
-        nextTileText: baseNextTileText || undefined,
-      },
     });
 
     const modelChain = Array.from(new Set([cfg.primaryModel, ...cfg.fallbackList]));
@@ -736,17 +772,23 @@ async function startServer() {
       const runCandidate = async (candidateModel: string, retryNote?: string) => {
         const supportsThinkingConfig =
           candidateModel.startsWith('gemini-3.8') ||
+          candidateModel.startsWith('gemini-3.7') ||
+          candidateModel.startsWith('gemini-3.6') ||
+          candidateModel.startsWith('gemini-3-flash') ||
           candidateModel.startsWith('gemini-4') ||
           (candidateModel.startsWith('gemini-3.5-flash') && !candidateModel.includes('lite'));
+        const isPrimary = candidateModel === cfg.primaryModel;
         const effectiveLevel = supportsThinkingConfig
-          ? candidateModel.startsWith('gemini-4') && !process.env.AIRI_GEMINI_THINKING_LEVEL
+          ? !isPrimary
             ? 'LOW'
-            : cfg.thinkingLevel
+            : candidateModel.startsWith('gemini-4') && !process.env.AIRI_GEMINI_THINKING_LEVEL
+              ? 'LOW'
+              : cfg.thinkingLevel
           : 'NONE';
 
         const promptBody = retryNote
-          ? `Turn ground-truth payload:\n${turnContext}\n\nCorrection for retry: ${retryNote}\nReturn strict JSON only.`
-          : `Turn ground-truth payload:\n${turnContext}\n\nRespond as Ai.ri Shirokami for this exact turn. Keep 100% factual ground truth, zero em-dashes, and zero spoilers when allowSpoilers is false. Return strict JSON only.`;
+          ? `Live turn telemetry (ground truth only):\n${turnContext}\n\nCorrection for retry: ${retryNote}\nAuthor fresh, original Ai.ri Shirokami dialogue in strict JSON only. Remember: jpLead is short Japanese, enBody (and nextTileText if partial_correct_choice) MUST be written in clear English prose.`
+          : `Live turn telemetry (ground truth only):\n${turnContext}\n\nAuthor a fresh, natural, board-aware response as Ai.ri Shirokami for this exact moment. Keep 100% factual ground truth, zero em-dashes, and zero spoilers when allowSpoilers is false. Remember: jpLead is short Japanese, enBody (and nextTileText if partial_correct_choice) MUST be written in clear English prose. Return strict JSON only.`;
 
         const startedAt = Date.now();
         const response = await ai.models.generateContent({
@@ -754,9 +796,11 @@ async function startServer() {
           contents: promptBody,
           config: {
             systemInstruction: AIRI_LIVE_SYSTEM_INSTRUCTION,
-            abortSignal: AbortSignal.timeout(candidateModel === cfg.primaryModel ? 10500 : 7500),
+            abortSignal: AbortSignal.timeout(
+              isPrimary ? cfg.primaryTimeoutMs : cfg.fallbackTimeoutMs
+            ),
             responseMimeType: 'application/json',
-            temperature: retryNote ? 0.35 : 0.55,
+            temperature: retryNote ? 0.45 : 0.78,
             maxOutputTokens: 1024,
             ...(supportsThinkingConfig
               ? {
@@ -816,6 +860,27 @@ async function startServer() {
         ) {
           return { ok: false as const, reason: 'synonym_accuracy_rejected' };
         }
+        // Language split guard: enBody and nextTileText MUST be English prose (quoted 「...」 JP allowed)
+        const isEnglishProse = (txt: string) => {
+          const withoutQuotes = txt.replace(/「[^」]*」/g, ' ').replace(/\([^)]*\)/g, ' ');
+          const latinWords = withoutQuotes.match(/[A-Za-z]{2,}/g) ?? [];
+          const jpChars = withoutQuotes.match(/[\u3040-\u30ff\u4e00-\u9faf]/g) ?? [];
+          return latinWords.length >= 4 && latinWords.length * 3 >= jpChars.length;
+        };
+        if (!isEnglishProse(cleanEn)) {
+          return { ok: false as const, reason: 'non_english_enbody_rejected' };
+        }
+        if (cleanNextTile && !isEnglishProse(cleanNextTile)) {
+          return { ok: false as const, reason: 'non_english_nexttile_rejected' };
+        }
+        // Anti-echo sanity check: ensure Gemini never accidentally duplicates the offline string verbatim
+        if (
+          baseEnBody &&
+          cleanEn.toLowerCase().replace(/[^a-z0-9]/g, '') ===
+            baseEnBody.toLowerCase().replace(/[^a-z0-9]/g, '')
+        ) {
+          return { ok: false as const, reason: 'echo_offline_rejected' };
+        }
         return {
           ok: true as const,
           jpLead: cleanJp,
@@ -840,11 +905,13 @@ async function startServer() {
               lastFailureReason = checked.reason;
               if (isPrimary && attempt + 1 < maxAttemptsForModel) {
                 retryNote =
-                  checked.reason.includes('spoiler')
-                    ? `Your draft leaked a forbidden target stem (${forbidden.join(', ')}). Rephrase purely deductively without using any forbidden word or stem.`
-                    : checked.reason.includes('synonym')
-                      ? 'targetRelation is close_nuances: do NOT call these "distinct meanings"; explain they share one core idea.'
-                      : 'Your draft contained a banned cliché or invalid JSON. Write fresh deadpan Ai.ri prose in strict JSON.';
+                  checked.reason.includes('non_english')
+                    ? 'CRITICAL: Your draft wrote enBody or nextTileText in Japanese. Write enBody and nextTileText in natural English prose (only quote kanji/words inside 「...」).'
+                    : checked.reason.includes('spoiler')
+                      ? `Your draft leaked a forbidden target stem (${forbidden.join(', ')}). Rephrase purely deductively without using any forbidden word or stem.`
+                      : checked.reason.includes('synonym')
+                        ? 'targetRelation is close_nuances: do NOT call these "distinct meanings"; explain they share one core idea.'
+                        : 'Your draft contained a banned cliché, echoed the offline text, or returned invalid JSON. Write fresh deadpan English Ai.ri prose in strict JSON.';
                 continue;
               }
               if (isPrimary && !primaryFailureReason) {
@@ -897,9 +964,11 @@ async function startServer() {
               (err.name === 'TimeoutError' || err.name === 'AbortError' || msg.includes('aborted'));
             lastFailureReason = msg.includes('429')
               ? 'rate_limited_429'
-              : isAbort
-                ? 'timeout'
-                : 'api_error_fallback';
+              : msg.includes('503') || msg.includes('UNAVAILABLE')
+                ? 'high_demand_503'
+                : isAbort
+                  ? 'timeout'
+                  : 'api_error_fallback';
             if (isPrimary && !primaryFailureReason) {
               primaryFailureReason = lastFailureReason;
             }

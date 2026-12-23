@@ -73,6 +73,8 @@ const VALID_AIRI_OUTFITS: ReadonlySet<string> = new Set([
   'white_dress',
   'cyber_academy',
   'midnight_lounge',
+  'shrine_cyber',
+  'stargazer_coat',
 ]);
 
 export function createDefaultAiriMemory(): AiriMemoryProfile {

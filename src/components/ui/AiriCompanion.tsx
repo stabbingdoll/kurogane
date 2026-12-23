@@ -130,13 +130,17 @@ export function AiriCompanion({
 
   const isThinking = Boolean(thinking?.active);
   const activeMood: AiriMoodId =
-    manualMood ?? (isThinking ? 'thinking_scan' : speech?.mood ?? 'idle_deadpan');
+    manualMood ?? (isThinking ? 'neural_sync' : speech?.mood ?? 'idle_deadpan');
   const moodMeta = AIRI_MOOD_META[activeMood];
   const outfitMeta = AIRI_OUTFITS[outfit];
   const archetypeMeta = AIRI_ARCHETYPE_LABELS[speech?.archetype ?? 'origami'];
   const spriteUrl = getAiriSpriteUrl(outfit, activeMood);
   const showHoloRing =
     isThinking ||
+    activeMood === 'neural_sync' ||
+    activeMood === 'kanji_sketch' ||
+    activeMood === 'noise_dismiss' ||
+    activeMood === 'solemn_vow' ||
     activeMood === 'explain_holo' ||
     activeMood === 'sparkle_surge' ||
     activeMood === 'tactical_alert';
@@ -152,8 +156,14 @@ export function AiriCompanion({
   useEffect(() => {
     const coreMoods: AiriMoodId[] = [
       'idle_deadpan',
+      'neural_sync',
       'thinking_scan',
+      'kanji_sketch',
       'explain_holo',
+      'shared_memory',
+      'noise_dismiss',
+      'quiet_sigh',
+      'solemn_vow',
       'curious_tilt',
       'deadpan_tease',
       'tactical_alert',
@@ -317,11 +327,11 @@ export function AiriCompanion({
         </div>
       </div>
 
-      {/* Expandable 5-Outfit Wardrobe Strip */}
+      {/* Expandable 7-Outfit Wardrobe Strip */}
       {wardrobeOpen && (
         <div
           data-testid="airi-outfit-bar"
-          className="grid grid-cols-5 gap-1 p-1 rounded-[10px] bg-black/50 border border-white/[0.09] animate-fade-up"
+          className="grid grid-cols-4 sm:grid-cols-7 gap-1 p-1 rounded-[10px] bg-black/50 border border-white/[0.09] animate-fade-up"
           role="group"
           aria-label="Ai.ri outfits"
         >
@@ -459,7 +469,7 @@ export function AiriCompanion({
             }}
             className="mt-1.5 inline-flex items-center gap-0.5 text-[10px] font-mono text-[#7c869b] hover:text-[#cbd5e1] cursor-pointer"
           >
-            <span>{manualMood ? `Pose: ${moodMeta.shortLabel}` : '12 Poses'}</span>
+            <span>{manualMood ? `Pose: ${moodMeta.shortLabel}` : `${AIRI_MOOD_ORDER.length} Poses`}</span>
             {poseDrawerOpen ? (
               <ChevronUp className="w-3 h-3" />
             ) : (

@@ -3,9 +3,10 @@ import { AiriArchetypeId, AiriMoodId, AiriOutfitId } from '../../types/kanji';
 /**
  * Strict Kuudere Chibi Expression Controller for Ai.ri Shirokami.
  *
- * Visual Audit Policy (verified directly against all 54 rendered sprites):
- * - DEFAULT / ROUTINE POSES (Deadpan, Calm, Observing, Analytical):
- *     idle_deadpan, thinking_scan, explain_holo, curious_tilt, deadpan_tease, tactical_alert
+ * Visual Audit Policy (verified directly against all 102 rendered sprites across 7 outfits):
+ * - DEFAULT / ROUTINE POSES (Deadpan, Calm, Observing, Analytical — 12 core + 6 Pure-Honne architecture poses):
+ *     idle_deadpan, thinking_scan, explain_holo, curious_tilt, deadpan_tease, tactical_alert,
+ *     neural_sync, kanji_sketch, shared_memory, noise_dismiss, quiet_sigh, solemn_vow
  * - RARE / EARNED SMILING & SOFT POSES (Strictly Gated, NEVER Upfront or Routine):
  *     sparkle_surge   -> Big open smile: ONLY S+ session, 8+ clean streak milestone, Kiwami, or T4-T5 Celestial Aura
  *     quiet_approve   -> Warm smile + thumbs up: ONLY 5+ clean streak, leech comeback, or zero-miss Hard Crucible
@@ -14,8 +15,9 @@ import { AiriArchetypeId, AiriMoodId, AiriOutfitId } from '../../types/kanji';
  *     midnight_coffee -> Soft smile w/ mug: ONLY genuine late-night hours (23:00-04:59) after cardIndex >= 2
  *     flustered_sweat -> Caught off guard: ONLY sudden edge reactions (not routine misses)
  *
- * Also fixes `midnight_lounge` fallback: Sheet-A deadpan states fall back to `curious_tilt`
- * (the neutral non-smiling pose in Sheet B) instead of smiling `midnight_coffee`.
+ * All 5 flagship outfits (tactical_operator, casual_tech, white_dress, cyber_academy, midnight_lounge)
+ * now ship with 18/18 native sprites. The 2 new bonus outfits (shrine_cyber, stargazer_coat) ship with
+ * full native Sheet A (6 core deadpan poses) and clean deadpan fallback mapping for Sheets B & C.
  */
 
 export const DEADPAN_SAFE_MOODS: ReadonlySet<AiriMoodId> = new Set([
@@ -25,6 +27,12 @@ export const DEADPAN_SAFE_MOODS: ReadonlySet<AiriMoodId> = new Set([
   'curious_tilt',
   'deadpan_tease',
   'tactical_alert',
+  'neural_sync',
+  'kanji_sketch',
+  'shared_memory',
+  'noise_dismiss',
+  'quiet_sigh',
+  'solemn_vow',
 ]);
 
 export const RARE_EARNED_SMILE_MOODS: ReadonlySet<AiriMoodId> = new Set([
@@ -40,22 +48,33 @@ export function isSmilingAiriMood(mood: AiriMoodId): boolean {
 }
 
 /**
- * Safe Midnight Lounge fallback table:
- * Maps all Sheet-A poses to neutral `curious_tilt` so Midnight Lounge NEVER shows
- * a smiling upfront default!
+ * Clean deadpan fallback mapping for bonus Sheet-A-only outfits (shrine_cyber, stargazer_coat)
+ * until their optional Sheets B & C are added. Guarantees 0 broken image URLs across all 7x18 pairs.
  */
-export const MIDNIGHT_LOUNGE_SAFE_FALLBACK: Partial<Record<AiriMoodId, AiriMoodId>> = {
-  idle_deadpan: 'curious_tilt',
-  thinking_scan: 'curious_tilt',
-  explain_holo: 'curious_tilt',
-  deadpan_tease: 'curious_tilt',
-  flustered_sweat: 'curious_tilt',
-  tactical_alert: 'curious_tilt',
+export const BONUS_OUTFIT_SHEET_A_FALLBACK: Partial<Record<AiriMoodId, AiriMoodId>> = {
+  neural_sync: 'thinking_scan',
+  kanji_sketch: 'explain_holo',
+  shared_memory: 'idle_deadpan',
+  noise_dismiss: 'tactical_alert',
+  quiet_sigh: 'deadpan_tease',
+  solemn_vow: 'idle_deadpan',
+  quiet_approve: 'idle_deadpan',
+  reluctant_praise: 'flustered_sweat',
+  sparkle_surge: 'explain_holo',
+  gentle_care: 'idle_deadpan',
+  midnight_coffee: 'thinking_scan',
+  curious_tilt: 'thinking_scan',
 };
 
+const SHEET_A_ONLY_OUTFITS: ReadonlySet<AiriOutfitId> = new Set([
+  'shrine_cyber',
+  'stargazer_coat',
+]);
+
 export function resolveAiriSpritePath(outfit: AiriOutfitId, mood: AiriMoodId): string {
-  const effectiveMood =
-    outfit === 'midnight_lounge' ? MIDNIGHT_LOUNGE_SAFE_FALLBACK[mood] ?? mood : mood;
+  const effectiveMood = SHEET_A_ONLY_OUTFITS.has(outfit)
+    ? BONUS_OUTFIT_SHEET_A_FALLBACK[mood] ?? mood
+    : mood;
   return `./chibis/airi/airi_${outfit}_${effectiveMood}.png`;
 }
 
@@ -143,10 +162,10 @@ export function selectAiriExpression(
         return { mood: 'tactical_alert', archetype: 'kanade', earnedSmile: false };
       }
       if (signals.hasSharedCastHistory) {
-        return { mood: 'curious_tilt', archetype: 'tsukiko', earnedSmile: false };
+        return { mood: 'shared_memory', archetype: 'tsukiko', earnedSmile: false };
       }
       if (signals.repeatedFastSlips) {
-        return { mood: 'deadpan_tease', archetype: 'tsukiko', earnedSmile: false };
+        return { mood: 'quiet_sigh', archetype: 'tsukiko', earnedSmile: false };
       }
       if (signals.isHardKanji) {
         return { mood: 'thinking_scan', archetype: 'rei', earnedSmile: false };
@@ -164,12 +183,12 @@ export function selectAiriExpression(
     }
 
     case 'hint_scene': {
-      return { mood: 'explain_holo', archetype: 'mashiro', earnedSmile: false };
+      return { mood: 'kanji_sketch', archetype: 'mashiro', earnedSmile: false };
     }
 
     case 'hint_word': {
       return {
-        mood: signals.hasSharedCastHistory ? 'curious_tilt' : 'explain_holo',
+        mood: signals.hasSharedCastHistory ? 'shared_memory' : 'explain_holo',
         archetype: signals.hasSharedCastHistory ? 'tsukiko' : 'origami',
         earnedSmile: false,
       };
@@ -180,11 +199,11 @@ export function selectAiriExpression(
     }
 
     case 'hint_last_stand': {
-      return { mood: 'tactical_alert', archetype: 'rei', earnedSmile: false };
+      return { mood: 'solemn_vow', archetype: 'rei', earnedSmile: false };
     }
 
     case 'selective_eliminate': {
-      return { mood: 'tactical_alert', archetype: 'origami', earnedSmile: false };
+      return { mood: 'noise_dismiss', archetype: 'origami', earnedSmile: false };
     }
 
     case 'choice_partial_correct': {
@@ -193,15 +212,19 @@ export function selectAiriExpression(
     }
 
     case 'choice_wrong_fast_slip': {
-      return { mood: 'deadpan_tease', archetype: 'tsukiko', earnedSmile: false };
+      return {
+        mood: (signals.wrongAttempts ?? 0) >= 2 ? 'quiet_sigh' : 'deadpan_tease',
+        archetype: 'tsukiko',
+        earnedSmile: false,
+      };
     }
 
     case 'choice_wrong_trap': {
-      return { mood: 'tactical_alert', archetype: 'origami', earnedSmile: false };
+      return { mood: 'noise_dismiss', archetype: 'origami', earnedSmile: false };
     }
 
     case 'choice_wrong_last_attempt': {
-      return { mood: 'tactical_alert', archetype: 'rei', earnedSmile: false };
+      return { mood: 'solemn_vow', archetype: 'rei', earnedSmile: false };
     }
 
     case 'choice_wrong_calm': {
@@ -243,7 +266,7 @@ export function selectAiriExpression(
       if (lossStreak >= 2) {
         return { mood: 'gentle_care', archetype: 'kanade', earnedSmile: true };
       }
-      return { mood: 'idle_deadpan', archetype: 'rei', earnedSmile: false };
+      return { mood: 'solemn_vow', archetype: 'rei', earnedSmile: false };
     }
 
     case 'resolve_skipped': {
@@ -259,11 +282,11 @@ export function selectAiriExpression(
     }
 
     case 'forge_open': {
-      return { mood: 'thinking_scan', archetype: 'origami', earnedSmile: false };
+      return { mood: 'kanji_sketch', archetype: 'origami', earnedSmile: false };
     }
 
     case 'forge_accept': {
-      return { mood: 'curious_tilt', archetype: 'mashiro', earnedSmile: false };
+      return { mood: 'kanji_sketch', archetype: 'mashiro', earnedSmile: false };
     }
 
     case 'session_end': {

@@ -436,7 +436,9 @@ export type AiriOutfitId =
   | 'casual_tech'
   | 'white_dress'
   | 'cyber_academy'
-  | 'midnight_lounge';
+  | 'midnight_lounge'
+  | 'shrine_cyber'
+  | 'stargazer_coat';
 
 export type AiriMoodId =
   | 'idle_deadpan'
@@ -450,7 +452,13 @@ export type AiriMoodId =
   | 'sparkle_surge'
   | 'gentle_care'
   | 'midnight_coffee'
-  | 'curious_tilt';
+  | 'curious_tilt'
+  | 'neural_sync'
+  | 'kanji_sketch'
+  | 'shared_memory'
+  | 'noise_dismiss'
+  | 'quiet_sigh'
+  | 'solemn_vow';
 
 export type AiriArchetypeId = 'origami' | 'tsukiko' | 'kanade' | 'rei' | 'mashiro';
 
