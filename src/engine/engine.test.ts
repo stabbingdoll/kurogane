@@ -95,6 +95,19 @@ import {
 } from './mode1SmartEngine';
 import { evaluateLiveKanjiAura2 } from './aura2Engine';
 import {
+  buildFudeDojoQueue,
+  DEFAULT_FUDE_DOJO_CONFIG,
+  evaluateFudeDojoCard,
+  isKanjiWritingExamReady,
+  isKanjiWritingGraduated,
+  resolveBlindExamPromptType,
+  resolvePracticeDrillScaffold,
+} from './fudeDojoEngine';
+import {
+  evaluateDrawnStroke,
+  sampleKanjiVgStroke,
+} from './kanjiStrokeEngine';
+import {
   computeAdaptiveSessionBudget,
   computeWrongChoicePointPenalty,
 } from './airi/airiTacticalEconomy';
@@ -179,6 +192,7 @@ import {
   applyMode2WordMissReenable,
   applyMode3Outcome,
   applySpecializedOutcome,
+  applyWritingDojoOutcome,
   createEmptyKanjiProgress,
   createEmptySaveData,
   normalizePlayerSave,
@@ -2991,6 +3005,206 @@ test('Mode 1 Hiragana Track & Single-Version Blindspot Tracker: collision-free k
   const crutchPlan = buildRecommendedMode1Preset(KANJI_BY_STAGE[1], engOnlySave.progress, 1);
   assert.equal(crutchPlan.config.focusMode, 'version_gaps');
   assert.equal(crutchPlan.config.answerTrack, 'dual');
+});
+
+test('KanjiVG Stroke Verification, Progressive Fude Dojo Scaffolding, and Rank III Sumi Aura 2.0 work end-to-end', () => {
+  // Authentic KanjiVG SVG paths for 「日」 (4 strokes)
+  const hiPaths = [
+    'M31.5,24.5c0.81,0.81,1.25,2.24,1.25,3.75c0,1.2,0.03,40.42,0.04,55.5c0,2.52,0,4.28,0,5',
+    'M33.48,26.6c10.15-0.98,35.69-3.61,38.94-3.85c2.93-0.22,4.82,1.5,4.82,4.25c0,1.62-0.06,36.8-0.08,55.25c0,2.67,0,4.86,0,6.38',
+    'M34.04,55.25c11.96-1,32.71-2.5,41.66-2.75',
+    'M33.91,85.25c12.84-0.75,30.97-2.25,42.26-2.5',
+  ];
+
+  // 1. Exact stroke #1 passes cleanly
+  const s0 = sampleKanjiVgStroke(hiPaths[0], 32);
+  const ok0 = evaluateDrawnStroke({
+    userPoints: s0,
+    kanjiPaths: hiPaths,
+    expectedIndex: 0,
+    strictness: 'guided',
+  });
+  assert.equal(ok0.accepted, true);
+  assert.equal(ok0.status, 'accepted');
+  assert.ok(ok0.accuracy >= 95);
+
+  // 2. Backwards stroke #1 is caught and rejected explicitly as 'backwards'
+  const rev0 = evaluateDrawnStroke({
+    userPoints: [...s0].reverse(),
+    kanjiPaths: hiPaths,
+    expectedIndex: 0,
+    strictness: 'guided',
+  });
+  assert.equal(rev0.accepted, false);
+  assert.equal(rev0.status, 'backwards');
+
+  // 3. Out-of-order stroke (drawing stroke #4 when #1 is expected) is caught as 'wrong_order'
+  const s3 = sampleKanjiVgStroke(hiPaths[3], 32);
+  const outOfOrder = evaluateDrawnStroke({
+    userPoints: s3,
+    kanjiPaths: hiPaths,
+    expectedIndex: 0,
+    strictness: 'guided',
+  });
+  assert.equal(outOfOrder.accepted, false);
+  assert.equal(outOfOrder.status, 'wrong_order');
+  assert.equal(outOfOrder.matchedLaterStrokeNum, 4);
+
+  // 4. Random scribble is rejected
+  const scribble = evaluateDrawnStroke({
+    userPoints: [
+      { x: 90, y: 10 },
+      { x: 96, y: 20 },
+      { x: 88, y: 30 },
+    ],
+    kanjiPaths: hiPaths,
+    expectedIndex: 0,
+    strictness: 'guided',
+  });
+  assert.equal(scribble.accepted, false);
+
+  // 5. Strict Graduation Gate: Practice Drills build Exam Readiness but NEVER awaken Sumi Aura!
+  let save = createEmptySaveData();
+  assert.equal(evaluateLiveKanjiAura2('日', save.progress['日']).tiers.sumi, 0);
+  assert.equal(resolvePracticeDrillScaffold('progressive', 0, save.progress['日']).strictness, 'guided');
+  assert.equal(isKanjiWritingExamReady(save.progress['日']), false);
+  assert.equal(isKanjiWritingGraduated(save.progress['日']), false);
+
+  // Repeat 5 flawless practice drill reps (like a Japanese shogakko kanji workbook!)
+  for (let rep = 0; rep < 5; rep++) {
+    const sc = resolvePracticeDrillScaffold('progressive', rep, save.progress['日']);
+    save = applyWritingDojoOutcome(save, {
+      char: '日',
+      avgAccuracy: 96,
+      mistakes: 0,
+      strictness: sc.strictness,
+      xpEarned: 22,
+      isClean: true,
+      sessionKind: 'practice_drill',
+      nowMs: 1_700_000_000_000 + rep * 60_000,
+    });
+  }
+  assert.equal(save.progress['日'].writingDrillReps, 5);
+  assert.equal(isKanjiWritingExamReady(save.progress['日']), true);
+  assert.equal(isKanjiWritingGraduated(save.progress['日']), false);
+  assert.equal(
+    evaluateLiveKanjiAura2('日', save.progress['日']).tiers.sumi,
+    0,
+    'Practice drills MUST NEVER awaken Sumi Aura on their own!'
+  );
+
+  // 6. Failed Blind Exam gives 0 XP and keeps Sumi T0!
+  const xpBeforeFail = save.totalXp;
+  save = applyWritingDojoOutcome(save, {
+    char: '日',
+    avgAccuracy: 0,
+    mistakes: 3,
+    strictness: 'blind',
+    xpEarned: 0,
+    isClean: false,
+    sessionKind: 'blind_exam',
+    examPromptType: 'meaning',
+    examPassed: false,
+    nowMs: 1_700_050_000_000,
+  });
+  assert.equal(save.totalXp, xpBeforeFail);
+  assert.equal(evaluateLiveKanjiAura2('日', save.progress['日']).tiers.sumi, 0);
+
+  // 7. Passing Blind Kanken Exam #1 (Meaning Only, 1 strike) graduates & awakens Sumi T1!
+  save = applyWritingDojoOutcome(save, {
+    char: '日',
+    avgAccuracy: 84,
+    mistakes: 1,
+    strictness: 'blind',
+    xpEarned: 95,
+    isClean: false,
+    sessionKind: 'blind_exam',
+    examPromptType: 'meaning',
+    examPassed: true,
+    nowMs: 1_700_086_400_000,
+  });
+  assert.equal(isKanjiWritingGraduated(save.progress['日']), true);
+  assert.equal(evaluateLiveKanjiAura2('日', save.progress['日']).tiers.sumi, 1);
+  // Mixed prompt mode automatically serves Hiragana next to close dual-prompt mastery!
+  assert.equal(resolveBlindExamPromptType('mixed', 0, save.progress['日']), 'hiragana');
+
+  // 8. Passing Blind Exam #2 (Hiragana Only, flawless 92%) achieves Dual-Prompt Graduation -> Sumi T3!
+  save = applyWritingDojoOutcome(save, {
+    char: '日',
+    avgAccuracy: 92,
+    mistakes: 0,
+    strictness: 'blind',
+    xpEarned: 115,
+    isClean: true,
+    sessionKind: 'blind_exam',
+    examPromptType: 'hiragana',
+    examPassed: true,
+    nowMs: 1_700_172_800_000,
+  });
+  assert.equal(evaluateLiveKanjiAura2('日', save.progress['日']).tiers.sumi, 3);
+
+  // 9. Passing 3 more spaced blind exams -> Sumi T5 Master Brush 「墨極」!
+  for (let i = 0; i < 3; i++) {
+    save = applyWritingDojoOutcome(save, {
+      char: '日',
+      avgAccuracy: 95,
+      mistakes: 0,
+      strictness: 'blind',
+      xpEarned: 120,
+      isClean: true,
+      sessionKind: 'blind_exam',
+      examPromptType: i % 2 === 0 ? 'meaning' : 'hiragana',
+      examPassed: true,
+      nowMs: 1_700_259_200_000 + i * 86_400_000 * 2,
+    });
+  }
+  const finalAura = evaluateLiveKanjiAura2('日', save.progress['日'], 1_700_900_000_000);
+  assert.equal(finalAura.tiers.sumi, 5);
+
+  // 10. Smart Exam-Ready Queue prioritizes drilled-but-ungraduated kanji cleanly!
+  let drillSave = createEmptySaveData();
+  for (let r = 0; r < 3; r++) {
+    drillSave = applyWritingDojoOutcome(drillSave, {
+      char: '水',
+      avgAccuracy: 90,
+      mistakes: 0,
+      strictness: 'guided',
+      xpEarned: 18,
+      isClean: true,
+      sessionKind: 'practice_drill',
+    });
+  }
+  const examQueue = buildFudeDojoQueue(
+    KANJI_BY_STAGE[1].slice(0, 30),
+    drillSave.progress,
+    { ...DEFAULT_FUDE_DOJO_CONFIG, dojoMode: 'blind_exam', examFocusMode: 'exam_ready', roundCount: 5 }
+  );
+  assert.ok(examQueue.some((k) => k.char === '水'), 'Exam-ready queue must prioritize drilled 水');
+
+  const failCard = evaluateFudeDojoCard({
+    dojoMode: 'blind_exam',
+    strokeCount: 4,
+    avgAccuracy: 0,
+    mistakes: 3,
+    strictness: 'blind',
+    combo: 0,
+    examPassed: false,
+  });
+  assert.equal(failCard.xpEarned, 0);
+  assert.equal(failCard.tier, 'fail');
+
+  const passCard = evaluateFudeDojoCard({
+    dojoMode: 'blind_exam',
+    strokeCount: 4,
+    avgAccuracy: 95,
+    mistakes: 0,
+    strictness: 'blind',
+    combo: 2,
+    isFirstGraduation: true,
+    examPassed: true,
+  });
+  assert.equal(passCard.isClean, true);
+  assert.ok(passCard.xpEarned >= 120);
 });
 
 

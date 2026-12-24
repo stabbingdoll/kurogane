@@ -136,7 +136,8 @@ export type CognitiveEventMode =
   | 'mode25'
   | 'rescue'
   | 'typebar'
-  | 'kiwami';
+  | 'kiwami'
+  | 'writing';
 
 export interface CognitiveObservation {
   /** Epoch milliseconds of event */
@@ -377,17 +378,19 @@ export function buildTransitionMatrix(params: {
             ? 1.34
             : 1.48;
 
-  // Mode pedagogical depth multiplier (active production & Kiwami lift higher than passive recognition)
+  // Mode pedagogical depth multiplier (active production, calligraphy & Kiwami lift higher than passive recognition)
   const modeLift =
     mode === 'kiwami'
       ? 1.38
-      : mode === 'typebar'
-        ? 1.28
-        : mode === 'rescue'
-          ? 1.22
-          : mode === 'mode2' || mode === 'mode25'
-            ? 1.12
-            : 1.0;
+      : mode === 'writing'
+        ? 1.32
+        : mode === 'typebar'
+          ? 1.28
+          : mode === 'rescue'
+            ? 1.22
+            : mode === 'mode2' || mode === 'mode25'
+              ? 1.12
+              : 1.0;
 
   const lift = Math.min(1.85, spacingLift * modeLift);
   const F = buildForgettingMatrix(dt, stabilityDays);
@@ -484,7 +487,7 @@ export function computeEmissionLogLikelihood(
   const slip = meta.slipRate;
 
   // 1. Choice-count chance floor g(K)
-  const isOpenProduction = obs.mode === 'typebar' || obs.mode === 'kiwami';
+  const isOpenProduction = obs.mode === 'typebar' || obs.mode === 'kiwami' || obs.mode === 'writing';
   const safeK = isOpenProduction ? 64 : Math.max(4, Math.min(32, obs.choiceCount || 6));
   const guessFloor = isOpenProduction ? 0.015 : Math.min(0.28, 1 / safeK);
 
@@ -581,7 +584,14 @@ function stepCoupledFsrs(
     nextD = Math.min(10, prevD + 1.35);
   } else if (obs.wrongAttempts === 0 && !obs.usedHint) {
     const fast = obs.paceRatio <= 1.15;
-    const modeBoost = obs.mode === 'kiwami' ? 1.25 : obs.mode === 'typebar' ? 1.18 : 1.0;
+    const modeBoost =
+      obs.mode === 'kiwami'
+        ? 1.25
+        : obs.mode === 'writing'
+          ? 1.22
+          : obs.mode === 'typebar'
+            ? 1.18
+            : 1.0;
     const baseGrowth = fast ? 2.0 + 0.45 * (1 - prevD / 12) : 1.58 + 0.25 * (1 - prevD / 12);
     nextS = Math.min(cfg.maxStabilityDays, prevS * baseGrowth * spacingMultiplier * modeBoost);
     nextD = Math.max(1, prevD - (fast ? 0.38 : 0.16));

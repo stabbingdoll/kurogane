@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Award, Bookmark, BookMarked, Brain, Languages, Search, Sparkles, Trash2, Volume2, X } from 'lucide-react';
+import { Award, Bookmark, BookMarked, Brain, Languages, PenTool, Search, Sparkles, Trash2, Volume2, X } from 'lucide-react';
 import {
   ALL_KANJI,
   getKanjiByChar,
@@ -69,6 +69,18 @@ interface KanjiCodexModalProps {
   ) => void;
   onRemoveSavedNote?: (noteId: string) => void;
   onPracticeInMode2?: (char: string) => void;
+  onPracticeWritingInDojo?: (kanji: KanjiEntry) => void;
+  onRecordWritingOutcome?: (params: {
+    char: string;
+    avgAccuracy: number;
+    mistakes: number;
+    strictness: 'guided' | 'ghost' | 'start_dot' | 'blind';
+    xpEarned: number;
+    isClean: boolean;
+    sessionKind?: 'practice_drill' | 'blind_exam';
+    examPromptType?: 'meaning' | 'hiragana';
+    examPassed?: boolean;
+  }) => void;
   onClose: () => void;
 }
 
@@ -94,6 +106,8 @@ export function KanjiCodexModal({
   onToggleSaveNote,
   onRemoveSavedNote,
   onPracticeInMode2,
+  onPracticeWritingInDojo,
+  onRecordWritingOutcome,
   onClose,
 }: KanjiCodexModalProps) {
   const [activeTab, setActiveTab] = useState<CodexTab>(initialTab);
@@ -446,15 +460,49 @@ export function KanjiCodexModal({
               </div>
 
               <div className="squircle-card w-full p-5 flex flex-col items-center">
-                <div className="text-xs text-[#9aa5ba] mb-3">
-                  Interactive Writing Practice ({selectedKanji.strokes} strokes)
+                <div className="text-xs text-[#9aa5ba] mb-3 flex items-center gap-1.5">
+                  <PenTool className="w-3.5 h-3.5 text-[#e63946]" />
+                  <span>Verified KanjiVG Writing Studio ({selectedKanji.strokes} strokes)</span>
                 </div>
                 <StrokePracticePad
                   kanjiChar={selectedKanji.char}
                   targetStrokes={selectedKanji.strokes}
                   initialShowGhost={true}
+                  showAuraHalo={(selectedAura2?.tiers.sumi ?? 0) > 0}
+                  auraAccentHex={
+                    selectedAura2?.dominantAuraId
+                      ? CONDENSED_ESSENCES[selectedAura2.dominantAuraId].primaryHex
+                      : '#e63946'
+                  }
+                  auraSecondaryHex={
+                    selectedAura2?.dominantAuraId
+                      ? CONDENSED_ESSENCES[selectedAura2.dominantAuraId].secondaryHex
+                      : '#f5efe6'
+                  }
+                  auraTier={selectedAura2 ? getMaxTier(selectedAura2.tiers) : 0}
+                  onComplete={(summary) => {
+                    onRecordWritingOutcome?.({
+                      char: summary.kanjiChar,
+                      avgAccuracy: summary.avgAccuracy,
+                      mistakes: summary.mistakes,
+                      strictness: summary.strictness,
+                      xpEarned: Math.max(12, Math.round(14 + summary.strokeCount * 0.9)),
+                      isClean: summary.mistakes === 0 && summary.avgAccuracy >= 76,
+                      sessionKind: 'practice_drill',
+                    });
+                  }}
                   compact
                 />
+                {onPracticeWritingInDojo && (
+                  <button
+                    type="button"
+                    onClick={() => onPracticeWritingInDojo(selectedKanji)}
+                    className="squircle-btn mt-3 w-full py-2 px-3 text-xs font-medium bg-[#e63946]/14 hover:bg-[#e63946]/24 border border-[#e63946]/40 text-[#fecaca] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <PenTool className="w-3.5 h-3.5" />
+                    Grind in Fude Dojo · 筆道場
+                  </button>
+                )}
               </div>
             </div>
 

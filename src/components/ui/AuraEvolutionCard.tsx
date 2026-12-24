@@ -884,6 +884,99 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         }
 
         // ---------------------------------------------------------------------
+        // LAYER 2D-2: RANK III SUMI 「墨流」 — SUMI-E INK WASH + VERMILION HANKO SEAL!
+        // Translucent charcoal-washi calligraphy brush sweep & illuminated hanko stamp!
+        // ---------------------------------------------------------------------
+        if (tl.sumi >= 0.85) {
+          const sumiAmt = Math.min(1.1, (tl.sumi - 0.55) / 3.4);
+          const sweepShift = (ptr.curX * 0.35 + ptr.curY * 0.2) * p.width;
+
+          // 1. Diagonal Japanese Sumi-e ink-wash & warm washi mist ribbons
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          const inkWave = ctx.createLinearGradient(
+            -p.width * 0.15 + sweepShift,
+            p.height * 0.12,
+            p.width * 1.05 + sweepShift,
+            p.height * 0.86
+          );
+          inkWave.addColorStop(0.0, 'rgba(0,0,0,0)');
+          inkWave.addColorStop(0.28, `rgba(245, 239, 230, ${(0.11 * sumiAmt).toFixed(3)})`);
+          inkWave.addColorStop(0.48, `rgba(230, 57, 70, ${(0.22 * sumiAmt).toFixed(3)})`);
+          inkWave.addColorStop(0.64, `rgba(245, 239, 230, ${(0.16 * sumiAmt).toFixed(3)})`);
+          inkWave.addColorStop(1.0, 'rgba(0,0,0,0)');
+          ctx.fillStyle = inkWave;
+          ctx.fillRect(0, 0, p.width, p.height);
+
+          // 2. Curved calligraphic brush arc framing the kanji
+          if (tl.sumi >= 1.4) {
+            const brushAmt = Math.min(1, (tl.sumi - 1.2) / 2.6) * sumiAmt;
+            ctx.strokeStyle = `rgba(245, 239, 230, ${(0.34 * brushAmt).toFixed(3)})`;
+            ctx.lineWidth = p.compact ? 1.5 : 3.0;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.arc(cx, cy, p.width * 0.365, Math.PI * 0.65 + ptr.curX * 0.12, Math.PI * 1.72 + ptr.curX * 0.12);
+            ctx.stroke();
+
+            ctx.strokeStyle = `rgba(230, 57, 70, ${(0.52 * brushAmt).toFixed(3)})`;
+            ctx.lineWidth = p.compact ? 1.0 : 1.7;
+            ctx.shadowColor = '#e63946';
+            ctx.shadowBlur = p.compact ? 4 : 10;
+            ctx.beginPath();
+            ctx.arc(cx, cy, p.width * 0.39, -Math.PI * 0.25 + ptr.curY * 0.1, Math.PI * 0.36 + ptr.curY * 0.1);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          // 3. Traditional Vermilion Square Hanko Stamp 「墨」 in bottom-right corner (T2+)
+          if (tl.sumi >= 1.8 && !p.compact) {
+            const hankoAmt = Math.min(1, (tl.sumi - 1.5) / 2.2);
+            const hSize = Math.round(p.width * 0.105);
+            const hx = p.width - hSize - 14;
+            const hy = p.height - hSize - 16;
+            ctx.save();
+            ctx.globalAlpha = 0.88 * hankoAmt;
+            ctx.fillStyle = 'rgba(201, 42, 42, 0.24)';
+            ctx.strokeStyle = `rgba(239, 68, 68, ${(0.88 * hankoAmt).toFixed(3)})`;
+            ctx.lineWidth = 1.6;
+            ctx.shadowColor = '#dc2626';
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.roundRect(hx, hy, hSize, hSize, 3.5);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#fecaca';
+            ctx.font = `700 ${Math.round(hSize * 0.64)}px ${KANJI_STACK}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('墨', hx + hSize / 2, hy + hSize / 2 + 0.5);
+            ctx.restore();
+          }
+
+          // 4. Floating sumi-vermilion ink droplets (T2.5+)
+          if (tl.sumi >= 2.2 && p.tuning.foilAndMotes > 0.05) {
+            const count = Math.round((p.compact ? 4 : 11) * p.tuning.foilAndMotes * Math.min(1, sumiAmt));
+            for (let i = 0; i < count; i++) {
+              const seed = i * 53.9;
+              const mx = ((Math.sin(seed + a.phase * 0.35) * 0.5 + 0.5) * 0.84 + 0.08) * p.width;
+              const my = (((a.phase * (0.1 + (i % 3) * 0.03) + i * 0.21) % 1) * 0.88 + 0.06) * p.height;
+              const pulse = 0.4 + 0.6 * Math.sin(a.phase * 2.3 + seed);
+              const r = Math.max(0.5, (p.compact ? 0.9 : 1.7) * pulse);
+              ctx.save();
+              ctx.fillStyle =
+                i % 3 === 0
+                  ? `rgba(239, 68, 68, ${(0.82 * pulse).toFixed(3)})`
+                  : `rgba(245, 239, 230, ${(0.64 * pulse).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(mx, my, r, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
+
+        // ---------------------------------------------------------------------
         // LAYER 2E: RANK IV SINGULARITY — BLACK HOLE EVENT HORIZON + ACCRETION DISK
         // ---------------------------------------------------------------------
         if (tl.singularity > 0.25) {

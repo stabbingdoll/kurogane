@@ -8,6 +8,7 @@ import {
   Layers,
   Lock,
   Palette,
+  PenTool,
   Play,
   RotateCcw,
   Search,
@@ -267,6 +268,13 @@ export function ReflectStageHub({
               className="px-3 py-1 rounded-full text-[13px] text-white/85 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
             >
               Bishoujo Worlds
+            </button>
+            <button
+              type="button"
+              onClick={() => onStartMode(selectedStage, 'fude_dojo', 10)}
+              className="px-3 py-1 rounded-full text-[13px] text-[#fecaca] hover:text-white hover:bg-[#e63946]/15 transition-colors cursor-pointer"
+            >
+              Fude Dojo 筆
             </button>
             <button
               type="button"
@@ -543,6 +551,21 @@ export function ReflectStageHub({
 
                     <button
                       type="button"
+                      data-testid="enter-fude-dojo-btn"
+                      onClick={() => onStartMode(selectedStage, 'fude_dojo', 10)}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] text-xs text-[#fecaca] hover:text-white hover:bg-[#e63946]/20 border border-transparent hover:border-[#e63946]/40 transition-all cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2 truncate">
+                        <PenTool className="w-3.5 h-3.5 text-[#e63946] shrink-0" />
+                        <span className="truncate font-medium">Fude Dojo 「筆道場」</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-[#fda4af] tabular-nums shrink-0">
+                        KanjiVG
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       disabled={!mode3Unlocked}
                       onClick={launchMode3}
                       className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] text-xs text-[#efedfd]/80 hover:text-white hover:bg-[#712fff]/18 border border-transparent hover:border-[#ba9cff]/30 disabled:opacity-45 disabled:cursor-default transition-all cursor-pointer"
@@ -735,6 +758,32 @@ export function ReflectStageHub({
                         )}
                       </button>
                     </div>
+                  </div>
+
+                  {/* Card 5: Mode 4 · Fude Calligraphy Dojo 「筆道場」 */}
+                  <div className="reflect-card p-4 border-[#e63946]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-[#fecaca] inline-flex items-center gap-1.5">
+                          <PenTool className="w-3.5 h-3.5 text-[#e63946]" /> Mode 4 · Fude Calligraphy Dojo 「筆道場」
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#e63946]/18 border border-[#e63946]/35 text-[9.5px] font-mono text-[#fda4af]">
+                          Sumi 墨流 Aura
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#efedfd]/70 mt-1 leading-relaxed">
+                        Verified Japanese KanjiVG stroke-order grind, progressive Guided → Blind ladder, Endless mode &amp; live calligraphy auras.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="enter-fude-dojo-card-btn"
+                      onClick={() => onStartMode(selectedStage, 'fude_dojo', 10)}
+                      className="reflect-btn-secondary shrink-0 py-2.5 px-4 text-xs font-semibold text-[#fecaca] border-[#e63946]/45 hover:bg-[#e63946]/20 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <PenTool className="w-3.5 h-3.5" />
+                      <span>Enter Fude Dojo</span>
+                    </button>
                   </div>
                 </div>
 

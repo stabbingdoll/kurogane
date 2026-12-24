@@ -20,6 +20,7 @@ export type EssenceId =
   | 'tsukiyomi'
   | 'mercury'
   | 'eclipse'
+  | 'sumi'
   | 'quasar'
   | 'singularity'
   | 'kotodama'
@@ -66,9 +67,9 @@ export const PRESTIGE_RANK_GROUPS: PrestigeRankGroup[] = [
     roman: 'III',
     title: 'Physical Real-Object Materials',
     layerChannel: 'PHYSICAL SUBSTRATE',
-    subtitle: 'Cursor-reactive brushed metallic chrome reflections & black-ceramic gold leaf',
+    subtitle: 'Cursor-reactive brushed metallic chrome, black-ceramic gold leaf & sumi-e liquid ink with vermilion hanko seal',
     accentHex: '#e2e8f0',
-    auraIds: ['mercury', 'eclipse'],
+    auraIds: ['mercury', 'eclipse', 'sumi'],
   },
   {
     rank: 4,
@@ -114,6 +115,7 @@ export const CONDENSED_ESSENCE_ORDER: EssenceId[] = [
   'tsukiyomi',
   'mercury',
   'eclipse',
+  'sumi',
   'quasar',
   'singularity',
   'kotodama',
@@ -130,6 +132,7 @@ export function createEmptyTierMap(): EssenceTierMap {
     tsukiyomi: 0,
     mercury: 0,
     eclipse: 0,
+    sumi: 0,
     quasar: 0,
     singularity: 0,
     kotodama: 0,
@@ -235,6 +238,17 @@ const ECLIPSE_MESH = [
   '#0b0a0c', '#291d08', '#120e07', '#0e0b06', '#332308', '#1f1608',
   '#0f0d0a', '#3b2809', '#52380b', '#422d0a', '#593d0b', '#2b1e08',
   '#141009', '#4a330a', '#8c6210', '#b88316', '#8a6010', '#261b08',
+];
+
+// 7B. Sumi — Traditional Japanese Sumi-e Liquid Ink, Warm Washi Paper Mist & Cinnabar Vermilion Hanko Seal!
+const SUMI_MESH = [
+  '#0c0b0c', '#121011', '#1a1717', '#141213', '#0e0c0d', '#090809',
+  '#151314', '#24201f', '#36302d', '#292422', '#171415', '#0d0b0c',
+  '#1f1b1a', '#3a3330', '#594e48', '#423935', '#211c1b', '#121011',
+  '#181415', '#332b29', '#705e54', '#a89686', '#4a3f3a', '#1d1818',
+  '#141011', '#2e2221', '#692522', '#9e2a25', '#c8342b', '#4d1b19',
+  '#1b1414', '#4a1d1b', '#8f2722', '#d93d32', '#f2e8dc', '#85241f',
+  '#120e0e', '#331514', '#75201c', '#c93329', '#e85a4f', '#faf3e8',
 ];
 
 // 8. Quasar — Royal Ultraviolet Nebula (exact Screenshot #1 purple!)
@@ -412,6 +426,21 @@ export const CONDENSED_ESSENCES: Record<EssenceId, EssenceDefinition> = {
       'Pitch-black ceramic obsidian split by blazing 24K molten-gold veins, annular ring & rising gold embers.',
     studioMesh: ECLIPSE_MESH,
   },
+  sumi: {
+    id: 'sumi',
+    rank: 3,
+    name: 'Sumi',
+    jpName: '墨流',
+    colorTag: 'Sumi-e Ink & Hanko',
+    earnConcept: 'Graduating kanji totally blind from Meaning or Hiragana in the Blind Kanken Exam 「墨流検定」',
+    primaryHex: '#e63946',
+    secondaryHex: '#f5efe6',
+    glowHex: '#dc2626',
+    signatureFxName: 'Liquid Sumi-e Brush Wash + Vermilion Hanko Seal',
+    signatureFxDesc:
+      'Earned strictly by memorized Blind Exam graduations: charcoal-washi ink wash, brush arcs & cinnabar square hanko seal 「墨」.',
+    studioMesh: SUMI_MESH,
+  },
 
   // RANK IV — COSMIC OPTICAL ANOMALIES
   quasar: {
@@ -585,6 +614,7 @@ export const MULTI_AURA_PRESETS: MultiAuraPreset[] = [
   },
   { id: 'mercury_metal', label: 'Rank III · Mercury Metal (T5)', char: '鉄', tiers: { mercury: 5 } },
   { id: 'eclipse_gold', label: 'Rank III · Eclipse Black-Gold (T5)', char: '蝕', tiers: { eclipse: 5 } },
+  { id: 'sumi_ink', label: 'Rank III · Sumi Ink & Hanko 「墨」 (T5)', char: '筆', tiers: { sumi: 5 } },
   { id: 'redshift_flare', label: 'Rank II · Redshift Flare (T5)', char: '敬', tiers: { redshift: 5 } },
   { id: 'aurora_jade', label: 'Rank I · Aurora Curtains (T5)', char: '線', tiers: { aurora: 5 } },
   { id: 'quasar_rgb', label: 'Rank IV · Quasar RGB Glitch (T5)', char: '周', tiers: { quasar: 5 } },

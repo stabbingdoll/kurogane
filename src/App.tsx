@@ -29,6 +29,7 @@ import {
   applyMode3Outcome,
   applySessionCompletion,
   applySpecializedOutcome,
+  applyWritingDojoOutcome,
   createEmptySaveData,
   loadPlayerSave,
   normalizePlayerSave,
@@ -52,6 +53,7 @@ import {
   StageNumber,
 } from './types/kanji';
 import { AuraShowcaseModal } from './components/AuraShowcaseModal';
+import { FudeDojoArena } from './components/FudeDojoArena';
 import { KanjiCodexModal } from './components/KanjiCodexModal';
 import { Mode1Arena } from './components/Mode1Arena';
 import { Mode2Arena } from './components/Mode2Arena';
@@ -95,6 +97,7 @@ type ActiveScreen =
       roundCount: number;
     }
   | { view: 'mode3'; stage: StageNumber; queue: KanjiEntry[]; roundCount: number }
+  | { view: 'fude_dojo'; stage: StageNumber; focusKanji?: KanjiEntry | null; launchNonce?: number }
   | { view: 'specialized'; queue: KanjiEntry[] }
   | {
       view: 'summary';
@@ -218,6 +221,11 @@ export default function App() {
         const queue = selectMode3Queue(stageKanji, save.progress, Math.max(1, roundCount));
         if (queue.length === 0) return;
         setScreen({ view: 'mode3', stage, queue, roundCount });
+        return;
+      }
+
+      if (mode === 'fude_dojo') {
+        setScreen({ view: 'fude_dojo', stage, launchNonce: Date.now() });
       }
     },
     [save.progress, startSpecializedLesson]
@@ -261,6 +269,23 @@ export default function App() {
   const handleSelectAiriOutfit = useCallback((outfit: AiriOutfitId) => {
     setSave((prev) => setAiriPreferredOutfit(prev, outfit));
   }, []);
+
+  const handleRecordWritingOutcome = useCallback(
+    (params: {
+      char: string;
+      avgAccuracy: number;
+      mistakes: number;
+      strictness: 'guided' | 'ghost' | 'start_dot' | 'blind';
+      xpEarned: number;
+      isClean: boolean;
+      sessionKind?: 'practice_drill' | 'blind_exam';
+      examPromptType?: 'meaning' | 'hiragana';
+      examPassed?: boolean;
+    }) => {
+      setSave((prev) => applyWritingDojoOutcome(prev, params));
+    },
+    []
+  );
 
   const handleToggleSaveAiriNote = useCallback(
     (note: Omit<SavedAiriNote, 'id' | 'savedAt'> & { id?: string }) => {
@@ -591,16 +616,18 @@ export default function App() {
 
   const activeScreenLabel =
     screen.view === 'mode1'
-      ? `Kanji Forge · Stage ${['I', 'II', 'III', 'IV', 'V'][screen.stage - 1]}`
+      ? `Kanji Forge · ${STAGE_METADATA[screen.stage].shortCode}`
       : screen.view === 'mode2_workspace'
         ? 'Bishoujo Studio · Story & Reverse'
         : screen.view === 'mode3'
           ? `Kiwami Mastery Trial 「極」`
-          : screen.view === 'specialized'
-            ? 'Specialized Rescue Sprint'
-            : screen.view === 'summary'
-              ? 'Session Report'
-              : 'Training Studio';
+          : screen.view === 'fude_dojo'
+            ? 'Fude Calligraphy Dojo 「筆道場」'
+            : screen.view === 'specialized'
+              ? 'Specialized Rescue Sprint'
+              : screen.view === 'summary'
+                ? 'Session Report'
+                : 'Training Studio';
 
   return (
     <div
@@ -768,6 +795,7 @@ export default function App() {
             onRecordAnswer={handleMode1Answer}
             onForgeTriggered={handleForgeTriggered}
             onForgeEntry={handleForgeEntry}
+            onRecordWritingOutcome={handleRecordWritingOutcome}
             onFinishSession={(results, finishedStage, meta) =>
               handleFinishSession(
                 finishedStage ?? screen.stage,
@@ -808,9 +836,32 @@ export default function App() {
             onToggleSaveNote={handleToggleSaveAiriNote}
             onOpenSessionHistory={() => setHistoryOpen(true)}
             onRecordMastery={handleMode3Mastery}
+            onRecordWritingOutcome={handleRecordWritingOutcome}
             onFinishSession={(results) =>
               handleFinishSession(screen.stage, 'mode3', screen.roundCount, results)
             }
+            onExitToMenu={() => setScreen({ view: 'hub' })}
+          />
+        )}
+
+        {screen.view === 'fude_dojo' && (
+          <FudeDojoArena
+            key={screen.launchNonce ?? 0}
+            initialStage={screen.stage}
+            initialFocusKanji={screen.focusKanji ?? null}
+            progressMap={save.progress}
+            airiMemory={save.airiMemory}
+            sessionCount={save.sessions.length}
+            onSelectAiriOutfit={handleSelectAiriOutfit}
+            onOpenSessionHistory={() => setHistoryOpen(true)}
+            onRecordWritingOutcome={handleRecordWritingOutcome}
+            onFinishSession={(finishedStage, results) => {
+              if (results.length === 0) {
+                setScreen({ view: 'hub' });
+                return;
+              }
+              handleFinishSession(finishedStage, 'fude_dojo', results.length, results);
+            }}
             onExitToMenu={() => setScreen({ view: 'hub' })}
           />
         )}
@@ -904,6 +955,17 @@ export default function App() {
             setCodexOpen(false);
             setScreen({ view: 'mode2_workspace', initialTab: 'play', focusKanjiChar: char });
           }}
+          onPracticeWritingInDojo={(kanji) => {
+            setCodexOpen(false);
+            setSelectedStage(kanji.stage);
+            setScreen({
+              view: 'fude_dojo',
+              stage: kanji.stage,
+              focusKanji: kanji,
+              launchNonce: Date.now(),
+            });
+          }}
+          onRecordWritingOutcome={handleRecordWritingOutcome}
           onClose={() => setCodexOpen(false)}
         />
       )}

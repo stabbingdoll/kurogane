@@ -365,8 +365,8 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
             </div>
           </div>
 
-          {/* 5-Stage Mini Telemetry Sparkline */}
-          <div className="relative z-10 grid grid-cols-5 gap-1 pt-0.5">
+          {/* 7-Stage Mini Telemetry Sparkline (6 Official Jōyō + ★ Frontier) */}
+          <div className="relative z-10 grid grid-cols-7 gap-1 pt-0.5">
             {snapshot.stageRows.map((row) => (
               <div key={row.stage} className="space-y-0.5">
                 <div
@@ -387,7 +387,7 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
                     isLight ? 'text-slate-400' : 'text-[#71717a]'
                   }`}
                 >
-                  {['I', 'II', 'III', 'IV', 'V'][row.stage - 1]}
+                  {['I', 'II', 'III', 'IV', 'V', 'VI', '★'][row.stage - 1]}
                 </div>
               </div>
             ))}

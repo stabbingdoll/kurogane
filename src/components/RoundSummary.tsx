@@ -79,6 +79,7 @@ const MODE_TITLES: Record<GameMode, string> = {
   mode2: 'Mode 2 · Sentence Fill 「　」',
   mode2_5: 'Mode 2.5 · Match Kanji to Sentence',
   mode3: 'Mode 3 · Kiwami Mastery Trial',
+  fude_dojo: 'Mode 4 · Fude Calligraphy Dojo 「筆道場」',
   specialized: 'Specialized Situational Rescue · Redemption Crucible',
 };
 

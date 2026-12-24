@@ -9,6 +9,7 @@ import {
   Flame,
   Layers,
   Lock,
+  PenTool,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -399,7 +400,7 @@ export function Profile2BlackShader2Hub({
       )}
 
       {/* Main Split Workspace: Stage Selector (Left) + Stage Mode Deck (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: 5 Freely Selectable Difficulty Stages */}
         <div className="lg:col-span-5 flex flex-col gap-2.5" role="tablist" aria-label="Difficulty stages">
           <div className="text-xs text-[#8f99ad]">
@@ -498,8 +499,8 @@ export function Profile2BlackShader2Hub({
           })}
         </div>
 
-        {/* Right: Selected Stage Training Deck (Modes 1, 2, 2.5, 3) */}
-        <div className="relative lg:col-span-7 squircle-panel p-5 sm:p-6 flex flex-col justify-between gap-4">
+        {/* Right: Sticky Organized Stage Training Deck */}
+        <div className="relative lg:col-span-7 lg:sticky lg:top-5 squircle-panel p-5 sm:p-6 flex flex-col gap-4">
           <GlowingEffect targetId="stage-deck" targetLabel="Main Stage Panel" />
 
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08]">
@@ -557,85 +558,80 @@ export function Profile2BlackShader2Hub({
             </div>
           </FlameHoverCard>
 
-          {/* MODE 2.0 & MODE 2.5 — Full Mouse-Following Hover Light + Per-Element Dev Editing! */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {/* MODE 2.0 & MODE 2.5 */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
             <FlameHoverCard
               targetId="mode-2"
               targetLabel="Mode 2.0 · Living Context"
-              className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#7dd3fc]/22 p-4"
+              className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#7dd3fc]/22 p-4 h-full"
             >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 min-w-0">
                     <Layers className="w-4 h-4 text-[#7dd3fc] shrink-0" />
-                    Mode 2.0 · Living Context
+                    <span className="truncate">Mode 2.0 · Context</span>
                   </h3>
+                  <button
+                    type="button"
+                    data-testid="launch-mode2-worlds-btn"
+                    onClick={() => {
+                      playSound('uiClick');
+                      onOpenMode2Workspace('worlds');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[#f5d076]/35 text-[10.5px] font-mono font-semibold text-[#f5d076] shrink-0 cursor-pointer"
+                  >
+                    <Compass className="w-3 h-3 shrink-0" />
+                    <span>Worlds</span>
+                  </button>
                 </div>
                 <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  Bishoujo story sentences with adaptive difficulty, baseline-to-VN scaling, Type-Bar Promotion Trials, and Mode-2-exclusive Auras.
+                  Bishoujo story sentences with adaptive difficulty, Type-Bar Promotion Trials, and Mode-2 Auras.
                 </p>
-                <div className="text-[11px] text-[#8fa4c6] mt-2 font-mono tabular-nums">
-                  {mode2SolvedWordCount} solved · {ALL_STARTER_WORDS.length.toLocaleString()} bishoujo words · {globalStats.acquainted} Mode 1 kanji synced
+                <div className="text-[11px] text-[#8fa4c6] font-mono tabular-nums">
+                  {mode2SolvedWordCount} solved · {ALL_STARTER_WORDS.length.toLocaleString()} words · {globalStats.acquainted} synced
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <FlameInteractiveTile
-                  pill
-                  track2D={false}
-                  data-testid="launch-mode2-play-btn"
-                  data-sfx="custom"
-                  targetId="btn-play-mode2"
-                  targetLabel="Play Mode 2.0 Button"
-                  onClick={() => {
-                    playSound('stageSelect');
-                    onOpenMode2Workspace('play');
-                  }}
-                  wrapperClassName="flex-1 min-w-0"
-                  className="w-full py-2.5 px-3.5 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
-                >
-                  <span>Play Mode 2.0</span>
-                </FlameInteractiveTile>
-
-                <FlameInteractiveTile
-                  pill
-                  track2D={false}
-                  data-testid="launch-mode2-worlds-btn"
-                  data-sfx="custom"
-                  targetId="btn-worlds"
-                  targetLabel="Worlds Button"
-                  onClick={() => {
-                    playSound('uiClick');
-                    onOpenMode2Workspace('worlds');
-                  }}
-                  wrapperClassName="shrink-0"
-                  className="py-2.5 px-3.5 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
-                >
-                  <Compass className="w-3.5 h-3.5 text-[#f5d076] shrink-0" />
-                  <span>Worlds</span>
-                </FlameInteractiveTile>
-              </div>
+              <FlameInteractiveTile
+                pill
+                track2D={false}
+                data-testid="launch-mode2-play-btn"
+                data-sfx="custom"
+                targetId="btn-play-mode2"
+                targetLabel="Play Mode 2.0 Button"
+                onClick={() => {
+                  playSound('stageSelect');
+                  onOpenMode2Workspace('play');
+                }}
+                wrapperClassName="w-full"
+                className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+              >
+                <span>Play Mode 2.0</span>
+              </FlameInteractiveTile>
             </FlameHoverCard>
 
             <FlameHoverCard
               targetId="mode-25"
               targetLabel="Mode 2.5 · Reverse Match"
-              className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#22d3ee]/22 p-4"
+              className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#22d3ee]/22 p-4 h-full"
             >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 min-w-0">
                     <Sparkles className="w-4 h-4 text-[#22d3ee] shrink-0" />
-                    Mode 2.5 · Reverse Match
+                    <span className="truncate">Mode 2.5 · Reverse</span>
                   </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-[#22d3ee]/12 border border-[#22d3ee]/30 text-[10px] font-mono text-[#7dd3fc] tabular-nums shrink-0">
+                    {earnedMode25Count} ready
+                  </span>
                 </div>
                 <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  Match a standalone kanji back to your earned bishoujo sentences, summon companion hints, and awaken Resonance Echo.
+                  Match standalone kanji back to earned bishoujo sentences, summon hints, and awaken Resonance Echo.
                 </p>
-                <div className="text-[11px] text-[#7bc7d4] mt-2 font-mono tabular-nums">
+                <div className="text-[11px] text-[#7bc7d4] font-mono tabular-nums">
                   {earnedMode25Count > 0
-                    ? `${earnedMode25Count} earned sentence${earnedMode25Count === 1 ? '' : 's'} ready`
-                    : 'Solve a Mode 2.0 sentence to start earning reverse cards'}
+                    ? `${earnedMode25Count} earned sentence${earnedMode25Count === 1 ? '' : 's'} queued`
+                    : 'Solve a Mode 2.0 sentence to earn cards'}
                 </div>
               </div>
 
@@ -658,30 +654,30 @@ export function Profile2BlackShader2Hub({
             </FlameHoverCard>
           </div>
 
-          {/* MODE 3: KIWAMI MASTERY CRUCIBLE */}
-          <FlameHoverCard
-            targetId="mode-3"
-            targetLabel="Mode 3 · Kiwami Trial"
-            className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#d9a441]/30 p-4 sm:p-5"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Award className="w-4 h-4 text-[#d9a441] shrink-0" />
-                  <h3 className="font-[var(--font-display)] text-[15px] sm:text-base font-semibold text-[#f3cf7c] whitespace-nowrap">
-                    Mode 3 · Kiwami Mastery Trial 「極」
+          {/* MODE 3 & MODE 4 */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+            <FlameHoverCard
+              targetId="mode-3"
+              targetLabel="Mode 3 · Kiwami Trial"
+              className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#d9a441]/30 p-4 h-full"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-[#f3cf7c] flex items-center gap-1.5 min-w-0">
+                    <Award className="w-4 h-4 text-[#d9a441] shrink-0" />
+                    <span className="truncate">Mode 3 · Kiwami 「極」</span>
                   </h3>
                   {!mode3Unlocked && <Lock className="w-3.5 h-3.5 text-[#8d98ad] shrink-0" />}
                 </div>
                 <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  3-phase crucible testing multi-pronunciation Reading Shifts, Stroke Craft accuracy, and Zero-Aid Synthesis. Triggers after ≥85% in Mode 1 &amp; ≥80% across Mode 2 sentences.
+                  3-phase endgame trial testing Reading Shifts, Blind Stroke Craft, and Zero-Aid Synthesis.
                 </p>
-                <div data-testid="mode3-eligibility-summary" className="text-[11px] text-[#9a8d6b] pt-0.5 font-mono tabular-nums">
+                <div data-testid="mode3-eligibility-summary" className="text-[11px] text-[#9a8d6b] font-mono tabular-nums">
                   {allEligibleSealed
-                    ? `All eligible kanji sealed · ${activeStats.mastered} mastered`
+                    ? `All eligible sealed · ${activeStats.mastered} mastered`
                     : mode3Unlocked
-                      ? `${activeStats.unsealedEligible} unsealed eligible · ${activeStats.mastered} mastered`
-                      : 'Reach ≥85% avg (3× right) in Mode 1 & ≥80% across 2 sentences in Mode 2'}
+                      ? `${activeStats.unsealedEligible} eligible · ${activeStats.mastered} mastered`
+                      : 'Requires ≥85% Mode 1 & ≥80% Mode 2'}
                 </div>
               </div>
 
@@ -701,24 +697,61 @@ export function Profile2BlackShader2Hub({
                       Math.min(5, allEligibleSealed ? activeStats.mode3Ready : activeStats.unsealedEligible)
                     );
                   }}
-                  wrapperClassName="shrink-0"
-                  className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+                  wrapperClassName="w-full"
+                  className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
                 >
-                  <span>{allEligibleSealed ? 'Replay Mastered Trial' : 'Enter Kiwami Trial'}</span>
+                  <span>{allEligibleSealed ? 'Replay Kiwami Trial' : 'Enter Kiwami Trial'}</span>
                 </FlameInteractiveTile>
               ) : (
                 <button
                   type="button"
                   data-testid="enter-mode3-btn"
                   disabled
-                  className="relative squircle-btn px-5 py-2.5 text-xs font-semibold bg-[#232836] text-[#c7d0e0] opacity-40 whitespace-nowrap shrink-0 cursor-default"
+                  className="relative squircle-btn w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider bg-[#232836] text-[#c7d0e0] opacity-40 whitespace-nowrap cursor-default"
                 >
                   <GlowingEffect targetId="btn-enter-mode3" targetLabel="Enter Kiwami Trial Button" />
                   Locked
                 </button>
               )}
-            </div>
-          </FlameHoverCard>
+            </FlameHoverCard>
+
+            <FlameHoverCard
+              targetId="mode-4-fude-dojo"
+              targetLabel="Mode 4 · Fude Calligraphy Dojo"
+              className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#e63946]/35 p-4 h-full"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-[#fecaca] flex items-center gap-1.5 min-w-0">
+                    <PenTool className="w-4 h-4 text-[#e63946] shrink-0" />
+                    <span className="truncate">Mode 4 · Fude Dojo</span>
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-[#e63946]/18 border border-[#e63946]/40 text-[10px] font-mono text-[#fda4af] shrink-0">
+                    Sumi 墨流
+                  </span>
+                </div>
+                <p className="text-xs text-[#9aa5ba] leading-relaxed">
+                  Verified Japanese KanjiVG stroke-order grind, Guided → Blind recall ladder, and Endless mode.
+                </p>
+                <div className="text-[11px] text-[#e8a3aa] font-mono tabular-nums">
+                  2,227 kanji vectors · Awakens Rank III Sumi Aura
+                </div>
+              </div>
+              <FlameInteractiveTile
+                pill
+                track2D={false}
+                data-testid="enter-fude-dojo-btn"
+                data-sfx="custom"
+                targetId="btn-enter-fude-dojo"
+                targetLabel="Enter Fude Dojo Button"
+                onClick={() => onStartMode(selectedStage, 'fude_dojo', 10)}
+                wrapperClassName="w-full"
+                className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+              >
+                <span>Enter Fude Dojo 筆</span>
+              </FlameInteractiveTile>
+            </FlameHoverCard>
+          </div>
         </div>
       </div>
 

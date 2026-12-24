@@ -467,6 +467,7 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
       p.seenCount > 0 ||
       p.mode2Attempts > 0 ||
       p.mastered ||
+      (p.writingSeenCount ?? 0) > 0 ||
       (p.typedWordIds?.length ?? 0) > 0 ||
       (p.typedReadings?.length ?? 0) > 0;
     if (!hasAnyActivity) continue;
@@ -604,6 +605,7 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
     tsukiyomi: '☽',
     mercury: '⬡',
     eclipse: '◉',
+    sumi: '墨',
     quasar: '❖',
     singularity: '◎',
     kotodama: '言',

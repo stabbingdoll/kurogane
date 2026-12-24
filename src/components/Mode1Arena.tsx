@@ -229,6 +229,17 @@ interface Mode1ArenaProps {
     xpAwarded: number;
     isPerfectScript: boolean;
   }) => void;
+  onRecordWritingOutcome?: (params: {
+    char: string;
+    avgAccuracy: number;
+    mistakes: number;
+    strictness: 'guided' | 'ghost' | 'start_dot' | 'blind';
+    xpEarned: number;
+    isClean: boolean;
+    sessionKind?: 'practice_drill' | 'blind_exam';
+    examPromptType?: 'meaning' | 'hiragana';
+    examPassed?: boolean;
+  }) => void;
   onFinishSession: (
     results: RoundResultItem[],
     activeStage?: StageNumber,
@@ -271,6 +282,7 @@ export function Mode1Arena({
   onRecordAnswer,
   onForgeTriggered,
   onForgeEntry,
+  onRecordWritingOutcome,
   onFinishSession,
   onExitToMenu,
 }: Mode1ArenaProps) {
@@ -2376,10 +2388,16 @@ export function Mode1Arena({
    * Tracing >= 60% of a kanji's strokes on the inline pad triggers motor memory encoding
    * and immediately refills +4 ◆ Lumen (once per card) without ever forcing blind guesses!
    */
-  const handleTraceSparkStrokeChange = (stats: { strokeCount: number; usedGhost: boolean }) => {
+  const handleTraceSparkStrokeChange = (stats: {
+    strokeCount: number;
+    usedGhost: boolean;
+    avgAccuracy?: number;
+    mistakes?: number;
+    isComplete?: boolean;
+  }) => {
     if (!currentKanji || traceChargedOnCard || resolved) return;
     const needed = Math.max(2, Math.min(currentKanji.strokes, Math.ceil(currentKanji.strokes * 0.6)));
-    if (stats.strokeCount >= needed) {
+    if (stats.strokeCount >= needed || stats.isComplete) {
       setTraceChargedOnCard(true);
       playSound('forgeAccept');
       adjustInsightPoints(4, 'Trace Charge');
@@ -2388,8 +2406,8 @@ export function Mode1Arena({
         mood: 'quiet_approve',
         archetype: 'mashiro',
         jpLead: '……手でも覚えたね。',
-        enBody: `Motor trace logged for 「${currentKanji.char}」 (+4 ${LUMEN_CURRENCY_NAME}). Your hand now remembers its balance; use that clarity on the board.`,
-        tag: '+4 ◆ Trace Charge',
+        enBody: `Verified stroke trace logged for 「${currentKanji.char}」 (+4 ${LUMEN_CURRENCY_NAME}). Your hand now remembers its order and balance. Use that clarity on the board.`,
+        tag: '+4 ◆ Verified Trace',
         contextClass: 'steady_climb',
         earnedSmile: false,
       });
@@ -3811,6 +3829,29 @@ export function Mode1Arena({
                   <StrokePracticePad
                     kanjiChar={currentKanji.char}
                     targetStrokes={currentKanji.strokes}
+                    showAuraHalo={(currentAura2?.tiers.sumi ?? 0) > 0}
+                    auraAccentHex={
+                      currentAura2?.dominantAuraId
+                        ? CONDENSED_ESSENCES[currentAura2.dominantAuraId].primaryHex
+                        : '#e63946'
+                    }
+                    auraSecondaryHex={
+                      currentAura2?.dominantAuraId
+                        ? CONDENSED_ESSENCES[currentAura2.dominantAuraId].secondaryHex
+                        : '#f5efe6'
+                    }
+                    auraTier={currentAura2 ? getMaxTier(currentAura2.tiers) : 0}
+                    onComplete={(summary) => {
+                      onRecordWritingOutcome?.({
+                        char: summary.kanjiChar,
+                        avgAccuracy: summary.avgAccuracy,
+                        mistakes: summary.mistakes,
+                        strictness: summary.strictness,
+                        xpEarned: Math.max(12, Math.round(14 + summary.strokeCount * 0.8)),
+                        isClean: summary.mistakes === 0 && summary.avgAccuracy >= 76,
+                        sessionKind: 'practice_drill',
+                      });
+                    }}
                     compact
                   />
                 </div>
@@ -4252,7 +4293,30 @@ export function Mode1Arena({
                   <StrokePracticePad
                     kanjiChar={currentKanji.char}
                     targetStrokes={currentKanji.strokes}
+                    showAuraHalo={(currentAura2?.tiers.sumi ?? 0) > 0}
+                    auraAccentHex={
+                      currentAura2?.dominantAuraId
+                        ? CONDENSED_ESSENCES[currentAura2.dominantAuraId].primaryHex
+                        : '#f5d076'
+                    }
+                    auraSecondaryHex={
+                      currentAura2?.dominantAuraId
+                        ? CONDENSED_ESSENCES[currentAura2.dominantAuraId].secondaryHex
+                        : '#f5efe6'
+                    }
+                    auraTier={currentAura2 ? getMaxTier(currentAura2.tiers) : 0}
                     onStrokeStatsChange={handleTraceSparkStrokeChange}
+                    onComplete={(summary) => {
+                      onRecordWritingOutcome?.({
+                        char: summary.kanjiChar,
+                        avgAccuracy: summary.avgAccuracy,
+                        mistakes: summary.mistakes,
+                        strictness: summary.strictness,
+                        xpEarned: 16,
+                        isClean: summary.mistakes === 0 && summary.avgAccuracy >= 76,
+                        sessionKind: 'practice_drill',
+                      });
+                    }}
                     compact
                   />
                 </div>

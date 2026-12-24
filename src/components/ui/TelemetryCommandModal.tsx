@@ -44,6 +44,7 @@ const MODE_LABELS: Record<GameMode, string> = {
   mode2: 'Mode 2.0 · Story',
   mode2_5: 'Mode 2.5 · Reverse',
   mode3: 'Mode 3 · Kiwami',
+  fude_dojo: 'Mode 4 · Fude Dojo',
   specialized: 'Rescue Sprint',
 };
 

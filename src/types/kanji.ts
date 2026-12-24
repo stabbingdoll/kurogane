@@ -18,7 +18,7 @@ export type KanjiCategory =
   | 'Motion & Craft'
   | 'Fantasy & Sci-Fi';
 
-export type GameMode = 'mode1' | 'mode2' | 'mode2_5' | 'mode3' | 'specialized';
+export type GameMode = 'mode1' | 'mode2' | 'mode2_5' | 'mode3' | 'specialized' | 'fude_dojo';
 
 export type AuraType =
   | 'sparkle'
@@ -434,7 +434,7 @@ export interface KanjiProgress {
   /** v8 Viterbi HMM × FSRS chronological observation log (compact last 32 events) */
   viterbiHistory?: Array<{
     timestamp: number;
-    mode: 'mode1' | 'mode2' | 'mode25' | 'rescue' | 'typebar' | 'kiwami';
+    mode: 'mode1' | 'mode2' | 'mode25' | 'rescue' | 'typebar' | 'kiwami' | 'writing';
     correct: boolean;
     wrongAttempts: number;
     lost: boolean;
@@ -453,6 +453,20 @@ export interface KanjiProgress {
   readingSeenCount?: number;
   readingCorrectCount?: number;
   readingWrongCount?: number;
+  /** v10 KanjiVG Calligraphy Drill & Blind Kanken Exam Graduation telemetry */
+  writingSeenCount?: number;
+  writingDrillReps?: number;
+  writingCleanSolves?: number;
+  writingBlindSolves?: number;
+  writingBlindExamAttempts?: number;
+  writingBlindExamPasses?: number;
+  writingBlindFlawlessPasses?: number;
+  writingBlindMeaningPasses?: number;
+  writingBlindKanaPasses?: number;
+  writingBlindBestAccuracy?: number;
+  writingBestAccuracy?: number;
+  writingMistakeCount?: number;
+  writingLastAt?: number;
 }
 
 export type Mode2HintLockState = 'unlocked_free' | 'graduated_locked' | 'reenabled_after_miss';

@@ -1,241 +1,962 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, RotateCcw, Undo2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, EyeOff, Play, RotateCcw, Sparkles, Undo2 } from 'lucide-react';
+import {
+  evaluateDrawnStroke,
+  getCachedKanjiStrokes,
+  KANJIVG_VIEWBOX_SIZE,
+  loadKanjiVgStrokeMap,
+  sampleKanjiVgStroke,
+  StrokeEvaluationResult,
+  StrokePoint,
+  StrokeStrictness,
+} from '../engine/kanjiStrokeEngine';
+import { playSound } from '../engine/soundEngine';
 
-interface Point {
-  x: number;
-  y: number;
+export interface StrokeCompletionSummary {
+  kanjiChar: string;
+  strokeCount: number;
+  avgAccuracy: number;
+  mistakes: number;
+  backwardsCount: number;
+  wrongOrderCount: number;
+  usedGhost: boolean;
+  strictness: StrokeStrictness;
+}
+
+export interface StrokeEventFeedback {
+  accepted: boolean;
+  strokeIndex: number;
+  totalStrokes: number;
+  accuracy: number;
+  status: StrokeEvaluationResult['status'];
+  feedback: string;
+  matchedLaterStrokeNum?: number;
 }
 
 interface StrokePracticePadProps {
   kanjiChar: string;
   targetStrokes: number;
   initialShowGhost?: boolean;
-  onStrokeStatsChange?: (stats: { strokeCount: number; usedGhost: boolean }) => void;
+  /** Scaffolding mode: guided (full + active dot), ghost (outline), start_dot (start cue), blind (pure recall) */
+  strictness?: StrokeStrictness;
+  /** Optional live Aura 2.0 accent hex for reactive calligraphy halo & completed ink glow */
+  auraAccentHex?: string;
+  auraSecondaryHex?: string;
+  auraTier?: number;
+  /** True during Blind Kanken Exam: locks blind mode, hides Guide/Play/Undo/Clear, disables start-dot & auto-demo peeking */
+  examMode?: boolean;
+  /** True when the pad should stop accepting strokes (e.g., 3-strike exam failure) */
+  disabled?: boolean;
+  /** Whether to show the glowing reactive Aura halo (true for graduated kanji & Blind Exams; calm ink frame for ungraduated drills) */
+  showAuraHalo?: boolean;
+  onStrokeStatsChange?: (stats: {
+    strokeCount: number;
+    usedGhost: boolean;
+    avgAccuracy?: number;
+    mistakes?: number;
+    isComplete?: boolean;
+  }) => void;
+  onStrokeEvaluated?: (ev: StrokeEventFeedback) => void;
+  onComplete?: (summary: StrokeCompletionSummary) => void;
   compact?: boolean;
+  /** Increment to cleanly reset the pad for another rep on the same kanji */
+  resetKey?: number;
 }
 
+const CANVAS_SCALE = 3; // 327x327 internal pixels = exact 3x of KanjiVG 109x109 coordinate space
+const CANVAS_PX = KANJIVG_VIEWBOX_SIZE * CANVAS_SCALE;
+
 /**
- * Interactive dark-slate Kanji writing & stroke-count practice canvas.
- * Tracks individual strokes cleanly via Pointer Events for mouse, touch, or stylus.
+ * KanjiVG-Powered Japanese Calligraphy & Stroke-Order Verification Pad.
+ * Verifies every stroke's exact order, direction (detecting backwards & out-of-order draws),
+ * and geometric shape against official MEXT/KanjiVG stroke vectors, with animated playback,
+ * progressive scaffolding, auto-demo coaching after 2 misses, and a reactive Aura 2.0 halo!
  */
 export function StrokePracticePad({
   kanjiChar,
   targetStrokes,
   initialShowGhost = true,
+  strictness: propStrictness,
+  auraAccentHex = '#e63946',
+  auraSecondaryHex = '#f5efe6',
+  auraTier = 0,
+  examMode = false,
+  disabled = false,
+  showAuraHalo = true,
   onStrokeStatsChange,
+  onStrokeEvaluated,
+  onComplete,
   compact = false,
+  resetKey = 0,
 }: StrokePracticePadProps) {
+  const effectiveStrictness: StrokeStrictness = examMode
+    ? 'blind'
+    : (propStrictness ?? (initialShowGhost ? 'guided' : 'blind'));
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [strokes, setStrokes] = useState<Point[][]>([]);
-  const activeStrokeRef = useRef<Point[] | null>(null);
-  const [showGhost, setShowGhost] = useState(initialShowGhost);
-  const [everUsedGhost, setEverUsedGhost] = useState(initialShowGhost);
+  const activeStrokeRef = useRef<StrokePoint[] | null>(null);
+  const [rejectedFlashStroke, setRejectedFlashStroke] = useState<StrokePoint[] | null>(null);
+  const rejectTimerRef = useRef<number | null>(null);
 
-  // Reset pad when target kanji changes
+  // Loaded KanjiVG SVG paths for this character
+  const [kanjiPaths, setKanjiPaths] = useState<string[] | null>(() =>
+    getCachedKanjiStrokes(kanjiChar)
+  );
+  const [loadingVectors, setLoadingVectors] = useState<boolean>(
+    () => !getCachedKanjiStrokes(kanjiChar)
+  );
+
+  // Verification progress state
+  const [completedCount, setCompletedCount] = useState<number>(0);
+  const [strokeAccuracies, setStrokeAccuracies] = useState<number[]>([]);
+  const [mistakes, setMistakes] = useState<number>(0);
+  const [backwardsCount, setBackwardsCount] = useState<number>(0);
+  const [wrongOrderCount, setWrongOrderCount] = useState<number>(0);
+  const [consecutiveMissesOnStroke, setConsecutiveMissesOnStroke] = useState<number>(0);
+  const [completedFired, setCompletedFired] = useState<boolean>(false);
+
+  // Freehand fallback (only if KanjiVG somehow failed to load offline)
+  const [fallbackStrokes, setFallbackStrokes] = useState<StrokePoint[][]>([]);
+
+  // Guide visibility toggle (respects scaffolding strictness initially)
+  const defaultGuideVisible =
+    effectiveStrictness === 'guided' || effectiveStrictness === 'ghost';
+  const [showGuide, setShowGuide] = useState<boolean>(defaultGuideVisible);
+  const [everUsedGhost, setEverUsedGhost] = useState<boolean>(defaultGuideVisible);
+
+  // Live feedback pill
+  const [feedbackBanner, setFeedbackBanner] = useState<{
+    tone: 'neutral' | 'ok' | 'warn' | 'complete';
+    text: string;
+  } | null>(null);
+
+  // Stroke animation state (full Play Order OR single-stroke coaching auto-demo)
+  const [animMode, setAnimMode] = useState<'none' | 'all' | 'single'>('none');
+  const [animStrokeIdx, setAnimStrokeIdx] = useState<number>(0);
+  const [animProgress, setAnimProgress] = useState<number>(0); // 0..1 within animStrokeIdx
+  const animRafRef = useRef<number | null>(null);
+
+  // Load KanjiVG strokes lazily (cached globally after first fetch)
   useEffect(() => {
-    setStrokes([]);
-    activeStrokeRef.current = null;
-    setShowGhost(initialShowGhost);
-    setEverUsedGhost(initialShowGhost);
-  }, [kanjiChar, initialShowGhost]);
-
-  useEffect(() => {
-    onStrokeStatsChange?.({ strokeCount: strokes.length, usedGhost: everUsedGhost });
-  }, [strokes.length, everUsedGhost, onStrokeStatsChange]);
-
-  const drawAll = (allStrokes: Point[][], currentStroke: Point[] | null) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    const renderStroke = (pts: Point[]) => {
-      if (pts.length === 0) return;
-      ctx.beginPath();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = '#f2f5fa';
-      ctx.lineWidth = compact ? 5.5 : 7;
-      ctx.shadowColor = 'rgba(224, 82, 70, 0.25)';
-      ctx.shadowBlur = 4;
-
-      if (pts.length === 1) {
-        ctx.arc(pts[0].x, pts[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
-        ctx.fillStyle = '#f2f5fa';
-        ctx.fill();
-        return;
-      }
-
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length - 1; i++) {
-        const midX = (pts[i].x + pts[i + 1].x) / 2;
-        const midY = (pts[i].y + pts[i + 1].y) / 2;
-        ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
-      }
-      const last = pts[pts.length - 1];
-      ctx.lineTo(last.x, last.y);
-      ctx.stroke();
+    let cancelled = false;
+    const cached = getCachedKanjiStrokes(kanjiChar);
+    if (cached) {
+      setKanjiPaths(cached);
+      setLoadingVectors(false);
+      return;
+    }
+    setLoadingVectors(true);
+    loadKanjiVgStrokeMap().then((map) => {
+      if (cancelled) return;
+      setKanjiPaths(map[kanjiChar] ?? null);
+      setLoadingVectors(false);
+    });
+    return () => {
+      cancelled = true;
     };
+  }, [kanjiChar]);
 
-    for (const s of allStrokes) {
-      renderStroke(s);
+  // Pre-sample all KanjiVG strokes into 32-pt normalized polylines once per kanji
+  const sampledStrokes = useMemo<StrokePoint[][]>(() => {
+    if (!kanjiPaths || kanjiPaths.length === 0) return [];
+    return kanjiPaths.map((d) => sampleKanjiVgStroke(d, 32));
+  }, [kanjiPaths]);
+
+  const effectiveTotalStrokes =
+    kanjiPaths && kanjiPaths.length > 0 ? kanjiPaths.length : Math.max(1, targetStrokes);
+
+  const isComplete =
+    kanjiPaths && kanjiPaths.length > 0
+      ? completedCount >= kanjiPaths.length
+      : fallbackStrokes.length >= targetStrokes;
+
+  const avgAccuracy = useMemo(() => {
+    if (strokeAccuracies.length === 0) return 0;
+    return Math.round(
+      strokeAccuracies.reduce((sum, v) => sum + v, 0) / strokeAccuracies.length
+    );
+  }, [strokeAccuracies]);
+
+  // Reset pad cleanly whenever kanji, strictness, or resetKey changes
+  useEffect(() => {
+    if (animRafRef.current) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
     }
-    if (currentStroke) {
-      renderStroke(currentStroke);
+    if (rejectTimerRef.current) {
+      window.clearTimeout(rejectTimerRef.current);
+      rejectTimerRef.current = null;
     }
-  };
+    activeStrokeRef.current = null;
+    setRejectedFlashStroke(null);
+    setCompletedCount(0);
+    setStrokeAccuracies([]);
+    setMistakes(0);
+    setBackwardsCount(0);
+    setWrongOrderCount(0);
+    setConsecutiveMissesOnStroke(0);
+    setCompletedFired(false);
+    setFallbackStrokes([]);
+    setAnimMode('none');
+    setAnimStrokeIdx(0);
+    setAnimProgress(0);
+    setFeedbackBanner(null);
+    const showInit =
+      !examMode && (effectiveStrictness === 'guided' || effectiveStrictness === 'ghost');
+    setShowGuide(showInit);
+    setEverUsedGhost(showInit);
+  }, [kanjiChar, effectiveStrictness, examMode, resetKey]);
+
+  // Notify parent whenever verified stroke stats change
+  useEffect(() => {
+    const count =
+      kanjiPaths && kanjiPaths.length > 0 ? completedCount : fallbackStrokes.length;
+    onStrokeStatsChange?.({
+      strokeCount: count,
+      usedGhost: everUsedGhost,
+      avgAccuracy,
+      mistakes,
+      isComplete,
+    });
+  }, [
+    completedCount,
+    fallbackStrokes.length,
+    kanjiPaths,
+    everUsedGhost,
+    avgAccuracy,
+    mistakes,
+    isComplete,
+    onStrokeStatsChange,
+  ]);
+
+  // Animated stroke playback loop (Full Order OR Single Stroke Coaching)
+  const startAnimation = useCallback(
+    (mode: 'all' | 'single', startIdx: number) => {
+      if (!kanjiPaths || kanjiPaths.length === 0) return;
+      if (animRafRef.current) {
+        cancelAnimationFrame(animRafRef.current);
+        animRafRef.current = null;
+      }
+      const safeStart = Math.max(0, Math.min(kanjiPaths.length - 1, startIdx));
+      const endIdx = mode === 'single' ? safeStart : kanjiPaths.length - 1;
+      setAnimMode(mode);
+      setAnimStrokeIdx(safeStart);
+      setAnimProgress(0);
+
+      const strokeDurationMs = mode === 'single' ? 620 : 470;
+      const pauseBetweenMs = 150;
+      let curIdx = safeStart;
+      let phaseStart = performance.now();
+
+      const tick = (now: number) => {
+        const elapsed = now - phaseStart;
+        if (elapsed <= strokeDurationMs) {
+          const p = Math.min(1, elapsed / strokeDurationMs);
+          // Smooth ease-out-cubic brush motion
+          const eased = 1 - Math.pow(1 - p, 2.2);
+          setAnimStrokeIdx(curIdx);
+          setAnimProgress(eased);
+          animRafRef.current = requestAnimationFrame(tick);
+        } else if (elapsed <= strokeDurationMs + pauseBetweenMs) {
+          setAnimStrokeIdx(curIdx);
+          setAnimProgress(1);
+          animRafRef.current = requestAnimationFrame(tick);
+        } else {
+          if (curIdx < endIdx) {
+            curIdx += 1;
+            phaseStart = now;
+            setAnimStrokeIdx(curIdx);
+            setAnimProgress(0);
+            animRafRef.current = requestAnimationFrame(tick);
+          } else {
+            setAnimMode('none');
+            animRafRef.current = null;
+          }
+        }
+      };
+
+      animRafRef.current = requestAnimationFrame(tick);
+    },
+    [kanjiPaths]
+  );
 
   useEffect(() => {
-    drawAll(strokes, activeStrokeRef.current);
-  });
+    return () => {
+      if (animRafRef.current) cancelAnimationFrame(animRafRef.current);
+      if (rejectTimerRef.current) window.clearTimeout(rejectTimerRef.current);
+    };
+  }, []);
 
-  const getLocalPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point => {
+  // Draw live active pointer stroke & temporary crimson rejected flash on HTML5 canvas
+  const redrawCanvas = useCallback(
+    (currentStroke: StrokePoint[] | null) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const paintCurve = (pts: StrokePoint[], color: string, shadow: string, widthPx: number) => {
+        if (pts.length === 0) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = widthPx;
+        ctx.shadowColor = shadow;
+        ctx.shadowBlur = compact ? 5 : 8;
+
+        if (pts.length === 1) {
+          ctx.arc(
+            pts[0].x * CANVAS_SCALE,
+            pts[0].y * CANVAS_SCALE,
+            widthPx / 2,
+            0,
+            Math.PI * 2
+          );
+          ctx.fillStyle = color;
+          ctx.fill();
+          ctx.restore();
+          return;
+        }
+
+        ctx.moveTo(pts[0].x * CANVAS_SCALE, pts[0].y * CANVAS_SCALE);
+        for (let i = 1; i < pts.length - 1; i++) {
+          const midX = ((pts[i].x + pts[i + 1].x) / 2) * CANVAS_SCALE;
+          const midY = ((pts[i].y + pts[i + 1].y) / 2) * CANVAS_SCALE;
+          ctx.quadraticCurveTo(
+            pts[i].x * CANVAS_SCALE,
+            pts[i].y * CANVAS_SCALE,
+            midX,
+            midY
+          );
+        }
+        const last = pts[pts.length - 1];
+        ctx.lineTo(last.x * CANVAS_SCALE, last.y * CANVAS_SCALE);
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      // Fallback mode strokes if vectors unavailable
+      if (!kanjiPaths || kanjiPaths.length === 0) {
+        for (const s of fallbackStrokes) {
+          paintCurve(s, '#f5efe6', auraAccentHex, compact ? 11 : 14);
+        }
+      }
+
+      // Rejected flash stroke (crimson)
+      if (rejectedFlashStroke && rejectedFlashStroke.length > 0) {
+        paintCurve(
+          rejectedFlashStroke,
+          'rgba(251, 113, 133, 0.85)',
+          'rgba(244, 63, 94, 0.6)',
+          compact ? 10 : 12
+        );
+      }
+
+      // Active live ink stroke
+      if (currentStroke && currentStroke.length > 0) {
+        paintCurve(
+          currentStroke,
+          '#ffffff',
+          auraAccentHex,
+          compact ? 11.5 : 14.5
+        );
+      }
+    },
+    [auraAccentHex, compact, fallbackStrokes, kanjiPaths, rejectedFlashStroke]
+  );
+
+  useEffect(() => {
+    redrawCanvas(activeStrokeRef.current);
+  }, [redrawCanvas]);
+
+  // Convert pointer event into exact KanjiVG 0..109 coordinates
+  const getKanjiVgPoint = (e: React.PointerEvent<HTMLCanvasElement>): StrokePoint => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
     return {
-      x: (e.clientX - rect.left) * scaleX,
-      y: (e.clientY - rect.top) * scaleY,
+      x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * KANJIVG_VIEWBOX_SIZE,
+      y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * KANJIVG_VIEWBOX_SIZE,
     };
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const pt = getLocalPoint(e);
+    if (isComplete || disabled) return;
+    // Cancel any running full playback so user can draw immediately
+    if (animMode === 'all' && animRafRef.current) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+      setAnimMode('none');
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic pointer events in tests may not have an active pointerId
+    }
+    const pt = getKanjiVgPoint(e);
     activeStrokeRef.current = [pt];
-    drawAll(strokes, activeStrokeRef.current);
+    redrawCanvas(activeStrokeRef.current);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!activeStrokeRef.current) return;
-    const pt = getLocalPoint(e);
-    activeStrokeRef.current.push(pt);
-    drawAll(strokes, activeStrokeRef.current);
+    const pt = getKanjiVgPoint(e);
+    const prev = activeStrokeRef.current[activeStrokeRef.current.length - 1];
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 0.45) {
+      activeStrokeRef.current.push(pt);
+      redrawCanvas(activeStrokeRef.current);
+    }
   };
 
   const handlePointerUp = () => {
     if (!activeStrokeRef.current) return;
     const finished = activeStrokeRef.current;
     activeStrokeRef.current = null;
-    if (finished.length > 0) {
-      setStrokes((prev) => [...prev, finished]);
+    redrawCanvas(null);
+
+    if (finished.length === 0) return;
+
+    // Fallback path if KanjiVG JSON isn't present
+    if (!kanjiPaths || kanjiPaths.length === 0 || sampledStrokes.length === 0) {
+      setFallbackStrokes((prev) => [...prev, finished]);
+      return;
+    }
+
+    if (completedCount >= sampledStrokes.length) return;
+
+    const evalRes = evaluateDrawnStroke({
+      userPoints: finished,
+      kanjiPaths,
+      expectedIndex: completedCount,
+      strictness: examMode ? 'blind' : showGuide ? 'guided' : effectiveStrictness,
+    });
+
+    onStrokeEvaluated?.({
+      accepted: evalRes.accepted,
+      strokeIndex: completedCount,
+      totalStrokes: sampledStrokes.length,
+      accuracy: evalRes.accuracy,
+      status: evalRes.status,
+      feedback: evalRes.feedback,
+      matchedLaterStrokeNum: evalRes.matchedLaterStrokeNum,
+    });
+
+    if (evalRes.accepted) {
+      const nextCount = completedCount + 1;
+      const nextAccList = [...strokeAccuracies, evalRes.accuracy];
+      const nextAvg = Math.round(
+        nextAccList.reduce((sum, v) => sum + v, 0) / nextAccList.length
+      );
+      setCompletedCount(nextCount);
+      setStrokeAccuracies(nextAccList);
+      setConsecutiveMissesOnStroke(0);
+      setRejectedFlashStroke(null);
+
+      if (nextCount >= sampledStrokes.length) {
+        playSound('perfect', { combo: 2 });
+        setFeedbackBanner({
+          tone: 'complete',
+          text: `Complete 「${kanjiChar}」 · ${nextAvg}% accuracy · ${mistakes === 0 ? 'Flawless order' : `${mistakes} correction${mistakes === 1 ? '' : 's'}`}`,
+        });
+        if (!completedFired) {
+          setCompletedFired(true);
+          onComplete?.({
+            kanjiChar,
+            strokeCount: sampledStrokes.length,
+            avgAccuracy: nextAvg,
+            mistakes,
+            backwardsCount,
+            wrongOrderCount,
+            usedGhost: everUsedGhost,
+            strictness: effectiveStrictness,
+          });
+        }
+      } else {
+        playSound('uiClick');
+        setFeedbackBanner({
+          tone: 'ok',
+          text: `Stroke ${nextCount}/${sampledStrokes.length} locked (${evalRes.accuracy}%)`,
+        });
+      }
+    } else {
+      // Rejected stroke: flash crimson + helpful order/direction cue + auto-demo after 2 misses!
+      playSound('wrong');
+      const nextMissStreak = consecutiveMissesOnStroke + 1;
+      setMistakes((m) => m + 1);
+      if (evalRes.status === 'backwards') setBackwardsCount((b) => b + 1);
+      if (evalRes.status === 'wrong_order') setWrongOrderCount((w) => w + 1);
+      setConsecutiveMissesOnStroke(nextMissStreak);
+
+      setRejectedFlashStroke(finished);
+      if (rejectTimerRef.current) window.clearTimeout(rejectTimerRef.current);
+      rejectTimerRef.current = window.setTimeout(() => {
+        setRejectedFlashStroke(null);
+      }, 460);
+
+      setFeedbackBanner({
+        tone: 'warn',
+        text:
+          !examMode && nextMissStreak >= 2
+            ? `${evalRes.feedback} Watch stroke #${completedCount + 1} replay.`
+            : evalRes.feedback,
+      });
+
+      if (!examMode && nextMissStreak >= 2) {
+        startAnimation('single', completedCount);
+      }
     }
   };
 
   const handleUndo = () => {
-    setStrokes((prev) => prev.slice(0, -1));
+    if (kanjiPaths && kanjiPaths.length > 0) {
+      if (completedCount === 0) return;
+      setCompletedCount((c) => Math.max(0, c - 1));
+      setStrokeAccuracies((prev) => prev.slice(0, -1));
+      setConsecutiveMissesOnStroke(0);
+      setCompletedFired(false);
+      setFeedbackBanner(null);
+    } else {
+      setFallbackStrokes((prev) => prev.slice(0, -1));
+    }
   };
 
   const handleClear = () => {
-    setStrokes([]);
+    setCompletedCount(0);
+    setStrokeAccuracies([]);
+    setMistakes(0);
+    setBackwardsCount(0);
+    setWrongOrderCount(0);
+    setConsecutiveMissesOnStroke(0);
+    setCompletedFired(false);
+    setFallbackStrokes([]);
+    setRejectedFlashStroke(null);
+    setFeedbackBanner(null);
   };
 
-  const toggleGhost = () => {
-    setShowGhost((prev) => {
+  const toggleGuide = () => {
+    setShowGuide((prev) => {
       const next = !prev;
       if (next) setEverUsedGhost(true);
       return next;
     });
   };
 
-  const exactMatch = strokes.length === targetStrokes;
-  const sizePx = compact ? 220 : 280;
+  const handlePlayOrder = () => {
+    playSound('uiClick');
+    startAnimation('all', 0);
+  };
+
+  const sizePx = compact ? 228 : 296;
+  const shownCount =
+    kanjiPaths && kanjiPaths.length > 0 ? completedCount : fallbackStrokes.length;
+  const progressRatio = Math.min(1, shownCount / Math.max(1, effectiveTotalStrokes));
+
+  // Active stroke start point & direction arrow (for Guided & Start-Dot cues)
+  const activeStrokePts =
+    !isComplete && sampledStrokes[completedCount] && sampledStrokes[completedCount].length > 0
+      ? sampledStrokes[completedCount]
+      : null;
+  const activeStartPt = activeStrokePts ? activeStrokePts[0] : null;
+  const activeDirPt =
+    activeStrokePts && activeStrokePts.length > 4
+      ? activeStrokePts[Math.min(5, activeStrokePts.length - 1)]
+      : null;
+
+  // Animated brush tip point during Play Order / Single-Stroke Auto-Demo
+  const animTipPt = useMemo<StrokePoint | null>(() => {
+    if (animMode === 'none') return null;
+    const pts = sampledStrokes[animStrokeIdx];
+    if (!pts || pts.length === 0) return null;
+    const idx = Math.min(pts.length - 1, Math.round(animProgress * (pts.length - 1)));
+    return pts[idx];
+  }, [animMode, animProgress, animStrokeIdx, sampledStrokes]);
+
+  // Reactive Aura Halo strength (intensifies smoothly as strokes lock in!)
+  const haloStrength = isComplete
+    ? 0.62
+    : Math.min(0.48, 0.14 + auraTier * 0.05 + progressRatio * 0.28);
+
+  const showActiveHighlight =
+    !examMode &&
+    !isComplete &&
+    animMode === 'none' &&
+    (showGuide && effectiveStrictness === 'guided');
+
+  const showStartDot =
+    !examMode &&
+    !isComplete &&
+    animMode === 'none' &&
+    activeStartPt !== null &&
+    (showActiveHighlight ||
+      effectiveStrictness === 'start_dot' ||
+      consecutiveMissesOnStroke >= 1);
 
   return (
-    <div className="flex flex-col items-center gap-3">
+    <div className="flex flex-col items-center gap-2.5">
+      {/* Live Reactive Aura Halo Frame (glowing for graduated kanji & Blind Exams; clean study ink frame for ungraduated drills) */}
       <div
-        className="relative overflow-hidden rounded-[22px] bg-[#0c0f15] border border-white/10 shadow-[inset_0_2px_18px_rgba(0,0,0,0.75)] select-none touch-none"
-        style={{ width: sizePx, height: sizePx }}
+        className="relative p-[2px] rounded-[24px] transition-all duration-300"
+        style={
+          showAuraHalo
+            ? {
+                background: isComplete
+                  ? `linear-gradient(135deg, ${auraAccentHex}, ${auraSecondaryHex}, ${auraAccentHex})`
+                  : `linear-gradient(135deg, ${auraAccentHex}${Math.round(haloStrength * 255)
+                      .toString(16)
+                      .padStart(2, '0')}, rgba(255,255,255,0.12), ${auraSecondaryHex}${Math.round(
+                      haloStrength * 180
+                    )
+                      .toString(16)
+                      .padStart(2, '0')})`,
+                boxShadow: isComplete
+                  ? `0 0 32px -4px ${auraAccentHex}88, 0 0 14px -2px ${auraSecondaryHex}55`
+                  : `0 0 ${Math.round(14 + progressRatio * 22)}px -6px ${auraAccentHex}${Math.round(
+                      haloStrength * 220
+                    )
+                      .toString(16)
+                      .padStart(2, '0')}`,
+              }
+            : {
+                background: isComplete
+                  ? 'linear-gradient(135deg, rgba(148,163,184,0.55), rgba(248,250,252,0.45), rgba(148,163,184,0.55))'
+                  : 'linear-gradient(135deg, rgba(255,255,255,0.14), rgba(255,255,255,0.06))',
+              }
+        }
       >
-        {/* Traditional 4-quadrant calligraphy crosshair grid */}
-        <svg
-          className="absolute inset-0 w-full h-full pointer-events-none"
-          viewBox="0 0 100 100"
-          aria-hidden="true"
+        <div
+          className="relative overflow-hidden rounded-[22px] bg-[#0a0c12] shadow-[inset_0_2px_20px_rgba(0,0,0,0.82)] select-none touch-none"
+          style={{ width: sizePx, height: sizePx }}
         >
-          <line x1="50" y1="6" x2="50" y2="94" stroke="rgba(255,255,255,0.08)" strokeDasharray="3 3" strokeWidth="0.6" />
-          <line x1="6" y1="50" x2="94" y2="50" stroke="rgba(255,255,255,0.08)" strokeDasharray="3 3" strokeWidth="0.6" />
-          <rect x="8" y="8" width="84" height="84" rx="6" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="0.6" />
-        </svg>
+          {/* Ambient internal Aura wash breathing subtly with stroke accuracy (only when Aura Halo active!) */}
+          {showAuraHalo && (
+            <div
+              className="absolute inset-0 pointer-events-none transition-opacity duration-500"
+              style={{
+                opacity: isComplete ? 0.24 : 0.06 + progressRatio * 0.14,
+                background: `radial-gradient(circle at 50% 50%, ${auraAccentHex}55 0%, transparent 72%)`,
+              }}
+            />
+          )}
 
-        {/* Optional Ghost Kanji Guide */}
-        {showGhost && (
-          <div
-            className="absolute inset-0 flex items-center justify-center pointer-events-none select-none font-[var(--font-kanji)] text-white/[0.11]"
-            style={{ fontSize: compact ? '148px' : '188px', lineHeight: 1 }}
+          {/* Layer 1 + 2: Exact 109x109 KanjiVG Grid, Guides, Completed Calligraphic Ink & Demo */}
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            viewBox={`0 0 ${KANJIVG_VIEWBOX_SIZE} ${KANJIVG_VIEWBOX_SIZE}`}
             aria-hidden="true"
           >
-            {kanjiChar}
-          </div>
-        )}
+            {/* Traditional 4-quadrant calligraphy crosshair grid */}
+            <line
+              x1="54.5"
+              y1="6"
+              x2="54.5"
+              y2="103"
+              stroke="rgba(255,255,255,0.08)"
+              strokeDasharray="3 3"
+              strokeWidth="0.65"
+            />
+            <line
+              x1="6"
+              y1="54.5"
+              x2="103"
+              y2="54.5"
+              stroke="rgba(255,255,255,0.08)"
+              strokeDasharray="3 3"
+              strokeWidth="0.65"
+            />
+            <rect
+              x="7"
+              y="7"
+              width="95"
+              height="95"
+              rx="6"
+              fill="none"
+              stroke="rgba(255,255,255,0.06)"
+              strokeWidth="0.65"
+            />
 
-        <canvas
-          ref={canvasRef}
-          width={320}
-          height={320}
-          data-testid="stroke-canvas"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          className="relative z-10 w-full h-full cursor-crosshair"
-        />
+            {/* KanjiVG Blueprint Paths (NEVER rendered during active blind examMode!) */}
+            {kanjiPaths &&
+              !examMode &&
+              (showGuide || animMode === 'all') &&
+              kanjiPaths.map((d, idx) => {
+                if (idx < completedCount && animMode === 'none') return null;
+                const isNext = idx === completedCount && showActiveHighlight;
+                return (
+                  <path
+                    key={`bp-${idx}`}
+                    d={d}
+                    fill="none"
+                    stroke={
+                      isNext
+                        ? `${auraAccentHex}aa`
+                        : effectiveStrictness === 'ghost'
+                          ? 'rgba(255,255,255,0.11)'
+                          : 'rgba(255,255,255,0.15)'
+                    }
+                    strokeWidth={isNext ? 4.3 : 3.8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeDasharray={isNext ? '3.5 3' : undefined}
+                  />
+                );
+              })}
+
+            {/* Completed Verified Calligraphic Ink Strokes (with subtle Aura glow!) */}
+            {kanjiPaths &&
+              animMode !== 'all' &&
+              kanjiPaths.slice(0, completedCount).map((d, idx) => (
+                <g key={`done-${idx}`}>
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={auraAccentHex}
+                    strokeOpacity={isComplete ? 0.55 : 0.28}
+                    strokeWidth={7.2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={isComplete ? '#ffffff' : '#f5f0e8'}
+                    strokeWidth={4.4}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </g>
+              ))}
+
+            {/* Animated Playback Strokes (▶ Play Order OR Single-Stroke Coaching Auto-Replay) */}
+            {kanjiPaths &&
+              animMode !== 'none' &&
+              kanjiPaths.map((d, idx) => {
+                if (animMode === 'single' && idx !== animStrokeIdx) return null;
+                if (animMode === 'all' && idx > animStrokeIdx) return null;
+                const isDrawingNow = idx === animStrokeIdx;
+                return (
+                  <path
+                    key={`anim-${idx}`}
+                    d={d}
+                    fill="none"
+                    stroke={isDrawingNow ? '#38bdf8' : '#f5f0e8'}
+                    strokeWidth={isDrawingNow ? 4.8 : 4.1}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    pathLength={100}
+                    strokeDasharray={100}
+                    strokeDashoffset={isDrawingNow ? Math.max(0, 100 - animProgress * 100) : 0}
+                  />
+                );
+              })}
+
+            {/* Moving Luminous Brush Tip during Animation */}
+            {animTipPt && (
+              <g>
+                <circle
+                  cx={animTipPt.x}
+                  cy={animTipPt.y}
+                  r={4.2}
+                  fill="#38bdf8"
+                  fillOpacity={0.35}
+                />
+                <circle cx={animTipPt.x} cy={animTipPt.y} r={2.2} fill="#ffffff" />
+              </g>
+            )}
+
+            {/* Pulsing Numbered Start Dot + Subtle Direction Tick for Next Stroke */}
+            {showStartDot && activeStartPt && (
+              <g>
+                {activeDirPt &&
+                  Math.hypot(activeDirPt.x - activeStartPt.x, activeDirPt.y - activeStartPt.y) >
+                    1.5 && (
+                    <line
+                      x1={activeStartPt.x}
+                      y1={activeStartPt.y}
+                      x2={
+                        activeStartPt.x +
+                        ((activeDirPt.x - activeStartPt.x) /
+                          Math.hypot(
+                            activeDirPt.x - activeStartPt.x,
+                            activeDirPt.y - activeStartPt.y
+                          )) *
+                          9.5
+                      }
+                      y2={
+                        activeStartPt.y +
+                        ((activeDirPt.y - activeStartPt.y) /
+                          Math.hypot(
+                            activeDirPt.x - activeStartPt.x,
+                            activeDirPt.y - activeStartPt.y
+                          )) *
+                          9.5
+                      }
+                      stroke={auraAccentHex}
+                      strokeWidth={1.7}
+                      strokeLinecap="round"
+                      strokeOpacity={0.85}
+                    />
+                  )}
+                <circle
+                  cx={activeStartPt.x}
+                  cy={activeStartPt.y}
+                  r={6.4}
+                  fill={auraAccentHex}
+                  fillOpacity={0.22}
+                />
+                <circle
+                  cx={activeStartPt.x}
+                  cy={activeStartPt.y}
+                  r={4.1}
+                  fill={auraAccentHex}
+                  stroke="#ffffff"
+                  strokeWidth={0.9}
+                />
+                <text
+                  x={activeStartPt.x}
+                  y={activeStartPt.y + 0.4}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fill="#ffffff"
+                  fontSize="5"
+                  fontWeight="700"
+                  fontFamily="ui-monospace, monospace"
+                >
+                  {completedCount + 1}
+                </text>
+              </g>
+            )}
+          </svg>
+
+          {/* Fallback glyph ghost ONLY if KanjiVG JSON is unavailable */}
+          {!kanjiPaths && !loadingVectors && showGuide && (
+            <div
+              className="absolute inset-0 flex items-center justify-center pointer-events-none select-none font-[var(--font-kanji)] text-white/[0.11]"
+              style={{ fontSize: compact ? '148px' : '188px', lineHeight: 1 }}
+              aria-hidden="true"
+            >
+              {kanjiChar}
+            </div>
+          )}
+
+          {/* Layer 3: Interactive Pointer Drawing Canvas */}
+          <canvas
+            ref={canvasRef}
+            width={CANVAS_PX}
+            height={CANVAS_PX}
+            data-testid="stroke-canvas"
+            data-kanji={kanjiChar}
+            data-expected-stroke={completedCount}
+            data-total-strokes={effectiveTotalStrokes}
+            data-complete={isComplete ? 'true' : 'false'}
+            data-exam-mode={examMode ? 'true' : 'false'}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            className={`relative z-10 w-full h-full ${
+              isComplete || disabled ? 'cursor-default' : 'cursor-crosshair'
+            }`}
+          />
+
+          {/* Top-right Verified KanjiVG / Blind Exam Micro-Badge */}
+          <div className="absolute top-2 right-2.5 z-20 pointer-events-none flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-white/45">
+            {isComplete ? (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#10b981]/20 border border-[#34d399]/40 text-[#6ee7b7]">
+                <Sparkles className="w-2.5 h-2.5" />
+                {avgAccuracy}%
+              </span>
+            ) : examMode ? (
+              <span className="px-1.5 py-0.5 rounded bg-[#e63946]/20 border border-[#e63946]/45 text-[#fda4af]">
+                EXAM · BLIND
+              </span>
+            ) : loadingVectors ? (
+              <span>Loading strokes...</span>
+            ) : kanjiPaths ? (
+              <span>KanjiVG</span>
+            ) : null}
+          </div>
+        </div>
       </div>
 
-      {/* Stroke Counter & Controls */}
-      <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
+      {/* Live Stroke Verification Coaching Pill */}
+      {feedbackBanner && (
+        <div
+          data-testid="stroke-feedback-banner"
+          className={`max-w-[320px] text-center px-3 py-1 rounded-[10px] border text-[11px] font-medium leading-snug ${
+            feedbackBanner.tone === 'complete'
+              ? 'bg-[#052e16]/80 border-[#34d399]/45 text-[#6ee7b7]'
+              : feedbackBanner.tone === 'warn'
+                ? 'bg-[#2a0c14]/85 border-[#fb7185]/45 text-[#fda4af]'
+                : 'bg-white/[0.04] border-white/[0.10] text-[#cbd5e1]'
+          }`}
+        >
+          {feedbackBanner.text}
+        </div>
+      )}
+
+      {/* Stroke Counter & Calligraphy Controls */}
+      <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
         <div className="font-mono tabular-nums text-[#b5bfd3]">
           Strokes:{' '}
           <span
+            data-testid="stroke-count-value"
             className={
-              exactMatch
+              isComplete
                 ? 'text-[#68e6b0] font-semibold'
-                : strokes.length > targetStrokes
-                  ? 'text-[#f06464] font-semibold'
-                  : 'text-white font-semibold'
+                : 'text-white font-semibold'
             }
           >
-            {strokes.length}
+            {shownCount}
           </span>{' '}
-          / {targetStrokes}
-          {exactMatch && <span className="ml-1.5 text-[#68e6b0]">· Exact</span>}
+          / {effectiveTotalStrokes}
+          {isComplete && <span className="ml-1.5 text-[#68e6b0]">· Verified</span>}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={toggleGhost}
-            className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[#d5dce8] whitespace-nowrap"
-          >
-            {showGhost ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            {showGhost ? 'Hide Guide' : 'Show Guide'}
-          </button>
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={strokes.length === 0}
-            aria-label="Undo last stroke"
-            className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-35 border border-white/10 text-[#d5dce8] whitespace-nowrap"
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-            Undo
-          </button>
-          <button
-            type="button"
-            onClick={handleClear}
-            disabled={strokes.length === 0}
-            aria-label="Clear stroke canvas"
-            className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-35 border border-white/10 text-[#d5dce8] whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Clear
-          </button>
-        </div>
+        {!examMode && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {kanjiPaths && kanjiPaths.length > 0 && (
+              <button
+                type="button"
+                data-testid="stroke-play-order"
+                onClick={handlePlayOrder}
+                className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#38bdf8]/12 hover:bg-[#38bdf8]/22 border border-[#38bdf8]/35 text-[#7dd3fc] whitespace-nowrap cursor-pointer"
+              >
+                <Play className="w-3 h-3 fill-current" />
+                Play Order
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="stroke-toggle-guide"
+              onClick={toggleGuide}
+              className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[#d5dce8] whitespace-nowrap cursor-pointer"
+            >
+              {showGuide ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              {showGuide ? 'Hide Guide' : 'Guide'}
+            </button>
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={shownCount === 0}
+              aria-label="Undo last stroke"
+              className="squircle-btn inline-flex items-center gap-1 px-2 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-35 border border-white/10 text-[#d5dce8] whitespace-nowrap cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleClear}
+              disabled={shownCount === 0 && mistakes === 0}
+              aria-label="Clear stroke canvas"
+              className="squircle-btn inline-flex items-center gap-1 px-2 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-35 border border-white/10 text-[#d5dce8] whitespace-nowrap cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

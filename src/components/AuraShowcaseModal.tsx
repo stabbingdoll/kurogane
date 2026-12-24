@@ -98,7 +98,7 @@ export function AuraShowcaseModal({
               Viterbi HMM × FSRS · Aura 2.0 Vertical Prestige Codex
             </div>
             <h2 className="font-[var(--font-display)] text-xl font-bold text-white mt-0.5">
-              10 Cosmic Auras across 5 Prestige Ranks
+              {CONDENSED_ESSENCE_ORDER.length} Cosmic Auras across 5 Prestige Ranks
             </h2>
             <p className="text-xs text-[#8f99ad] mt-0.5">
               {stats.totalEvolved} of {ALL_KANJI.length.toLocaleString()} Kanji evolved ·{' '}

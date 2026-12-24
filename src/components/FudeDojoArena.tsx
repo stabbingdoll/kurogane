@@ -1,0 +1,1849 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Award,
+  CheckCircle2,
+  Flame,
+  Heart,
+  Infinity as InfinityIcon,
+  Layers,
+  PenTool,
+  RefreshCw,
+  ShieldAlert,
+  SkipForward,
+  Sparkles,
+  Volume2,
+  XCircle,
+} from 'lucide-react';
+import {
+  ALL_KANJI,
+  KANJI_BY_STAGE,
+  STAGE_METADATA,
+  STAGE_ORDER,
+} from '../data/kanjiCatalog';
+import { getUnifiedReadings } from '../data/sentenceEngine';
+import { AiriSpeechPacket } from '../engine/airiFormula';
+import {
+  AURA2_CLASS_SPECS,
+  detectAura2Upgrade,
+  evaluateLiveKanjiAura2,
+  loadAura2CardTuning,
+  type Aura2KanjiEvaluation,
+  type Aura2UpgradeEvent,
+} from '../engine/aura2Engine';
+import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
+import {
+  buildFudeDojoQueue,
+  computeFudeDojoStats,
+  DRILL_REPS_FOR_EXAM_READY,
+  evaluateFudeDojoCard,
+  EXAM_STRIKE_LIMIT,
+  type FudeDojoFocusMode,
+  type FudeDojoMode,
+  type FudeDojoSessionConfig,
+  type FudeDrillScaffoldMode,
+  type FudeExamFocusMode,
+  type FudeExamPromptMode,
+  isKanjiWritingExamReady,
+  isKanjiWritingGraduated,
+  loadFudeDojoPrefs,
+  resolveBlindExamPromptType,
+  resolvePracticeDrillScaffold,
+  saveFudeDojoPrefs,
+} from '../engine/fudeDojoEngine';
+import { StrokeStrictness } from '../engine/kanjiStrokeEngine';
+import { playAuraUnlockSound, playSound } from '../engine/soundEngine';
+import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
+import {
+  AiriMemoryProfile,
+  AiriOutfitId,
+  KanjiEntry,
+  KanjiProgress,
+  RoundResultItem,
+  StageNumber,
+} from '../types/kanji';
+import { isJapaneseSpeechSupported, speakJapanese } from '../utils/japaneseSpeech';
+import {
+  StrokeCompletionSummary,
+  StrokeEventFeedback,
+  StrokePracticePad,
+} from './StrokePracticePad';
+import { AiriCompanion } from './ui/AiriCompanion';
+import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
+
+export interface WritingOutcomePayload {
+  char: string;
+  avgAccuracy: number;
+  mistakes: number;
+  strictness: StrokeStrictness;
+  xpEarned: number;
+  isClean: boolean;
+  sessionKind: 'practice_drill' | 'blind_exam';
+  examPromptType?: 'meaning' | 'hiragana';
+  examPassed?: boolean;
+}
+
+interface FudeDojoArenaProps {
+  initialStage: StageNumber;
+  /** Optional single kanji jump from Codex ("Grind in Fude Dojo") */
+  initialFocusKanji?: KanjiEntry | null;
+  progressMap: Record<string, KanjiProgress>;
+  airiMemory?: AiriMemoryProfile;
+  sessionCount?: number;
+  onSelectAiriOutfit?: (outfit: AiriOutfitId) => void;
+  onOpenSessionHistory?: () => void;
+  onRecordWritingOutcome: (params: WritingOutcomePayload) => void;
+  onFinishSession: (stage: StageNumber, results: RoundResultItem[]) => void;
+  onExitToMenu: () => void;
+}
+
+const DRILL_LADDER_STEPS: Array<{
+  strictness: StrokeStrictness;
+  label: string;
+  jp: string;
+}> = [
+  { strictness: 'guided', label: 'Guided', jp: '導' },
+  { strictness: 'ghost', label: 'Ghost', jp: '影' },
+  { strictness: 'start_dot', label: 'Start-Dot', jp: '点' },
+];
+
+const ROUND_PRESETS = [5, 8, 10, 15, 20];
+const REP_PRESETS: Array<{ value: 1 | 3 | 5; label: string; sub: string }> = [
+  { value: 1, label: '1× Rep', sub: 'Quick review' },
+  { value: 3, label: '3× Reps', sub: 'Exam-Ready drill' },
+  { value: 5, label: '5× Reps', sub: 'Japanese workbook' },
+];
+
+function maskTargetKanjiInWord(word: string, targetChar: string): string {
+  if (!word || !targetChar) return word;
+  return word.split(targetChar).join('＿');
+}
+
+/**
+ * Mode 4 · Fude Calligraphy Dojo (筆道場)
+ * Dual-Mode Authentic Japanese Calligraphy Training:
+ *   1. Kanji Drill Grind (反復練習) — Repeat kanji 1× / 3× / 5× like a Japanese elementary workbook
+ *      using KanjiVG guides to build muscle memory & Exam Readiness (NEVER awakens Sumi Aura!).
+ *   2. Blind Kanken Exam (墨流検定) — 100% Blind Graduation Test from Meaning Only or Hiragana Only,
+ *      zero guides, zero Play Order, 3-strike Brush Integrity. ONLY mode that awakens & evolves Rank III Sumi 「墨流」 Aura!
+ */
+export function FudeDojoArena({
+  initialStage,
+  initialFocusKanji = null,
+  progressMap,
+  airiMemory,
+  sessionCount = 0,
+  onSelectAiriOutfit,
+  onOpenSessionHistory,
+  onRecordWritingOutcome,
+  onFinishSession,
+  onExitToMenu,
+}: FudeDojoArenaProps) {
+  const [stage, setStage] = useState<StageNumber>(
+    initialFocusKanji ? initialFocusKanji.stage : initialStage
+  );
+  const [selectedAct, setSelectedAct] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [config, setConfig] = useState<FudeDojoSessionConfig>(() => {
+    const prefs = loadFudeDojoPrefs();
+    return initialFocusKanji ? { ...prefs, dojoMode: 'practice_drill' } : prefs;
+  });
+  const [phase, setPhase] = useState<'setup' | 'playing'>(() =>
+    initialFocusKanji ? 'playing' : 'setup'
+  );
+
+  // Active live arena mode (can switch cleanly mid-run e.g. "Take Blind Exam on this Kanji" or "Drill This Kanji")
+  const [activeDojoMode, setActiveDojoMode] = useState<FudeDojoMode>(() =>
+    initialFocusKanji ? 'practice_drill' : loadFudeDojoPrefs().dojoMode
+  );
+
+  // Active arena queue & state
+  const [queue, setQueue] = useState<KanjiEntry[]>(() => {
+    if (initialFocusKanji) {
+      const stagePool = KANJI_BY_STAGE[initialFocusKanji.stage];
+      const others = buildFudeDojoQueue(
+        stagePool.filter((k) => k.char !== initialFocusKanji.char),
+        progressMap,
+        { ...loadFudeDojoPrefs(), dojoMode: 'practice_drill' }
+      );
+      return [initialFocusKanji, ...others];
+    }
+    return [];
+  });
+  const [index, setIndex] = useState<number>(0);
+  const [results, setResults] = useState<RoundResultItem[]>([]);
+  const [combo, setCombo] = useState<number>(0);
+  const [sessionXp, setSessionXp] = useState<number>(0);
+  const [padResetKey, setPadResetKey] = useState<number>(0);
+
+  // Practice Drill workbook repetition state (Rep 1..N on the same kanji!)
+  const [repIndex, setRepIndex] = useState<number>(0);
+  const [repStamps, setRepStamps] = useState<Array<{ acc: number; mistakes: number }>>([]);
+  const [overrideStrictness, setOverrideStrictness] = useState<StrokeStrictness | null>(null);
+  const [lastRepOutcome, setLastRepOutcome] = useState<{
+    acc: number;
+    mistakes: number;
+    xpEarned: number;
+    label: string;
+  } | null>(null);
+
+  // Blind Kanken Exam high-stakes state (3 strikes ♥♥♥, Meaning-Only or Hiragana-Only prompt!)
+  const [examStrikes, setExamStrikes] = useState<number>(0);
+  const [examPassesInRun, setExamPassesInRun] = useState<number>(0);
+  const [examPromptType, setExamPromptType] = useState<'meaning' | 'hiragana'>('meaning');
+  const [examResult, setExamResult] = useState<{
+    passed: boolean;
+    score: number;
+    xpEarned: number;
+    label: string;
+    avgAccuracy: number;
+    mistakes: number;
+  } | null>(null);
+
+  // Live Aura 2.0 card burst & upgrade toast (only triggers on Blind Exam Graduations!)
+  const [auraBurstKey, setAuraBurstKey] = useState<number>(0);
+  const [auraUpgradeToast, setAuraUpgradeToast] = useState<Aura2UpgradeEvent | null>(null);
+  const prevAuraRef = useRef<Aura2KanjiEvaluation | null>(null);
+
+  // Instant offline Ai.ri Calligraphy Coach / Examiner (0 Gemini quota!)
+  const [localOutfit, setLocalOutfit] = useState<AiriOutfitId>(
+    airiMemory?.preferredOutfit ?? 'tactical_operator'
+  );
+  const activeOutfit = airiMemory?.preferredOutfit ?? localOutfit;
+  const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket | null>(null);
+  const [airiNonce, setAiriNonce] = useState<number>(0);
+
+  const cardTuning = useMemo(() => loadAura2CardTuning(), []);
+
+  const pushAiri = useCallback((packet: AiriSpeechPacket) => {
+    setAiriSpeech(packet);
+    setAiriNonce((n) => n + 1);
+  }, []);
+
+  // Pool filtered by stage & optional Sub-Chapter Act
+  const stageKanjiAll = KANJI_BY_STAGE[stage];
+  const stagePool = useMemo(() => {
+    if (selectedAct === 0) return stageKanjiAll;
+    return stageKanjiAll.filter((k) => k.subChapter === selectedAct);
+  }, [stageKanjiAll, selectedAct]);
+
+  const stageStats = useMemo(
+    () => computeFudeDojoStats(stagePool, progressMap),
+    [stagePool, progressMap]
+  );
+
+  const currentKanji = queue[index] ?? null;
+  const currentProgress = currentKanji ? progressMap[currentKanji.char] : undefined;
+
+  const isBlindExam = activeDojoMode === 'blind_exam';
+
+  const drillScaffold = useMemo(
+    () => resolvePracticeDrillScaffold(config.scaffoldMode, repIndex, currentProgress),
+    [config.scaffoldMode, repIndex, currentProgress]
+  );
+
+  const activeStrictness: StrokeStrictness = isBlindExam
+    ? 'blind'
+    : (overrideStrictness ?? drillScaffold.strictness);
+
+  const currentAura2 = useMemo(() => {
+    if (!currentKanji) return null;
+    return evaluateLiveKanjiAura2(currentKanji.char, currentProgress);
+  }, [currentKanji, currentProgress]);
+
+  // Detect Sumi Aura Awakening / Evolution (triggers when passing Blind Exam — prioritize Sumi headline!)
+  useEffect(() => {
+    if (phase !== 'playing' || !currentKanji || !currentAura2) return;
+    if (prevAuraRef.current && prevAuraRef.current.char === currentKanji.char) {
+      const prevSumi = prevAuraRef.current.tiers.sumi;
+      const nextSumi = currentAura2.tiers.sumi;
+      if (nextSumi > prevSumi) {
+        const def = CONDENSED_ESSENCES.sumi;
+        setAuraUpgradeToast({
+          headline:
+            prevSumi === 0 ? `Sumi Awakened · T${nextSumi}` : `Sumi Evolved → T${nextSumi}`,
+          detail: `${def.signatureFxName} · Viterbi S${currentAura2.viterbi.currentState} · Prestige ${currentAura2.prestigeScore}`,
+          accentHex: def.primaryHex,
+          secondaryHex: def.secondaryHex,
+          auraId: 'sumi',
+          newTier: nextSumi,
+          isRare: true,
+        });
+        setAuraBurstKey((k) => k + 1);
+        playAuraUnlockSound(true);
+      } else if (isBlindExam) {
+        const up = detectAura2Upgrade(prevAuraRef.current, currentAura2);
+        if (up) {
+          setAuraUpgradeToast(up);
+          setAuraBurstKey((k) => k + 1);
+          playAuraUnlockSound(Boolean(up.isRare));
+        }
+      }
+    }
+    prevAuraRef.current = currentAura2;
+  }, [phase, currentKanji, currentAura2, isBlindExam]);
+
+  // Reset card & brief Ai.ri whenever kanji or activeDojoMode changes
+  useEffect(() => {
+    if (phase !== 'playing' || !currentKanji) return;
+    const p = progressMap[currentKanji.char];
+    setOverrideStrictness(null);
+    setRepIndex(0);
+    setRepStamps([]);
+    setLastRepOutcome(null);
+    setExamStrikes(0);
+    setExamResult(null);
+    setAuraUpgradeToast(null);
+    setPadResetKey((k) => k + 1);
+
+    const promptT = resolveBlindExamPromptType(config.examPromptMode, index, p);
+    setExamPromptType(promptT);
+    prevAuraRef.current = evaluateLiveKanjiAura2(currentKanji.char, p);
+
+    if (activeDojoMode === 'blind_exam') {
+      const passedBefore = p?.writingBlindExamPasses ?? 0;
+      const cueLabel =
+        promptT === 'hiragana'
+          ? 'Hiragana reading only'
+          : 'English meaning only';
+      pushAiri({
+        mood: 'crucible_stance',
+        archetype: 'origami',
+        tag: `Blind Exam · ${cueLabel}`,
+        contextClass: 'steady_climb',
+        jpLead: '「墨流検定、開始。」',
+        enBody: `No blueprint, no Play Order, ${EXAM_STRIKE_LIMIT} brush strikes max. Write the kanji from ${cueLabel.toLowerCase()}. ${
+          passedBefore > 0
+            ? `Already graduated ${passedBefore} time${passedBefore === 1 ? '' : 's'}. Clean execution advances Sumi.`
+            : 'Pass this blind test to graduate this kanji and awaken Sumi Aura.'
+        }`,
+      });
+    } else {
+      const reps = p?.writingDrillReps ?? 0;
+      const graduated = isKanjiWritingGraduated(p);
+      pushAiri({
+        mood: reps === 0 ? 'explain_holo' : 'idle_deadpan',
+        archetype: 'mashiro',
+        tag: `Drill ${config.repsPerKanji}× · ${currentKanji.strokes} strokes`,
+        contextClass: 'steady_climb',
+        jpLead: reps === 0 ? '……形、よく見て。' : '……反復するよ。',
+        enBody: graduated
+          ? `Maintenance drill on 「${currentKanji.char}」 (${currentKanji.meaning}). Keep your hand steady across ${config.repsPerKanji} rep${config.repsPerKanji === 1 ? '' : 's'}.`
+          : `Repeat 「${currentKanji.char}」 (${currentKanji.meaning}) ${config.repsPerKanji} time${config.repsPerKanji === 1 ? '' : 's'} to burn its stroke order into memory. Practice builds readiness; Sumi Aura awakens in the Blind Exam.`,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, index, currentKanji?.char, activeDojoMode]);
+
+  const updateConfig = (patch: Partial<FudeDojoSessionConfig>) => {
+    setConfig((prev) => {
+      const next = { ...prev, ...patch };
+      saveFudeDojoPrefs(next);
+      return next;
+    });
+  };
+
+  const handleLaunchDojo = (modeOverride?: FudeDojoMode) => {
+    const chosenMode = modeOverride ?? config.dojoMode;
+    const nextCfg: FudeDojoSessionConfig = {
+      ...config,
+      dojoMode: chosenMode,
+      endless: chosenMode === 'blind_exam' ? false : config.endless,
+    };
+    saveFudeDojoPrefs(nextCfg);
+    setConfig(nextCfg);
+
+    const pool = stagePool.length > 0 ? stagePool : stageKanjiAll;
+    const built = buildFudeDojoQueue(pool, progressMap, nextCfg);
+    if (built.length === 0) return;
+    playSound('stageSelect');
+    setActiveDojoMode(chosenMode);
+    setQueue(built);
+    setIndex(0);
+    setResults([]);
+    setCombo(0);
+    setSessionXp(0);
+    setExamPassesInRun(0);
+    setPhase('playing');
+  };
+
+  const handleStrokeEvaluated = useCallback(
+    (ev: StrokeEventFeedback) => {
+      if (!currentKanji || ev.accepted) return;
+
+      if (isBlindExam) {
+        if (examResult) return;
+        const nextStrikes = examStrikes + 1;
+        setExamStrikes(nextStrikes);
+
+        if (nextStrikes >= EXAM_STRIKE_LIMIT) {
+          // 3 strikes exhausted -> Blind Exam FAILED!
+          playSound('roundLost');
+          setCombo(0);
+          const failEval = evaluateFudeDojoCard({
+            dojoMode: 'blind_exam',
+            strokeCount: currentKanji.strokes,
+            avgAccuracy: 0,
+            mistakes: nextStrikes,
+            strictness: 'blind',
+            combo: 0,
+            examPassed: false,
+          });
+          setExamResult({
+            passed: false,
+            score: 0,
+            xpEarned: 0,
+            label: failEval.label,
+            avgAccuracy: 0,
+            mistakes: nextStrikes,
+          });
+          onRecordWritingOutcome({
+            char: currentKanji.char,
+            avgAccuracy: 0,
+            mistakes: nextStrikes,
+            strictness: 'blind',
+            xpEarned: 0,
+            isClean: false,
+            sessionKind: 'blind_exam',
+            examPromptType,
+            examPassed: false,
+          });
+          setResults((prev) => [
+            ...prev,
+            {
+              kanji: currentKanji,
+              score: 0,
+              maxScore: 100,
+              ratingLabel: 'Exam Failed 「不合格」',
+              wrongAttempts: nextStrikes,
+              hintsUsed: 0,
+              skipped: false,
+              lost: true,
+              xpEarned: 0,
+              detailNote: `Blind exam (${examPromptType}) failed at 3 strikes`,
+            },
+          ]);
+          pushAiri({
+            mood: 'quiet_sigh',
+            archetype: 'kanade',
+            tag: 'Exam Failed · 0 ♥',
+            contextClass: 'steady_climb',
+            jpLead: '「不合格。」',
+            enBody: `Three strikes reached on 「${currentKanji.char}」 (${currentKanji.meaning}). Your hand hesitated on stroke #${ev.strokeIndex + 1}. Send it back to Drill Practice for 3 reps, then re-test blind.`,
+          });
+          return;
+        }
+
+        const left = EXAM_STRIKE_LIMIT - nextStrikes;
+        pushAiri({
+          mood: 'tactical_alert',
+          archetype: 'origami',
+          tag: `Strike ${nextStrikes}/${EXAM_STRIKE_LIMIT} · ${left} ♥ left`,
+          contextClass: 'steady_climb',
+          jpLead: ev.status === 'backwards' ? '……逆です。' : '順番が違います。',
+          enBody:
+            ev.status === 'backwards'
+              ? `Stroke #${ev.strokeIndex + 1} went backwards. ${left} strike${left === 1 ? '' : 's'} remaining. Steady your hand.`
+              : typeof ev.matchedLaterStrokeNum === 'number'
+                ? `That was stroke #${ev.matchedLaterStrokeNum}, out of sequence. Draw stroke #${ev.strokeIndex + 1} first. ${left} strike${left === 1 ? '' : 's'} left.`
+                : `Stroke #${ev.strokeIndex + 1} missed. ${left} strike${left === 1 ? '' : 's'} left before failure.`,
+        });
+        return;
+      }
+
+      // Practice Drill gentle stroke coaching
+      if (ev.status === 'backwards') {
+        pushAiri({
+          mood: 'deadpan_tease',
+          archetype: 'tsukiko',
+          tag: 'Direction Check',
+          contextClass: 'steady_climb',
+          jpLead: '……逆です。',
+          enBody: `Stroke #${ev.strokeIndex + 1} ran backwards. Japanese brush flow pulls left to right and top to bottom. Follow the start dot.`,
+        });
+      } else if (ev.status === 'wrong_order') {
+        pushAiri({
+          mood: 'tactical_alert',
+          archetype: 'origami',
+          tag: 'Order Check',
+          contextClass: 'steady_climb',
+          jpLead: '順番が違います。',
+          enBody:
+            typeof ev.matchedLaterStrokeNum === 'number'
+              ? `You drew stroke #${ev.matchedLaterStrokeNum} early. Lock stroke #${ev.strokeIndex + 1} first so repetition encodes true order.`
+              : `Out of order. Draw stroke #${ev.strokeIndex + 1} first.`,
+        });
+      }
+    },
+    [
+      currentKanji,
+      examPromptType,
+      examResult,
+      examStrikes,
+      isBlindExam,
+      onRecordWritingOutcome,
+      pushAiri,
+    ]
+  );
+
+  const handlePadComplete = useCallback(
+    (summary: StrokeCompletionSummary) => {
+      if (!currentKanji) return;
+
+      if (isBlindExam) {
+        if (examResult) return;
+        const p = progressMap[currentKanji.char];
+        const isFirstGrad = !isKanjiWritingGraduated(p);
+        const passed = summary.mistakes < EXAM_STRIKE_LIMIT;
+
+        const evalCard = evaluateFudeDojoCard({
+          dojoMode: 'blind_exam',
+          strokeCount: summary.strokeCount,
+          avgAccuracy: summary.avgAccuracy,
+          mistakes: summary.mistakes,
+          strictness: 'blind',
+          combo,
+          isFirstGraduation: isFirstGrad,
+          examPassed: passed,
+        });
+
+        const nextCombo = summary.mistakes === 0 ? combo + 1 : 0;
+        setCombo(nextCombo);
+        setSessionXp((x) => x + evalCard.xpEarned);
+        if (passed) setExamPassesInRun((c) => c + 1);
+        setExamResult({
+          passed,
+          score: evalCard.score,
+          xpEarned: evalCard.xpEarned,
+          label: evalCard.label,
+          avgAccuracy: summary.avgAccuracy,
+          mistakes: summary.mistakes,
+        });
+        setAuraBurstKey((k) => k + 1);
+
+        onRecordWritingOutcome({
+          char: currentKanji.char,
+          avgAccuracy: summary.avgAccuracy,
+          mistakes: summary.mistakes,
+          strictness: 'blind',
+          xpEarned: evalCard.xpEarned,
+          isClean: summary.mistakes === 0 && summary.avgAccuracy >= 76,
+          sessionKind: 'blind_exam',
+          examPromptType,
+          examPassed: passed,
+        });
+
+        setResults((prev) => [
+          ...prev,
+          {
+            kanji: currentKanji,
+            score: evalCard.score,
+            maxScore: 100,
+            ratingLabel: evalCard.label,
+            wrongAttempts: summary.mistakes,
+            hintsUsed: 0,
+            skipped: false,
+            xpEarned: evalCard.xpEarned,
+            detailNote: `Blind Exam (${examPromptType}) · ${summary.avgAccuracy}%`,
+          },
+        ]);
+
+        pushAiri({
+          mood: summary.mistakes === 0 && nextCombo >= 3 ? 'reluctant_praise' : 'quiet_approve',
+          archetype: 'origami',
+          tag: isFirstGrad ? 'Graduated · Sumi Awakened' : `Blind Pass · ${summary.avgAccuracy}%`,
+          contextClass: 'steady_climb',
+          jpLead: isFirstGrad ? '「墨流、合格。」' : '「確認済み。」',
+          enBody: isFirstGrad
+            ? `Graduated 「${currentKanji.char}」 (${currentKanji.meaning}) totally blind from ${examPromptType === 'hiragana' ? 'hiragana' : 'meaning'} at ${summary.avgAccuracy}%. Sumi Aura is now awake on this kanji.`
+            : `Passed blind ${examPromptType === 'hiragana' ? 'hiragana' : 'meaning'} exam on 「${currentKanji.char}」 at ${summary.avgAccuracy}%${summary.mistakes === 0 ? ' with zero strikes' : ''}. Your memory held without crutches.`,
+          earnedSmile: summary.mistakes === 0 && nextCombo >= 3,
+        });
+        return;
+      }
+
+      // PRACTICE DRILL WORKBOOK REP COMPLETION (Never awakens Sumi Aura!)
+      const evalRep = evaluateFudeDojoCard({
+        dojoMode: 'practice_drill',
+        strokeCount: summary.strokeCount,
+        avgAccuracy: summary.avgAccuracy,
+        mistakes: summary.mistakes,
+        strictness: activeStrictness,
+        combo,
+      });
+
+      const nextStamps = [...repStamps, { acc: summary.avgAccuracy, mistakes: summary.mistakes }];
+      setRepStamps(nextStamps);
+      setSessionXp((x) => x + evalRep.xpEarned);
+      if (evalRep.isClean) setCombo((c) => c + 1);
+      else setCombo(0);
+
+      setLastRepOutcome({
+        acc: summary.avgAccuracy,
+        mistakes: summary.mistakes,
+        xpEarned: evalRep.xpEarned,
+        label: evalRep.label,
+      });
+
+      onRecordWritingOutcome({
+        char: currentKanji.char,
+        avgAccuracy: summary.avgAccuracy,
+        mistakes: summary.mistakes,
+        strictness: activeStrictness,
+        xpEarned: evalRep.xpEarned,
+        isClean: evalRep.isClean,
+        sessionKind: 'practice_drill',
+      });
+
+      const finishedAllReps = nextStamps.length >= config.repsPerKanji;
+      if (finishedAllReps) {
+        const avgBlockAcc = Math.round(
+          nextStamps.reduce((s, r) => s + r.acc, 0) / nextStamps.length
+        );
+        const totalBlockMistakes = nextStamps.reduce((s, r) => s + r.mistakes, 0);
+        setResults((prev) => [
+          ...prev,
+          {
+            kanji: currentKanji,
+            score: Math.max(45, Math.min(100, avgBlockAcc - totalBlockMistakes * 4)),
+            maxScore: 100,
+            ratingLabel: `Drill ${nextStamps.length}× Complete`,
+            wrongAttempts: totalBlockMistakes,
+            hintsUsed: 1,
+            skipped: false,
+            xpEarned: evalRep.xpEarned,
+            detailNote: `${nextStamps.length} drill reps · ${avgBlockAcc}% avg`,
+          },
+        ]);
+      }
+
+      pushAiri({
+        mood: 'quiet_approve',
+        archetype: 'mashiro',
+        tag: `Rep ${nextStamps.length}/${config.repsPerKanji} · ${summary.avgAccuracy}%`,
+        contextClass: 'steady_climb',
+        jpLead: finishedAllReps ? '……反復完了。' : '……次、もう一回。',
+        enBody: finishedAllReps
+          ? `Completed ${nextStamps.length} drill rep${nextStamps.length === 1 ? '' : 's'} on 「${currentKanji.char}」. Challenge the Blind Exam now while the muscle memory is fresh, or advance to the next kanji.`
+          : `Rep ${nextStamps.length} of ${config.repsPerKanji} locked at ${summary.avgAccuracy}%. Tap Next Rep to write 「${currentKanji.char}」 again with lighter guides.`,
+      });
+    },
+    [
+      activeStrictness,
+      combo,
+      config.repsPerKanji,
+      currentKanji,
+      examPromptType,
+      examResult,
+      isBlindExam,
+      onRecordWritingOutcome,
+      progressMap,
+      pushAiri,
+      repStamps,
+    ]
+  );
+
+  const handleNextRepSameKanji = useCallback(() => {
+    playSound('uiClick');
+    setRepIndex((r) => r + 1);
+    setOverrideStrictness(null);
+    setLastRepOutcome(null);
+    setPadResetKey((k) => k + 1);
+  }, []);
+
+  const handleNextCard = useCallback(() => {
+    playSound('uiClick');
+    const nextIdx = index + 1;
+    if (nextIdx >= queue.length) {
+      if (!isBlindExam && config.endless) {
+        const pool = stagePool.length > 0 ? stagePool : ALL_KANJI;
+        const more = buildFudeDojoQueue(pool, progressMap, { ...config, dojoMode: 'practice_drill', endless: true });
+        if (more.length > 0) {
+          setQueue((prev) => [...prev, ...more]);
+          setIndex(nextIdx);
+          return;
+        }
+      }
+      onFinishSession(stage, results);
+      return;
+    }
+    setIndex(nextIdx);
+  }, [config, index, isBlindExam, onFinishSession, progressMap, queue.length, results, stage, stagePool]);
+
+  const handleChallengeCurrentKanjiBlind = () => {
+    if (!currentKanji) return;
+    playSound('modeLaunch');
+    setActiveDojoMode('blind_exam');
+  };
+
+  const handleSendFailedKanjiToDrill = () => {
+    if (!currentKanji) return;
+    playSound('uiClick');
+    setActiveDojoMode('practice_drill');
+  };
+
+  const handleSkipCard = () => {
+    if (!currentKanji) return;
+    playSound('uiClick');
+    setCombo(0);
+    setResults((prev) => [
+      ...prev,
+      {
+        kanji: currentKanji,
+        score: 0,
+        maxScore: 100,
+        ratingLabel: 'Skipped',
+        wrongAttempts: 0,
+        hintsUsed: 0,
+        skipped: true,
+        xpEarned: 0,
+      },
+    ]);
+    handleNextCard();
+  };
+
+  const drillBlockFinished = !isBlindExam && repStamps.length >= config.repsPerKanji;
+
+  // Enter hotkey advances smoothly to Next Rep or Next Kanji
+  useEffect(() => {
+    if (phase !== 'playing') return;
+    const canAdvanceExam = isBlindExam && Boolean(examResult);
+    const canAdvanceDrillRep = !isBlindExam && Boolean(lastRepOutcome) && !drillBlockFinished;
+    const canAdvanceDrillNext = !isBlindExam && Boolean(lastRepOutcome) && drillBlockFinished;
+    if (!canAdvanceExam && !canAdvanceDrillRep && !canAdvanceDrillNext) return;
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (canAdvanceDrillRep) handleNextRepSameKanji();
+        else handleNextCard();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    phase,
+    isBlindExam,
+    examResult,
+    lastRepOutcome,
+    drillBlockFinished,
+    handleNextRepSameKanji,
+    handleNextCard,
+  ]);
+
+  // =========================================================================
+  // PRE-GAME SETUP SCREEN (DUAL MODE: WORKBOOK DRILL GRIND vs BLIND EXAM)
+  // =========================================================================
+  if (phase === 'setup') {
+    const stageMeta = STAGE_METADATA[stage];
+    const actCount = stageMeta.actCount;
+    const isSetupExam = config.dojoMode === 'blind_exam';
+
+    return (
+      <div
+        data-testid="fude-dojo-setup"
+        className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onExitToMenu}
+            className="squircle-btn inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#cbd5e1] bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Hub
+          </button>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#e63946]/15 border border-[#e63946]/40 text-[#fecaca] text-xs font-mono">
+            <PenTool className="w-3.5 h-3.5" />
+            <span>MODE 4 · FUDE CALLIGRAPHY DOJO 「筆道場」</span>
+          </div>
+        </div>
+
+        <div className="squircle-panel p-5 sm:p-6 bg-[#07080d]/95 border border-white/[0.11] space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="font-[var(--font-display)] text-2xl sm:text-3xl font-bold text-white flex items-center gap-2.5">
+                <span className="font-[var(--font-jp)] text-[#e63946]">筆道場</span>
+                <span>Fude Calligraphy Dojo</span>
+              </h1>
+              <p className="text-xs sm:text-sm text-[#9aa5ba] mt-1 max-w-2xl">
+                Grind stroke order repeatedly like a Japanese school workbook, then prove true memorization
+                in the <span className="text-[#fecaca] font-semibold">Blind Kanken Exam 「墨流検定」</span>{' '}
+                to graduate kanji and awaken Rank III <span className="text-[#fecaca] font-semibold">Sumi 「墨流」</span> Aura.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              <div className="px-3 py-1.5 rounded-[10px] bg-white/[0.04] border border-white/[0.09] text-[#cbd5e1]">
+                Exam Ready: <span className="text-[#7dd3fc] font-bold">{stageStats.examReadyCount}</span>
+              </div>
+              <div className="px-3 py-1.5 rounded-[10px] bg-[#e63946]/14 border border-[#e63946]/40 text-[#fecaca]">
+                Graduated 「合格」: <span className="font-bold">{stageStats.graduatedCount}</span> /{' '}
+                {stagePool.length}
+              </div>
+            </div>
+          </div>
+
+          {/* 0. DUAL-MODE SELECTOR: PRACTICE DRILL WORKBOOK vs BLIND KANKEN EXAM */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <button
+              type="button"
+              data-testid="fude-mode-practice-drill"
+              onClick={() => updateConfig({ dojoMode: 'practice_drill' })}
+              className={`rounded-[16px] p-4 text-left border transition-all cursor-pointer ${
+                !isSetupExam
+                  ? 'bg-[#38bdf8]/12 border-[#38bdf8]/60 shadow-[0_0_24px_-12px_rgba(56,189,248,0.5)]'
+                  : 'bg-white/[0.025] hover:bg-white/[0.05] border-white/[0.09]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-white flex items-center gap-2">
+                  <PenTool className="w-4 h-4 text-[#38bdf8]" />
+                  <span>反復練習 · Kanji Drill Grind</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-white/[0.07] text-[10px] font-mono text-[#cbd5e1]">
+                  Practice · No Aura
+                </span>
+              </div>
+              <p className="text-xs text-[#9aa5ba] mt-1.5 leading-relaxed">
+                Repeat each kanji 1×, 3×, or 5× in a row with KanjiVG guides &amp; Play Order to burn
+                strokes into muscle memory and unlock <strong className="text-[#7dd3fc]">Exam Readiness</strong>.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              data-testid="fude-mode-blind-exam"
+              onClick={() => updateConfig({ dojoMode: 'blind_exam', endless: false })}
+              className={`rounded-[16px] p-4 text-left border transition-all cursor-pointer ${
+                isSetupExam
+                  ? 'bg-[#e63946]/16 border-[#e63946]/70 shadow-[0_0_26px_-10px_rgba(230,57,70,0.55)]'
+                  : 'bg-white/[0.025] hover:bg-white/[0.05] border-white/[0.09]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-[#fecaca] flex items-center gap-2">
+                  <Award className="w-4 h-4 text-[#e63946]" />
+                  <span>墨流検定 · Blind Kanken Exam</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#e63946]/25 border border-[#e63946]/50 text-[10px] font-mono text-[#fecaca]">
+                  Awakens Sumi 墨流
+                </span>
+              </div>
+              <p className="text-xs text-[#9aa5ba] mt-1.5 leading-relaxed">
+                100% blind graduation test from <strong className="text-white">Meaning Only</strong> or{' '}
+                <strong className="text-white">Hiragana Only</strong>. Zero guides, zero Play Order, 3 strikes (♥♥♥).
+              </p>
+            </button>
+          </div>
+
+          {/* 1. Stage & Sub-Chapter Act Selector */}
+          <div className="space-y-2.5">
+            <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+              1. Stage &amp; Sub-Chapter Pool ({stagePool.length} kanji)
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+              {STAGE_ORDER.map((st) => {
+                const meta = STAGE_METADATA[st];
+                const active = st === stage;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => {
+                      setStage(st);
+                      setSelectedAct(0);
+                    }}
+                    className={`squircle-btn px-3 py-2 text-left border transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#e63946]/18 border-[#e63946]/65 text-white'
+                        : 'bg-white/[0.025] hover:bg-white/[0.06] border-white/[0.08] text-[#9aa5ba]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span>{meta.shortCode}</span>
+                      <span className="font-mono text-[10px] opacity-75">
+                        {KANJI_BY_STAGE[st].length}
+                      </span>
+                    </div>
+                    <div className="text-[10px] truncate opacity-80 mt-0.5">{meta.title}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-mono text-[#7c879c] mr-1">Act:</span>
+              <button
+                type="button"
+                onClick={() => setSelectedAct(0)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-mono border cursor-pointer ${
+                  selectedAct === 0
+                    ? 'bg-white text-black border-white font-semibold'
+                    : 'bg-white/[0.03] border-white/[0.09] text-[#9aa5ba] hover:text-white'
+                }`}
+              >
+                All ({stageKanjiAll.length})
+              </button>
+              {Array.from({ length: actCount }, (_, i) => (i + 1) as 1 | 2 | 3 | 4).map((act) => {
+                const actLen = stageKanjiAll.filter((k) => k.subChapter === act).length;
+                return (
+                  <button
+                    key={act}
+                    type="button"
+                    onClick={() => setSelectedAct(act)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-mono border cursor-pointer ${
+                      selectedAct === act
+                        ? 'bg-[#e63946] text-white border-[#e63946] font-semibold'
+                        : 'bg-white/[0.03] border-white/[0.09] text-[#9aa5ba] hover:text-white'
+                    }`}
+                  >
+                    Act {act} ({actLen})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2 & 3. MODE-SPECIFIC CONFIGURATION */}
+          {!isSetupExam ? (
+            <>
+              {/* Practice Drill Strategy */}
+              <div className="space-y-2.5">
+                <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+                  2. Drill Queue Strategy
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {(
+                    [
+                      {
+                        id: 'smart_writing_fsrs',
+                        title: 'Smart Drill FSRS',
+                        badge: 'Recommended',
+                        desc: 'Targets failed exams, troublemakers, & known kanji not yet drilled.',
+                      },
+                      {
+                        id: 'known_unwritten',
+                        title: 'Known · Never Written',
+                        badge: `${stageStats.knownUnwrittenCount} gaps`,
+                        desc: 'Drills kanji you already read in Mode 1/2 so your hand catches up.',
+                      },
+                      {
+                        id: 'stroke_trouble',
+                        title: 'Stroke Troublemakers',
+                        badge: `${stageStats.troubleCount} flagged`,
+                        desc: 'Repeats kanji where stroke order or a blind exam tripped you up.',
+                      },
+                      {
+                        id: 'new_kanji',
+                        title: 'Fresh Kanji Drill',
+                        badge: `${stageStats.unwrittenCount} new`,
+                        desc: 'Introduces unwritten stage kanji ordered gently by stroke count.',
+                      },
+                    ] as Array<{
+                      id: FudeDojoFocusMode;
+                      title: string;
+                      badge: string;
+                      desc: string;
+                    }>
+                  ).map((opt) => {
+                    const active = config.focusMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateConfig({ focusMode: opt.id })}
+                        className={`squircle-btn p-3 text-left border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#38bdf8]/15 border-[#38bdf8]/60 text-white'
+                            : 'bg-white/[0.025] hover:bg-white/[0.05] border-white/[0.08] text-[#a8b2c6]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-white">{opt.title}</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.07] text-[#7dd3fc]">
+                            {opt.badge}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#8e99ae] mt-1 leading-snug">{opt.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Reps per Kanji + Scaffolding + Session Length */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-4 space-y-2">
+                  <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+                    3. Workbook Reps per Kanji
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {REP_PRESETS.map((rp) => {
+                      const active = config.repsPerKanji === rp.value;
+                      return (
+                        <button
+                          key={rp.value}
+                          type="button"
+                          data-testid={`fude-reps-${rp.value}`}
+                          onClick={() => updateConfig({ repsPerKanji: rp.value })}
+                          className={`squircle-btn px-2.5 py-2 text-left border cursor-pointer ${
+                            active
+                              ? 'bg-[#38bdf8]/18 border-[#38bdf8]/60 text-white'
+                              : 'bg-white/[0.025] hover:bg-white/[0.05] border-white/[0.08] text-[#9aa5ba]'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-white">{rp.label}</div>
+                          <div className="text-[9.5px] opacity-75 mt-0.5">{rp.sub}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-4 space-y-2">
+                  <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+                    4. Guide Fade Curve
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'progressive', label: 'Auto Fade 導→点' },
+                        { id: 'guided', label: 'Guided 導' },
+                        { id: 'ghost', label: 'Ghost 影' },
+                        { id: 'start_dot', label: 'Start-Dot 点' },
+                      ] as Array<{ id: FudeDrillScaffoldMode; label: string }>
+                    ).map((sc) => {
+                      const active = config.scaffoldMode === sc.id;
+                      return (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => updateConfig({ scaffoldMode: sc.id })}
+                          className={`squircle-btn px-2.5 py-1.5 text-[11px] font-mono border cursor-pointer ${
+                            active
+                              ? 'bg-[#38bdf8]/18 border-[#38bdf8]/60 text-white font-semibold'
+                              : 'bg-white/[0.025] hover:bg-white/[0.05] border-white/[0.08] text-[#9aa5ba]'
+                          }`}
+                        >
+                          {sc.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-4 space-y-2">
+                  <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+                    5. Kanji Count / Endless
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ROUND_PRESETS.map((n) => {
+                      const active = !config.endless && config.roundCount === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => updateConfig({ roundCount: n, endless: false })}
+                          className={`squircle-btn px-2.5 py-1.5 text-xs font-mono border cursor-pointer ${
+                            active
+                              ? 'bg-white text-black border-white font-bold'
+                              : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] text-[#cbd5e1]'
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      data-testid="fude-dojo-endless-toggle"
+                      onClick={() => updateConfig({ endless: !config.endless })}
+                      className={`squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-mono border cursor-pointer ${
+                        config.endless
+                          ? 'bg-[#38bdf8] text-[#04141c] border-[#38bdf8] font-bold'
+                          : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] text-[#7dd3fc]'
+                      }`}
+                    >
+                      <InfinityIcon className="w-3.5 h-3.5" />
+                      Endless
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Blind Kanken Exam Cue Type */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-7 space-y-2">
+                  <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+                    2. Blind Exam Prompt Cue (Kanji Strictly Hidden)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {(
+                      [
+                        {
+                          id: 'meaning',
+                          title: 'Meaning Only',
+                          jp: '意味のみ',
+                          desc: 'Shows only the English sense. Recall the kanji completely blind.',
+                        },
+                        {
+                          id: 'hiragana',
+                          title: 'Hiragana Only',
+                          jp: 'かなのみ',
+                          desc: 'Shows only readings, audio & masked compound. Zero English.',
+                        },
+                        {
+                          id: 'mixed',
+                          title: 'Kanken Mixed',
+                          jp: '意味 / かな',
+                          desc: 'Alternates Meaning & Hiragana to unlock Sumi T3 Dual Graduation.',
+                        },
+                      ] as Array<{
+                        id: FudeExamPromptMode;
+                        title: string;
+                        jp: string;
+                        desc: string;
+                      }>
+                    ).map((pr) => {
+                      const active = config.examPromptMode === pr.id;
+                      return (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          data-testid={`fude-exam-prompt-${pr.id}`}
+                          onClick={() => updateConfig({ examPromptMode: pr.id })}
+                          className={`squircle-btn p-3 text-left border cursor-pointer ${
+                            active
+                              ? 'bg-[#e63946]/18 border-[#e63946]/65 text-white'
+                              : 'bg-white/[0.025] hover:bg-white/[0.05] border-white/[0.08] text-[#a8b2c6]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-semibold text-white">{pr.title}</span>
+                            <span className="font-[var(--font-jp)] text-[10px] text-[#fda4af]">
+                              {pr.jp}
+                            </span>
+                          </div>
+                          <p className="text-[10.5px] text-[#8e99ae] mt-1 leading-snug">{pr.desc}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 space-y-2">
+                  <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+                    3. Exam Length
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ROUND_PRESETS.map((n) => {
+                      const active = config.roundCount === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => updateConfig({ roundCount: n })}
+                          className={`squircle-btn px-3 py-2 text-xs font-mono border cursor-pointer ${
+                            active
+                              ? 'bg-[#e63946] text-white border-[#e63946] font-bold'
+                              : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] text-[#cbd5e1]'
+                          }`}
+                        >
+                          {n} Kanji
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="rounded-[10px] bg-[#1a0b0e] border border-[#e63946]/35 px-3 py-2 text-[11px] text-[#fecaca] font-mono">
+                    ♥♥♥ {EXAM_STRIKE_LIMIT} strikes max · Zero guides · Pass to graduate &amp; awaken Sumi 墨流
+                  </div>
+                </div>
+              </div>
+
+              {/* Blind Exam Candidate Pool */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+                  4. Exam Candidate Queue
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {(
+                    [
+                      {
+                        id: 'exam_ready',
+                        title: 'Exam-Ready Drilled',
+                        badge: `${stageStats.examReadyCount} ready`,
+                        desc: 'Tests kanji you practiced in Drill Grind first so you can graduate them.',
+                      },
+                      {
+                        id: 'ungraduated_stage',
+                        title: 'All Ungraduated',
+                        badge: `${stagePool.length - stageStats.graduatedCount} left`,
+                        desc: 'Challenge any ungraduated kanji in this stage from simpler to harder.',
+                      },
+                      {
+                        id: 'graduated_mastery',
+                        title: 'Graduated T2→T5 Climb',
+                        badge: `${stageStats.graduatedCount} grad`,
+                        desc: 'Re-test graduated kanji across Meaning & Hiragana to evolve Sumi T5.',
+                      },
+                      {
+                        id: 'failed_rematch',
+                        title: 'Failed Exam Rematch',
+                        badge: `${stageStats.failedExamCount} retry`,
+                        desc: 'Rematch kanji where you previously ran out of brush strikes.',
+                      },
+                    ] as Array<{
+                      id: FudeExamFocusMode;
+                      title: string;
+                      badge: string;
+                      desc: string;
+                    }>
+                  ).map((opt) => {
+                    const active = config.examFocusMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateConfig({ examFocusMode: opt.id })}
+                        className={`squircle-btn p-3 text-left border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#e63946]/18 border-[#e63946]/65 text-white'
+                            : 'bg-white/[0.025] hover:bg-white/[0.05] border-white/[0.08] text-[#a8b2c6]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-white">{opt.title}</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.07] text-[#fecaca]">
+                            {opt.badge}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#8e99ae] mt-1 leading-snug">{opt.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Launch Bar */}
+          <div className="pt-2 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-[#9aa5ba] font-mono">
+              {stageMeta.shortCode} · {stageMeta.title} ·{' '}
+              {isSetupExam
+                ? `墨流検定 Blind Exam (${config.roundCount} Kanji · ${config.examPromptMode})`
+                : `反復練習 Drill (${config.endless ? '∞ Endless' : `${config.roundCount} Kanji`} · ${config.repsPerKanji}× reps each)`}
+            </div>
+            <button
+              type="button"
+              data-testid="fude-dojo-launch"
+              onClick={() => handleLaunchDojo()}
+              style={{
+                background: isSetupExam
+                  ? 'linear-gradient(135deg, #e63946 0%, #f43f5e 100%)'
+                  : 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)',
+              }}
+              className="rounded-[12px] px-6 py-3 text-sm font-[var(--font-display)] font-bold text-white hover:brightness-110 transition-all shadow-[0_10px_30px_-10px_rgba(230,57,70,0.55)] inline-flex items-center gap-2 cursor-pointer"
+            >
+              {isSetupExam ? <Award className="w-4 h-4" /> : <PenTool className="w-4 h-4" />}
+              <span>
+                {isSetupExam
+                  ? `Begin Blind Exam (${config.roundCount} Kanji) →`
+                  : config.endless
+                    ? `Start Endless Drill (${config.repsPerKanji}× Reps) →`
+                    : `Start ${config.roundCount}-Kanji Drill (${config.repsPerKanji}× Reps) →`}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // LIVE CALLIGRAPHY ARENA (PRACTICE DRILL WORKBOOK OR BLIND KANKEN EXAM)
+  // =========================================================================
+  if (!currentKanji) {
+    return null;
+  }
+
+  const stageMeta = STAGE_METADATA[currentKanji.stage];
+  const readings = getUnifiedReadings(currentKanji, 4);
+  const sumiTier = currentAura2?.tiers.sumi ?? 0;
+  const isGraduated = isKanjiWritingGraduated(currentProgress);
+  const drillRepsLogged = currentProgress?.writingDrillReps ?? 0;
+  const isExamReady = isKanjiWritingExamReady(currentProgress);
+
+  const domDef = currentAura2?.dominantAuraId
+    ? CONDENSED_ESSENCES[currentAura2.dominantAuraId]
+    : CONDENSED_ESSENCES.sumi;
+  const padAccentHex = sumiTier > 0 || isBlindExam ? CONDENSED_ESSENCES.sumi.primaryHex : domDef.primaryHex;
+  const padSecondaryHex =
+    sumiTier > 0 || isBlindExam ? CONDENSED_ESSENCES.sumi.secondaryHex : domDef.secondaryHex;
+
+  // In Blind Exam, hide the glyph strictly until passed or failed!
+  const hideGlyphForBlindExam = isBlindExam && !examResult;
+  const heartsRemaining = Math.max(0, EXAM_STRIKE_LIMIT - examStrikes);
+
+  return (
+    <div
+      data-testid="fude-dojo-arena"
+      data-dojo-mode={activeDojoMode}
+      className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-5 space-y-4"
+    >
+      {/* Compact Top Telemetry Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPhase('setup')}
+            className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#cbd5e1] bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Dojo Setup
+          </button>
+          <span
+            className={`px-2.5 py-1 rounded-full text-[11px] font-mono border ${
+              isBlindExam
+                ? 'bg-[#e63946]/18 border-[#e63946]/50 text-[#fecaca]'
+                : 'bg-[#38bdf8]/15 border-[#38bdf8]/40 text-[#7dd3fc]'
+            }`}
+          >
+            {isBlindExam
+              ? `墨流検定 · BLIND EXAM · ${stageMeta.shortCode}`
+              : `反復練習 · DRILL GRIND · ${stageMeta.shortCode}`}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+          {isBlindExam && (
+            <span
+              data-testid="fude-exam-hearts"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#240a10] border border-[#e63946]/45 text-[#fecaca]"
+            >
+              {Array.from({ length: EXAM_STRIKE_LIMIT }, (_, hi) => (
+                <Heart
+                  key={hi}
+                  className={`w-3.5 h-3.5 ${
+                    hi < heartsRemaining
+                      ? 'text-[#f43f5e] fill-[#f43f5e]'
+                      : 'text-white/20'
+                  }`}
+                />
+              ))}
+              <span className="ml-1">{heartsRemaining}/{EXAM_STRIKE_LIMIT}</span>
+            </span>
+          )}
+          <span className="px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 text-white">
+            {!isBlindExam && config.endless
+              ? `∞ Card #${index + 1}`
+              : `Card ${index + 1} / ${queue.length}`}
+          </span>
+          {isBlindExam && (
+            <span className="px-2.5 py-1 rounded-full bg-[#10b981]/15 border border-[#34d399]/35 text-[#6ee7b7]">
+              Passed {examPassesInRun}
+            </span>
+          )}
+          {combo >= 2 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f97316]/15 border border-[#fb923c]/40 text-[#fed7aa]">
+              <Flame className="w-3.5 h-3.5 text-[#fb923c]" />
+              {combo} Clean
+            </span>
+          )}
+          <span className="px-2.5 py-1 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/30 text-[#7dd3fc]">
+            +{sessionXp} XP
+          </span>
+          {(results.length > 0 || (!isBlindExam && config.endless)) && (
+            <button
+              type="button"
+              data-testid="fude-dojo-finish-run"
+              onClick={() => onFinishSession(stage, results)}
+              className="squircle-btn px-3 py-1 text-xs font-medium bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white cursor-pointer"
+            >
+              Finish &amp; Report
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main 2-Column Arena */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT COLUMN: Kanji Card (or Strict Blind Exam Prompt Veil!) + Controls */}
+        <div className="lg:col-span-5 space-y-3.5">
+          <div className="squircle-panel p-4 sm:p-5 bg-[#07080e]/95 border border-white/[0.10] flex flex-col items-center gap-3.5">
+            {/* Viterbi & Graduation / Sumi Status Pills */}
+            {currentAura2 && (
+              <div className="w-full flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono">
+                <span
+                  className="px-2 py-0.5 rounded-full border"
+                  style={{
+                    borderColor: `${COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex}55`,
+                    backgroundColor: `${COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex}18`,
+                    color: COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex,
+                  }}
+                >
+                  {COGNITIVE_STATES[currentAura2.viterbi.currentState].code} ·{' '}
+                  {COGNITIVE_STATES[currentAura2.viterbi.currentState].name}
+                </span>
+                <span
+                  data-testid="fude-sumi-tier-badge"
+                  className={`px-2 py-0.5 rounded-full border ${
+                    isGraduated
+                      ? 'border-[#e63946]/50 bg-[#e63946]/18 text-[#fecaca]'
+                      : isExamReady
+                        ? 'border-[#38bdf8]/45 bg-[#38bdf8]/15 text-[#7dd3fc]'
+                        : 'border-white/15 bg-white/[0.04] text-[#9aa5ba]'
+                  }`}
+                >
+                  {isGraduated
+                    ? `墨 Sumi T${sumiTier} · Graduated`
+                    : isExamReady
+                      ? `Sumi T0 · Exam Ready (${drillRepsLogged} reps)`
+                      : `Sumi T0 · Drill ${drillRepsLogged}/${DRILL_REPS_FOR_EXAM_READY}`}
+                </span>
+              </div>
+            )}
+
+            {/* STRICT BLIND EXAM PROMPT VEIL vs LIVE EVOLVING AURA 2.0 CARD */}
+            {hideGlyphForBlindExam ? (
+              <div
+                data-testid="fude-blind-exam-veil"
+                data-prompt-type={examPromptType}
+                className="w-full max-w-[260px] min-h-[268px] rounded-[18px] bg-gradient-to-b from-[#17090e] to-[#08070c] border border-[#e63946]/50 shadow-[0_0_34px_-10px_rgba(230,57,70,0.5)] flex flex-col items-center justify-center p-5 text-center gap-2.5"
+              >
+                <span className="px-2.5 py-0.5 rounded-full bg-[#e63946]/20 border border-[#e63946]/45 text-[10px] font-mono uppercase tracking-[0.14em] text-[#fecaca]">
+                  {examPromptType === 'hiragana'
+                    ? 'かなのみ · HIRAGANA ONLY'
+                    : '意味のみ · MEANING ONLY'}
+                </span>
+                <div className="text-5xl font-[var(--font-jp)] text-white/20 select-none">？</div>
+
+                {examPromptType === 'meaning' ? (
+                  <>
+                    <div className="text-xl font-bold text-white leading-tight">
+                      {currentKanji.meaning}
+                    </div>
+                    {currentKanji.allMeanings.length > 1 && (
+                      <div className="text-[11px] text-[#9aa5ba]">
+                        {currentKanji.allMeanings.slice(1, 4).join(' · ')}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-center gap-2">
+                      <div
+                        className="text-xl font-[var(--font-jp)] font-bold text-[#7dd3fc]"
+                        lang="ja"
+                      >
+                        {readings.slice(0, 3).join(' · ') || currentKanji.meaning}
+                      </div>
+                      {isJapaneseSpeechSupported() && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            speakJapanese(
+                              currentKanji.examples[0]?.reading || readings[0] || currentKanji.char
+                            )
+                          }
+                          title="Listen to Japanese pronunciation"
+                          className="p-1.5 rounded-full bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/40 text-[#7dd3fc] cursor-pointer"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {currentKanji.examples[0] && (
+                      <div className="mt-1 px-3 py-1.5 rounded-[10px] bg-white/[0.04] border border-white/[0.08] text-xs font-[var(--font-jp)] text-[#cbd5e1]" lang="ja">
+                        {maskTargetKanjiInWord(currentKanji.examples[0].word, currentKanji.char)}{' '}
+                        <span className="text-[#9bb0d4]">
+                          ({currentKanji.examples[0].reading})
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div className="text-[11px] font-mono text-[#8d98ad] mt-1">
+                  {currentKanji.strokes} strokes · Draw completely from memory
+                </div>
+              </div>
+            ) : (
+              currentAura2 && (
+                <>
+                  <AuraEvolutionCard
+                    char={currentKanji.char}
+                    meaning={currentKanji.meaning}
+                    reading={readings[0] ?? ''}
+                    tiers={currentAura2.tiers}
+                    tuning={cardTuning}
+                    upgradeBurstKey={auraBurstKey}
+                    width={214}
+                    height={268}
+                  />
+
+                  <div className="w-full text-center space-y-1">
+                    <div className="flex items-center justify-center gap-2">
+                      <h2 className="text-lg sm:text-xl font-bold text-white">
+                        {currentKanji.meaning}
+                      </h2>
+                      {isJapaneseSpeechSupported() && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            speakJapanese(
+                              currentKanji.examples[0]?.reading || readings[0] || currentKanji.char
+                            )
+                          }
+                          title="Pronounce Japanese reading"
+                          className="p-1.5 rounded-full bg-[#38bdf8]/12 hover:bg-[#38bdf8]/22 border border-[#38bdf8]/35 text-[#7dd3fc] cursor-pointer"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {readings.length > 0 && (
+                      <div className="text-xs font-[var(--font-jp)] text-[#9bb0d4]" lang="ja">
+                        {readings.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )
+            )}
+
+            {/* Sumi Aura Awakening Toast (Strictly on Blind Exam Graduation!) */}
+            {auraUpgradeToast && (
+              <div
+                data-testid="fude-aura-upgrade-toast"
+                className="w-full rounded-[12px] px-3 py-2 border text-xs animate-pop"
+                style={{
+                  borderColor: `${auraUpgradeToast.accentHex}75`,
+                  backgroundColor: `${auraUpgradeToast.accentHex}1e`,
+                }}
+              >
+                <div className="flex items-center gap-1.5 font-semibold text-white">
+                  <Sparkles className="w-3.5 h-3.5" style={{ color: auraUpgradeToast.accentHex }} />
+                  <span>{auraUpgradeToast.headline}</span>
+                </div>
+                <div className="text-[10.5px] text-[#cbd5e1] mt-0.5">{auraUpgradeToast.detail}</div>
+              </div>
+            )}
+
+            {/* PRIMARY ACTION CONTROLS RIGHT UNDER CARD */}
+            {isBlindExam ? (
+              examResult ? (
+                <div className="w-full space-y-2 pt-1">
+                  <div
+                    data-testid={examResult.passed ? 'fude-exam-passed-banner' : 'fude-exam-failed-banner'}
+                    className={`rounded-[12px] px-3 py-2.5 border flex items-center justify-between text-xs ${
+                      examResult.passed
+                        ? 'bg-[#052e16]/80 border-[#34d399]/50 text-[#6ee7b7]'
+                        : 'bg-[#2a0a10]/85 border-[#fb7185]/50 text-[#fda4af]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-bold">
+                      {examResult.passed ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <XCircle className="w-4 h-4 shrink-0" />
+                      )}
+                      {examResult.label}
+                    </span>
+                    <span className="font-mono font-bold text-white">
+                      {examResult.passed ? `${examResult.avgAccuracy}% · +${examResult.xpEarned} XP` : '0 XP'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {!examResult.passed ? (
+                      <button
+                        type="button"
+                        data-testid="fude-exam-send-to-drill"
+                        onClick={handleSendFailedKanjiToDrill}
+                        className="squircle-btn py-2.5 px-3 text-xs font-semibold bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/45 text-[#7dd3fc] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <PenTool className="w-3.5 h-3.5" />
+                        Drill This Kanji
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExamStrikes(0);
+                          setExamResult(null);
+                          setExamPromptType((t) => (t === 'meaning' ? 'hiragana' : 'meaning'));
+                          setPadResetKey((k) => k + 1);
+                        }}
+                        className="squircle-btn py-2.5 px-3 text-xs font-semibold bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Test {examPromptType === 'meaning' ? 'Hiragana' : 'Meaning'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      data-testid="fude-dojo-next-kanji"
+                      onClick={handleNextCard}
+                      style={{
+                        background: 'linear-gradient(135deg, #38bdf8 0%, #34d399 100%)',
+                      }}
+                      className="rounded-[12px] py-2.5 px-3 text-xs font-bold text-[#04141c] hover:brightness-110 transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>{index + 1 >= queue.length ? 'Finish Exam' : 'Next Exam Kanji'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="w-full flex items-center justify-between gap-2 pt-1 border-t border-white/[0.07]">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#fda4af]">
+                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                    Blind Exam Active · No Peeking
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSkipCard}
+                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#8e99ae] hover:text-white shrink-0 cursor-pointer"
+                  >
+                    <SkipForward className="w-3 h-3" />
+                    Forfeit
+                  </button>
+                </div>
+              )
+            ) : lastRepOutcome ? (
+              <div className="w-full space-y-2 pt-1">
+                <div className="rounded-[12px] bg-[#081a24] border border-[#38bdf8]/40 px-3 py-2 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#7dd3fc]">{lastRepOutcome.label}</span>
+                  <span className="font-mono font-bold text-white">
+                    {lastRepOutcome.acc}% · +{lastRepOutcome.xpEarned} XP
+                  </span>
+                </div>
+
+                {!drillBlockFinished ? (
+                  <button
+                    type="button"
+                    data-testid="fude-drill-next-rep"
+                    onClick={handleNextRepSameKanji}
+                    style={{
+                      background: 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)',
+                    }}
+                    className="rounded-[12px] w-full py-2.5 px-3 text-xs font-bold text-white hover:brightness-110 transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>
+                      Write Again · Rep {repStamps.length + 1} / {config.repsPerKanji} →
+                    </span>
+                  </button>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        data-testid="fude-dojo-grind-again"
+                        onClick={handleNextRepSameKanji}
+                        className="squircle-btn py-2.5 px-3 text-xs font-semibold bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        +1 Extra Rep
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="fude-dojo-next-kanji"
+                        onClick={handleNextCard}
+                        style={{
+                          background: 'linear-gradient(135deg, #38bdf8 0%, #34d399 100%)',
+                        }}
+                        className="rounded-[12px] py-2.5 px-3 text-xs font-bold text-[#04141c] hover:brightness-110 transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <span>
+                          {!config.endless && index + 1 >= queue.length ? 'Finish Drill' : 'Next Kanji'}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="fude-challenge-blind-now"
+                      onClick={handleChallengeCurrentKanjiBlind}
+                      style={{
+                        background: 'linear-gradient(135deg, #e63946 0%, #f43f5e 100%)',
+                      }}
+                      className="rounded-[12px] w-full py-2.5 px-3 text-xs font-bold text-white hover:brightness-110 transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Award className="w-3.5 h-3.5" />
+                      <span>Test 「{currentKanji.char}」 Blind Exam (Awaken Sumi 墨流) →</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="w-full flex items-center justify-between gap-2 pt-1 border-t border-white/[0.07]">
+                <span className="text-[11px] font-mono text-[#7c879c]">
+                  {isGraduated
+                    ? `Sumi Next: ${AURA2_CLASS_SPECS.sumi.tierMilestones[Math.min(4, sumiTier)]}`
+                    : 'Drill mode · Awaken Sumi in Blind Exam'}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSkipCard}
+                  className="inline-flex items-center gap-1 text-[11px] font-mono text-[#8e99ae] hover:text-white shrink-0 cursor-pointer"
+                >
+                  <SkipForward className="w-3 h-3" />
+                  Skip
+                </button>
+              </div>
+            )}
+
+            {/* Two Real Example Compounds (hidden during active Blind Exam!) */}
+            {!hideGlyphForBlindExam && (
+              <div className="w-full grid grid-cols-2 gap-2 pt-1">
+                {currentKanji.examples.map((ex, i) => (
+                  <div
+                    key={i}
+                    className="rounded-[10px] bg-white/[0.03] border border-white/[0.07] px-2.5 py-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-[var(--font-jp)] font-semibold text-white" lang="ja">
+                        {ex.word}
+                      </span>
+                      <span className="font-[var(--font-jp)] text-[10px] text-[#9bb0d4]" lang="ja">
+                        {ex.reading}
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] text-[#8d98ad] truncate mt-0.5">{ex.english}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN: Workbook Rep Strip / Blind Exam Header + KanjiVG Pad + Ai.ri */}
+        <div className="lg:col-span-7 space-y-4">
+          <div className="squircle-panel p-4 sm:p-5 bg-[#07080e]/95 border border-white/[0.10] flex flex-col items-center gap-4">
+            {isBlindExam ? (
+              <div className="w-full flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#fecaca]">
+                  <Award className="w-3.5 h-3.5 text-[#e63946]" />
+                  <span>
+                    Blind Kanken Graduation Test ·{' '}
+                    {examPromptType === 'hiragana' ? 'Hiragana Prompt' : 'Meaning Prompt'}
+                  </span>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#e63946]/18 border border-[#e63946]/40 text-[10px] font-mono text-[#fda4af]">
+                  Guides &amp; Play Order Locked
+                </span>
+              </div>
+            ) : (
+              <div className="w-full space-y-2.5">
+                {/* Japanese Workbook Hanamaru Repetition Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#9aa5ba]">
+                    <Layers className="w-3.5 h-3.5 text-[#38bdf8]" />
+                    <span>
+                      Workbook Drill ({Math.min(repStamps.length + 1, config.repsPerKanji)} /{' '}
+                      {config.repsPerKanji} Reps)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {DRILL_LADDER_STEPS.map((st) => {
+                      const active = activeStrictness === st.strictness;
+                      return (
+                        <button
+                          key={st.strictness}
+                          type="button"
+                          data-testid={`fude-scaffold-${st.strictness}`}
+                          onClick={() => {
+                            setOverrideStrictness(st.strictness);
+                            setLastRepOutcome(null);
+                            setPadResetKey((k) => k + 1);
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-mono border transition-all cursor-pointer ${
+                            active
+                              ? 'bg-[#38bdf8]/22 border-[#38bdf8]/65 text-white font-semibold'
+                              : 'bg-white/[0.03] border-white/[0.08] text-[#8d98ad] hover:text-white'
+                          }`}
+                        >
+                          <span className="font-[var(--font-jp)] mr-1">{st.jp}</span>
+                          {st.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Tactile Workbook Stamp Boxes (Japanese Kanji Doriru feel!) */}
+                <div
+                  data-testid="fude-workbook-rep-strip"
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  {Array.from(
+                    { length: Math.max(config.repsPerKanji, repStamps.length) },
+                    (_, rIdx) => {
+                      const done = repStamps[rIdx];
+                      const isCurrent = !lastRepOutcome && rIdx === repStamps.length;
+                      return (
+                        <div
+                          key={rIdx}
+                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] border text-[11px] font-mono transition-all ${
+                            done
+                              ? 'bg-[#052e16]/75 border-[#34d399]/45 text-[#6ee7b7]'
+                              : isCurrent
+                                ? 'bg-[#38bdf8]/15 border-[#38bdf8]/55 text-white font-semibold'
+                                : 'bg-white/[0.02] border-white/[0.08] text-[#64748b]'
+                          }`}
+                        >
+                          <span>{done ? '💮' : `#${rIdx + 1}`}</span>
+                          <span>{done ? `${done.acc}%` : isCurrent ? 'Writing' : 'Pending'}</span>
+                        </div>
+                      );
+                    }
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Upgraded KanjiVG Stroke Pad (Strict examMode during Blind Exam; Calm ink during ungraduated drills!) */}
+            <StrokePracticePad
+              kanjiChar={currentKanji.char}
+              targetStrokes={currentKanji.strokes}
+              strictness={activeStrictness}
+              examMode={isBlindExam}
+              disabled={isBlindExam && Boolean(examResult)}
+              showAuraHalo={isBlindExam || isGraduated}
+              auraAccentHex={padAccentHex}
+              auraSecondaryHex={padSecondaryHex}
+              auraTier={currentAura2 ? getMaxTier(currentAura2.tiers) : 0}
+              onStrokeEvaluated={handleStrokeEvaluated}
+              onComplete={handlePadComplete}
+              resetKey={padResetKey}
+            />
+          </div>
+
+          {/* Instant Offline Ai.ri Calligraphy Coach / Examiner (0 Gemini Quota) */}
+          <AiriCompanion
+            outfit={activeOutfit}
+            onSelectOutfit={(next) => {
+              setLocalOutfit(next);
+              onSelectAiriOutfit?.(next);
+            }}
+            speech={airiSpeech}
+            reactionNonce={airiNonce}
+            knowledgeBadge={
+              isBlindExam
+                ? `墨流検定 · ${examPromptType === 'hiragana' ? 'かな' : '意味'}`
+                : `反復練習 · Drill ${drillRepsLogged}×`
+            }
+            hintsAllowed={false}
+            onOpenSessionHistory={onOpenSessionHistory}
+            sessionCount={sessionCount}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

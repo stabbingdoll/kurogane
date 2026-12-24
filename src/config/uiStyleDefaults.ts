@@ -1,12 +1,12 @@
 /**
  * Universal Default UI Styler Configuration (Committed to Git & Deployed to All Users).
  *
- * Baked from Kurogane UI Effects Studio — Revision #3 (2026-12-21T14:15:33.553Z).
+ * Baked from Kurogane UI Effects Studio — Revision #4 (2026-12-24T08:28:16.125Z).
  */
 import type { Profile2EffectsState } from '../engine/profile2EffectsStore';
 import type { PrototypeCardTuning } from '../engine/auraEssencePrototype';
 
-export const UI_STYLE_DEFAULTS_REVISION = 3;
+export const UI_STYLE_DEFAULTS_REVISION = 4;
 
 export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
   "glow": {
@@ -19,12 +19,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "inactiveZone": 0.01,
         "proximity": 64,
         "spread": 40,
-        "movementDuration": 0.2,
+        "movementDuration": 0.1,
         "borderWidth": 2,
-        "color1": "#dd7bbb",
-        "color2": "#d79f1e",
-        "color3": "#5a922c",
-        "color4": "#4c7894"
+        "color1": "#fffff5",
+        "color2": "#ffda9f",
+        "color3": "#ffaa81",
+        "color4": "#ffb47a"
       },
       "boxes": {
         "stage-1": {
@@ -37,12 +37,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#fe90d7",
-            "color2": "#ffc02e",
-            "color3": "#86fed0",
-            "color4": "#675dfe"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "stage-2": {
@@ -55,12 +55,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#fe90d7",
-            "color2": "#ffc02e",
-            "color3": "#86fed0",
-            "color4": "#675dfe"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "stage-3": {
@@ -73,12 +73,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#fe90d7",
-            "color2": "#ffc02e",
-            "color3": "#86fed0",
-            "color4": "#675dfe"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "stage-4": {
@@ -91,12 +91,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#fe90d7",
-            "color2": "#ffc02e",
-            "color3": "#86fed0",
-            "color4": "#675dfe"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "stage-5": {
@@ -109,12 +109,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#fe90d7",
-            "color2": "#ffc02e",
-            "color3": "#86fed0",
-            "color4": "#675dfe"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "top-banner": {
@@ -127,12 +127,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#67e5fe",
-            "color2": "#67e5fe",
-            "color3": "#67e5fe",
-            "color4": "#67e5fe"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "mastery-rank": {
@@ -145,12 +145,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#fe90d7",
-            "color2": "#ffc02e",
-            "color3": "#86fed0",
-            "color4": "#675dfe"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "stat-seen": {
@@ -163,12 +163,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#86feba",
-            "color2": "#86feba",
-            "color3": "#86feba",
-            "color4": "#86feba"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "stat-lexicon": {
@@ -181,12 +181,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#86c0fe",
-            "color2": "#86c0fe",
-            "color3": "#86c0fe",
-            "color4": "#86c0fe"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "stat-kiwami": {
@@ -199,12 +199,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#f3cf7c",
-            "color2": "#f3cf7c",
-            "color3": "#f3cf7c",
-            "color4": "#f3cf7c"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "stage-deck": {
@@ -217,12 +217,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#ffffff",
-            "color2": "#ffffff",
-            "color3": "#ffffff",
-            "color4": "#ffffff"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "mode-1": {
@@ -235,7 +235,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -246,19 +246,19 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "btn-start-mode1": {
           "label": "Start Mode 1 Button",
           "tuning": {
-            "enabled": false,
+            "enabled": true,
             "variant": "default",
             "glow": false,
             "blur": 0,
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#dd7bbb",
-            "color2": "#d79f1e",
-            "color3": "#5a922c",
-            "color4": "#4c7894"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "mode1-kanji-monolith": {
@@ -271,12 +271,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#ffef85",
-            "color2": "#ffe27a",
-            "color3": "#0d0d0f",
-            "color4": "#ffc342"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "mode1-choices-panel": {
@@ -289,7 +289,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -307,7 +307,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -325,7 +325,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -343,7 +343,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -361,7 +361,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -379,7 +379,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -397,7 +397,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -415,7 +415,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -433,7 +433,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -451,7 +451,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 1.4,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -469,7 +469,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 1.4,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -480,55 +480,55 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "btn-play-mode25": {
           "label": "Play Mode 2.5 Button",
           "tuning": {
-            "enabled": false,
+            "enabled": true,
             "variant": "default",
             "glow": false,
             "blur": 0,
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#dd7bbb",
-            "color2": "#d79f1e",
-            "color3": "#5a922c",
-            "color4": "#4c7894"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "btn-worlds": {
           "label": "Worlds Button",
           "tuning": {
-            "enabled": false,
+            "enabled": true,
             "variant": "default",
             "glow": false,
             "blur": 0,
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#dd7bbb",
-            "color2": "#d79f1e",
-            "color3": "#5a922c",
-            "color4": "#4c7894"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "btn-play-mode2": {
           "label": "Play Mode 2.0 Button",
           "tuning": {
-            "enabled": false,
+            "enabled": true,
             "variant": "default",
             "glow": false,
             "blur": 0,
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#dd7bbb",
-            "color2": "#d79f1e",
-            "color3": "#5a922c",
-            "color4": "#4c7894"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         },
         "mode-3": {
@@ -541,7 +541,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 1.4,
+            "movementDuration": 0.1,
             "borderWidth": 2,
             "color1": "#fffff5",
             "color2": "#ffda9f",
@@ -552,19 +552,19 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "btn-start-specialized": {
           "label": "Start Specialized Button",
           "tuning": {
-            "enabled": false,
+            "enabled": true,
             "variant": "default",
             "glow": false,
             "blur": 0,
             "inactiveZone": 0.01,
             "proximity": 64,
             "spread": 40,
-            "movementDuration": 0.2,
+            "movementDuration": 0.1,
             "borderWidth": 2,
-            "color1": "#dd7bbb",
-            "color2": "#d79f1e",
-            "color3": "#5a922c",
-            "color4": "#4c7894"
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
           }
         }
       }

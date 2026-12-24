@@ -174,6 +174,21 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     ],
     prestigeWeightPerTier: 30,
   },
+  sumi: {
+    id: 'sumi',
+    rank: 3,
+    layerChannel: 'PHYSICAL SUBSTRATE',
+    mathematicalDriver: 'Blind Kanken Exam Graduation 「墨流検定」 (Meaning-Only & Hiragana-Only Memory Recall)',
+    antiCheatGuard: 'Practice drills with guides NEVER awaken Sumi Aura; strictly requires passing totally blind exams with 3-strike limit.',
+    tierMilestones: [
+      'Graduate 1 Blind Kanken Exam (Meaning-only or Hiragana-only, zero guides)',
+      '2 Blind Exam passes (>= 80% acc) or 1 Flawless (0-miss, >= 86%) Blind pass',
+      'Dual-Prompt Graduation (both Meaning & Hiragana blind) or 3 Blind passes (>= 84%)',
+      '3+ Blind passes · >= 1 Flawless · >= 88% blind acc · Viterbi >= S3',
+      '5+ Blind passes · Meaning & Hiragana · 2+ Flawless · >= 92% acc · Viterbi >= S4',
+    ],
+    prestigeWeightPerTier: 32,
+  },
 
   // RANK IV — OPTICAL DISTORTION
   quasar: {
@@ -295,7 +310,11 @@ export function synthesizeObservationsFromLegacyProgress(
   const obs: CognitiveObservation[] = [];
   const totalSeen = Math.max(
     0,
-    (p.seenCount || 0) + (p.mode2Attempts || 0) + (p.mode25Attempts || 0) + (p.mode3Attempts || 0)
+    (p.seenCount || 0) +
+      (p.mode2Attempts || 0) +
+      (p.mode25Attempts || 0) +
+      (p.mode3Attempts || 0) +
+      (p.writingSeenCount || 0)
   );
   if (totalSeen === 0) return obs;
 
@@ -321,6 +340,7 @@ export function synthesizeObservationsFromLegacyProgress(
     m2ExtraClean +
     m2Hist.length +
     Math.min(3, (p.forgePerfectEntries || 0) + (p.mode2PromotionTestsPassed || 0)) +
+    Math.min(3, p.writingCleanSolves || 0) +
     (p.mastered || (p.mode3BestScore || 0) >= 75 ? 1 : 0);
 
   // Spread events across a realistic span proportional to FSRS stability
@@ -419,6 +439,22 @@ export function synthesizeObservationsFromLegacyProgress(
     });
   }
 
+  // 5B. Verified KanjiVG Calligraphy Writing
+  const writingEvents = Math.min(3, p.writingCleanSolves || 0);
+  for (let i = 0; i < writingEvents; i++) {
+    obs.push({
+      timestamp: p.writingLastAt || nextTs(),
+      mode: 'writing',
+      correct: true,
+      wrongAttempts: 0,
+      lost: false,
+      usedHint: i === 0 && (p.writingBlindSolves || 0) === 0,
+      paceRatio: (p.writingBlindSolves || 0) > 0 ? 0.8 : 0.94,
+      choiceCount: 64,
+      isHardCrucible: (p.writingBlindSolves || 0) > 0,
+    });
+  }
+
   // 6. Mode 3 Kiwami Mastery Seal
   if (p.mastered || (p.mode3BestScore || 0) >= 75) {
     obs.push({
@@ -481,6 +517,7 @@ export function evaluateKanjiAura2(params: {
   let obsPaceCount = 0;
   let obsHighEntropyScore = 0;
   let obsTypebarClean = 0;
+  let obsWritingClean = 0;
   let obsRescueClean = 0;
   let obsNoAidClean = 0;
   let obsKiwamiClean = 0;
@@ -504,6 +541,8 @@ export function evaluateKanjiAura2(params: {
       if (isClean) obsMode25Clean++;
     } else if (o.mode === 'typebar' && isClean) {
       obsTypebarClean++;
+    } else if (o.mode === 'writing' && isClean) {
+      obsWritingClean++;
     } else if (o.mode === 'rescue' && isHit) {
       obsRescueClean++;
     } else if (o.mode === 'kiwami' && isHit) {
@@ -609,11 +648,13 @@ export function evaluateKanjiAura2(params: {
       (p?.mode2Correct ?? 0) +
       (p?.specializedCompletions ?? 0) +
       (p?.forgePerfectEntries ?? 0) +
-      (p?.mode2PromotionTestsPassed ?? 0),
+      (p?.mode2PromotionTestsPassed ?? 0) +
+      (p?.writingCleanSolves ?? 0),
     obsMode1Clean +
       obsMode2Clean +
       obsMode25Clean +
       obsTypebarClean +
+      obsWritingClean +
       obsRescueClean +
       obsKiwamiClean
   );
@@ -937,6 +978,65 @@ export function evaluateKanjiAura2(params: {
   }
 
   // =========================================================================
+  // 7B. RANK III · SUMI 「墨流」 (Strictly Blind Kanken Exam Graduation Only!)
+  // Practice drills with guides NEVER awaken Sumi; only memorized blind passes!
+  // =========================================================================
+  {
+    const drillReps = p?.writingDrillReps ?? 0;
+    const examPasses = p?.writingBlindExamPasses ?? 0;
+    const flawlessPasses = p?.writingBlindFlawlessPasses ?? 0;
+    const meaningPasses = p?.writingBlindMeaningPasses ?? 0;
+    const kanaPasses = p?.writingBlindKanaPasses ?? 0;
+    const dualPromptMastered = meaningPasses >= 1 && kanaPasses >= 1;
+    const blindBestAcc = p?.writingBlindBestAccuracy ?? 0;
+
+    let t: EvolutionTier = 0;
+    if (examPasses >= 1) t = 1;
+    if (t >= 1 && ((examPasses >= 2 && blindBestAcc >= 80) || (flawlessPasses >= 1 && blindBestAcc >= 86))) t = 2;
+    if (t >= 2 && (dualPromptMastered || (examPasses >= 3 && blindBestAcc >= 84))) t = 3;
+    if (t >= 3 && examPasses >= 3 && flawlessPasses >= 1 && blindBestAcc >= 88 && qStar >= 3) t = 4;
+    if (
+      t >= 4 &&
+      examPasses >= 5 &&
+      dualPromptMastered &&
+      flawlessPasses >= 2 &&
+      blindBestAcc >= 92 &&
+      qStar >= 4
+    ) {
+      t = 5;
+    }
+
+    const nextPct =
+      t === 5
+        ? 100
+        : t === 0
+          ? Math.min(85, Math.round((Math.min(3, drillReps) / 3) * 85))
+          : t === 1
+            ? Math.round(ratioPct(examPasses, 1, 2) * 0.6 + ratioPct(blindBestAcc, 70, 80) * 0.4)
+            : t === 2
+              ? Math.round((dualPromptMastered ? 100 : (meaningPasses > 0 || kanaPasses > 0 ? 50 : 0)) * 0.55 + ratioPct(examPasses, 1, 3) * 0.45)
+              : t === 3
+                ? Math.round(ratioPct(flawlessPasses, 0, 1) * 0.5 + ratioPct(blindBestAcc, 80, 88) * 0.5)
+                : Math.round(ratioPct(examPasses, 3, 5) * 0.55 + ratioPct(flawlessPasses, 1, 2) * 0.45);
+
+    tiers.sumi = t;
+    details.sumi = {
+      id: 'sumi',
+      rank: 3,
+      tier: t,
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      formulaSummary:
+        examPasses > 0
+          ? `Blind Graduations=${examPasses} (Meaning ${meaningPasses} · かな ${kanaPasses}) · Flawless=${flawlessPasses} · Best=${blindBestAcc}%`
+          : drillReps >= 3
+            ? `Exam Ready (${drillReps} drill reps) — pass Blind Kanken Exam 「墨流検定」 to awaken Sumi!`
+            : `Drilled ${drillReps}/3 reps — practice in Fude Drill, then graduate in Blind Exam`,
+      nextRequirement: nextMilestoneText('sumi', t, 'Sovereign Sumi 「墨流」 Master Brush Reached'),
+    };
+  }
+
+  // =========================================================================
   // 8. RANK IV · QUASAR (Zero-Aid Cross-Modal Convergence × Low Entropy)
   // =========================================================================
   {
@@ -1050,7 +1150,7 @@ export function evaluateKanjiAura2(params: {
     const rankMax = {
       1: Math.max(tiers.starlight, tiers.sakura, tiers.aurora),
       2: Math.max(tiers.solaris, tiers.redshift, tiers.tsukiyomi),
-      3: Math.max(tiers.mercury, tiers.eclipse),
+      3: Math.max(tiers.mercury, tiers.eclipse, tiers.sumi),
       4: Math.max(tiers.quasar, tiers.singularity, tiers.kotodama),
     };
     const lowerRanksActive = [rankMax[1], rankMax[2], rankMax[3], rankMax[4]].filter((v) => v >= 1).length;

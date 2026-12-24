@@ -9,6 +9,7 @@ import {
   Flame,
   Layers,
   Lock,
+  PenTool,
   Play,
   RotateCcw,
   SlidersHorizontal,
@@ -741,6 +742,34 @@ export function Profile2BlackShader1Hub({
                 className="squircle-btn w-full py-2.5 px-4 text-xs font-semibold bg-[#182c32] hover:bg-[#203b44] border border-[#22d3ee]/30 text-[#d7f7fb] whitespace-nowrap cursor-pointer"
               >
                 Play Mode 2.5
+              </button>
+            </div>
+          </div>
+
+          {/* MODE 4: FUDE CALLIGRAPHY DOJO 「筆道場」 */}
+          <div className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#e63946]/35 p-4 sm:p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <PenTool className="w-4 h-4 text-[#e63946] shrink-0" />
+                  <h3 className="font-[var(--font-display)] text-[15px] sm:text-base font-semibold text-[#fecaca] whitespace-nowrap">
+                    Mode 4 · Fude Calligraphy Dojo 「筆道場」
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-[#e63946]/18 border border-[#e63946]/40 text-[10px] font-mono text-[#fda4af]">
+                    KanjiVG · Sumi 墨流 Aura
+                  </span>
+                </div>
+                <p className="text-xs text-[#9aa5ba] leading-relaxed">
+                  Smart stroke-order &amp; direction verification across all 2,227 kanji. Grind repeatedly with progressive Guided → Ghost → Blind recall, Endless mode, and awaken Rank III Sumi liquid ink auras.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="enter-fude-dojo-btn"
+                onClick={() => onStartMode(selectedStage, 'fude_dojo', 10)}
+                className="squircle-btn px-5 py-2.5 text-xs font-semibold uppercase tracking-wider bg-gradient-to-r from-[#e63946] to-[#f43f5e] text-white hover:brightness-110 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Enter Fude Dojo 筆
               </button>
             </div>
           </div>

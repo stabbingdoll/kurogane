@@ -53,6 +53,17 @@ interface Mode3ArenaProps {
     score: number;
     masteryEarned: boolean;
   }) => void;
+  onRecordWritingOutcome?: (params: {
+    char: string;
+    avgAccuracy: number;
+    mistakes: number;
+    strictness: 'guided' | 'ghost' | 'start_dot' | 'blind';
+    xpEarned: number;
+    isClean: boolean;
+    sessionKind?: 'practice_drill' | 'blind_exam';
+    examPromptType?: 'meaning' | 'hiragana';
+    examPassed?: boolean;
+  }) => void;
   onFinishSession: (results: RoundResultItem[]) => void;
   onExitToMenu: () => void;
 }
@@ -78,6 +89,7 @@ export function Mode3Arena({
   onToggleSaveNote,
   onOpenSessionHistory,
   onRecordMastery,
+  onRecordWritingOutcome,
   onFinishSession,
   onExitToMenu,
 }: Mode3ArenaProps) {
@@ -469,7 +481,25 @@ export function Mode3Arena({
               kanjiChar={currentKanji.char}
               targetStrokes={currentKanji.strokes}
               initialShowGhost={false}
+              strictness="blind"
+              auraAccentHex="#d9a441"
+              auraSecondaryHex="#fef08a"
+              auraTier={3}
               onStrokeStatsChange={handleStrokeStatsChange}
+              onComplete={(summary) => {
+                const blindPass = !summary.usedGhost && summary.mistakes <= 2;
+                onRecordWritingOutcome?.({
+                  char: summary.kanjiChar,
+                  avgAccuracy: summary.avgAccuracy,
+                  mistakes: summary.mistakes,
+                  strictness: summary.usedGhost ? 'guided' : 'blind',
+                  xpEarned: summary.usedGhost ? 20 : 42,
+                  isClean: summary.mistakes === 0 && summary.avgAccuracy >= 76,
+                  sessionKind: summary.usedGhost ? 'practice_drill' : 'blind_exam',
+                  examPromptType: 'meaning',
+                  examPassed: blindPass,
+                });
+              }}
             />
 
             <button

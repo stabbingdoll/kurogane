@@ -274,6 +274,19 @@ export function createEmptyKanjiProgress(char: string): KanjiProgress {
     readingSeenCount: 0,
     readingCorrectCount: 0,
     readingWrongCount: 0,
+    writingSeenCount: 0,
+    writingDrillReps: 0,
+    writingCleanSolves: 0,
+    writingBlindSolves: 0,
+    writingBlindExamAttempts: 0,
+    writingBlindExamPasses: 0,
+    writingBlindFlawlessPasses: 0,
+    writingBlindMeaningPasses: 0,
+    writingBlindKanaPasses: 0,
+    writingBlindBestAccuracy: 0,
+    writingBestAccuracy: 0,
+    writingMistakeCount: 0,
+    writingLastAt: 0,
   };
 }
 
@@ -422,6 +435,31 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
     readingSeenCount: typeof raw.readingSeenCount === 'number' ? raw.readingSeenCount : 0,
     readingCorrectCount: typeof raw.readingCorrectCount === 'number' ? raw.readingCorrectCount : 0,
     readingWrongCount: typeof raw.readingWrongCount === 'number' ? raw.readingWrongCount : 0,
+    writingSeenCount: typeof raw.writingSeenCount === 'number' ? Math.max(0, raw.writingSeenCount) : 0,
+    writingDrillReps: typeof raw.writingDrillReps === 'number' ? Math.max(0, raw.writingDrillReps) : 0,
+    writingCleanSolves: typeof raw.writingCleanSolves === 'number' ? Math.max(0, raw.writingCleanSolves) : 0,
+    writingBlindSolves: typeof raw.writingBlindSolves === 'number' ? Math.max(0, raw.writingBlindSolves) : 0,
+    writingBlindExamAttempts:
+      typeof raw.writingBlindExamAttempts === 'number' ? Math.max(0, raw.writingBlindExamAttempts) : 0,
+    writingBlindExamPasses:
+      typeof raw.writingBlindExamPasses === 'number' ? Math.max(0, raw.writingBlindExamPasses) : 0,
+    writingBlindFlawlessPasses:
+      typeof raw.writingBlindFlawlessPasses === 'number' ? Math.max(0, raw.writingBlindFlawlessPasses) : 0,
+    writingBlindMeaningPasses:
+      typeof raw.writingBlindMeaningPasses === 'number' ? Math.max(0, raw.writingBlindMeaningPasses) : 0,
+    writingBlindKanaPasses:
+      typeof raw.writingBlindKanaPasses === 'number' ? Math.max(0, raw.writingBlindKanaPasses) : 0,
+    writingBlindBestAccuracy:
+      typeof raw.writingBlindBestAccuracy === 'number'
+        ? Math.max(0, Math.min(100, Math.round(raw.writingBlindBestAccuracy)))
+        : 0,
+    writingBestAccuracy:
+      typeof raw.writingBestAccuracy === 'number'
+        ? Math.max(0, Math.min(100, Math.round(raw.writingBestAccuracy)))
+        : 0,
+    writingMistakeCount:
+      typeof raw.writingMistakeCount === 'number' ? Math.max(0, raw.writingMistakeCount) : 0,
+    writingLastAt: typeof raw.writingLastAt === 'number' ? Math.max(0, raw.writingLastAt) : 0,
   };
 }
 
@@ -2104,5 +2142,105 @@ export function applyMode25ReverseOutcome(
       [params.targetChar]: updatedKanji,
     },
     mode2WordMemory: nextWordMemory,
+  };
+}
+
+/**
+ * Records a KanjiVG calligraphy outcome:
+ * - 'practice_drill': Repetitive Japanese-style workbook grind (Guided / Ghost / Start-Dot).
+ *   Builds `writingDrillReps` & Exam Readiness, awards Practice XP, NEVER awakens Sumi Aura!
+ * - 'blind_exam': Totally Blind Kanken Graduation Exam (Meaning-only or Hiragana-only, zero guides,
+ *   3-strike limit). Passing graduates the kanji and awakens/evolves Rank III Sumi 「墨流」 Aura!
+ */
+export function applyWritingDojoOutcome(
+  save: PlayerSaveData,
+  params: {
+    char: string;
+    avgAccuracy: number;
+    mistakes: number;
+    strictness: 'guided' | 'ghost' | 'start_dot' | 'blind';
+    xpEarned: number;
+    isClean: boolean;
+    /** Defaults to 'practice_drill' so non-exam traces NEVER awaken Sumi Aura by accident */
+    sessionKind?: 'practice_drill' | 'blind_exam';
+    examPromptType?: 'meaning' | 'hiragana';
+    examPassed?: boolean;
+    nowMs?: number;
+  }
+): PlayerSaveData {
+  const now = params.nowMs ?? Date.now();
+  const prev = normalizeKanjiProgress(params.char, save.progress[params.char]);
+  const cleanAccuracy = Math.max(0, Math.min(100, Math.round(params.avgAccuracy)));
+  const safeMistakes = Math.max(0, Math.round(params.mistakes));
+  const sessionKind = params.sessionKind ?? 'practice_drill';
+  const isBlindExam = sessionKind === 'blind_exam' && params.strictness === 'blind';
+  const passedBlindExam = Boolean(
+    isBlindExam &&
+      (params.examPassed !== undefined ? params.examPassed : safeMistakes <= 2 && cleanAccuracy >= 74)
+  );
+  const failedBlindExam = isBlindExam && !passedBlindExam;
+  const isCleanSolve = !failedBlindExam && Boolean(params.isClean || (safeMistakes === 0 && cleanAccuracy >= 76));
+  const isFlawlessBlindExam = passedBlindExam && safeMistakes === 0 && cleanAccuracy >= 82;
+  const usedGuide = !isBlindExam;
+
+  const { dailyStreak, activeDate } = computeNextDailyStreak(
+    save.lastActiveDate,
+    save.dailyStreak,
+    now
+  );
+
+  const xpDelta = failedBlindExam
+    ? 0
+    : applyRankXpBonus(Math.max(0, Math.round(params.xpEarned)), save.totalXp, 'forge');
+
+  const updated: KanjiProgress = {
+    ...prev,
+    writingSeenCount: (prev.writingSeenCount ?? 0) + 1,
+    writingDrillReps: (prev.writingDrillReps ?? 0) + (isBlindExam ? 0 : 1),
+    writingCleanSolves: (prev.writingCleanSolves ?? 0) + (isCleanSolve ? 1 : 0),
+    writingBlindSolves: (prev.writingBlindSolves ?? 0) + (passedBlindExam ? 1 : 0),
+    writingBlindExamAttempts: (prev.writingBlindExamAttempts ?? 0) + (isBlindExam ? 1 : 0),
+    writingBlindExamPasses: (prev.writingBlindExamPasses ?? 0) + (passedBlindExam ? 1 : 0),
+    writingBlindFlawlessPasses:
+      (prev.writingBlindFlawlessPasses ?? 0) + (isFlawlessBlindExam ? 1 : 0),
+    writingBlindMeaningPasses:
+      (prev.writingBlindMeaningPasses ?? 0) +
+      (passedBlindExam && params.examPromptType === 'meaning' ? 1 : 0),
+    writingBlindKanaPasses:
+      (prev.writingBlindKanaPasses ?? 0) +
+      (passedBlindExam && params.examPromptType === 'hiragana' ? 1 : 0),
+    writingBlindBestAccuracy: passedBlindExam
+      ? Math.max(prev.writingBlindBestAccuracy ?? 0, cleanAccuracy)
+      : prev.writingBlindBestAccuracy ?? 0,
+    writingBestAccuracy: failedBlindExam
+      ? prev.writingBestAccuracy ?? 0
+      : Math.max(prev.writingBestAccuracy ?? 0, cleanAccuracy),
+    writingMistakeCount: (prev.writingMistakeCount ?? 0) + safeMistakes,
+    writingLastAt: now,
+    kanjiXp: prev.kanjiXp + xpDelta,
+    lastSeenAt: now,
+    viterbiHistory: appendViterbiObs(prev, {
+      timestamp: now,
+      mode: 'writing',
+      correct: !failedBlindExam,
+      wrongAttempts: Math.min(3, safeMistakes),
+      lost: failedBlindExam,
+      usedHint: usedGuide,
+      paceRatio: isFlawlessBlindExam ? 0.74 : passedBlindExam ? 0.86 : isCleanSolve ? 1.0 : 1.25,
+      choiceCount: 64,
+      isHardCrucible: isBlindExam,
+      stabilityDaysSnapshot: prev.mode1FsrsStabilityDays,
+    }),
+  };
+
+  return {
+    ...save,
+    totalXp: save.totalXp + xpDelta,
+    dailyStreak,
+    lastActiveDate: activeDate,
+    progress: {
+      ...save.progress,
+      [params.char]: updated,
+    },
   };
 }

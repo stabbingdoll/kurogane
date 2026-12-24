@@ -34,6 +34,7 @@ const MODE_LABELS: Record<GameMode, { label: string; color: string }> = {
   mode2_5: { label: 'Mode 2.5 · Reverse', color: '#a855f7' },
   specialized: { label: 'Specialized Rescue', color: '#f59e0b' },
   mode3: { label: 'Mode 3 · Kiwami', color: '#f5d076' },
+  fude_dojo: { label: 'Mode 4 · Fude Dojo', color: '#e63946' },
 };
 
 function gradeAccent(grade?: string): string {

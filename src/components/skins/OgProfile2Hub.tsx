@@ -10,6 +10,7 @@ import {
   History,
   Layers,
   Lock,
+  PenTool,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -411,19 +412,19 @@ export function OgProfile2Hub({
         </div>
       )}
 
-      {/* Main Split Workspace: Stage Selector (Left) + Stage Mode Deck (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      {/* Main Split Workspace: Stage Selector (Left) + Sticky Stage Mode Deck (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: 6 Balanced Official Jōyō Stages + ★ Frontier Bonus */}
         <div className="lg:col-span-5 flex flex-col gap-2" role="tablist" aria-label="Difficulty stages">
           <div className="flex items-center justify-between gap-2 text-xs text-[#8f99ad]">
-            <span>Choose any stage ({ALL_KANJI.length.toLocaleString()} Kanji · 6 Jōyō + ★ Frontier)</span>
+            <span className="truncate">Stages · {ALL_KANJI.length.toLocaleString()} Kanji (6 Jōyō + ★)</span>
             <button
               type="button"
               data-testid="profile2-browse-stage-kanji"
               onClick={() => onOpenCodex(null, 'kanji', selectedStage)}
-              className="text-[11px] font-mono text-[#7dd3fc] hover:text-white hover:underline whitespace-nowrap cursor-pointer"
+              className="text-[11px] font-mono text-[#7dd3fc] hover:text-white hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Browse {STAGE_METADATA[selectedStage].shortCode} Kanji ↗
+              Browse {STAGE_METADATA[selectedStage].shortCode} ↗
             </button>
           </div>
 
@@ -445,7 +446,7 @@ export function OgProfile2Hub({
                 aria-selected={isSelected}
                 data-testid={`profile2-stage-btn-${st}`}
                 onClick={() => handleStagePress(st)}
-                className={`squircle-card squircle-card-interactive relative w-full p-4 text-left cursor-pointer ${
+                className={`squircle-card squircle-card-interactive relative w-full p-3.5 text-left cursor-pointer ${
                   isSelected ? 'opacity-100' : 'opacity-85 hover:opacity-100'
                 }`}
               >
@@ -479,32 +480,32 @@ export function OgProfile2Hub({
                       : ''
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-baseline gap-2">
-                        <span className="font-[var(--font-display)] text-base font-semibold text-white whitespace-nowrap">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span className="font-[var(--font-display)] text-[15px] font-semibold text-white">
                           {meta.title}
                         </span>
-                        <span className="font-[var(--font-jp)] text-xs text-[#8d98ad] whitespace-nowrap" lang="ja">
+                        <span className="font-[var(--font-jp)] text-[11px] text-[#8d98ad]" lang="ja">
                           {meta.japaneseTitle}
                         </span>
                       </div>
-                      <p className="text-xs text-[#9aa5ba] mt-0.5 leading-snug">{meta.subtitle}</p>
+                      <p className="text-[11.5px] text-[#9aa5ba] mt-0.5 leading-snug line-clamp-2">{meta.subtitle}</p>
                     </div>
 
-                    <span className="font-mono tabular-nums text-xs text-[#cfd6e3] shrink-0">
+                    <span className="font-mono tabular-nums text-[11px] text-[#cfd6e3] shrink-0 pt-0.5">
                       {stats.total} kanji
                     </span>
                   </div>
 
-                  <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#8994a9]">
-                    <span>{meta.strokeProfile}</span>
-                    <span className="font-mono tabular-nums text-[#cfd6e3]">
+                  <div className="mt-2 pt-1.5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[10.5px] text-[#8994a9]">
+                    <span className="truncate">{meta.strokeProfile}</span>
+                    <span className="font-mono tabular-nums text-[#cfd6e3] shrink-0">
                       {stats.acquainted}/{stats.total} acq · {meta.mode1ChoiceCount} opt
                     </span>
                   </div>
 
-                  <div className="mt-2 h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                  <div className="mt-1.5 h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{
@@ -519,12 +520,12 @@ export function OgProfile2Hub({
           })}
         </div>
 
-        {/* Right: Selected Stage Training Deck (Modes 1, 2, 2.5, 3) */}
-        <div className="relative lg:col-span-7 squircle-panel p-5 sm:p-6 flex flex-col justify-between gap-4">
+        {/* Right: Sticky Organized Stage Training Deck (Core Forge + 2×2 Symmetrical Mode Grid) */}
+        <div className="relative lg:col-span-7 lg:sticky lg:top-5 squircle-panel p-5 sm:p-6 flex flex-col gap-4">
           <GlowingEffect targetId="stage-deck" targetLabel="Main Stage Panel" />
 
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08]">
-            <div>
+            <div className="min-w-0">
               <div className="text-xs text-[#9aa5ba]">
                 {stageMeta.strokeProfile} · {activeStats.total} Kanji
               </div>
@@ -533,7 +534,7 @@ export function OgProfile2Hub({
               </h2>
             </div>
 
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/[0.10] bg-white/[0.03] text-[11px] font-mono tabular-nums text-[#a1a1aa]">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/[0.10] bg-white/[0.03] text-[11px] font-mono tabular-nums text-[#a1a1aa] shrink-0">
               <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: stageMeta.accentHex }} />
               <span>
                 {activeStats.seen}/{activeStats.total} seen ·{' '}
@@ -542,65 +543,89 @@ export function OgProfile2Hub({
             </div>
           </div>
 
-          {/* MODE 1: Primary Entry CTA (Opens Full Customizable Pre-Game Setup!) */}
-          <FlameHoverCard
-            targetId="mode-1"
-            targetLabel="Mode 1 · Meaning"
-            className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#e05246]/30 p-4 sm:p-5"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Flame className="w-4 h-4 text-[#e05246] shrink-0" />
-                  <h3 className="font-[var(--font-display)] text-base sm:text-lg font-semibold text-white whitespace-nowrap">
-                    Mode 1 · Meaning Challenge
-                  </h3>
-                </div>
-                <p className="text-xs sm:text-sm text-[#9aa5ba] leading-relaxed">
-                  Customizable FSRS adaptive sessions with Hick–Hyman speed par, 6–16 choice scaling, real S–F grading, and the{' '}
-                  <span className="text-[#f5d076] font-medium">Golden Active Recall Forge</span>.
-                </p>
-                <div className="text-xs text-[#7c869b] pt-0.5 font-mono tabular-nums">
-                  {activeStats.seen} / {activeStats.total} seen · customizable rounds, grid &amp; difficulty
-                </div>
-              </div>
-
-              <FlameButton
-                text="Start Mode 1"
-                dataStart
-                targetId="btn-start-mode1"
-                targetLabel="Start Mode 1 Button"
-                onClick={() => {
-                  playSound('modeLaunch');
-                  onStartMode(selectedStage, 'mode1', stageMeta.defaultRounds);
-                }}
-              />
+          {/* SECTION 1: CORE FORGE (Mode 1 Primary Hero Card) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.16em] text-[#7c869b] px-0.5">
+              <span>Core Recognition &amp; かな Forge</span>
+              <span className="tabular-nums text-[#9aa5ba]">
+                {activeStats.seen}/{activeStats.total} seen
+              </span>
             </div>
-          </FlameHoverCard>
 
-          {/* MODE 2.0 & MODE 2.5 — Full Mouse-Following Hover Light + Per-Element Dev Editing! */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <FlameHoverCard
-              targetId="mode-2"
-              targetLabel="Mode 2.0 · Living Context"
-              className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#7dd3fc]/22 p-4"
+              targetId="mode-1"
+              targetLabel="Mode 1 · Meaning"
+              className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#e05246]/30 p-4 sm:p-5"
             >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
-                    <Layers className="w-4 h-4 text-[#7dd3fc] shrink-0" />
-                    Mode 2.0 · Living Context
-                  </h3>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <Flame className="w-4 h-4 text-[#e05246] shrink-0" />
+                    <h3 className="font-[var(--font-display)] text-base sm:text-lg font-semibold text-white">
+                      Mode 1 · Kanji &amp; かな Forge
+                    </h3>
+                  </div>
+                  <p className="text-xs sm:text-[13px] text-[#9aa5ba] leading-relaxed">
+                    Adaptive FSRS sessions with English &amp; Hiragana reading tracks, Hick–Hyman speed par, Ai.ri coaching, and the{' '}
+                    <span className="text-[#f5d076] font-medium">Golden Active Recall Forge</span>.
+                  </p>
                 </div>
-                <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  Bishoujo story sentences with adaptive difficulty, baseline-to-VN scaling, Type-Bar Promotion Trials, and Mode-2-exclusive Auras.
-                </p>
-                <div className="text-[11px] text-[#8fa4c6] mt-2 font-mono tabular-nums">
-                  {mode2SolvedWordCount} solved · {ALL_STARTER_WORDS.length.toLocaleString()} bishoujo words · {globalStats.acquainted} Mode 1 kanji synced
+
+                <div className="shrink-0">
+                  <FlameButton
+                    text="Start Mode 1"
+                    dataStart
+                    targetId="btn-start-mode1"
+                    targetLabel="Start Mode 1 Button"
+                    onClick={() => {
+                      playSound('modeLaunch');
+                      onStartMode(selectedStage, 'mode1', stageMeta.defaultRounds);
+                    }}
+                  />
                 </div>
               </div>
+            </FlameHoverCard>
+          </div>
 
-              <div className="flex items-center gap-2">
+          {/* SECTION 2: LIVING CONTEXT & REVERSE RECALL (Symmetrical 2-Col Row) */}
+          <div className="space-y-2">
+            <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#7c869b] px-0.5">
+              Living Context &amp; Bishoujo Worlds
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+              <FlameHoverCard
+                targetId="mode-2"
+                targetLabel="Mode 2.0 · Living Context"
+                className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#7dd3fc]/22 p-4 h-full"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 min-w-0">
+                      <Layers className="w-4 h-4 text-[#7dd3fc] shrink-0" />
+                      <span className="truncate">Mode 2.0 · Context</span>
+                    </h3>
+                    <button
+                      type="button"
+                      data-testid="launch-mode2-worlds-btn"
+                      onClick={() => {
+                        playSound('uiClick');
+                        onOpenMode2Workspace('worlds');
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[#f5d076]/35 text-[10.5px] font-mono font-semibold text-[#f5d076] shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Compass className="w-3 h-3 shrink-0" />
+                      <span>Worlds</span>
+                    </button>
+                  </div>
+                  <p className="text-xs text-[#9aa5ba] leading-relaxed">
+                    Bishoujo story sentences with adaptive difficulty, Type-Bar Promotion Trials, and Mode-2 Auras.
+                  </p>
+                  <div className="text-[11px] text-[#8fa4c6] font-mono tabular-nums">
+                    {mode2SolvedWordCount} solved · {ALL_STARTER_WORDS.length.toLocaleString()} words · {globalStats.acquainted} synced
+                  </div>
+                </div>
+
                 <FlameInteractiveTile
                   pill
                   track2D={false}
@@ -612,134 +637,177 @@ export function OgProfile2Hub({
                     playSound('modeLaunch');
                     onOpenMode2Workspace('play');
                   }}
-                  wrapperClassName="flex-1 min-w-0"
-                  className="w-full py-2.5 px-3.5 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+                  wrapperClassName="w-full"
+                  className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
                 >
                   <span>Play Mode 2.0</span>
                 </FlameInteractiveTile>
+              </FlameHoverCard>
 
-                <FlameInteractiveTile
-                  pill
-                  track2D={false}
-                  data-testid="launch-mode2-worlds-btn"
-                  data-sfx="custom"
-                  targetId="btn-worlds"
-                  targetLabel="Worlds Button"
-                  onClick={() => {
-                    playSound('uiClick');
-                    onOpenMode2Workspace('worlds');
-                  }}
-                  wrapperClassName="shrink-0"
-                  className="py-2.5 px-3.5 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
-                >
-                  <Compass className="w-3.5 h-3.5 text-[#f5d076] shrink-0" />
-                  <span>Worlds</span>
-                </FlameInteractiveTile>
-              </div>
-            </FlameHoverCard>
-
-            <FlameHoverCard
-              targetId="mode-25"
-              targetLabel="Mode 2.5 · Reverse Match"
-              className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#22d3ee]/22 p-4"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
-                    <Sparkles className="w-4 h-4 text-[#22d3ee] shrink-0" />
-                    Mode 2.5 · Reverse Match
-                  </h3>
-                </div>
-                <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  Match a standalone kanji back to your earned bishoujo sentences, summon companion hints, and awaken Resonance Echo.
-                </p>
-                <div className="text-[11px] text-[#7bc7d4] mt-2 font-mono tabular-nums">
-                  {earnedMode25Count > 0
-                    ? `${earnedMode25Count} earned sentence${earnedMode25Count === 1 ? '' : 's'} ready`
-                    : 'Solve a Mode 2.0 sentence to start earning reverse cards'}
-                </div>
-              </div>
-
-              <FlameInteractiveTile
-                pill
-                track2D={false}
-                data-testid="launch-mode25-btn"
-                data-sfx="custom"
-                targetId="btn-play-mode25"
-                targetLabel="Play Mode 2.5 Button"
-                onClick={() => {
-                  playSound('modeLaunch');
-                  onOpenMode2Workspace('mode25');
-                }}
-                wrapperClassName="w-full"
-                className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+              <FlameHoverCard
+                targetId="mode-25"
+                targetLabel="Mode 2.5 · Reverse Match"
+                className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#22d3ee]/22 p-4 h-full"
               >
-                <span>Play Mode 2.5</span>
-              </FlameInteractiveTile>
-            </FlameHoverCard>
-          </div>
-
-          {/* MODE 3: KIWAMI MASTERY CRUCIBLE */}
-          <FlameHoverCard
-            targetId="mode-3"
-            targetLabel="Mode 3 · Kiwami Trial"
-            className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#d9a441]/30 p-4 sm:p-5"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Award className="w-4 h-4 text-[#d9a441] shrink-0" />
-                  <h3 className="font-[var(--font-display)] text-[15px] sm:text-base font-semibold text-[#f3cf7c] whitespace-nowrap">
-                    Mode 3 · Kiwami Mastery Trial 「極」
-                  </h3>
-                  {!mode3Unlocked && <Lock className="w-3.5 h-3.5 text-[#8d98ad] shrink-0" />}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 min-w-0">
+                      <Sparkles className="w-4 h-4 text-[#22d3ee] shrink-0" />
+                      <span className="truncate">Mode 2.5 · Reverse</span>
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-full bg-[#22d3ee]/12 border border-[#22d3ee]/30 text-[10px] font-mono text-[#7dd3fc] tabular-nums shrink-0">
+                      {earnedMode25Count} ready
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#9aa5ba] leading-relaxed">
+                    Match standalone kanji back to earned bishoujo sentences, summon hints, and awaken Resonance Echo.
+                  </p>
+                  <div className="text-[11px] text-[#7bc7d4] font-mono tabular-nums">
+                    {earnedMode25Count > 0
+                      ? `${earnedMode25Count} earned sentence${earnedMode25Count === 1 ? '' : 's'} queued`
+                      : 'Solve a Mode 2.0 sentence to earn cards'}
+                  </div>
                 </div>
-                <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                  3-phase crucible testing multi-pronunciation Reading Shifts, Stroke Craft accuracy, and Zero-Aid Synthesis. Triggers after ≥85% in Mode 1 &amp; ≥80% across Mode 2 sentences.
-                </p>
-                <div data-testid="mode3-eligibility-summary" className="text-[11px] text-[#9a8d6b] pt-0.5 font-mono tabular-nums">
-                  {allEligibleSealed
-                    ? `All eligible kanji sealed · ${activeStats.mastered} mastered`
-                    : mode3Unlocked
-                      ? `${activeStats.unsealedEligible} unsealed eligible · ${activeStats.mastered} mastered`
-                      : 'Reach ≥85% avg (3× right) in Mode 1 & ≥80% across 2 sentences in Mode 2'}
-                </div>
-              </div>
 
-              {mode3Unlocked ? (
                 <FlameInteractiveTile
                   pill
                   track2D={false}
-                  data-testid="enter-mode3-btn"
+                  data-testid="launch-mode25-btn"
                   data-sfx="custom"
-                  targetId="btn-enter-mode3"
-                  targetLabel="Enter Kiwami Trial Button"
+                  targetId="btn-play-mode25"
+                  targetLabel="Play Mode 2.5 Button"
                   onClick={() => {
                     playSound('modeLaunch');
-                    onStartMode(
-                      selectedStage,
-                      'mode3',
-                      Math.min(5, allEligibleSealed ? activeStats.mode3Ready : activeStats.unsealedEligible)
-                    );
+                    onOpenMode2Workspace('mode25');
                   }}
-                  wrapperClassName="shrink-0"
-                  className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+                  wrapperClassName="w-full"
+                  className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
                 >
-                  <span>{allEligibleSealed ? 'Replay Mastered Trial' : 'Enter Kiwami Trial'}</span>
+                  <span>Play Mode 2.5</span>
                 </FlameInteractiveTile>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="enter-mode3-btn"
-                  disabled
-                  className="relative squircle-btn px-5 py-2.5 text-xs font-semibold bg-[#232836] text-[#c7d0e0] opacity-40 whitespace-nowrap shrink-0 cursor-default"
-                >
-                  <GlowingEffect targetId="btn-enter-mode3" targetLabel="Enter Kiwami Trial Button" />
-                  Locked
-                </button>
-              )}
+              </FlameHoverCard>
             </div>
-          </FlameHoverCard>
+          </div>
+
+          {/* SECTION 3: MASTERY & CALLIGRAPHY ARENAS (Symmetrical 2-Col Row: Mode 3 & Mode 4!) */}
+          <div className="space-y-2">
+            <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#7c869b] px-0.5">
+              Mastery Trials &amp; Calligraphy Dojo
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+              {/* MODE 3: KIWAMI MASTERY CRUCIBLE */}
+              <FlameHoverCard
+                targetId="mode-3"
+                targetLabel="Mode 3 · Kiwami Trial"
+                className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#d9a441]/30 p-4 h-full"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-[#f3cf7c] flex items-center gap-1.5 min-w-0">
+                      <Award className="w-4 h-4 text-[#d9a441] shrink-0" />
+                      <span className="truncate">Mode 3 · Kiwami 「極」</span>
+                    </h3>
+                    {!mode3Unlocked ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.10] text-[10px] font-mono text-[#8d98ad] shrink-0">
+                        <Lock className="w-2.5 h-2.5" />
+                        Locked
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-[#d9a441]/15 border border-[#d9a441]/40 text-[10px] font-mono text-[#f5d076] shrink-0">
+                        {activeStats.mastered} sealed
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#9aa5ba] leading-relaxed">
+                    3-phase endgame trial testing Reading Shifts, Blind Stroke Craft, and Zero-Aid Synthesis.
+                  </p>
+                  <div data-testid="mode3-eligibility-summary" className="text-[11px] text-[#9a8d6b] font-mono tabular-nums">
+                    {allEligibleSealed
+                      ? `All eligible kanji sealed · ${activeStats.mastered} mastered`
+                      : mode3Unlocked
+                        ? `${activeStats.unsealedEligible} eligible · ${activeStats.mastered} mastered`
+                        : 'Requires ≥85% Mode 1 & ≥80% Mode 2'}
+                  </div>
+                </div>
+
+                {mode3Unlocked ? (
+                  <FlameInteractiveTile
+                    pill
+                    track2D={false}
+                    data-testid="enter-mode3-btn"
+                    data-sfx="custom"
+                    targetId="btn-enter-mode3"
+                    targetLabel="Enter Kiwami Trial Button"
+                    onClick={() => {
+                      playSound('modeLaunch');
+                      onStartMode(
+                        selectedStage,
+                        'mode3',
+                        Math.min(5, allEligibleSealed ? activeStats.mode3Ready : activeStats.unsealedEligible)
+                      );
+                    }}
+                    wrapperClassName="w-full"
+                    className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+                  >
+                    <span>{allEligibleSealed ? 'Replay Kiwami Trial' : 'Enter Kiwami Trial'}</span>
+                  </FlameInteractiveTile>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="enter-mode3-btn"
+                    disabled
+                    className="relative squircle-btn w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider bg-[#232836] text-[#c7d0e0] opacity-40 whitespace-nowrap cursor-default"
+                  >
+                    <GlowingEffect targetId="btn-enter-mode3" targetLabel="Enter Kiwami Trial Button" />
+                    Locked
+                  </button>
+                )}
+              </FlameHoverCard>
+
+              {/* MODE 4: FUDE CALLIGRAPHY DOJO 「筆道場」 */}
+              <FlameHoverCard
+                targetId="mode-4-fude-dojo"
+                targetLabel="Mode 4 · Fude Calligraphy Dojo"
+                className="profile2-outline-box rounded-[18px] bg-[#131722] border border-[#e63946]/35 p-4 h-full"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-[#fecaca] flex items-center gap-1.5 min-w-0">
+                      <PenTool className="w-4 h-4 text-[#e63946] shrink-0" />
+                      <span className="truncate">Mode 4 · Fude Dojo</span>
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-full bg-[#e63946]/18 border border-[#e63946]/40 text-[10px] font-mono text-[#fda4af] shrink-0">
+                      Sumi 墨流
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#9aa5ba] leading-relaxed">
+                    Verified Japanese KanjiVG stroke-order grind, Guided → Blind recall ladder, and Endless mode.
+                  </p>
+                  <div className="text-[11px] text-[#e8a3aa] font-mono tabular-nums">
+                    2,227 kanji vectors · Awakens Rank III Sumi Aura
+                  </div>
+                </div>
+
+                <FlameInteractiveTile
+                  pill
+                  track2D={false}
+                  data-testid="enter-fude-dojo-btn"
+                  data-sfx="custom"
+                  targetId="btn-enter-fude-dojo"
+                  targetLabel="Enter Fude Dojo Button"
+                  onClick={() => {
+                    playSound('modeLaunch');
+                    onStartMode(selectedStage, 'fude_dojo', 10);
+                  }}
+                  wrapperClassName="w-full"
+                  className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+                >
+                  <span>Enter Fude Dojo 筆</span>
+                </FlameInteractiveTile>
+              </FlameHoverCard>
+            </div>
+          </div>
         </div>
       </div>
 
