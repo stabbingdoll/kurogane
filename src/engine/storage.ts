@@ -9,6 +9,7 @@ import {
   Mode2AttemptSnapshot,
   Mode2WordMemory,
   PlayerSaveData,
+  SavedAiriNote,
   SessionRecord,
   StageNumber,
 } from '../types/kanji';
@@ -171,6 +172,10 @@ export function createEmptySaveData(): PlayerSaveData {
     roundCounter: 0,
     mode2WordMemory: {},
     airiMemory: createDefaultAiriMemory(),
+    crucibleBadges: [],
+    survivalRuns: 0,
+    survivalClears: 0,
+    savedAiriNotes: [],
   };
 }
 
@@ -262,6 +267,13 @@ export function createEmptyKanjiProgress(char: string): KanjiProgress {
     mode1FsrsDifficulty: MODE2_PSYCHOMETRIC_CONFIG.initialDifficulty,
     mode1LastLossAt: 0,
     viterbiHistory: [],
+    missedMeanings: [],
+    masteredReadings: [],
+    missedReadings: [],
+    masteredHiraganaWords: [],
+    readingSeenCount: 0,
+    readingCorrectCount: 0,
+    readingWrongCount: 0,
   };
 }
 
@@ -397,6 +409,19 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
     viterbiHistory: Array.isArray(raw.viterbiHistory)
       ? raw.viterbiHistory.slice(-MAX_VITERBI_HISTORY)
       : [],
+    missedMeanings: Array.isArray(raw.missedMeanings) ? raw.missedMeanings : [],
+    masteredReadings: Array.isArray(raw.masteredReadings)
+      ? raw.masteredReadings
+      : Array.isArray(raw.typedReadings)
+        ? [...raw.typedReadings]
+        : [],
+    missedReadings: Array.isArray(raw.missedReadings) ? raw.missedReadings : [],
+    masteredHiraganaWords: Array.isArray(raw.masteredHiraganaWords)
+      ? raw.masteredHiraganaWords
+      : [],
+    readingSeenCount: typeof raw.readingSeenCount === 'number' ? raw.readingSeenCount : 0,
+    readingCorrectCount: typeof raw.readingCorrectCount === 'number' ? raw.readingCorrectCount : 0,
+    readingWrongCount: typeof raw.readingWrongCount === 'number' ? raw.readingWrongCount : 0,
   };
 }
 
@@ -461,7 +486,9 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
       parsed.lastPlayedStage === 2 ||
       parsed.lastPlayedStage === 3 ||
       parsed.lastPlayedStage === 4 ||
-      parsed.lastPlayedStage === 5
+      parsed.lastPlayedStage === 5 ||
+      parsed.lastPlayedStage === 6 ||
+      parsed.lastPlayedStage === 7
         ? parsed.lastPlayedStage
         : 1,
     totalXp: typeof parsed.totalXp === 'number' ? parsed.totalXp : inferredXp,
@@ -476,6 +503,25 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
           : 0,
     mode2WordMemory,
     airiMemory: normalizeAiriMemory(parsed.airiMemory),
+    crucibleBadges: Array.isArray(parsed.crucibleBadges)
+      ? Array.from(new Set(parsed.crucibleBadges.filter((b): b is string => typeof b === 'string')))
+      : [],
+    survivalRuns: typeof parsed.survivalRuns === 'number' ? parsed.survivalRuns : 0,
+    survivalClears: typeof parsed.survivalClears === 'number' ? parsed.survivalClears : 0,
+    savedAiriNotes: Array.isArray(parsed.savedAiriNotes)
+      ? parsed.savedAiriNotes
+          .filter(
+            (n): n is SavedAiriNote =>
+              Boolean(
+                n &&
+                  typeof n === 'object' &&
+                  typeof n.id === 'string' &&
+                  typeof n.char === 'string' &&
+                  typeof n.text === 'string'
+              )
+          )
+          .slice(0, 300)
+      : [],
   };
 }
 
@@ -519,6 +565,10 @@ export function applyMode1Outcome(
     isHardCrucible?: boolean;
     xpEarned?: number;
     testedMeanings?: string[];
+    promptType?: 'english' | 'hiragana';
+    lockedCorrectTargets?: string[];
+    missedTargets?: string[];
+    masteredHiraganaWordKeys?: string[];
     nowMs?: number;
   }
 ): PlayerSaveData {
@@ -550,14 +600,83 @@ export function applyMode1Outcome(
     params.wrongAttempts >= 2 || isLost ? Math.max(prev.historicalStrugglePeak, 2) : 0
   );
 
-  // Track mastered meaning nuances when solved cleanly
+  // Track mastered & missed facets individually (both English meanings AND Hiragana readings/words!)
+  const isHiraganaPrompt = params.promptType === 'hiragana';
   const masteredMeanings = [...prev.masteredMeanings];
-  if (solved && params.wrongAttempts === 0 && params.testedMeanings) {
-    const existingLower = new Set(masteredMeanings.map((m) => m.toLowerCase()));
-    for (const m of params.testedMeanings) {
-      if (!existingLower.has(m.toLowerCase())) {
-        existingLower.add(m.toLowerCase());
-        masteredMeanings.push(m);
+  let missedMeanings = [...(prev.missedMeanings ?? [])];
+  const masteredReadings = [...(prev.masteredReadings ?? [])];
+  let missedReadings = [...(prev.missedReadings ?? [])];
+  const masteredHiraganaWords = [...(prev.masteredHiraganaWords ?? [])];
+
+  const lockedList =
+    params.lockedCorrectTargets && params.lockedCorrectTargets.length > 0
+      ? params.lockedCorrectTargets
+      : solved && params.wrongAttempts === 0
+        ? (params.testedMeanings ?? [])
+        : [];
+  const missedList =
+    params.missedTargets && params.missedTargets.length > 0
+      ? params.missedTargets
+      : isLost
+        ? (params.testedMeanings ?? [])
+        : [];
+
+  if (isHiraganaPrompt) {
+    // Credit every cleanly locked hiragana reading/word (even on partial multi-reading cards!)
+    const existingRead = new Set(masteredReadings.map((r) => r.trim()));
+    if (params.wrongAttempts === 0 || (lockedList.length > 0 && !isLost)) {
+      for (const r of lockedList) {
+        const clean = r.trim();
+        if (clean && !existingRead.has(clean)) {
+          existingRead.add(clean);
+          masteredReadings.push(clean);
+        }
+        missedReadings = missedReadings.filter((m) => m.trim() !== clean);
+      }
+      if (params.masteredHiraganaWordKeys && params.masteredHiraganaWordKeys.length > 0) {
+        const existingWords = new Set(masteredHiraganaWords);
+        for (const w of params.masteredHiraganaWordKeys) {
+          const cleanW = w.trim();
+          if (cleanW && !existingWords.has(cleanW)) {
+            existingWords.add(cleanW);
+            masteredHiraganaWords.push(cleanW);
+          }
+        }
+      }
+    }
+    // Log specifically missed/unlocked readings so Version Blindspot Tracker catches them!
+    if (missedList.length > 0) {
+      const existingMiss = new Set(missedReadings.map((m) => m.trim()));
+      for (const r of missedList) {
+        const clean = r.trim();
+        if (clean && !existingMiss.has(clean)) {
+          existingMiss.add(clean);
+          missedReadings.push(clean);
+        }
+      }
+    }
+  } else {
+    // English meanings: credit cleanly locked meanings (even on partial multi-meaning rounds!)
+    const existingLower = new Set(masteredMeanings.map((m) => m.toLowerCase().trim()));
+    if (params.wrongAttempts === 0 || (lockedList.length > 0 && !isLost)) {
+      for (const m of lockedList) {
+        const key = m.toLowerCase().trim();
+        if (key && !existingLower.has(key)) {
+          existingLower.add(key);
+          masteredMeanings.push(m);
+        }
+        missedMeanings = missedMeanings.filter((mm) => mm.toLowerCase().trim() !== key);
+      }
+    }
+    // Log specifically missed/unlocked meanings so partial-meaning blindspots are tracked!
+    if (missedList.length > 0) {
+      const existingMissLower = new Set(missedMeanings.map((mm) => mm.toLowerCase().trim()));
+      for (const m of missedList) {
+        const key = m.toLowerCase().trim();
+        if (key && !existingMissLower.has(key)) {
+          existingMissLower.add(key);
+          missedMeanings.push(m);
+        }
       }
     }
   }
@@ -605,6 +724,14 @@ export function applyMode1Outcome(
     fastSolveCount: prev.fastSolveCount + (isFastSnap ? 1 : 0),
     kanjiXp: prev.kanjiXp + xpDelta,
     masteredMeanings,
+    missedMeanings,
+    masteredReadings,
+    missedReadings,
+    masteredHiraganaWords,
+    readingSeenCount: (prev.readingSeenCount ?? 0) + (isHiraganaPrompt ? 1 : 0),
+    readingCorrectCount: (prev.readingCorrectCount ?? 0) + (isHiraganaPrompt && solved ? 1 : 0),
+    readingWrongCount:
+      (prev.readingWrongCount ?? 0) + (isHiraganaPrompt ? params.wrongAttempts : 0),
     sameDayRepeatCount,
     lastRepeatDate: solved ? today : prev.lastRepeatDate,
     mode1LossCount: (prev.mode1LossCount ?? 0) + (isLost ? 1 : 0),
@@ -669,6 +796,16 @@ export function applyForgeEntryOutcome(
       ? [...prev.typedReadings, params.canonicalId]
       : prev.typedReadings;
 
+  const masteredReadings =
+    params.kind === 'reading' && !(prev.masteredReadings ?? []).includes(params.canonicalId)
+      ? [...(prev.masteredReadings ?? []), params.canonicalId]
+      : (prev.masteredReadings ?? []);
+
+  const missedReadings =
+    params.kind === 'reading'
+      ? (prev.missedReadings ?? []).filter((r) => r.trim() !== params.canonicalId.trim())
+      : (prev.missedReadings ?? []);
+
   const typedWordIds =
     params.kind === 'word' && !prev.typedWordIds.includes(params.canonicalId)
       ? [...prev.typedWordIds, params.canonicalId]
@@ -695,6 +832,8 @@ export function applyForgeEntryOutcome(
     kanjiXp: prev.kanjiXp + xpDelta,
     typedReadings,
     typedWordIds,
+    masteredReadings,
+    missedReadings,
     forgePerfectEntries: prev.forgePerfectEntries + (params.isPerfectScript ? 1 : 0),
     lastForgeRound: save.roundCounter,
     lastForgeAt: now,
@@ -1078,6 +1217,11 @@ export function applySessionCompletion(
     partialCreditCount?: number;
     kanjiHighlights?: AiriSessionKanjiHighlight[];
     airiDebrief?: AiriDebriefSnapshot;
+    survivalMode?: boolean;
+    survivalCleared?: boolean;
+    survivalLivesLeft?: number;
+    survivalMaxLives?: number;
+    crucibleBadgesEarned?: string[];
     nowMs?: number;
   }
 ): PlayerSaveData {
@@ -1107,7 +1251,18 @@ export function applySessionCompletion(
       ? { kanjiHighlights: params.kanjiHighlights.slice(0, 20) }
       : {}),
     ...(params.airiDebrief ? { airiDebrief: params.airiDebrief } : {}),
+    ...(params.survivalMode ? { survivalMode: true } : {}),
+    ...(typeof params.survivalCleared === 'boolean' ? { survivalCleared: params.survivalCleared } : {}),
+    ...(typeof params.survivalLivesLeft === 'number' ? { survivalLivesLeft: params.survivalLivesLeft } : {}),
+    ...(typeof params.survivalMaxLives === 'number' ? { survivalMaxLives: params.survivalMaxLives } : {}),
+    ...(Array.isArray(params.crucibleBadgesEarned) && params.crucibleBadgesEarned.length > 0
+      ? { crucibleBadgesEarned: params.crucibleBadgesEarned }
+      : {}),
   };
+
+  const mergedBadges = Array.from(
+    new Set([...(save.crucibleBadges ?? []), ...(params.crucibleBadgesEarned ?? [])])
+  );
 
   return {
     ...save,
@@ -1115,6 +1270,10 @@ export function applySessionCompletion(
     totalSessionsCompleted: save.totalSessionsCompleted + 1,
     roundCounter: save.roundCounter + 1,
     sessions: [record, ...save.sessions].slice(0, 120),
+    crucibleBadges: mergedBadges,
+    survivalRuns: (save.survivalRuns ?? 0) + (params.survivalMode ? 1 : 0),
+    survivalClears:
+      (save.survivalClears ?? 0) + (params.survivalMode && params.survivalCleared ? 1 : 0),
     airiMemory: {
       ...prevAiri,
       lateNightSessions: prevAiri.lateNightSessions + (isLateNight ? 1 : 0),
@@ -1134,6 +1293,52 @@ export function setAiriPreferredOutfit(
       ...prev,
       preferredOutfit: outfit,
     },
+  };
+}
+
+/**
+ * Toggles a favorite Ai.ri Deep Hint or Ask-Ai.ri reply inside PlayerSaveData.savedAiriNotes
+ * so learners can revisit standout explanations directly in the Kanji Codex & Lexicon.
+ */
+export function toggleSavedAiriNote(
+  save: PlayerSaveData,
+  note: Omit<SavedAiriNote, 'id' | 'savedAt'> & { id?: string; savedAt?: number }
+): PlayerSaveData {
+  const existing = Array.isArray(save.savedAiriNotes) ? save.savedAiriNotes : [];
+  const normText = note.text.trim();
+  const matchIdx = existing.findIndex(
+    (item) =>
+      (note.id && item.id === note.id) ||
+      (item.char === note.char && item.text.trim() === normText)
+  );
+  if (matchIdx >= 0) {
+    return {
+      ...save,
+      savedAiriNotes: existing.filter((_, i) => i !== matchIdx),
+    };
+  }
+  const created: SavedAiriNote = {
+    id: note.id || `note_${note.char}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    char: note.char,
+    meaning: note.meaning,
+    kind: note.kind,
+    jpLead: note.jpLead,
+    text: normText,
+    ...(note.questionAsked ? { questionAsked: note.questionAsked } : {}),
+    ...(note.modelLabel ? { modelLabel: note.modelLabel } : {}),
+    savedAt: note.savedAt ?? Date.now(),
+  };
+  return {
+    ...save,
+    savedAiriNotes: [created, ...existing].slice(0, 300),
+  };
+}
+
+export function removeSavedAiriNote(save: PlayerSaveData, noteId: string): PlayerSaveData {
+  const existing = Array.isArray(save.savedAiriNotes) ? save.savedAiriNotes : [];
+  return {
+    ...save,
+    savedAiriNotes: existing.filter((n) => n.id !== noteId),
   };
 }
 
@@ -1638,6 +1843,12 @@ export function applyMode2PromotionGateResult(
   const nextTypedReadings = params.typedReading
     ? addUnique(prevKanji.typedReadings, params.typedReading)
     : prevKanji.typedReadings;
+  const nextMasteredReadings = params.typedReading
+    ? addUnique(prevKanji.masteredReadings ?? [], params.typedReading)
+    : (prevKanji.masteredReadings ?? []);
+  const nextMissedReadings = params.typedReading
+    ? (prevKanji.missedReadings ?? []).filter((r) => r.trim() !== params.typedReading?.trim())
+    : (prevKanji.missedReadings ?? []);
   const nextTypedWords = params.typedWord
     ? addUnique(prevKanji.typedWordIds, params.typedWord)
     : prevKanji.typedWordIds;
@@ -1650,6 +1861,8 @@ export function applyMode2PromotionGateResult(
     mode2PromotionTestsPassed: (prevKanji.mode2PromotionTestsPassed ?? 0) + 1,
     kanjiXp: prevKanji.kanjiXp + promotionBurstXp,
     typedReadings: nextTypedReadings,
+    masteredReadings: nextMasteredReadings,
+    missedReadings: nextMissedReadings,
     typedWordIds: nextTypedWords,
     lastSeenAt: now,
     viterbiHistory: appendViterbiObs(prevKanji, {

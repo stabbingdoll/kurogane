@@ -720,6 +720,97 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         }
 
         // ---------------------------------------------------------------------
+        // LAYER 2C-2: RANK II TSUKIYOMI 「月読」 — LUNAR CRESCENT + ACOUSTIC RIPPLES
+        // Shimmering indigo-silver crescent arc & radiating Japanese reading ripples!
+        // ---------------------------------------------------------------------
+        if (tl.tsukiyomi >= 0.85 && p.tuning.foilAndMotes > 0.04) {
+          const tAmt = Math.min(1, (tl.tsukiyomi - 0.6) / 3.4) * p.tuning.foilAndMotes;
+          const moonX = cx + ptr.curX * p.width * 0.08;
+          const moonY = cy + ptr.curY * p.height * 0.06;
+
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          // 2-3 pulsing acoustic sound-wave rings expanding softly behind the Kanji
+          const waveCount = p.compact ? 2 : 3;
+          for (let wi = 0; wi < waveCount; wi++) {
+            const frac = ((a.phase * 0.24 + wi / waveCount) % 1);
+            const r = p.width * (0.16 + frac * 0.34);
+            const alpha = (1 - frac) * 0.42 * tAmt;
+            ctx.strokeStyle =
+              wi % 2 === 0
+                ? `rgba(165, 243, 252, ${alpha.toFixed(3)})`
+                : `rgba(129, 140, 248, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = p.compact ? 0.9 : 1.5;
+            ctx.beginPath();
+            ctx.arc(moonX, moonY, r, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // Luminous silver-indigo crescent arc framing the upper-right horizon (T2+)
+          if (tl.tsukiyomi >= 1.8) {
+            const arcR = p.width * 0.35;
+            const arcAmt = Math.min(1, (tl.tsukiyomi - 1.5) / 2.5) * tAmt;
+            ctx.strokeStyle = `rgba(224, 231, 255, ${(0.72 * arcAmt).toFixed(3)})`;
+            ctx.lineWidth = p.compact ? 1.4 : 2.4;
+            ctx.shadowColor = '#818cf8';
+            ctx.shadowBlur = p.compact ? 6 : 14;
+            ctx.beginPath();
+            ctx.arc(moonX, moonY, arcR, -Math.PI * 0.68 + ptr.curX * 0.18, Math.PI * 0.18 + ptr.curX * 0.18);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // ---------------------------------------------------------------------
+        // LAYER 2C-3: RANK IV KOTODAMA 「言霊」 — OPALESCENT PEARL SHEEN + SPIRIT MOTES
+        // Mother-of-pearl jade-ivory refraction celebrating zero-English-crutch mastery!
+        // ---------------------------------------------------------------------
+        if (tl.kotodama >= 0.85 && p.tuning.metallicReflection > 0.04) {
+          const kAmt = Math.min(1.15, ((tl.kotodama - 0.5) / 3.5) * p.tuning.metallicReflection);
+          const shift = (ptr.curX * 0.6 + ptr.curY * 0.35) * p.width;
+
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          // Mother-of-pearl diagonal opalescent light ribbon (jade -> ivory -> warm gold pearl)
+          const pearlGrad = ctx.createLinearGradient(
+            -p.width * 0.25 + shift,
+            0,
+            p.width * 1.15 + shift,
+            p.height
+          );
+          pearlGrad.addColorStop(0.0, 'rgba(0,0,0,0)');
+          pearlGrad.addColorStop(0.28, `rgba(45, 212, 191, ${(0.24 * kAmt).toFixed(3)})`);
+          pearlGrad.addColorStop(0.46, `rgba(254, 249, 195, ${(0.36 * kAmt).toFixed(3)})`);
+          pearlGrad.addColorStop(0.54, `rgba(255, 255, 255, ${(0.44 * kAmt).toFixed(3)})`);
+          pearlGrad.addColorStop(0.68, `rgba(94, 234, 212, ${(0.26 * kAmt).toFixed(3)})`);
+          pearlGrad.addColorStop(1.0, 'rgba(0,0,0,0)');
+          ctx.fillStyle = pearlGrad;
+          ctx.fillRect(0, 0, p.width, p.height);
+
+          // Delicate ascending spirit motes (言霊 embers)
+          if (p.tuning.foilAndMotes > 0.05) {
+            const moteCount = Math.round((p.compact ? 5 : 14) * p.tuning.foilAndMotes * Math.min(1, kAmt));
+            for (let i = 0; i < moteCount; i++) {
+              const s = i * 29.3;
+              const mx = ((Math.sin(s + a.phase * 0.45) * 0.5 + 0.5) * 0.82 + 0.09) * p.width;
+              const my = ((1 - ((a.phase * (0.14 + (i % 3) * 0.04) + i * 0.19) % 1)) * 0.88 + 0.06) * p.height;
+              const pulse = 0.4 + 0.6 * Math.sin(a.phase * 2.8 + s);
+              const r = Math.max(0.5, (p.compact ? 1.0 : 1.8) * pulse);
+              ctx.fillStyle =
+                i % 2 === 0
+                  ? `rgba(254, 249, 195, ${(0.85 * pulse * Math.min(1, kAmt)).toFixed(3)})`
+                  : `rgba(94, 234, 212, ${(0.82 * pulse * Math.min(1, kAmt)).toFixed(3)})`;
+              ctx.shadowColor = '#2dd4bf';
+              ctx.shadowBlur = p.compact ? 4 : 9;
+              ctx.beginPath();
+              ctx.arc(mx, my, r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+
+        // ---------------------------------------------------------------------
         // LAYER 2D: RANK III ECLIPSE — PITCH-BLACK OBSIDIAN + 24K GOLD VEINS & RING!
         // ---------------------------------------------------------------------
         if (tl.eclipse >= 1.2) {

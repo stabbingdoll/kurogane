@@ -13,15 +13,20 @@ import {
 } from '../data/characterWorlds/characterWorlds';
 import { EXPANSION_KANJI_LIST, getUnifiedKanjiSummary } from '../data/expansionKanji';
 import { getBishoujoSceneHint } from '../data/hints/mode2BishoujoHints';
-import { ALL_KANJI } from '../data/kanjiCatalog';
+import { ALL_KANJI, KANJI_BY_CHAR, KANJI_BY_STAGE } from '../data/kanjiCatalog';
+import { getLexiconForKanji } from '../data/lexiconIndex';
 import { StarterCharacterId } from '../data/characterWorlds/sceneManifest';
 import {
   KanjiAuraProfile,
+  KanjiCategory,
+  KanjiEntry,
   KanjiProgress,
   Mode2HintLockState,
   Mode2WordMemory,
   PlayerSaveData,
+  StageNumber,
 } from '../types/kanji';
+import { extractKanjiChars, kanaToRomaji } from '../utils/japanese';
 import { evaluateKanjiAuras } from './auras';
 import { type Aura2KanjiEvaluation, evaluateLiveKanjiAura2 } from './aura2Engine';
 import { CONDENSED_ESSENCES, getMaxTier } from './auraEssencePrototype';
@@ -1002,25 +1007,31 @@ function resolveCardForMemory(
   );
   if (curated) return curated;
 
-  // Otherwise build from character word bank in O(1)
+  // Otherwise build from character word bank in O(1) (forcing targetChar so Mode 2.5 matches!)
   const entry = getWordEntryByKey(memory.characterId, memory.word);
   if (entry) {
-    return buildCharacterWordMode2Card(entry, 1, r2LiveKeys);
+    return buildCharacterWordMode2Card(
+      { ...entry, forcedTargetChar: memory.targetChar },
+      1,
+      r2LiveKeys
+    );
   }
 
-  // Fallback minimal synthesis
+  // Fallback synthesis for Full Jōyō Mode 2 memories (covers all 2,227 kanji seamlessly!)
+  const wordKanji = extractKanjiChars(memory.word);
   const synthetic: CharacterWordEntry = {
     id: `m25-${memory.wordKey}`,
     characterId: memory.characterId,
     word: memory.word,
     reading: memory.reading,
-    romaji: memory.reading,
+    romaji: kanaToRomaji(memory.reading),
     meaning: memory.meaning,
-    pillar: memory.pillar,
+    pillar: memory.pillar || 'daily',
     tier: 'C',
-    kanjiChars: [memory.targetChar],
+    kanjiChars: wordKanji.length > 0 ? wordKanji : [memory.targetChar],
     baseKanjiCount: 1,
     expansionKanjiCount: 0,
+    forcedTargetChar: memory.targetChar,
   };
   return buildCharacterWordMode2Card(synthetic, 1, r2LiveKeys);
 }
@@ -1145,7 +1156,9 @@ export function buildMode25ContainedQueue(
   rng: () => number = Math.random
 ): Mode2WordMemory[] {
   const earned = getEligibleMode25Memories(save).filter((m) =>
-    bishoujoFilter === 'all' ? true : m.characterId === bishoujoFilter
+    bishoujoFilter === 'all' || bishoujoFilter === 'full_joyo'
+      ? true
+      : m.characterId === bishoujoFilter
   );
   if (earned.length === 0) return [];
 
@@ -1187,7 +1200,7 @@ export function buildMode25ContainedQueue(
 // =============================================================================
 
 export type Mode2SessionDifficulty = 'guided' | 'adaptive' | 'hard';
-export type Mode2HeroineFilter = 'all' | StarterCharacterId;
+export type Mode2HeroineFilter = 'all' | StarterCharacterId | 'full_joyo';
 export type Mode2OptionCount = 12 | 18;
 
 export interface Mode2SessionConfig {
@@ -1195,6 +1208,8 @@ export interface Mode2SessionConfig {
   difficulty: Mode2SessionDifficulty;
   optionCount: Mode2OptionCount;
   heroineFilter: Mode2HeroineFilter;
+  /** Optional Stage I–V filter used when heroineFilter === 'full_joyo' (0 = All Stages) */
+  joyoStageFilter?: StageNumber | 0;
   tone: BetaTone;
   autoHiragana: boolean;
   smartChunking: boolean;
@@ -1262,11 +1277,176 @@ export const DEFAULT_MODE2_SESSION_CONFIG: Mode2SessionConfig = {
   difficulty: 'adaptive',
   optionCount: 12,
   heroineFilter: 'all',
+  joyoStageFilter: 0,
   tone: 'casual',
   autoHiragana: false,
   smartChunking: false,
   showRomaji: true,
 };
+
+function mapKanjiCategoryToHostHeroine(category: KanjiCategory): {
+  characterId: StarterCharacterId;
+  pillar: string;
+} {
+  switch (category) {
+    case 'Nature & Time':
+      return { characterId: 'kuroha', pillar: 'seasons' };
+    case 'Society & World':
+      return { characterId: 'kuroha', pillar: 'etiquette' };
+    case 'People & Body':
+    case 'Emotion & Mind':
+      return { characterId: 'hina', pillar: 'school' };
+    case 'Anime & Action':
+      return { characterId: 'shiori', pillar: 'retro' };
+    case 'Fantasy & Sci-Fi':
+      return { characterId: 'shiori', pillar: 'stem' };
+    case 'Motion & Craft':
+      return { characterId: 'hina', pillar: 'city' };
+    case 'Daily Life':
+    default:
+      return { characterId: 'kuroha', pillar: 'daily' };
+  }
+}
+
+/**
+ * Builds up to `maxEntries` authentic Mode 2 `CharacterWordEntry` cards for ANY of the
+ * 2,227 kanji in Kurogane (using existing heroine words first, then verified catalog
+ * examples and the 7,101-word Lexicon index). Guarantees EVERY Jōyō & Frontier kanji can
+ * be trained in Mode 2, graduate to Mode 2.5, unlock Mode 3 Kiwami, and evolve Aura 2.0
+ * Sakura, Quasar T3–T5, Singularity, and Celestial Secret-Rare Holo!
+ */
+export function buildJoyoWordEntriesForKanji(
+  char: string,
+  maxEntries: number = 2
+): CharacterWordEntry[] {
+  const kanji = KANJI_BY_CHAR[char];
+  if (!kanji) return [];
+
+  const out: CharacterWordEntry[] = [];
+  const seenWords = new Set<string>();
+
+  // 1. Prefer existing curated heroine word entries that contain this kanji
+  const starterMatches = ALL_STARTER_WORDS.filter((w) => w.kanjiChars.includes(char));
+  for (const w of starterMatches) {
+    if (out.length >= maxEntries) break;
+    if (seenWords.has(w.word)) continue;
+    seenWords.add(w.word);
+    out.push({ ...w, forcedTargetChar: char });
+  }
+
+  // 2. Synthesize authentic Mode 2 entries from the kanji's verified examples + Lexicon
+  const host = mapKanjiCategoryToHostHeroine(kanji.category);
+  const candidates: Array<{ word: string; reading: string; meaning: string }> = [
+    ...kanji.examples.map((ex) => ({
+      word: ex.word,
+      reading: ex.reading,
+      meaning: ex.english,
+    })),
+    ...getLexiconForKanji(char).map((lx) => ({
+      word: lx.word,
+      reading: lx.reading,
+      meaning: lx.meaning,
+    })),
+  ];
+
+  for (let i = 0; i < candidates.length && out.length < maxEntries; i++) {
+    const c = candidates[i];
+    if (!c.word || !c.word.includes(char) || !c.reading || seenWords.has(c.word)) continue;
+    seenWords.add(c.word);
+    const kChars = extractKanjiChars(c.word);
+    out.push({
+      id: `joyo_m2_${kanji.id}_${i}_${c.word}`,
+      characterId: host.characterId,
+      word: c.word,
+      reading: c.reading,
+      romaji: kanaToRomaji(c.reading),
+      meaning: c.meaning,
+      pillar: host.pillar,
+      tier: kanji.stage <= 2 ? 'U' : kanji.stage <= 4 ? 'C' : 'S',
+      kanjiChars: kChars.length > 0 ? kChars : [char],
+      baseKanjiCount: kanji.isJoyo !== false ? 1 : 0,
+      expansionKanjiCount: kanji.stage === 7 ? 1 : 0,
+      forcedTargetChar: char,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Builds a smart-prioritized Mode 2.0 session queue drawn from ALL 2,227 Jōyō & Frontier kanji
+ * (optionally filtered to Stage I–V). Prioritizes:
+ *   1. Failing / shaky kanji needing contextual redemption,
+ *   2. Mode-1 Acquainted & Known kanji that still need Mode 2 solves to unlock Mode 3 Kiwami,
+ *   3. Mode-1 Seen kanji ready for contextual anchoring,
+ *   4. Fresh kanji from the chosen Stage / full Jōyō catalog.
+ */
+export function buildMode2FullJoyoQueue(
+  save: PlayerSaveData,
+  roundCount: number,
+  stageFilter: StageNumber | 0 = 0,
+  rng: () => number = Math.random
+): CharacterWordEntry[] {
+  const pool: KanjiEntry[] =
+    stageFilter && stageFilter >= 1 && stageFilter <= 7
+      ? KANJI_BY_STAGE[stageFilter]
+      : ALL_KANJI;
+  if (pool.length === 0) return [];
+
+  const desired = Math.max(1, Math.min(roundCount, pool.length * 2));
+  const scored = pool.map((k) => {
+    const p = save.progress[k.char];
+    const psycho = evaluateKanjiPsychometrics(p);
+    const known = isKanjiAcquainted(p);
+    const m2Solved = p?.solvedSentenceIds?.length ?? 0;
+
+    let priority = 10;
+    if (psycho.status === 'failing') {
+      priority = 180;
+    } else if (psycho.status === 'shaky' && psycho.lossCount > 0) {
+      priority = 155;
+    } else if (known && m2Solved < 2) {
+      // Top progression priority: Mode-1-acquainted kanji needing 2 Mode 2 clears for Mode 3 Kiwami!
+      priority = 140 + (m2Solved === 1 ? 10 : 0);
+    } else if (p && p.seenCount > 0 && m2Solved === 0) {
+      priority = 110;
+    } else if (known && m2Solved >= 2) {
+      priority = 65;
+    } else {
+      // Light natural frequency preference when starting fresh
+      priority = 20 + Math.max(0, 15 - k.stage * 2);
+    }
+
+    // Small random jitter so consecutive runs stay varied
+    return { kanji: k, priority: priority + rng() * 14 };
+  });
+
+  scored.sort((a, b) => b.priority - a.priority);
+
+  const out: CharacterWordEntry[] = [];
+  const usedWords = new Set<string>();
+  const windowSize = Math.min(scored.length, Math.max(desired + 8, Math.round(desired * 1.8)));
+  const candidates = fisherYatesShuffle(scored.slice(0, windowSize), rng);
+
+  for (const item of candidates) {
+    if (out.length >= desired) break;
+    const entries = buildJoyoWordEntriesForKanji(item.kanji.char, 2);
+    // Prefer an entry whose word hasn't been mastered in Mode 2 yet
+    const picked =
+      entries.find((e) => {
+        if (usedWords.has(e.word)) return false;
+        const mem = save.mode2WordMemory?.[makeMode2WordKey(e.characterId, e.word)];
+        return !mem || mem.cleanSolves < 2;
+      }) ?? entries.find((e) => !usedWords.has(e.word));
+
+    if (picked) {
+      usedWords.add(picked.word);
+      out.push(picked);
+    }
+  }
+
+  return out;
+}
 
 let cachedUnifiedChoicePool: BetaChoiceOption[] | null = null;
 
@@ -1351,7 +1531,7 @@ export function buildRandomizedMode2Choices(
     }
   }
 
-  // 2. Fill remaining slots up to desiredCount with randomly sampled distinct kanji from the 1,410+ pool
+  // 2. Fill remaining slots up to desiredCount with randomly sampled distinct kanji from the 2,227+ pool
   const pool = getUnifiedMode2ChoicePool();
   const maxAttempts = pool.length * 2;
   let attempts = 0;

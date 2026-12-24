@@ -50,6 +50,8 @@ export interface CharacterWordEntry {
   kanjiChars: string[];
   baseKanjiCount: number;
   expansionKanjiCount: number;
+  /** Optional explicit kanji to blank when synthesizing Full Jōyō Mode 2 / 2.5 cards */
+  forcedTargetChar?: string;
 }
 
 export interface CharacterPillarSpec {
@@ -325,7 +327,11 @@ export function getFrontierCatalogSummary() {
   ]);
   const baseUsed = [...starterUnion].filter((c) => isBaseCoreKanji(c)).length;
   const expansionUsed = [...starterUnion].filter((c) => !isBaseCoreKanji(c)).length;
-  const totalRegisteredKanji = FRONTIER_TARGETS.baseCoreKanji + EXPANSION_KANJI_LIST.length;
+  const totalRegisteredKanji = ALL_KANJI.length;
+  const joyoCompleteCount = Math.max(
+    0,
+    ALL_KANJI.length - FRONTIER_TARGETS.baseCoreKanji - EXPANSION_KANJI_LIST.length
+  );
   const totalStarterScenes =
     ALL_STARTER_SCENES.shiori.length +
     ALL_STARTER_SCENES.kuroha.length +
@@ -338,6 +344,7 @@ export function getFrontierCatalogSummary() {
   return {
     baseCoreKanji: FRONTIER_TARGETS.baseCoreKanji,
     registeredExpansionKanji: EXPANSION_KANJI_LIST.length,
+    joyoCompleteCount,
     totalRegisteredKanji,
     targetFrontierKanji: FRONTIER_TARGETS.targetFrontierKanji,
     starterUniqueKanjiUnion: starterUnion.size,
@@ -660,12 +667,14 @@ export function buildCharacterWordMode2Card(
 ): BetaMode2Card {
   const profile = STARTER_CHARACTER_WORLDS[entry.characterId];
   // Prefer a hand-crafted scene-matched Mode 2 card in Tier 2 (full dialogue) when available
+  // (only if it blanks the requested forcedTargetChar when specified)
   const curatedMatch =
     sentenceTier === 2
       ? BETA_MODE2_CARDS.find(
           (c) =>
             c.speakerName.toLowerCase() === profile.name.toLowerCase() &&
-            c.featuredWord === entry.word
+            c.featuredWord === entry.word &&
+            (!entry.forcedTargetChar || c.targetChar === entry.forcedTargetChar)
         )
       : undefined;
   if (curatedMatch && !r2LiveKeys?.size) {
@@ -689,9 +698,13 @@ export function buildCharacterWordMode2Card(
     entry.pillar
   );
 
-  // Choose the target kanji (prefer an expansion kanji if present to highlight the 2.5k+ frontier!)
+  // Choose the target kanji: honor explicit forcedTargetChar first (Full Jōyō Mode 2/2.5),
+  // otherwise prefer an expansion kanji if present to highlight the frontier!
   const kanjiChars = entry.kanjiChars;
   const targetChar =
+    (entry.forcedTargetChar && entry.word.includes(entry.forcedTargetChar)
+      ? entry.forcedTargetChar
+      : null) ||
     kanjiChars.find((ch) => Boolean(EXPANSION_KANJI_BY_CHAR[ch])) ||
     kanjiChars[0] ||
     entry.word[0];

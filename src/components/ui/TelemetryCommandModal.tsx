@@ -14,6 +14,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { ALL_KANJI } from '../../data/kanjiCatalog';
 import { useColorMode } from '../../engine/colorMode';
 import {
   deriveSessionGrade,
@@ -544,7 +545,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className={`text-[10px] font-mono uppercase tracking-[0.16em] ${mutedText}`}>
-                    Stage I–V Coverage · Click a Stage to Train It
+                    Stage I–VI + ★ Frontier Coverage · Click a Stage to Train It
                   </span>
                   <button
                     type="button"
@@ -554,7 +555,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                     }}
                     className="text-xs font-semibold text-[#38bdf8] hover:underline cursor-pointer"
                   >
-                    Open Full 1,410 Kanji Atlas ↗
+                    Open Full {ALL_KANJI.length.toLocaleString()} Kanji Atlas ↗
                   </button>
                 </div>
 

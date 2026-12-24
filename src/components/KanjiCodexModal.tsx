@@ -1,24 +1,34 @@
 import { useMemo, useState } from 'react';
-import { Award, BookMarked, Brain, Languages, Search, Sparkles, X } from 'lucide-react';
-import { ALL_KANJI, getKanjiByChar, STAGE_METADATA } from '../data/kanjiCatalog';
+import { Award, Bookmark, BookMarked, Brain, Languages, Search, Sparkles, Trash2, Volume2, X } from 'lucide-react';
+import {
+  ALL_KANJI,
+  getKanjiByChar,
+  STAGE_METADATA,
+  STAGE_ORDER,
+} from '../data/kanjiCatalog';
 import {
   ALL_LEXICON_ENTRIES,
   getLexiconForKanji,
+  getLexiconForStage,
   LEXICON_DOMAIN_COUNTS,
   LEXICON_TOTAL_COUNT,
 } from '../data/lexiconIndex';
 import { buildContextSentence, getUnifiedReadings } from '../data/sentenceEngine';
+import { getAiriSpriteUrl } from '../engine/airiFormula';
+import { POS_TAG_META, summarizeTargetPosTags } from '../engine/airi/airiTacticalEconomy';
 import {
   AURA2_CLASS_SPECS,
   evaluateLiveKanjiAura2,
   loadAura2CardTuning,
 } from '../engine/aura2Engine';
 import {
+  CONDENSED_ESSENCE_ORDER,
   CONDENSED_ESSENCES,
   getMaxTier,
   PRESTIGE_RANK_GROUPS,
 } from '../engine/auraEssencePrototype';
 import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
+import { evaluateKanjiFacetProfile } from '../engine/kanjiFacetTracker';
 import {
   getMode1Average,
   getMode2Average,
@@ -26,22 +36,44 @@ import {
   isKanjiAcquainted,
   isKanjiMode3Eligible,
 } from '../engine/scoring';
-import { KanjiEntry, KanjiProgress, LexiconDomain, StageNumber } from '../types/kanji';
+import {
+  AiriMoodId,
+  AiriOutfitId,
+  JlptLevel,
+  KanjiEntry,
+  KanjiProgress,
+  LexiconDomain,
+  Mode2WordMemory,
+  SavedAiriNote,
+  StageNumber,
+} from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
+import { isJapaneseSpeechSupported, speakJapanese } from '../utils/japaneseSpeech';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
 import { StrokePracticePad } from './StrokePracticePad';
+import { renderWithBoostedKanji } from './ui/AiriCompanion';
+import { AiriPostCardAsk } from './ui/AiriPostCardAsk';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 
 interface KanjiCodexModalProps {
   progressMap: Record<string, KanjiProgress>;
   discoveredWordIds?: string[];
   initialSelectedChar?: string | null;
-  initialTab?: 'kanji' | 'lexicon';
+  initialTab?: 'kanji' | 'lexicon' | 'saved';
+  initialStageFilter?: StageNumber | 0;
+  airiOutfit?: AiriOutfitId;
+  mode2WordMemory?: Record<string, Mode2WordMemory>;
+  savedAiriNotes?: SavedAiriNote[];
+  onToggleSaveNote?: (
+    note: Omit<SavedAiriNote, 'id' | 'savedAt'> & { id?: string }
+  ) => void;
+  onRemoveSavedNote?: (noteId: string) => void;
+  onPracticeInMode2?: (char: string) => void;
   onClose: () => void;
 }
 
-type CodexTab = 'kanji' | 'lexicon';
-type StatusFilter = 'all' | 'evolved' | 'acquainted' | 'mastered' | 'unseen';
+type CodexTab = 'kanji' | 'lexicon' | 'saved';
+type StatusFilter = 'all' | 'gaps' | 'evolved' | 'acquainted' | 'mastered' | 'unseen';
 type LexiconFilter = 'all' | LexiconDomain | 'discovered';
 
 const DOMAIN_META: Record<LexiconDomain, { label: string; color: string }> = {
@@ -55,12 +87,22 @@ export function KanjiCodexModal({
   discoveredWordIds = [],
   initialSelectedChar = null,
   initialTab = 'kanji',
+  initialStageFilter = 0,
+  airiOutfit = 'tactical_operator',
+  mode2WordMemory,
+  savedAiriNotes = [],
+  onToggleSaveNote,
+  onRemoveSavedNote,
+  onPracticeInMode2,
   onClose,
 }: KanjiCodexModalProps) {
   const [activeTab, setActiveTab] = useState<CodexTab>(initialTab);
-  const [stageFilter, setStageFilter] = useState<StageNumber | 0>(0);
+  const [stageFilter, setStageFilter] = useState<StageNumber | 0>(initialStageFilter);
+  const [actFilter, setActFilter] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [jlptFilter, setJlptFilter] = useState<JlptLevel | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [query, setQuery] = useState('');
+  const [savedQuery, setSavedQuery] = useState('');
   const [selectedChar, setSelectedChar] = useState<string | null>(initialSelectedChar);
   const [showSentenceRomaji, setShowSentenceRomaji] = useState(true);
   const [visibleLimit, setVisibleLimit] = useState(64);
@@ -69,7 +111,30 @@ export function KanjiCodexModal({
   // Lexicon tab state
   const [lexiconQuery, setLexiconQuery] = useState('');
   const [lexiconDomain, setLexiconDomain] = useState<LexiconFilter>('all');
+  const [lexiconStageFilter, setLexiconStageFilter] = useState<StageNumber | 0>(initialStageFilter);
   const [lexiconLimit, setLexiconLimit] = useState(60);
+
+  const savedCharSet = useMemo(
+    () => new Set(savedAiriNotes.map((n) => n.char)),
+    [savedAiriNotes]
+  );
+
+  const selectedSavedNotes = useMemo(
+    () => (selectedChar ? savedAiriNotes.filter((n) => n.char === selectedChar) : []),
+    [savedAiriNotes, selectedChar]
+  );
+
+  const filteredSavedNotes = useMemo(() => {
+    const q = savedQuery.trim().toLowerCase();
+    if (!q) return savedAiriNotes;
+    return savedAiriNotes.filter(
+      (n) =>
+        n.char.includes(q) ||
+        n.meaning.toLowerCase().includes(q) ||
+        n.text.toLowerCase().includes(q) ||
+        (n.questionAsked ?? '').toLowerCase().includes(q)
+    );
+  }, [savedAiriNotes, savedQuery]);
 
   const discoveredSet = useMemo(() => new Set(discoveredWordIds), [discoveredWordIds]);
   const selectedKanji: KanjiEntry | null = selectedChar ? getKanjiByChar(selectedChar) ?? null : null;
@@ -89,13 +154,50 @@ export function KanjiCodexModal({
     [selectedKanji]
   );
 
+  const selectedFacetProfile = useMemo(
+    () =>
+      selectedKanji
+        ? evaluateKanjiFacetProfile(selectedKanji, progressMap[selectedKanji.char])
+        : null,
+    [selectedKanji, progressMap]
+  );
+
+  // Precompute evolved & version-gap kanji sets ONCE per progressMap so search keystrokes never re-scan 2,227!
+  const { evolvedCharSet, versionGapCharSet } = useMemo(() => {
+    const evolved = new Set<string>();
+    const gaps = new Set<string>();
+    for (const k of ALL_KANJI) {
+      const p = progressMap[k.char];
+      if (
+        !p ||
+        (p.seenCount === 0 &&
+          (p.readingSeenCount ?? 0) === 0 &&
+          (p.typedReadings?.length ?? 0) === 0 &&
+          p.mode2Attempts === 0 &&
+          p.mode3Attempts === 0)
+      ) {
+        continue;
+      }
+      if (evaluateLiveKanjiAura2(k.char, p).activeAuraCount > 0) {
+        evolved.add(k.char);
+      }
+      if (evaluateKanjiFacetProfile(k, p).hasVersionGap) {
+        gaps.add(k.char);
+      }
+    }
+    return { evolvedCharSet: evolved, versionGapCharSet: gaps };
+  }, [progressMap]);
+
   const filteredKanji = useMemo(() => {
     const q = query.trim().toLowerCase();
     return ALL_KANJI.filter((k) => {
       if (stageFilter !== 0 && k.stage !== stageFilter) return false;
+      if (stageFilter !== 0 && actFilter !== 0 && k.subChapter !== actFilter) return false;
+      if (jlptFilter !== 'all' && k.jlpt !== jlptFilter) return false;
       const p = progressMap[k.char];
-      if (statusFilter === 'unseen' && p && p.seenCount > 0) return false;
-      if (statusFilter === 'evolved' && evaluateLiveKanjiAura2(k.char, p).activeAuraCount === 0) return false;
+      if (statusFilter === 'unseen' && p && (p.seenCount > 0 || (p.readingSeenCount ?? 0) > 0)) return false;
+      if (statusFilter === 'gaps' && !versionGapCharSet.has(k.char)) return false;
+      if (statusFilter === 'evolved' && !evolvedCharSet.has(k.char)) return false;
       if (statusFilter === 'acquainted' && (!isKanjiAcquainted(p) || p?.mastered)) return false;
       if (statusFilter === 'mastered' && !p?.mastered) return false;
 
@@ -108,11 +210,13 @@ export function KanjiCodexModal({
       if (k.on.some((r) => r.includes(q) || kanaToRomaji(r).includes(q))) return true;
       return false;
     });
-  }, [stageFilter, statusFilter, query, progressMap]);
+  }, [stageFilter, actFilter, jlptFilter, statusFilter, query, progressMap, evolvedCharSet, versionGapCharSet]);
 
   const filteredLexicon = useMemo(() => {
     const q = lexiconQuery.trim().toLowerCase();
-    return ALL_LEXICON_ENTRIES.filter((entry) => {
+    const basePool =
+      lexiconStageFilter !== 0 ? getLexiconForStage(lexiconStageFilter) : ALL_LEXICON_ENTRIES;
+    return basePool.filter((entry) => {
       if (lexiconDomain === 'discovered' && !discoveredSet.has(entry.id)) return false;
       if (
         lexiconDomain !== 'all' &&
@@ -128,7 +232,7 @@ export function KanjiCodexModal({
       if (kanaToRomaji(entry.reading).toLowerCase().includes(q)) return true;
       return false;
     });
-  }, [lexiconQuery, lexiconDomain, discoveredSet]);
+  }, [lexiconQuery, lexiconDomain, lexiconStageFilter, discoveredSet]);
 
   const selectedSentences = useMemo(() => {
     if (!selectedKanji) return [];
@@ -159,14 +263,24 @@ export function KanjiCodexModal({
                 ? `Kanji Dossier · ${selectedKanji.char}`
                 : activeTab === 'lexicon'
                   ? `Manuscript Lexicon (${LEXICON_TOTAL_COUNT.toLocaleString()} Words)`
-                  : `${ALL_KANJI.length.toLocaleString()} Kanji Atlas`}
+                  : activeTab === 'saved'
+                    ? `Saved Ai.ri Notes (${savedAiriNotes.length})`
+                    : `${ALL_KANJI.length.toLocaleString()} Kanji Atlas`}
             </h2>
             <p className="text-xs text-[#8f99ad] mt-0.5">
               {selectedKanji
-                ? `${STAGE_METADATA[selectedKanji.stage].title} · ${selectedKanji.strokes} strokes · ${selectedKanji.jlpt} · Rank #${selectedKanji.freqRank}`
+                ? `${STAGE_METADATA[selectedKanji.stage].title}${selectedKanji.subChapter ? ` · Act ${selectedKanji.subChapter}` : ''} · ${selectedKanji.strokes} strokes · ${selectedKanji.jlpt} · ${
+                    selectedKanji.mextGrade && selectedKanji.mextGrade <= 6
+                      ? `MEXT G${selectedKanji.mextGrade}`
+                      : selectedKanji.isJoyo === false
+                        ? 'Frontier Bonus'
+                        : 'Jōyō'
+                  }${selectedKanji.freqRank <= 2501 ? ` · Freq #${selectedKanji.freqRank}` : ''}`
                 : activeTab === 'lexicon'
                   ? `${filteredLexicon.length.toLocaleString()} of ${LEXICON_TOTAL_COUNT.toLocaleString()} words · Daily (${LEXICON_DOMAIN_COUNTS.daily.toLocaleString()}), Shinto (${LEXICON_DOMAIN_COUNTS.shinto.toLocaleString()}), Anime (${LEXICON_DOMAIN_COUNTS.anime.toLocaleString()})`
-                  : `${filteredKanji.length.toLocaleString()} of ${ALL_KANJI.length.toLocaleString()} kanji shown · Click any character to inspect living auras, lexicon compounds & strokes`}
+                  : activeTab === 'saved'
+                    ? `Your bookmarked Deep Gemini hints & Ai.ri explanations (${filteredSavedNotes.length} shown) · Click any kanji to open its full Dossier`
+                    : `${filteredKanji.length.toLocaleString()} of ${ALL_KANJI.length.toLocaleString()} kanji shown · 6 Balanced Jōyō Stages (356 each) + ★ Frontier (91)`}
             </p>
           </div>
 
@@ -206,6 +320,21 @@ export function KanjiCodexModal({
                   <BookMarked className="w-3.5 h-3.5 text-[#f5d076]" />
                   <span>Lexicon ({LEXICON_TOTAL_COUNT.toLocaleString()})</span>
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'saved'}
+                  data-testid="codex-tab-saved"
+                  onClick={() => setActiveTab('saved')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-[10px] transition-colors whitespace-nowrap cursor-pointer ${
+                    activeTab === 'saved'
+                      ? 'bg-[#38bdf8]/20 text-[#bae6fd]'
+                      : 'text-[#8994a9] hover:text-white'
+                  }`}
+                >
+                  <Bookmark className="w-3.5 h-3.5 text-[#38bdf8]" />
+                  <span>Saved Notes ({savedAiriNotes.length})</span>
+                </button>
               </div>
             )}
 
@@ -215,7 +344,11 @@ export function KanjiCodexModal({
                 onClick={() => setSelectedChar(null)}
                 className="squircle-btn px-3.5 py-2 text-xs font-medium text-[#cfd6e3] bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 whitespace-nowrap cursor-pointer"
               >
-                {activeTab === 'lexicon' ? 'Back to Lexicon' : `All ${ALL_KANJI.length.toLocaleString()} Kanji`}
+                {activeTab === 'lexicon'
+                  ? 'Back to Lexicon'
+                  : activeTab === 'saved'
+                    ? 'Back to Saved Notes'
+                    : `All ${ALL_KANJI.length.toLocaleString()} Kanji`}
               </button>
             )}
             <button
@@ -325,8 +458,170 @@ export function KanjiCodexModal({
               </div>
             </div>
 
-            {/* Right: Live Viterbi HMM × Aura 2.0 5-Rank Dossier, Readings, Lexicon, Sentences */}
+            {/* Right: Ai.ri Personal Dossier + Live Viterbi HMM × Aura 2.0 5-Rank Dossier, Readings, Lexicon, Sentences */}
             <div className="lg:col-span-7 space-y-5">
+              {/* Project Ai.ri Personal Kanji Dossier & 1-Click Gemini Deep Breakdown */}
+              {(() => {
+                const p = progressMap[selectedKanji.char];
+                const posInfo = summarizeTargetPosTags(
+                  selectedKanji.allMeanings.slice(0, 4),
+                  selectedKanji
+                );
+                const sharedHits = mode2WordMemory
+                  ? Object.values(mode2WordMemory).filter(
+                      (m) => m.targetChar === selectedKanji.char && m.attempts > 0
+                    )
+                  : [];
+                const castNames = Array.from(
+                  new Set(
+                    sharedHits.map((m) =>
+                      m.characterId === 'kuroha'
+                        ? 'Kuroha'
+                        : m.characterId === 'shiori'
+                          ? 'Shiori'
+                          : 'Hina'
+                    )
+                  )
+                );
+                const mood: AiriMoodId = p?.mastered
+                  ? 'sparkle_surge'
+                  : (p?.consecutiveFailures ?? 0) >= 2
+                    ? 'solemn_vow'
+                    : !p || p.seenCount === 0
+                      ? 'curious_tilt'
+                      : sharedHits.length > 0
+                        ? 'shared_memory'
+                        : 'idle_deadpan';
+                const airiLine = p?.mastered
+                  ? `「${selectedKanji.char}」 carries your Kiwami Seal. Stability is locked; ask below only if you want rare nuance comparisons.`
+                  : !p || p.seenCount === 0
+                    ? `Unseen vessel 「${selectedKanji.char}」 (${selectedKanji.meaning}). ${posInfo.summaryLine}`
+                    : `Logged ${p.seenCount} encounter${p.seenCount === 1 ? '' : 's'} on 「${selectedKanji.char}」 (${getMode1Average(p)}% Mode 1 avg). ${posInfo.summaryLine}${
+                        castNames.length > 0
+                          ? ` Also met in Mode 2 with ${castNames.join(', ')}.`
+                          : ''
+                      }`;
+                return (
+                  <div
+                    data-testid="codex-airi-dossier"
+                    className="squircle-card border border-[#38bdf8]/28 bg-[#070b14]/92 p-4 space-y-3"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <img
+                        src={getAiriSpriteUrl(airiOutfit, mood)}
+                        alt="Ai.ri Codex dossier chibi"
+                        className="w-16 h-16 object-contain shrink-0 airi-anim-idle"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="font-[var(--font-jp)] text-xs font-semibold text-white"
+                            lang="ja"
+                          >
+                            白神 アイリ · Kanji Dossier
+                          </span>
+                          {posInfo.tags.map((tag) => {
+                            const meta = POS_TAG_META[tag];
+                            return (
+                              <span
+                                key={tag}
+                                className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-semibold border ${meta.bgClass} ${meta.borderClass}`}
+                                style={{ color: meta.colorHex }}
+                              >
+                                {meta.shortLabel}
+                              </span>
+                            );
+                          })}
+                          {onPracticeInMode2 && (
+                            <button
+                              type="button"
+                              data-testid="codex-practice-mode2-btn"
+                              onClick={() => onPracticeInMode2(selectedKanji.char)}
+                              className="ml-auto inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[#38bdf8]/15 border border-[#38bdf8]/45 text-[#bae6fd] hover:bg-[#38bdf8]/28 hover:text-white transition cursor-pointer"
+                            >
+                              <Sparkles className="w-2.5 h-2.5" />
+                              Practice in Mode 2
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#cbd5e1] leading-relaxed">{airiLine}</p>
+                      </div>
+                    </div>
+
+                    <AiriPostCardAsk
+                      kanji={selectedKanji}
+                      progress={p}
+                      mode2WordMemory={mode2WordMemory}
+                      savedNotes={savedAiriNotes}
+                      onToggleSaveNote={onToggleSaveNote}
+                      compact
+                      defaultExpanded
+                      roundSummary={{
+                        mode: 'Kanji Atlas Codex',
+                        outcomeLabel: getStatusInfo(p).label,
+                      }}
+                    />
+
+                    {/* Bookmarked Favorite Gemini Hints & Replies for THIS Kanji */}
+                    {selectedSavedNotes.length > 0 && (
+                      <div
+                        data-testid="codex-dossier-saved-notes"
+                        className="pt-2 border-t border-white/[0.08] space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.14em] text-[#fde68a]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Bookmark className="w-3 h-3 fill-current" />
+                            Saved Ai.ri Notes ({selectedSavedNotes.length})
+                          </span>
+                        </div>
+                        <div className="space-y-2">
+                          {selectedSavedNotes.map((note) => (
+                            <div
+                              key={note.id}
+                              className="rounded-[10px] border border-[#f5d076]/28 bg-[#12100a]/85 p-3 space-y-1"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span
+                                  className="font-[var(--font-jp)] text-xs font-semibold text-[#fde68a]"
+                                  lang="ja"
+                                >
+                                  {note.jpLead}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  {note.modelLabel && (
+                                    <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono bg-white/[0.05] border border-white/[0.10] text-[#cbd5e1]">
+                                      {note.modelLabel}
+                                    </span>
+                                  )}
+                                  {onRemoveSavedNote && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onRemoveSavedNote(note.id)}
+                                      title="Remove saved note"
+                                      className="p-1 rounded text-[#8f99ad] hover:text-[#fb7185] cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              {note.questionAsked && (
+                                <div className="text-[10.5px] font-mono text-[#7dd3fc]">
+                                  Q: {note.questionAsked}
+                                </div>
+                              )}
+                              <p className="text-xs leading-[1.6] text-[#e2e8f0] break-words">
+                                {renderWithBoostedKanji(note.text)}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Viterbi Cognitive Telemetry + Aura 2.0 5-Rank Progression */}
               {selectedAura2 && (
                 <div className="squircle-card p-5 space-y-3.5">
@@ -336,7 +631,7 @@ export function KanjiCodexModal({
                       <span>Viterbi HMM × Aura 2.0 Prestige Profile</span>
                     </div>
                     <span className="text-xs font-mono text-[#9aa5ba]">
-                      {selectedAura2.activeAuraCount} / 10 Auras · Peak T
+                      {selectedAura2.activeAuraCount} / {CONDENSED_ESSENCE_ORDER.length} Auras · Peak T
                       {getMaxTier(selectedAura2.tiers)} · Prestige {selectedAura2.prestigeScore}
                     </span>
                   </div>
@@ -430,6 +725,114 @@ export function KanjiCodexModal({
                         );
                       })
                     )}
+                  </div>
+                </div>
+              )}
+
+              {/* Granular Reading-vs-Meaning & Multi-Version Blindspot Matrix */}
+              {selectedFacetProfile && (
+                <div
+                  data-testid="codex-version-matrix"
+                  className="squircle-card p-5 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-white">
+                      Version Coverage · Meanings × Japanese Hiragana
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono border ${
+                        selectedFacetProfile.status === 'balanced'
+                          ? 'bg-[#2ec486]/15 border-[#2ec486]/45 text-[#68e6b0]'
+                          : selectedFacetProfile.hasVersionGap
+                            ? 'bg-[#f59e0b]/15 border-[#f59e0b]/45 text-[#fde68a]'
+                            : 'bg-white/[0.04] border-white/[0.10] text-[#8f99ad]'
+                      }`}
+                    >
+                      {selectedFacetProfile.summaryBadge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#a5b0c7] leading-snug">
+                    {selectedFacetProfile.detailNote}
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    {/* English Meanings Coverage */}
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[#8994a9]">
+                        English Meanings ({selectedFacetProfile.knownMeanings.length}/
+                        {selectedFacetProfile.allMeanings.length})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedFacetProfile.allMeanings.map((m) => {
+                          const isKnown = selectedFacetProfile.knownMeanings.includes(m);
+                          const isMissed = selectedFacetProfile.missedMeanings.includes(m);
+                          return (
+                            <span
+                              key={m}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] border capitalize ${
+                                isKnown
+                                  ? 'bg-[#2ec486]/14 border-[#2ec486]/45 text-[#8ff2c6]'
+                                  : isMissed
+                                    ? 'bg-[#fb7185]/14 border-[#fb7185]/45 text-[#fda4af]'
+                                    : 'bg-white/[0.03] border-white/[0.09] text-[#8d98ad]'
+                              }`}
+                            >
+                              <span>{isKnown ? '✓' : isMissed ? '!' : '○'}</span>
+                              <span>{m}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Japanese Hiragana Readings Coverage */}
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[#8994a9]">
+                        Japanese Hiragana Versions ({selectedFacetProfile.knownReadings.length}/
+                        {selectedFacetProfile.canonicalReadings.length})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedFacetProfile.canonicalReadings.map((r) => {
+                          const isKnown = selectedFacetProfile.knownReadings.includes(r.hiragana);
+                          const isMissed = selectedFacetProfile.missedReadings.includes(r.hiragana);
+                          return (
+                            <button
+                              key={`${r.kind}-${r.hiragana}`}
+                              type="button"
+                              onClick={() => speakJapanese(r.hiragana)}
+                              title={`Listen · ${r.kind === 'kun' ? "Kun'yomi" : "On'yomi"}: ${r.meaningGloss}`}
+                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-[var(--font-jp)] border cursor-pointer hover:brightness-115 transition-all ${
+                                isKnown
+                                  ? 'bg-[#38bdf8]/15 border-[#38bdf8]/50 text-[#bae6fd]'
+                                  : isMissed
+                                    ? 'bg-[#fb7185]/14 border-[#fb7185]/45 text-[#fda4af]'
+                                    : 'bg-white/[0.03] border-white/[0.09] text-[#8d98ad]'
+                              }`}
+                              lang="ja"
+                            >
+                              <span className="font-mono text-[10px]">
+                                {isKnown ? '✓' : isMissed ? '!' : '○'}
+                              </span>
+                              <span>{r.annotatedReading ?? r.hiragana}</span>
+                              <span className="text-[9px] font-mono uppercase opacity-70">
+                                {r.kind}
+                              </span>
+                              {isJapaneseSpeechSupported() && (
+                                <Volume2 className="w-2.5 h-2.5 opacity-60" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {selectedFacetProfile.masteredHiraganaWords.length > 0 && (
+                        <div className="pt-1 text-[10.5px] font-mono text-[#5eead4]">
+                          Phase 4 かな Words Mastered ({selectedFacetProfile.masteredHiraganaWords.length}):{' '}
+                          <span className="font-[var(--font-jp)]" lang="ja">
+                            {selectedFacetProfile.masteredHiraganaWords.slice(0, 5).join('・')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -539,6 +942,112 @@ export function KanjiCodexModal({
               </div>
             </div>
           </div>
+        ) : activeTab === 'saved' ? (
+          /* VIEW 2B: BOOKMARKED FAVORITE GEMINI HINTS & AI.RI REPLIES */
+          <div className="flex flex-col min-h-0 flex-1">
+            <div className="px-5 sm:px-7 py-3.5 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3 shrink-0 bg-[#121620]/80">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
+                <Search className="w-4 h-4 text-[#7c869b] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  data-testid="codex-saved-search"
+                  value={savedQuery}
+                  onChange={(e) => setSavedQuery(e.target.value)}
+                  placeholder="Search saved hints by kanji, meaning, or phrase..."
+                  className="w-full pl-10 pr-4 py-2 rounded-[14px] bg-[#0c0f15] border border-white/10 text-sm text-white placeholder:text-[#6d7688] focus:outline-none focus:border-[#38bdf8]/55"
+                />
+              </div>
+              <span className="text-xs font-mono text-[#9aa5ba]">
+                {filteredSavedNotes.length} saved note{filteredSavedNotes.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            <div className="p-5 sm:p-7 overflow-y-auto flex-1">
+              {filteredSavedNotes.length === 0 ? (
+                <div className="py-16 text-center space-y-2 text-sm text-[#8994a9]">
+                  <Bookmark className="w-7 h-7 mx-auto text-[#f5d076]/50" />
+                  <p className="text-white font-medium">No saved Ai.ri hints or replies yet.</p>
+                  <p className="text-xs max-w-md mx-auto leading-relaxed">
+                    Whenever Ai.ri delivers a standout Deep Gemini hint or Ask-Ai.ri explanation you want to remember forever, click <strong className="text-[#fde68a]">Save</strong> to bookmark it here and inside that kanji&apos;s Dossier.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {filteredSavedNotes.map((note) => (
+                    <div
+                      key={note.id}
+                      data-testid="codex-saved-note-card"
+                      className="rounded-[14px] border border-[#f5d076]/28 bg-[#0b0e16]/95 p-4 space-y-2 flex flex-col justify-between"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedChar(note.char)}
+                            className="inline-flex items-center gap-2 text-left group cursor-pointer"
+                          >
+                            <span
+                              className="w-9 h-9 rounded-[9px] bg-[#141926] border border-[#f5d076]/35 flex items-center justify-center font-[var(--font-kanji)] text-xl text-white group-hover:border-[#38bdf8]"
+                              lang="ja"
+                            >
+                              {note.char}
+                            </span>
+                            <div>
+                              <div className="text-xs font-semibold text-white capitalize group-hover:text-[#7dd3fc]">
+                                {note.meaning || 'Inspect Kanji'}
+                              </div>
+                              <div className="text-[10px] font-mono text-[#7dd3fc]">
+                                {note.kind === 'deep_hint' ? '✦ Deep Hint' : 'Ask Ai.ri Q&A'}
+                                {note.modelLabel ? ` · ${note.modelLabel}` : ''}
+                              </div>
+                            </div>
+                          </button>
+
+                          {onRemoveSavedNote && (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveSavedNote(note.id)}
+                              title="Remove saved note"
+                              className="p-1.5 rounded-lg text-[#7c869b] hover:text-[#fb7185] hover:bg-white/[0.05] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        {note.questionAsked && (
+                          <div className="text-[11px] font-mono text-[#9bb0d4] bg-white/[0.03] rounded-[7px] px-2.5 py-1 border border-white/[0.06]">
+                            Q: {note.questionAsked}
+                          </div>
+                        )}
+
+                        <div
+                          className="font-[var(--font-jp)] text-xs font-semibold text-[#fde68a]"
+                          lang="ja"
+                        >
+                          {note.jpLead}
+                        </div>
+                        <p className="text-xs leading-[1.65] text-[#dce3f0] break-words">
+                          {renderWithBoostedKanji(note.text)}
+                        </p>
+                      </div>
+
+                      <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[10px] font-mono text-[#7c869b]">
+                        <span>{new Date(note.savedAt).toLocaleDateString()}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedChar(note.char)}
+                          className="text-[#7dd3fc] hover:underline cursor-pointer"
+                        >
+                          Open 「{note.char}」 Dossier →
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         ) : activeTab === 'lexicon' ? (
           /* VIEW 2: 5,000+ JAPANESE MANUSCRIPT LEXICON DICTIONARY TAB */
           <div className="flex flex-col min-h-0 flex-1">
@@ -553,13 +1062,35 @@ export function KanjiCodexModal({
                     setLexiconQuery(e.target.value);
                     setLexiconLimit(60);
                   }}
-                  placeholder="Search 5,000+ words (e.g. 神社, isekai, shrine, sword)..."
+                  placeholder={`Search ${LEXICON_TOTAL_COUNT.toLocaleString()} words (e.g. 神社, isekai, shrine, sword)...`}
                   aria-label="Search Japanese Lexicon"
                   className="w-full pl-10 pr-4 py-2 rounded-[14px] bg-[#0c0f15] border border-white/10 text-sm text-white placeholder:text-[#6d7688] focus:outline-none focus:border-[#f5d076]/55"
                 />
               </div>
 
-              <div className="flex items-center gap-1 p-1 rounded-[14px] bg-[#0c0f15] border border-white/[0.07] overflow-x-auto">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 p-1 rounded-[14px] bg-[#0c0f15] border border-white/[0.07] overflow-x-auto">
+                  {([0, ...STAGE_ORDER] as Array<StageNumber | 0>).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      data-testid={`lexicon-stage-${st}`}
+                      onClick={() => {
+                        setLexiconStageFilter(st);
+                        setLexiconLimit(60);
+                      }}
+                      className={`px-2 py-1 text-[11px] font-mono rounded-[9px] transition-colors whitespace-nowrap cursor-pointer ${
+                        lexiconStageFilter === st
+                          ? 'bg-[#38bdf8]/22 text-white font-semibold'
+                          : 'text-[#8994a9] hover:text-white'
+                      }`}
+                    >
+                      {st === 0 ? 'All Stages' : STAGE_METADATA[st].shortCode}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1 p-1 rounded-[14px] bg-[#0c0f15] border border-white/[0.07] overflow-x-auto">
                 {(
                   [
                     ['all', 'All'],
@@ -586,6 +1117,7 @@ export function KanjiCodexModal({
                     {label}
                   </button>
                 ))}
+              </div>
               </div>
             </div>
 
@@ -728,30 +1260,36 @@ export function KanjiCodexModal({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1 p-1 rounded-[14px] bg-[#0c0f15] border border-white/[0.07]">
-                  {([0, 1, 2, 3, 4, 5] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => {
-                        setStageFilter(st);
-                        setVisibleLimit(120);
-                      }}
-                      className={`px-2.5 py-1 text-xs rounded-[10px] transition-colors whitespace-nowrap cursor-pointer ${
-                        stageFilter === st
-                          ? 'bg-white/12 text-white font-medium'
-                          : 'text-[#8994a9] hover:text-white'
-                      }`}
-                    >
-                      {st === 0 ? 'All' : `Stage ${st}`}
-                    </button>
-                  ))}
+                <div className="flex items-center gap-1 p-1 rounded-[14px] bg-[#0c0f15] border border-white/[0.07] overflow-x-auto">
+                  {([0, ...STAGE_ORDER] as Array<StageNumber | 0>).map((st) => {
+                    const meta = st === 0 ? null : STAGE_METADATA[st];
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        data-testid={`codex-stage-${st}`}
+                        onClick={() => {
+                          setStageFilter(st);
+                          setActFilter(0);
+                          setVisibleLimit(120);
+                        }}
+                        className={`px-2.5 py-1 text-xs rounded-[10px] transition-colors whitespace-nowrap cursor-pointer ${
+                          stageFilter === st
+                            ? 'bg-white/14 text-white font-semibold'
+                            : 'text-[#8994a9] hover:text-white'
+                        }`}
+                      >
+                        {st === 0 ? 'All' : meta?.isFrontier ? '★ Frontier' : `Stage ${st}`}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="flex items-center gap-1 p-1 rounded-[14px] bg-[#0c0f15] border border-white/[0.07]">
                   {(
                     [
                       ['all', 'Any'],
+                      ['gaps', `Version Gaps (${versionGapCharSet.size})`],
                       ['evolved', 'Evolved'],
                       ['acquainted', 'Acquainted'],
                       ['mastered', 'Mastered'],
@@ -761,13 +1299,16 @@ export function KanjiCodexModal({
                     <button
                       key={key}
                       type="button"
+                      data-testid={`codex-status-${key}`}
                       onClick={() => {
                         setStatusFilter(key);
                         setVisibleLimit(120);
                       }}
                       className={`px-2.5 py-1 text-xs rounded-[10px] transition-colors whitespace-nowrap cursor-pointer ${
                         statusFilter === key
-                          ? 'bg-white/12 text-white font-medium'
+                          ? key === 'gaps'
+                            ? 'bg-[#f59e0b]/22 text-[#fde68a] font-medium'
+                            : 'bg-white/12 text-white font-medium'
                           : 'text-[#8994a9] hover:text-white'
                       }`}
                     >
@@ -775,6 +1316,77 @@ export function KanjiCodexModal({
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Stage Overview + Sub-Chapter Act Selector + JLPT Lens */}
+            <div className="px-5 sm:px-7 py-2.5 border-b border-white/[0.06] bg-[#0d1119]/90 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {stageFilter !== 0 ? (
+                  <>
+                    <span
+                      className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold border"
+                      style={{
+                        color: STAGE_METADATA[stageFilter].accentHex,
+                        borderColor: `${STAGE_METADATA[stageFilter].accentHex}55`,
+                        backgroundColor: `${STAGE_METADATA[stageFilter].accentHex}16`,
+                      }}
+                    >
+                      {STAGE_METADATA[stageFilter].title}
+                    </span>
+                    <div className="flex items-center gap-1 p-0.5 rounded-[10px] bg-[#090c12] border border-white/[0.07]">
+                      {Array.from(
+                        { length: STAGE_METADATA[stageFilter].actCount + 1 },
+                        (_, idx) => idx as 0 | 1 | 2 | 3 | 4
+                      ).map((act) => (
+                        <button
+                          key={act}
+                          type="button"
+                          data-testid={`codex-act-${act}`}
+                          onClick={() => {
+                            setActFilter(act);
+                            setVisibleLimit(120);
+                          }}
+                          className={`px-2 py-0.5 text-[11px] font-mono rounded-[8px] transition-colors cursor-pointer ${
+                            actFilter === act
+                              ? 'bg-[#38bdf8]/22 text-white font-semibold'
+                              : 'text-[#8994a9] hover:text-white'
+                          }`}
+                        >
+                          {act === 0 ? 'All Acts' : `Act ${act}`}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-[11px] text-[#8f99ad] hidden lg:inline truncate">
+                      {STAGE_METADATA[stageFilter].strokeProfile} · {getLexiconForStage(stageFilter).length.toLocaleString()} indexed words
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-[11px] text-[#8f99ad]">
+                    Stages I–VI: <strong className="text-white">356 Official Jōyō</strong> each (4 Acts × 89) · ★ Frontier: <strong className="text-[#f472b6]">91</strong> bonus kanji
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1 p-0.5 rounded-[10px] bg-[#090c12] border border-white/[0.07]">
+                {(['all', 'N5', 'N4', 'N3', 'N2', 'N1'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    data-testid={`codex-jlpt-${lvl}`}
+                    onClick={() => {
+                      setJlptFilter(lvl);
+                      setVisibleLimit(120);
+                    }}
+                    className={`px-2 py-0.5 text-[10.5px] font-mono rounded-[7px] transition-colors cursor-pointer ${
+                      jlptFilter === lvl
+                        ? 'bg-[#f5d076]/20 text-[#fef3c7] font-semibold'
+                        : 'text-[#7c869b] hover:text-white'
+                    }`}
+                  >
+                    {lvl === 'all' ? 'All JLPT' : lvl}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -792,6 +1404,8 @@ export function KanjiCodexModal({
                       const a2 = evaluateLiveKanjiAura2(k.char, p);
                       const evolved = a2.activeAuraCount > 0;
                       const isMastered = Boolean(p?.mastered);
+                      const hasSavedNote = savedCharSet.has(k.char);
+                      const hasGap = versionGapCharSet.has(k.char);
                       return (
                         <button
                           key={k.char}
@@ -799,9 +1413,25 @@ export function KanjiCodexModal({
                           onClick={() => setSelectedChar(k.char)}
                           aria-label={`Inspect kanji ${k.char}, meaning ${k.meaning}${
                             evolved ? `, Aura 2.0 Peak Tier ${getMaxTier(a2.tiers)}` : ''
-                          }`}
-                          className="group flex flex-col items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.97]"
+                          }${hasGap ? ', Version Gap detected' : ''}`}
+                          className="relative group flex flex-col items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.97]"
                         >
+                          {hasGap && !hasSavedNote && (
+                            <span
+                              title="Version blindspot: knows one side/reading, missing another"
+                              className="absolute -top-1 -right-1 z-20 px-1.5 py-0.5 rounded-full bg-[#1a1306] border border-[#f59e0b]/60 text-[8.5px] font-mono font-bold text-[#fde68a] shadow"
+                            >
+                              Gap
+                            </span>
+                          )}
+                          {hasSavedNote && (
+                            <span
+                              title="Has saved Ai.ri note(s)"
+                              className="absolute -top-1 -right-1 z-20 w-5 h-5 rounded-full bg-[#171209] border border-[#f5d076]/60 flex items-center justify-center shadow"
+                            >
+                              <Bookmark className="w-2.5 h-2.5 text-[#fde68a] fill-current" />
+                            </span>
+                          )}
                           {evolved ? (
                             <AuraEvolutionCard
                               char={k.char}
@@ -817,8 +1447,8 @@ export function KanjiCodexModal({
                               className="w-[96px] h-[120px] rounded-[10px] bg-[#06060a] border border-white/[0.16] group-hover:border-white/40 flex flex-col items-center justify-center relative transition-colors"
                               style={{ boxShadow: '0 8px 20px -10px rgba(0,0,0,0.75)' }}
                             >
-                              <span className="absolute top-1.5 left-2 text-[9px] font-mono text-white/30">
-                                S{k.stage}
+                              <span className="absolute top-1.5 left-2 text-[9px] font-mono text-white/35">
+                                {STAGE_METADATA[k.stage].shortCode}
                               </span>
                               {isMastered && (
                                 <Award className="w-3 h-3 text-[#d9a441] absolute top-1.5 right-2" />

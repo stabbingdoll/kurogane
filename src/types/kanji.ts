@@ -1,4 +1,8 @@
-export type StageNumber = 1 | 2 | 3 | 4 | 5;
+export type StageNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export type KanjiSubChapter = 1 | 2 | 3 | 4;
+
+export type MextGrade = 1 | 2 | 3 | 4 | 5 | 6 | 8 | null;
 
 export type HeroineId = 'kuroha' | 'hina' | 'shiori';
 
@@ -84,6 +88,8 @@ export interface LexiconEntry {
   kanjiChars: string[];
   /** Heroine paths whose curated word banks include this word (ordered kuroha -> hina -> shiori) */
   heroines?: HeroineId[];
+  /** Catalog stages (1..7) covered by this word's constituent kanji */
+  stages?: StageNumber[];
 }
 
 export interface KanjiWordExample {
@@ -110,20 +116,56 @@ export interface KanjiEntry {
   on: string[];
   strokes: number;
   stage: StageNumber;
+  /** Balanced sub-chapter Act within this stage (1..4 for Stages I–VI; 1..2 for ★ Frontier) */
+  subChapter?: KanjiSubChapter;
   jlpt: JlptLevel;
   category: KanjiCategory;
+  /** True everyday Japanese corpus frequency rank (#1..#2501; 2502+ for Frontier bonus kanji) */
   freqRank: number;
+  /** Official MEXT grade (1..6 Kyōiku elementary, 8 Secondary Jōyō, null Non-Jōyō Frontier) */
+  mextGrade?: MextGrade;
+  /** True for all 2,136 official MEXT Jōyō kanji; false for the 91 non-Jōyō Frontier bonus kanji */
+  isJoyo?: boolean;
   examples: [KanjiWordExample, KanjiWordExample];
 }
 
 export type Mode1QuestionVariant = 'single' | 'select-all';
 
+export type Mode1AnswerTrack = 'english' | 'hiragana' | 'dual';
+
+export type Mode1QuestionPromptType = 'english' | 'hiragana';
+
+export type HiraganaTargetKind = 'kun' | 'on' | 'word';
+
+export interface Mode1HiraganaTarget {
+  /** Displayed hiragana string on the tile (e.g. "そら", "あがる", "くう", "でんしゃ") */
+  hiragana: string;
+  /** Canonical normalized key used for mastery tracking */
+  canonicalKey: string;
+  /** Classification for post-lock reveals, Ai.ri coaching & optional Kun/On badge toggle */
+  kind: HiraganaTargetKind;
+  /** For kun'yomi with okurigana (e.g. "あ.がる"), keeps dot notation for breakdown display */
+  annotatedReading?: string;
+  /** For lexicon word targets, the native Japanese surface form (e.g. "電車") */
+  nativeWord?: string;
+  /** Concise English gloss revealed AFTER locking/resolving (never during round) */
+  meaningGloss: string;
+  /** Optional real Japanese example word demonstrating this reading */
+  exampleWord?: string;
+  exampleReading?: string;
+  exampleEnglish?: string;
+}
+
 export interface Mode1Question {
   kanji: KanjiEntry;
   variant: Mode1QuestionVariant;
-  /** 1 target meaning for 'single' (dynamically rotated), 2–3 valid meanings for 'select-all' */
+  /** Whether this card asks for English meanings or Japanese Hiragana readings/words */
+  promptType?: Mode1QuestionPromptType;
+  /** 1 target for 'single', 2–3 valid targets for 'select-all' (English meanings or Hiragana strings) */
   targetMeanings: string[];
   choices: string[];
+  /** Rich metadata for every tile when promptType === 'hiragana' (keyed by tile string) */
+  hiraganaChoiceMeta?: Record<string, Mode1HiraganaTarget>;
 }
 
 export interface SentenceToken {
@@ -403,6 +445,14 @@ export interface KanjiProgress {
     isHardCrucible?: boolean;
     stabilityDaysSnapshot?: number;
   }>;
+  /** v9 Granular Reading-vs-Meaning Facet & Version Blindspot Tracking */
+  missedMeanings?: string[];
+  masteredReadings?: string[];
+  missedReadings?: string[];
+  masteredHiraganaWords?: string[];
+  readingSeenCount?: number;
+  readingCorrectCount?: number;
+  readingWrongCount?: number;
 }
 
 export type Mode2HintLockState = 'unlocked_free' | 'graduated_locked' | 'reenabled_after_miss';
@@ -454,11 +504,12 @@ export type AiriMoodId =
   | 'midnight_coffee'
   | 'curious_tilt'
   | 'neural_sync'
-  | 'kanji_sketch'
+  | 'aura_focus'
   | 'shared_memory'
   | 'noise_dismiss'
   | 'quiet_sigh'
-  | 'solemn_vow';
+  | 'solemn_vow'
+  | 'crucible_stance';
 
 export type AiriArchetypeId = 'origami' | 'tsukiko' | 'kanade' | 'rei' | 'mashiro';
 
@@ -557,6 +608,24 @@ export interface SessionRecord {
   partialCreditCount?: number;
   kanjiHighlights?: AiriSessionKanjiHighlight[];
   airiDebrief?: AiriDebriefSnapshot;
+  /** v6 Iron Crucible Survival Lives Mode outcome & badges */
+  survivalMode?: boolean;
+  survivalCleared?: boolean;
+  survivalLivesLeft?: number;
+  survivalMaxLives?: number;
+  crucibleBadgesEarned?: string[];
+}
+
+export interface SavedAiriNote {
+  id: string;
+  char: string;
+  meaning: string;
+  kind: 'deep_hint' | 'ask_reply';
+  jpLead: string;
+  text: string;
+  questionAsked?: string;
+  modelLabel?: string;
+  savedAt: number;
 }
 
 export interface PlayerSaveData {
@@ -575,14 +644,23 @@ export interface PlayerSaveData {
   mode2WordMemory?: Record<string, Mode2WordMemory>;
   /** v5 Persistent Ai.ri cross-session memory, outfit & player telemetry profile */
   airiMemory?: AiriMemoryProfile;
+  /** v6 Iron Crucible Survival Lives Mode earned badges & stats */
+  crucibleBadges?: string[];
+  survivalRuns?: number;
+  survivalClears?: number;
+  /** v7 Player-bookmarked standout Gemini Deep Hints & Ask-Ai.ri replies reviewable in Codex */
+  savedAiriNotes?: SavedAiriNote[];
 }
 
 export interface StageMetadata {
   stage: StageNumber;
+  shortCode: string;
   title: string;
   japaneseTitle: string;
   subtitle: string;
   strokeProfile: string;
+  actCount: number;
+  isFrontier?: boolean;
   defaultRounds: number;
   mode1ChoiceCount: number;
   mode2OptionCount: number;
@@ -606,7 +684,9 @@ export interface RoundResultItem {
   forgeXpEarned?: number;
   forgeEntriesCount?: number;
   questionVariant?: Mode1QuestionVariant;
+  promptType?: Mode1QuestionPromptType;
   testedMeanings?: string[];
+  testedReadings?: string[];
   evolvedBadge?: string | null;
   lost?: boolean;
   gaveUp?: boolean;

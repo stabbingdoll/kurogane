@@ -12,6 +12,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { ALL_KANJI } from '../../data/kanjiCatalog';
+import { LEXICON_TOTAL_COUNT } from '../../data/lexiconIndex';
 import { useColorMode } from '../../engine/colorMode';
 import { playSound } from '../../engine/soundEngine';
 
@@ -162,8 +164,8 @@ export const AppGuideModal: React.FC<AppGuideModalProps> = ({ onClose }) => {
           {tab === 'modes' && (
             <>
               <p className={`leading-relaxed ${mutedCls}`}>
-                Kurogane trains <strong className={isLight ? 'text-slate-900' : 'text-white'}>1,410 Kanji</strong> across 5 freely selectable Stages and a{' '}
-                <strong className={isLight ? 'text-slate-900' : 'text-white'}>6,022-word Lexicon</strong> through four connected stages of mastery:
+                Kurogane trains <strong className={isLight ? 'text-slate-900' : 'text-white'}>{ALL_KANJI.length.toLocaleString()} Kanji</strong> across 6 balanced Official Jōyō Stages (356 each) + ★ Frontier (91) and a{' '}
+                <strong className={isLight ? 'text-slate-900' : 'text-white'}>{LEXICON_TOTAL_COUNT.toLocaleString()}-word Lexicon</strong> through four connected stages of mastery:
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

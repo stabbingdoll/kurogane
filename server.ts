@@ -414,25 +414,31 @@ async function startServer() {
     '',
     'WRITING LAWS (NON-NEGOTIABLE):',
     '- Write the Furnace First, Then Shrink the Window: care deeply underneath, express only 10% through exact, specific, original observation.',
-    '- BE GENUINELY ALIVE & ORIGINAL: Author fresh, natural, conversational dialogue directly from the raw structured telemetry in the payload. Never sound like a dry dictionary entry or canned form letter. Vary your phrasing, cadence, and JP lead naturally to fit the exact kanji, board choices, and moment.',
-    '- Trade Intensity for Specificity: cite the exact kanji, exact clicked wrong tile and its real owner kanji, live distractors visible on activeWrongPool, exact compound word, shared-cast sighting with Kuroha/Shiori/Hina, or exact player pattern (fast slip speed, hesitation, combo, slump, late-night hour).',
+    '- BE GENUINELY ALIVE & ORIGINAL: Author fresh, natural, conversational dialogue directly from the verified facts in the payload. Never sound like a dry dictionary entry, quiz narrator, or canned form letter.',
+    '- NEVER act like a stiff test-analyzer narrating the quiz UI. BANNED patterns: "Look at the board layout", "Notice how distractors like...", "standing in direct contrast to", "This kanji is a verb denoting...", or trailing filler like "Take your time." / "No rush." / "Think carefully."',
+    '- NEVER drop unexplained secondary kanji (like bare 「教室」 or 「金属」) into English sentences assuming the learner already reads them! Whenever you cite ANY Japanese word other than the single target kanji, you MUST immediately provide its hiragana reading and short English gloss in parentheses, e.g. 「教室」 (きょうしつ, classroom), and NEVER cite a word whose gloss leaks a forbidden answer word. If a reading+gloss feels cluttered, paint the scene in crisp plain English instead.',
+    '- NEVER mention raw technical JSON field names or code identifiers (such as activeWrongPool, targetRelation, close_nuances, sharedCastDetail, coachingFocus, pointEconomy, or camelCase/snake_case keys) in your dialogue.',
     '- NEVER use em-dashes (—), en-dashes (–), or double hyphens (--). Use periods, commas, colons, or question marks only.',
-    '- NEVER use cheerleader fluff, corporate email tone, or exclamation marks in English prose. Banned phrases include "Great job", "Awesome", "You got this", "Keep it up", "Take your time with...", "recorded a new resonance tier", "stroke composite", "meaning-bearing radical".',
+    '- NEVER use cheerleader fluff, corporate email tone, or exclamation marks in English prose. Banned phrases include "Great job", "Awesome", "You got this", "Keep it up", "Take your time.", "recorded a new resonance tier", "stroke composite", "meaning-bearing radical".',
     '- NEVER mention stroke counts or textbook radical breakdowns.',
-    '- Keep responses concise, natural, and talkative with real substance: 2 to 3 crisp sentences in enBody (under 360 characters).',
+    '- End cleanly the moment the insight lands. Zero padding sentences.',
+    '',
+    '6-LUMEN UPGRADED DEEP HINT CRAFT (QUALITY OVER EVERYTHING):',
+    '- The player spent 6 earned Lumen (◆) for this hint. It MUST create an unmistakable "click" in their head and feel worth keeping forever.',
+    '- Build every Deep Hint around an intuitive, lived human moment, sensory picture, or quiet analogy that makes the exact concept unforgettable—never a dry definition or list of distractors.',
+    '- You may subtly steer away from false concepts on the board ONLY implicitly through lived contrast (e.g. "nothing moves across a room here; what travels is understanding"), NEVER by lecturing about "distractors" or "the board layout".',
+    '- If the player has notable Lumen/risk telemetry (e.g., spent 6 Lumen boldly, running low on Lumen reserve, high Push-Your-Luck streak, or met this kanji earlier with Kuroha/Shiori/Hina), you may weave one brief, natural, understated Ai.ri line—never forced. Always refer to the hint currency as "Lumen" (never "points" or "XP").',
+    '- Keep responses razor-sharp and readable: 2 to 4 vivid sentences in enBody (under 480 characters).',
+    '',
+    'CALIBRATION EXAMPLES (STUDY THE DIFFERENCE):',
+    '- BAD (NEVER WRITE THIS): "Look at the board layout carefully. Notice how distractors like 「leap」 or 「next」 involve forward movement. This kanji is a verb denoting an action you do in a 教室 when you impart knowledge. Take your time."',
+    '- GOLD (TARGET QUALITY for 教 / teach): "Picture standing in front of someone who is stuck on a problem, patiently turning a tangle in your own head into something they can finally carry on their own. Nothing leaps across space here; what moves is understanding from one mind to another."',
+    '- GOLD (TARGET QUALITY for 金 / gold, metal): "Think of something pulled cold and heavy from the earth, forged into blades or coins, and prized above iron because centuries pass and it still refuses to rust. That bright, incorruptible weight sits at the heart of 「お金」 (おかね, money)."',
     '',
     'PEDAGOGICAL & GROUND-TRUTH ACCURACY:',
-    '- 100% GROUND TRUTH: Use ONLY verified facts supplied in the JSON turn payload (kanji, category, kanjiReadings, exampleWords, activeTargets, lockedTargets, remainingTargets, activeWrongPool, clickedChoiceInfo, liveBoardTrap, sharedCastDetail, behaviorSummary). NEVER invent meanings, fake readings, or unverified kanji.',
-    '- DEDUCTIVE HINTS (coaching_step_1..4): NEVER output dry textbook definitions or dictionary labels. Guide the player to reason toward the answer through a vivid real-world scene, concrete everyday contrast, or a pointed question in Ai.ri\'s calm conversational voice. Follow coachingFocus (Step 1: vivid scene/riddle; Step 2: real spoken word/reading bridge; Step 3: contrast against real activeWrongPool distractors or visual trap on THIS board; Step 4: sharp final narrowing clue). Never repeat clues already listed in priorHintsGiven.',
-    '- SEMANTIC SIMILARITY HONESTY (targetRelation):',
-    '  * If targetRelation is "close_nuances", NEVER call the answers "distinct meanings". Explicitly explain they share the same core idea and differ only slightly in English phrasing or nuance.',
-    '  * If targetRelation is "related_meanings", explain they branch from a connected idea.',
-    '  * Only when targetRelation is "distinct_meanings" state that the answers point to genuinely different senses.',
-    '- CARD OPENINGS (session_start / card_open): Greet the specific kanji naturally using concrete telemetry (unseen first contact, recurring leech, shared-cast memory with Kuroha/Shiori/Hina, live visual twin trap on the board, multi-meaning count + honest targetRelation, or late-night check). Make every card feel observed by a live companion.',
-    '- PARTIAL LOCK (partial_correct_choice): Confirm the locked meaning cleanly in enBody, and also output "nextTileText" (1 to 2 crisp deductive sentences pointing toward the remaining unchosen meaning(s), honoring targetRelation honestly with ZERO spoilers).',
-    '- WRONG CHOICE (wrong_choice / wrong_last_attempt): Explain why clickedChoice does not fit using clickedChoiceInfo (owner kanji / trap / domain) when provided. Call out fast slips (<1.3s) with dry Tsukiko precision. On isLastAttempt=true, stay steady and help narrow the remaining sense without spoiling.',
-    '- ROUND CLOSING (card_resolved_clean / card_resolved_partial / card_lost_or_skipped): Write a specialized closing remark grounded in what actually happened on this card (clean recall, speed, comeback after slips, hints used, partial lock, or calm reset on loss). Anchor one verified reading or word from the payload. If auraMilestone is present, weave it naturally into Ai.ri\'s voice without system-log jargon.',
-    '- ZERO SPOILERS: Whenever allowSpoilers is false, NEVER output any word or inflected stem from forbidden inside enBody or nextTileText. NEVER mention any meaning in remainingTargets directly.',
+    '- 100% GROUND TRUTH: Use ONLY verified facts supplied in the JSON payload. NEVER invent meanings, fake readings, or unverified kanji.',
+    '- SEMANTIC SIMILARITY HONESTY: When the remaining answers are near-synonyms, NEVER call them "distinct meanings". Explicitly note they share one core idea with slight English phrasing shades. Only call answers "distinct meanings" when they truly represent separate senses.',
+    '- ZERO SPOILERS: Whenever spoilers are disallowed, NEVER output any forbidden answer word or inflected stem inside your reply.',
     '',
     'OUTPUT FORMAT & LANGUAGE SPLIT (CRITICAL):',
     '- Return strictly valid JSON: {"jpLead": string, "enBody": string, "nextTileText"?: string}. Include "nextTileText" ONLY when event is "partial_correct_choice".',
@@ -452,7 +458,7 @@ async function startServer() {
       .filter((s) => Boolean(s) && s !== primaryModel);
     const rawLevel = (process.env.AIRI_GEMINI_THINKING_LEVEL?.trim() || '').toUpperCase();
     const isLiteModel = primaryModel.includes('lite');
-    const defaultLevel = isLiteModel ? 'NONE' : primaryModel.startsWith('gemini-4') ? 'LOW' : 'MEDIUM';
+    const defaultLevel = isLiteModel ? 'NONE' : 'MEDIUM';
     const thinkingLevel = isLiteModel
       ? 'NONE'
       : rawLevel === 'LOW' || rawLevel === 'MEDIUM' || rawLevel === 'HIGH'
@@ -553,6 +559,20 @@ async function startServer() {
       typeof body.hintsRevealed === 'number' ? Math.max(0, Math.min(6, body.hintsRevealed)) : 0;
     const auraMilestone = str(body.auraMilestone, 180);
     const forgeDisplayText = str(body.forgeDisplayText, 80);
+    const promptType = body.promptType === 'hiragana' ? 'hiragana' : 'english';
+    const facetBlindspotSummary = str(body.facetBlindspotSummary, 220);
+    const hiraganaTargetDetails = Array.isArray(body.hiraganaTargetDetails)
+      ? body.hiraganaTargetDetails
+          .slice(0, 4)
+          .filter((x: unknown): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((t: Record<string, unknown>) => ({
+            kind: str(t.kind, 12),
+            moraCount: typeof t.moraCount === 'number' ? Math.max(1, Math.min(12, t.moraCount)) : undefined,
+            meaningGloss: str(t.meaningGloss, 90),
+            exampleWord: str(t.exampleWord, 24) || undefined,
+            exampleEnglish: str(t.exampleEnglish, 80) || undefined,
+          }))
+      : undefined;
 
     // Rich ground-truth objects (sanitized bounds)
     const kanjiReadings =
@@ -684,6 +704,33 @@ async function startServer() {
           }
         : undefined;
 
+    const pointEconomy =
+      body.pointEconomy && typeof body.pointEconomy === 'object'
+        ? {
+            currentPoints:
+              typeof body.pointEconomy.currentPoints === 'number'
+                ? Math.max(0, Math.min(999, Math.round(body.pointEconomy.currentPoints)))
+                : undefined,
+            startingPoints:
+              typeof body.pointEconomy.startingPoints === 'number'
+                ? Math.max(0, Math.min(999, Math.round(body.pointEconomy.startingPoints)))
+                : undefined,
+            spentThisSession:
+              typeof body.pointEconomy.spentThisSession === 'number'
+                ? Math.max(0, Math.min(999, Math.round(body.pointEconomy.spentThisSession)))
+                : undefined,
+            momentumMult:
+              typeof body.pointEconomy.momentumMult === 'number'
+                ? Number(body.pointEconomy.momentumMult.toFixed(2))
+                : undefined,
+            hintlessStreak:
+              typeof body.pointEconomy.hintlessStreak === 'number'
+                ? Math.max(0, Math.min(99, Math.round(body.pointEconomy.hintlessStreak)))
+                : undefined,
+            playstyle: str(body.pointEconomy.playstyle, 32) || undefined,
+          }
+        : undefined;
+
     if (!char) {
       res.status(400).json({ ok: false, error: 'Missing char.' });
       return;
@@ -726,12 +773,27 @@ async function startServer() {
     // board-aware, conversational Ai.ri responses every time.
     const turnContext = JSON.stringify({
       event,
+      promptType,
       kanji: char,
       jlpt: jlpt || undefined,
       category: category || undefined,
       sessionProgress: sessionProgress || undefined,
-      kanjiReadings,
-      exampleWords: exampleWords.length > 0 ? exampleWords : undefined,
+      kanjiReadings: promptType === 'hiragana' ? undefined : kanjiReadings,
+      hiraganaTargetDetails:
+        promptType === 'hiragana' && hiraganaTargetDetails && hiraganaTargetDetails.length > 0
+          ? hiraganaTargetDetails
+          : undefined,
+      facetBlindspotSummary: facetBlindspotSummary || undefined,
+      exampleWords:
+        promptType === 'hiragana'
+          ? exampleWords.map((w: { word: string; meaning: string; source: string }) => ({
+              word: w.word,
+              meaning: w.meaning,
+              source: w.source,
+            }))
+          : exampleWords.length > 0
+            ? exampleWords
+            : undefined,
       activeTargets,
       lockedTargets,
       remainingTargets,
@@ -748,6 +810,7 @@ async function startServer() {
       coachingFocus: coachingFocus || undefined,
       priorHintsGiven: priorHintsGiven.length > 0 ? priorHintsGiven : undefined,
       behaviorSummary,
+      pointEconomy,
       roundOutcome,
       auraMilestone: auraMilestone || undefined,
       forgeDisplayText: forgeDisplayText || undefined,
@@ -778,17 +841,27 @@ async function startServer() {
           candidateModel.startsWith('gemini-4') ||
           (candidateModel.startsWith('gemini-3.5-flash') && !candidateModel.includes('lite'));
         const isPrimary = candidateModel === cfg.primaryModel;
+        const isDeepTurn = event === 'deep_gemini_hint' || Boolean(body.deepThinking);
         const effectiveLevel = supportsThinkingConfig
-          ? !isPrimary
-            ? 'LOW'
-            : candidateModel.startsWith('gemini-4') && !process.env.AIRI_GEMINI_THINKING_LEVEL
-              ? 'LOW'
+          ? isDeepTurn
+            ? cfg.thinkingLevel === 'HIGH'
+              ? 'HIGH'
+              : 'MEDIUM'
+            : !isPrimary
+              ? 'MEDIUM'
               : cfg.thinkingLevel
           : 'NONE';
 
+        const hiraganaRule =
+          promptType === 'hiragana'
+            ? ' CRITICAL HIRAGANA BOARD RULE: The learner is matching this kanji to Japanese HIRAGANA readings/words. Giving the English meaning, usage contrast, kun/on role, or mora count IS helpful, while NEVER writing any forbidden hiragana reading OR its romaji spelling in jpLead or enBody!'
+            : '';
+
         const promptBody = retryNote
-          ? `Live turn telemetry (ground truth only):\n${turnContext}\n\nCorrection for retry: ${retryNote}\nAuthor fresh, original Ai.ri Shirokami dialogue in strict JSON only. Remember: jpLead is short Japanese, enBody (and nextTileText if partial_correct_choice) MUST be written in clear English prose.`
-          : `Live turn telemetry (ground truth only):\n${turnContext}\n\nAuthor a fresh, natural, board-aware response as Ai.ri Shirokami for this exact moment. Keep 100% factual ground truth, zero em-dashes, and zero spoilers when allowSpoilers is false. Remember: jpLead is short Japanese, enBody (and nextTileText if partial_correct_choice) MUST be written in clear English prose. Return strict JSON only.`;
+          ? `Live study context (verified facts only; NEVER repeat JSON key names or narrate quiz UI):\n${turnContext}\n\nCorrection for retry: ${retryNote}${hiraganaRule}\nAuthor fresh, unforgettable Ai.ri Shirokami dialogue in strict JSON only. Remember: jpLead is short Japanese, enBody MUST be vivid English prose with zero meta-quiz chatter, zero unexplained secondary kanji, zero trailing filler ("Take your time."), and zero spoilers.`
+          : isDeepTurn
+            ? `Live study context (verified facts only; NEVER repeat JSON key names or narrate "the board" / "distractors"):\n${turnContext}\n\nThe learner invested 6 earned points for a standout Ai.ri Deep Hint.${hiraganaRule} Give them a vivid, human, immediately memorable "click" that makes this kanji's true sense unmistakable in Ai.ri's calm, quietly observant kuudere voice. NEVER sound like a quiz-board analyzer, NEVER drop an unexplained Japanese kanji word without (hiragana, English gloss), NEVER end with filler like "Take your time.", and NEVER leak any forbidden answer word. Return strict JSON {"jpLead":"...","enBody":"..."} only.`
+            : `Live study context (verified facts only; NEVER repeat JSON key names in your text):\n${turnContext}\n\nAuthor a deeply thoughtful, original response as Ai.ri Shirokami for this exact moment.${hiraganaRule} Keep 100% factual ground truth, zero em-dashes, zero JSON key names, zero unexplained secondary kanji, and zero spoilers when spoilers are disallowed. Remember: jpLead is short Japanese, enBody MUST be clear English prose. Return strict JSON only.`;
 
         const startedAt = Date.now();
         const response = await ai.models.generateContent({
@@ -800,8 +873,10 @@ async function startServer() {
               isPrimary ? cfg.primaryTimeoutMs : cfg.fallbackTimeoutMs
             ),
             responseMimeType: 'application/json',
-            temperature: retryNote ? 0.45 : 0.78,
-            maxOutputTokens: 1024,
+            temperature: retryNote ? 0.45 : 0.72,
+            // Thinking tokens count toward maxOutputTokens in Gemini 4 / 3.5 Flash!
+            // 4096 guarantees MEDIUM/HIGH thinking NEVER truncates JSON output.
+            maxOutputTokens: supportsThinkingConfig ? 4096 : 1024,
             ...(supportsThinkingConfig
               ? {
                   thinkingConfig: {
@@ -825,7 +900,7 @@ async function startServer() {
         if (!parsed.enBody || typeof parsed.enBody !== 'string') {
           return { ok: false as const, reason: 'invalid_json_body' };
         }
-        const cleanEn = calmExclamations(stripEmDashes(parsed.enBody)).slice(0, 440);
+        const cleanEn = calmExclamations(stripEmDashes(parsed.enBody)).slice(0, 560);
         const cleanJp =
           typeof parsed.jpLead === 'string' && parsed.jpLead.trim()
             ? stripEmDashes(parsed.jpLead).slice(0, 48)
@@ -860,6 +935,19 @@ async function startServer() {
         ) {
           return { ok: false as const, reason: 'synonym_accuracy_rejected' };
         }
+        // Anti-unexplained-secondary-kanji guard on Deep Hints:
+        // Never toss a bare multi-kanji compound like 教室 into English prose without (hiragana, gloss)!
+        if (event === 'deep_gemini_hint' || Boolean(body.deepThinking)) {
+          const compoundMatches = cleanEn.matchAll(/(?:「)?([\u4e00-\u9faf]{2,})(?:」)?/g);
+          for (const m of compoundMatches) {
+            const afterIdx = (m.index ?? 0) + m[0].length;
+            const trailingSlice = cleanEn.slice(afterIdx, afterIdx + 48);
+            const hasReadingGloss = /^\s*\([^)]*[\u3040-\u30ff][^)]*\)/.test(trailingSlice);
+            if (!hasReadingGloss) {
+              return { ok: false as const, reason: 'unexplained_kanji_rejected' };
+            }
+          }
+        }
         // Language split guard: enBody and nextTileText MUST be English prose (quoted 「...」 JP allowed)
         const isEnglishProse = (txt: string) => {
           const withoutQuotes = txt.replace(/「[^」]*」/g, ' ').replace(/\([^)]*\)/g, ' ');
@@ -891,7 +979,9 @@ async function startServer() {
 
       for (const candidateModel of modelChain) {
         const isPrimary = candidateModel === cfg.primaryModel;
-        const maxAttemptsForModel = isPrimary ? 2 : 1;
+        const isDeepThinkingCandidate = !candidateModel.includes('lite');
+        // Prioritize quality on BOTH primary and Flash 3.8 / Flash 3.5 thinking fallbacks!
+        const maxAttemptsForModel = isPrimary || isDeepThinkingCandidate ? 2 : 1;
         let retryNote: string | undefined;
 
         for (let attempt = 0; attempt < maxAttemptsForModel; attempt++) {
@@ -903,15 +993,17 @@ async function startServer() {
             const checked = validateCandidateJson(rawText);
             if (!checked.ok) {
               lastFailureReason = checked.reason;
-              if (isPrimary && attempt + 1 < maxAttemptsForModel) {
+              if (attempt + 1 < maxAttemptsForModel) {
                 retryNote =
                   checked.reason.includes('non_english')
-                    ? 'CRITICAL: Your draft wrote enBody or nextTileText in Japanese. Write enBody and nextTileText in natural English prose (only quote kanji/words inside 「...」).'
-                    : checked.reason.includes('spoiler')
-                      ? `Your draft leaked a forbidden target stem (${forbidden.join(', ')}). Rephrase purely deductively without using any forbidden word or stem.`
-                      : checked.reason.includes('synonym')
-                        ? 'targetRelation is close_nuances: do NOT call these "distinct meanings"; explain they share one core idea.'
-                        : 'Your draft contained a banned cliché, echoed the offline text, or returned invalid JSON. Write fresh deadpan English Ai.ri prose in strict JSON.';
+                    ? 'CRITICAL: Your draft wrote enBody or nextTileText in Japanese. Write enBody and nextTileText in natural English prose (only quote kanji/words inside 「...」 with reading + gloss).'
+                    : checked.reason.includes('unexplained_kanji')
+                      ? 'CRITICAL: You dropped an unexplained multi-kanji Japanese word without its reading and English gloss. Either write 「word」 (hiragana, short English gloss) OR express the scene purely in vivid plain English without extra kanji.'
+                      : checked.reason.includes('spoiler')
+                        ? `Your draft leaked a forbidden target stem (${forbidden.join(', ')}). Rephrase through a vivid, intuitive human scene without using any forbidden word or stem.`
+                        : checked.reason.includes('synonym')
+                          ? 'These answers are near-synonyms: do NOT call them "distinct meanings"; explain they share one core idea.'
+                          : 'Your draft sounded like a dry quiz-board analyzer, included trailing filler ("Take your time."), contained a banned cliché, or returned invalid JSON. Write a fresh, vivid, deeply intuitive Ai.ri Shirokami clue in strict JSON.';
                 continue;
               }
               if (isPrimary && !primaryFailureReason) {
@@ -1004,6 +1096,169 @@ async function startServer() {
 
   app.post('/api/airi/respond', handleAiriServerRespond);
   app.post('/api/airi/hint', handleAiriServerRespond);
+
+  // 10. Interactive Post-Card Ask-Ai.ri & Codex Deep Inspection (Full Round Context + Deep Thinking!)
+  app.post('/api/airi/ask', async (req, res) => {
+    const cfg = resolveAiriGeminiConfig();
+    if (!cfg.apiKey) {
+      res.json({
+        ok: false,
+        fallback: true,
+        model: cfg.primaryModel,
+        reason: 'missing_api_key',
+      });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const strArr = (v: unknown, maxItems: number, maxLen = 64) =>
+      Array.isArray(v)
+        ? v
+            .filter((x: unknown): x is string => typeof x === 'string')
+            .map((x) => x.trim().slice(0, maxLen))
+            .filter(Boolean)
+            .slice(0, maxItems)
+        : [];
+
+    const char = str(body.char, 4);
+    const question = str(body.question, 260);
+    if (!char || !question) {
+      res.status(400).json({ ok: false, error: 'Missing char or question.' });
+      return;
+    }
+
+    const askPayload = JSON.stringify({
+      kanji: char,
+      jlpt: str(body.jlpt, 12) || undefined,
+      category: str(body.category, 40) || undefined,
+      allMeanings: strArr(body.allMeanings, 8),
+      posTags: strArr(body.posTags, 4),
+      readings: body.readings && typeof body.readings === 'object' ? body.readings : undefined,
+      exampleWords: Array.isArray(body.exampleWords) ? body.exampleWords.slice(0, 4) : undefined,
+      visualTwins: strArr(body.visualTwins, 4, 24),
+      roundSummary: body.roundSummary && typeof body.roundSummary === 'object' ? body.roundSummary : undefined,
+      sharedCastDetail:
+        body.sharedCastDetail && typeof body.sharedCastDetail === 'object'
+          ? body.sharedCastDetail
+          : undefined,
+      playerHistory:
+        body.playerHistory && typeof body.playerHistory === 'object' ? body.playerHistory : undefined,
+      pointEconomy:
+        body.pointEconomy && typeof body.pointEconomy === 'object' ? body.pointEconomy : undefined,
+      playerQuestion: question,
+    });
+
+    const askSystemInstruction = [
+      AIRI_LIVE_SYSTEM_INSTRUCTION,
+      '',
+      'POST-CARD / CODEX INTERACTIVE Q&A MODE:',
+      '- The kanji has ALREADY been resolved or opened in the Codex, so full meanings, readings, natural Japanese example sentences, nuance comparisons, and memory hooks are ALLOWED and encouraged.',
+      '- Answer the player\'s exact question directly, thoroughly, and practically in 2 to 5 clear English sentences (under 650 characters) in Ai.ri\'s calm, deeply attentive deadpan kuudere voice.',
+      '- Ground your answer in what actually happened in this round (slips, hints used, survival lives, visual twins, or shared-cast memories with Kuroha/Shiori/Hina) whenever relevant.',
+      '- NEVER use em-dashes, en-dashes, double hyphens, cheerleading fluff, stroke-count noise, or internal JSON key names.',
+      '- Return strict JSON: {"jpLead": "short natural JP tag", "answer": "clear English response"}',
+    ].join('\n');
+
+    const modelChain = Array.from(new Set([cfg.primaryModel, ...cfg.fallbackList]));
+    let lastFailureReason = 'api_error_fallback';
+
+    try {
+      const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+
+      const mapThinkingLevel = (lvl: string) => {
+        if (lvl === 'HIGH') return ThinkingLevel.HIGH;
+        if (lvl === 'LOW') return ThinkingLevel.LOW;
+        return ThinkingLevel.MEDIUM;
+      };
+
+      for (const candidateModel of modelChain) {
+        const isPrimary = candidateModel === cfg.primaryModel;
+        const supportsThinkingConfig =
+          candidateModel.startsWith('gemini-3.8') ||
+          candidateModel.startsWith('gemini-3.7') ||
+          candidateModel.startsWith('gemini-3.6') ||
+          candidateModel.startsWith('gemini-3-flash') ||
+          candidateModel.startsWith('gemini-4') ||
+          (candidateModel.startsWith('gemini-3.5-flash') && !candidateModel.includes('lite'));
+        const effectiveLevel = supportsThinkingConfig
+          ? cfg.thinkingLevel === 'HIGH'
+            ? 'HIGH'
+            : 'MEDIUM'
+          : 'NONE';
+
+        try {
+          const startedAt = Date.now();
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: `Kanji & live round context:\n${askPayload}\n\nAnswer the player's question directly in Ai.ri's voice. Return strict JSON {"jpLead":"...","answer":"..."}.`,
+            config: {
+              systemInstruction: askSystemInstruction,
+              abortSignal: AbortSignal.timeout(
+                isPrimary ? cfg.primaryTimeoutMs : cfg.fallbackTimeoutMs
+              ),
+              responseMimeType: 'application/json',
+              temperature: 0.65,
+              maxOutputTokens: supportsThinkingConfig ? 4096 : 1024,
+              ...(supportsThinkingConfig
+                ? { thinkingConfig: { thinkingLevel: mapThinkingLevel(effectiveLevel) } }
+                : {}),
+            },
+          });
+          const latencyMs = Math.max(1, Date.now() - startedAt);
+          const parsed = JSON.parse(response.text?.trim() ?? '') as {
+            jpLead?: string;
+            answer?: string;
+          };
+          if (!parsed.answer || typeof parsed.answer !== 'string') {
+            lastFailureReason = 'invalid_json_body';
+            continue;
+          }
+          const cleanAnswer = calmExclamations(stripEmDashes(parsed.answer)).slice(0, 680);
+          const cleanJp =
+            typeof parsed.jpLead === 'string' && parsed.jpLead.trim()
+              ? stripEmDashes(parsed.jpLead).slice(0, 48)
+              : '……確認済み。';
+          if (!cleanAnswer || hasBannedCliche(cleanAnswer)) {
+            lastFailureReason = 'banned_cliche_rejected';
+            continue;
+          }
+          recordLatency(latencyMs);
+          if (isPrimary) AIRI_METRICS.primaryHits += 1;
+          else AIRI_METRICS.fallbackHits += 1;
+
+          res.json({
+            ok: true,
+            model: candidateModel,
+            primaryModel: cfg.primaryModel,
+            thinkingLevel: effectiveLevel,
+            usedFallbackModel: !isPrimary,
+            latencyMs,
+            jpLead: cleanJp,
+            answer: cleanAnswer,
+          });
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          lastFailureReason = msg.includes('429')
+            ? 'rate_limited_429'
+            : msg.includes('503') || msg.includes('UNAVAILABLE')
+              ? 'high_demand_503'
+              : 'api_error_fallback';
+        }
+      }
+
+      res.json({
+        ok: false,
+        fallback: true,
+        model: cfg.primaryModel,
+        reason: lastFailureReason,
+      });
+    } catch {
+      res.json({ ok: false, fallback: true, model: cfg.primaryModel, reason: 'sdk_init_error' });
+    }
+  });
 
   // Mount Vite middleware in development, or serve built dist/ in production
   if (process.env.NODE_ENV !== 'production') {

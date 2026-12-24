@@ -2,6 +2,8 @@ import { STAGE_1_RAW } from './stage1Data';
 import { STAGE_2_RAW } from './stage2Data';
 import { STAGE_3_RAW } from './stage3Data';
 import { STAGE_4_RAW } from './stage4Data';
+import { JOYO_COMPLETE_RAW } from './joyoCompleteRaw';
+import { JOYO_STAGE_PLACEMENT } from './joyoStagePlacement';
 import {
   EXPANSION_DOMAIN_MAP,
   EXPANSION_FALLBACK_WORDS,
@@ -16,6 +18,7 @@ import { LEXICON_DAILY_B_RAW } from './lexiconDailyB';
 import { LEXICON_DAILY_C_RAW } from './lexiconDailyC';
 import { LEXICON_SHINTO_RAW } from './lexiconShinto';
 import { LEXICON_ANIME_RAW } from './lexiconAnime';
+import { LEXICON_MANUSCRIPT_RAW } from './lexiconManuscript';
 import { KANJI_EXTRA_NUANCES } from './kanjiNuances';
 import {
   JlptLevel,
@@ -57,13 +60,19 @@ const JLPT_MAP: Record<string, JlptLevel> = {
   '1': 'N1',
 };
 
+export const STAGE_ORDER: readonly StageNumber[] = [1, 2, 3, 4, 5, 6, 7];
+export const JOYO_CORE_STAGES: readonly StageNumber[] = [1, 2, 3, 4, 5, 6];
+export const FRONTIER_STAGE: StageNumber = 7;
+
 export const STAGE_METADATA: Record<StageNumber, StageMetadata> = {
   1: {
     stage: 1,
-    title: 'Stage I · Foundation',
-    japaneseTitle: '基礎・日常',
-    subtitle: 'Core daily life, nature, and essential anime & manga kanji',
-    strokeProfile: '1–12 strokes · Ultra-high frequency',
+    shortCode: 'S1',
+    title: 'Stage I · Awakening',
+    japaneseTitle: '初伝・基礎',
+    subtitle: '356 bedrock Jōyō kanji: core primitives, numbers, time, daily verbs & 84% Mode 2 overlap',
+    strokeProfile: '1–16 strokes · Avg 7.6 · Freq #350',
+    actCount: 4,
     defaultRounds: 10,
     mode1ChoiceCount: 6,
     mode2OptionCount: 6,
@@ -72,10 +81,12 @@ export const STAGE_METADATA: Record<StageNumber, StageMetadata> = {
   },
   2: {
     stage: 2,
-    title: 'Stage II · Fluency',
-    japaneseTitle: '日常・少年',
-    subtitle: 'School, emotions, shonen action, and conversational compounds',
-    strokeProfile: '4–16 strokes · Core media fluency',
+    shortCode: 'S2',
+    title: 'Stage II · Living Pulse',
+    japaneseTitle: '日常・会話',
+    subtitle: '356 everyday Jōyō kanji: school, city life, feelings, everyday compounds & Kyōiku core',
+    strokeProfile: '2–20 strokes · Avg 10.1 · Freq #595',
+    actCount: 4,
     defaultRounds: 12,
     mode1ChoiceCount: 8,
     mode2OptionCount: 8,
@@ -84,11 +95,13 @@ export const STAGE_METADATA: Record<StageNumber, StageMetadata> = {
   },
   3: {
     stage: 3,
-    title: 'Stage III · Narrative',
-    japaneseTitle: '物語・深層',
-    subtitle: 'Drama, mystery, psychology, tactics, and vivid storytelling',
-    strokeProfile: '6–20 strokes · Expressive narrative',
-    defaultRounds: 15,
+    shortCode: 'S3',
+    title: 'Stage III · Civic & Story',
+    japaneseTitle: '物語・社会',
+    subtitle: '356 narrative & civic Jōyō kanji: work, news, travel, drama, and expressive compounds',
+    strokeProfile: '3–21 strokes · Avg 10.3 · Freq #921',
+    actCount: 4,
+    defaultRounds: 12,
     mode1ChoiceCount: 9,
     mode2OptionCount: 8,
     mode25SentenceCount: 6,
@@ -96,27 +109,60 @@ export const STAGE_METADATA: Record<StageNumber, StageMetadata> = {
   },
   4: {
     stage: 4,
-    title: 'Stage IV · Mastery',
-    japaneseTitle: '極・幻想',
-    subtitle: 'Literary nuance, sci-fi, fantasy lore, and advanced compounds',
-    strokeProfile: '6–29 strokes · Literary & media mastery',
-    defaultRounds: 20,
-    mode1ChoiceCount: 10,
-    mode2OptionCount: 10,
-    mode25SentenceCount: 6,
-    accentHex: '#7e9bc8',
-  },
-  5: {
-    stage: 5,
-    title: 'Stage V · Bishoujo Frontier',
-    japaneseTitle: '美少女・拡張',
-    subtitle: 'Every bishoujo-path kanji from Kuroha, Hina & Shiori — tea, cafés, retro tech & subculture',
-    strokeProfile: '2–23 strokes · Bishoujo expansion library',
+    shortCode: 'S4',
+    title: 'Stage IV · Deep Media',
+    japaneseTitle: '深層・文芸',
+    subtitle: '356 light-novel & anime Jōyō kanji: psychology, tactics, subculture & intermediate N2–N1',
+    strokeProfile: '2–22 strokes · Avg 10.0 · Freq #1,287',
+    actCount: 4,
     defaultRounds: 15,
     mode1ChoiceCount: 10,
     mode2OptionCount: 10,
     mode25SentenceCount: 6,
-    accentHex: '#a78bfa',
+    accentHex: '#38bdf8',
+  },
+  5: {
+    stage: 5,
+    shortCode: 'S5',
+    title: 'Stage V · Discourse & Lore',
+    japaneseTitle: '雅典・論説',
+    subtitle: '356 advanced Jōyō kanji: formal prose, law, essays, classical idioms & N1 fluency',
+    strokeProfile: '1–23 strokes · Avg 9.9 · Freq #1,656',
+    actCount: 4,
+    defaultRounds: 15,
+    mode1ChoiceCount: 10,
+    mode2OptionCount: 10,
+    mode25SentenceCount: 6,
+    accentHex: '#818cf8',
+  },
+  6: {
+    stage: 6,
+    shortCode: 'S6',
+    title: 'Stage VI · Jōyō Apex',
+    japaneseTitle: '極典・常用完遂',
+    subtitle: '356 apex Jōyō kanji completing 100% of all 2,136 official MEXT Japanese literacy characters',
+    strokeProfile: '8–29 strokes · Avg 14.2 · Freq #1,903',
+    actCount: 4,
+    defaultRounds: 15,
+    mode1ChoiceCount: 10,
+    mode2OptionCount: 10,
+    mode25SentenceCount: 6,
+    accentHex: '#c084fc',
+  },
+  7: {
+    stage: 7,
+    shortCode: '★F',
+    title: '★ Frontier · Bonus',
+    japaneseTitle: '番外・蒼穹',
+    subtitle: '91 curated non-Jōyō anime, fantasy, café & subculture kanji playable anytime alongside Jōyō',
+    strokeProfile: '4–24 strokes · Non-Jōyō Bonus Pack',
+    actCount: 2,
+    isFrontier: true,
+    defaultRounds: 10,
+    mode1ChoiceCount: 10,
+    mode2OptionCount: 10,
+    mode25SentenceCount: 6,
+    accentHex: '#f472b6',
   },
 };
 
@@ -340,6 +386,7 @@ function buildExpansionWordIndex(): Map<string, Array<[string, string, string]>>
     LEXICON_DAILY_C_RAW,
     LEXICON_SHINTO_RAW,
     LEXICON_ANIME_RAW,
+    LEXICON_MANUSCRIPT_RAW,
   ];
   for (const raw of extraRaws) {
     for (const line of raw.split('\n')) {
@@ -347,6 +394,19 @@ function buildExpansionWordIndex(): Map<string, Array<[string, string, string]>>
       if (!trimmed) continue;
       const parts = trimmed.split('|');
       if (parts.length >= 3) addWord(parts[0], parts[1], parts[2]);
+    }
+  }
+
+  // Also harvest verified example words already curated inside Stages I–IV & Complete Jōyō packs
+  for (const raw of [STAGE_1_RAW, STAGE_2_RAW, STAGE_3_RAW, STAGE_4_RAW, JOYO_COMPLETE_RAW]) {
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parts = trimmed.split('|');
+      if (parts.length >= 13) {
+        addWord(parts[7], parts[8], parts[9]);
+        addWord(parts[10], parts[11], parts[12]);
+      }
     }
   }
 
@@ -487,23 +547,75 @@ const baseCoreCharSet = new Set(
   [...stage1Entries, ...stage2Entries, ...stage3Entries, ...stage4Entries].map((k) => k.char)
 );
 
-const stage5Entries = parseStage5Expansion(baseCoreCharSet, BASE_CORE_KANJI_COUNT + 1);
+export const BASE_CORE_CHAR_SET: ReadonlySet<string> = baseCoreCharSet;
 
-export const ALL_KANJI: KanjiEntry[] = [
+const stage5FrontierEntries = parseStage5Expansion(baseCoreCharSet, BASE_CORE_KANJI_COUNT + 1);
+const existingWithFrontier = new Set([
+  ...baseCoreCharSet,
+  ...stage5FrontierEntries.map((k) => k.char),
+]);
+const stage5JoyoEntries = parseStageRaw(
+  JOYO_COMPLETE_RAW,
+  5,
+  BASE_CORE_KANJI_COUNT + stage5FrontierEntries.length + 1
+).filter((k) => !existingWithFrontier.has(k.char));
+
+export const OFFICIAL_JOYO_COVERAGE_COUNT = 2136;
+
+// Apply authoritative Option-A 5-factor pedagogical stage placement (Stages I–VI = 356 Jōyō each; Stage VII = 91 ★ Frontier)
+const rawAllKanji: KanjiEntry[] = [
   ...stage1Entries,
   ...stage2Entries,
   ...stage3Entries,
   ...stage4Entries,
-  ...stage5Entries,
+  ...stage5FrontierEntries,
+  ...stage5JoyoEntries,
 ];
 
+const placedAllKanji: KanjiEntry[] = rawAllKanji
+  .map((entry) => {
+    const placement = JOYO_STAGE_PLACEMENT[entry.char];
+    if (!placement) {
+      return {
+        ...entry,
+        subChapter: 1 as const,
+        mextGrade: null,
+        isJoyo: false,
+      };
+    }
+    const [stage, subChapter, trueFreqRank, mextGrade] = placement;
+    return {
+      ...entry,
+      stage,
+      subChapter,
+      freqRank: trueFreqRank,
+      mextGrade,
+      isJoyo: stage <= 6,
+    };
+  })
+  .sort((a, b) => {
+    const oa = JOYO_STAGE_PLACEMENT[a.char]?.[4] ?? 99999;
+    const ob = JOYO_STAGE_PLACEMENT[b.char]?.[4] ?? 99999;
+    return oa - ob;
+  })
+  .map((entry, idx) => ({
+    ...entry,
+    id: idx + 1,
+  }));
+
+export const ALL_KANJI: KanjiEntry[] = placedAllKanji;
+
 export const KANJI_BY_STAGE: Record<StageNumber, KanjiEntry[]> = {
-  1: stage1Entries,
-  2: stage2Entries,
-  3: stage3Entries,
-  4: stage4Entries,
-  5: stage5Entries,
+  1: placedAllKanji.filter((k) => k.stage === 1),
+  2: placedAllKanji.filter((k) => k.stage === 2),
+  3: placedAllKanji.filter((k) => k.stage === 3),
+  4: placedAllKanji.filter((k) => k.stage === 4),
+  5: placedAllKanji.filter((k) => k.stage === 5),
+  6: placedAllKanji.filter((k) => k.stage === 6),
+  7: placedAllKanji.filter((k) => k.stage === 7),
 };
+
+export const FRONTIER_BONUS_COUNT = KANJI_BY_STAGE[7].length;
 
 export const KANJI_BY_CHAR: Record<string, KanjiEntry> = Object.fromEntries(
   ALL_KANJI.map((k) => [k.char, k])
@@ -511,6 +623,15 @@ export const KANJI_BY_CHAR: Record<string, KanjiEntry> = Object.fromEntries(
 
 export function getKanjiByStage(stage: StageNumber): KanjiEntry[] {
   return KANJI_BY_STAGE[stage];
+}
+
+export function getKanjiByStageAndAct(
+  stage: StageNumber,
+  act: 0 | 1 | 2 | 3 | 4
+): KanjiEntry[] {
+  const list = KANJI_BY_STAGE[stage];
+  if (act === 0) return list;
+  return list.filter((k) => k.subChapter === act);
 }
 
 export function getKanjiByChar(char: string): KanjiEntry | undefined {

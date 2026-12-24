@@ -32,8 +32,10 @@ import {
   createEmptySaveData,
   loadPlayerSave,
   normalizePlayerSave,
+  removeSavedAiriNote,
   savePlayerSave,
   setAiriPreferredOutfit,
+  toggleSavedAiriNote,
 } from './engine/storage';
 import { useColorMode } from './engine/colorMode';
 import { loadSavedUiSkin, saveUiSkin, UiSkinId } from './engine/uiSkin';
@@ -46,6 +48,7 @@ import {
   KanjiEntry,
   PlayerSaveData,
   RoundResultItem,
+  SavedAiriNote,
   StageNumber,
 } from './types/kanji';
 import { AuraShowcaseModal } from './components/AuraShowcaseModal';
@@ -56,7 +59,7 @@ import { Mode2Workspace, Mode2WorkspaceTab } from './components/Mode2Workspace';
 import { Mode3Arena } from './components/Mode3Arena';
 import { ReflectCosmicBackdrop } from './components/ReflectCosmicBackdrop';
 import { ReflectStageHub } from './components/ReflectStageHub';
-import { RoundSummary } from './components/RoundSummary';
+import { RoundSummary, type RoundSurvivalMeta } from './components/RoundSummary';
 import { SkinSwitcherBar } from './components/SkinSwitcherBar';
 import { OgProfile1Hub } from './components/skins/OgProfile1Hub';
 import { OgProfile2Hub } from './components/skins/OgProfile2Hub';
@@ -75,8 +78,16 @@ import { SessionHistoryModal } from './components/ui/SessionHistoryModal';
 
 type ActiveScreen =
   | { view: 'hub' }
-  | { view: 'mode2_workspace'; initialTab: Mode2WorkspaceTab }
-  | { view: 'mode1'; stage: StageNumber; queue: KanjiEntry[]; roundCount: number; initialPhase?: 'setup' | 'playing' }
+  | { view: 'mode2_workspace'; initialTab: Mode2WorkspaceTab; focusKanjiChar?: string | null }
+  | {
+      view: 'mode1';
+      stage: StageNumber;
+      queue: KanjiEntry[];
+      roundCount: number;
+      initialPhase?: 'setup' | 'playing';
+      initialSurvivalMode?: boolean;
+      launchNonce?: number;
+    }
   | {
       view: 'mode2' | 'mode2_5';
       stage: StageNumber;
@@ -92,6 +103,7 @@ type ActiveScreen =
       results: RoundResultItem[];
       roundCount: number;
       airiDebrief?: AiriDebriefSnapshot;
+      survivalMeta?: RoundSurvivalMeta;
     };
 
 export default function App() {
@@ -103,6 +115,7 @@ export default function App() {
   const [codexOpen, setCodexOpen] = useState(false);
   const [codexChar, setCodexChar] = useState<string | null>(null);
   const [codexTab, setCodexTab] = useState<'kanji' | 'lexicon'>('kanji');
+  const [codexStageFilter, setCodexStageFilter] = useState<StageNumber | 0>(0);
   const [auraShowcaseOpen, setAuraShowcaseOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [rankUpBanner, setRankUpBanner] = useState<{
@@ -249,6 +262,17 @@ export default function App() {
     setSave((prev) => setAiriPreferredOutfit(prev, outfit));
   }, []);
 
+  const handleToggleSaveAiriNote = useCallback(
+    (note: Omit<SavedAiriNote, 'id' | 'savedAt'> & { id?: string }) => {
+      setSave((prev) => toggleSavedAiriNote(prev, note));
+    },
+    []
+  );
+
+  const handleRemoveSavedAiriNote = useCallback((noteId: string) => {
+    setSave((prev) => removeSavedAiriNote(prev, noteId));
+  }, []);
+
   const handleRecordAiriTelemetry = useCallback(
     (patch: Parameters<typeof applyAiriMemoryUpdate>[1]) => {
       setSave((prev) => applyAiriMemoryUpdate(prev, patch));
@@ -271,6 +295,10 @@ export default function App() {
       isHardCrucible?: boolean;
       xpEarned?: number;
       testedMeanings?: string[];
+      promptType?: 'english' | 'hiragana';
+      lockedCorrectTargets?: string[];
+      missedTargets?: string[];
+      masteredHiraganaWordKeys?: string[];
     }) => {
       setSave((prev) => applyMode1Outcome(prev, params));
     },
@@ -453,6 +481,11 @@ export default function App() {
         hintsUsed?: number;
         fastSlips?: number;
         partialCreditCount?: number;
+        survivalMode?: boolean;
+        survivalCleared?: boolean;
+        survivalLivesLeft?: number;
+        survivalMaxLives?: number;
+        crucibleBadgesEarned?: string[];
       }
     ) => {
       const totalPoints = results.reduce((s, r) => s + r.score, 0);
@@ -488,6 +521,16 @@ export default function App() {
         airiMemory: save.airiMemory,
       });
 
+      const survivalMeta: RoundSurvivalMeta | undefined = sessionMeta?.survivalMode
+        ? {
+            survivalMode: true,
+            survivalCleared: sessionMeta.survivalCleared,
+            survivalLivesLeft: sessionMeta.survivalLivesLeft,
+            survivalMaxLives: sessionMeta.survivalMaxLives,
+            crucibleBadgesEarned: sessionMeta.crucibleBadgesEarned,
+          }
+        : undefined;
+
       setSave((prev) =>
         applySessionCompletion(prev, {
           stage,
@@ -506,10 +549,15 @@ export default function App() {
           partialCreditCount: sessionMeta?.partialCreditCount,
           kanjiHighlights,
           airiDebrief,
+          survivalMode: sessionMeta?.survivalMode,
+          survivalCleared: sessionMeta?.survivalCleared,
+          survivalLivesLeft: sessionMeta?.survivalLivesLeft,
+          survivalMaxLives: sessionMeta?.survivalMaxLives,
+          crucibleBadgesEarned: sessionMeta?.crucibleBadgesEarned,
         })
       );
 
-      setScreen({ view: 'summary', stage, mode, results, roundCount, airiDebrief });
+      setScreen({ view: 'summary', stage, mode, results, roundCount, airiDebrief, survivalMeta });
     },
     [save.airiMemory, save.sessions]
   );
@@ -616,6 +664,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setCodexChar(null);
+                  setCodexStageFilter(0);
                   setCodexOpen(true);
                 }}
                 className="reflect-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium cursor-pointer"
@@ -642,9 +691,14 @@ export default function App() {
               onOpenMode2Workspace: (initialTab: Mode2WorkspaceTab) =>
                 setScreen({ view: 'mode2_workspace', initialTab }),
               onStartSpecialized: startSpecializedLesson,
-              onOpenCodex: (focusChar?: string | null, initialTab: 'kanji' | 'lexicon' = 'kanji') => {
+              onOpenCodex: (
+                focusChar?: string | null,
+                initialTab: 'kanji' | 'lexicon' = 'kanji',
+                stageFilter: StageNumber | 0 = 0
+              ) => {
                 setCodexChar(focusChar ?? null);
                 setCodexTab(initialTab);
+                setCodexStageFilter(stageFilter);
                 setCodexOpen(true);
               },
               onOpenAuraShowcase: () => setAuraShowcaseOpen(true),
@@ -672,6 +726,7 @@ export default function App() {
           <Mode2Workspace
             save={save}
             initialTab={screen.initialTab}
+            initialFocusKanjiChar={screen.focusKanjiChar ?? null}
             onRecordMode2Outcome={handleMode2WordOutcome}
             onRecordMode2Miss={handleMode2WordMiss}
             onRecordMode25Outcome={handleMode25ReverseOutcome}
@@ -684,19 +739,31 @@ export default function App() {
 
         {screen.view === 'mode1' && (
           <Mode1Arena
+            key={screen.launchNonce ?? 0}
             stage={screen.stage}
             queue={screen.queue}
             progressMap={save.progress}
             dailyStreak={save.dailyStreak}
             roundCounter={save.roundCounter}
             initialPhase={screen.initialPhase ?? 'setup'}
+            initialSurvivalMode={Boolean(screen.initialSurvivalMode)}
+            unlockedCrucibleBadges={save.crucibleBadges ?? []}
+            survivalClears={save.survivalClears ?? 0}
             mode2WordMemory={save.mode2WordMemory}
             airiMemory={save.airiMemory}
+            savedAiriNotes={save.savedAiriNotes ?? []}
             recentSessions={save.sessions}
             sessionCount={save.sessions.length}
             onSelectAiriOutfit={handleSelectAiriOutfit}
+            onToggleSaveNote={handleToggleSaveAiriNote}
             onRecordAiriTelemetry={handleRecordAiriTelemetry}
             onOpenSessionHistory={() => setHistoryOpen(true)}
+            onInspectStageKanji={(st) => {
+              setCodexChar(null);
+              setCodexTab('kanji');
+              setCodexStageFilter(st);
+              setCodexOpen(true);
+            }}
             onChangeStage={setSelectedStage}
             onRecordAnswer={handleMode1Answer}
             onForgeTriggered={handleForgeTriggered}
@@ -733,6 +800,13 @@ export default function App() {
             stage={screen.stage}
             queue={screen.queue}
             progressMap={save.progress}
+            airiMemory={save.airiMemory}
+            mode2WordMemory={save.mode2WordMemory}
+            savedAiriNotes={save.savedAiriNotes ?? []}
+            sessionCount={save.sessions.length}
+            onSelectAiriOutfit={handleSelectAiriOutfit}
+            onToggleSaveNote={handleToggleSaveAiriNote}
+            onOpenSessionHistory={() => setHistoryOpen(true)}
             onRecordMastery={handleMode3Mastery}
             onFinishSession={(results) =>
               handleFinishSession(screen.stage, 'mode3', screen.roundCount, results)
@@ -746,6 +820,13 @@ export default function App() {
             queue={screen.queue}
             progressMap={save.progress}
             dailyStreak={save.dailyStreak}
+            airiMemory={save.airiMemory}
+            mode2WordMemory={save.mode2WordMemory}
+            savedAiriNotes={save.savedAiriNotes ?? []}
+            sessionCount={save.sessions.length}
+            onSelectAiriOutfit={handleSelectAiriOutfit}
+            onToggleSaveNote={handleToggleSaveAiriNote}
+            onOpenSessionHistory={() => setHistoryOpen(true)}
             onRecordSprintOutcome={handleSpecializedOutcome}
             onFinishSession={(results) =>
               handleFinishSession(selectedStage, 'specialized', results.length || screen.queue.length, results)
@@ -765,8 +846,37 @@ export default function App() {
             strugglingCount={strugglingCount}
             airiDebrief={screen.airiDebrief}
             airiOutfit={save.airiMemory?.preferredOutfit ?? 'tactical_operator'}
+            survivalMeta={screen.survivalMeta}
             onOpenSessionHistory={() => setHistoryOpen(true)}
             onStartSpecialized={startSpecializedLesson}
+            onRetryMissedKanji={(missedKanji) => {
+              if (missedKanji.length === 0) return;
+              setScreen({
+                view: 'mode1',
+                stage: screen.stage,
+                queue: missedKanji,
+                roundCount: missedKanji.length,
+                initialPhase: 'playing',
+                initialSurvivalMode: false,
+                launchNonce: Date.now(),
+              });
+            }}
+            onLaunchSurvivalCrucible={() => {
+              const queue = selectMode1RoundQueue(
+                KANJI_BY_STAGE[screen.stage],
+                save.progress,
+                STAGE_METADATA[screen.stage].defaultRounds
+              );
+              setScreen({
+                view: 'mode1',
+                stage: screen.stage,
+                queue,
+                roundCount: queue.length,
+                initialPhase: 'playing',
+                initialSurvivalMode: true,
+                launchNonce: Date.now(),
+              });
+            }}
             onPlayAgain={() => startMode(screen.stage, screen.mode, screen.roundCount)}
             onReturnToMenu={() => setScreen({ view: 'hub' })}
             onInspectKanji={(char) => {
@@ -779,10 +889,21 @@ export default function App() {
 
       {codexOpen && (
         <KanjiCodexModal
+          key={`${codexTab}-${codexStageFilter}-${codexChar ?? 'grid'}`}
           progressMap={save.progress}
           discoveredWordIds={save.discoveredWordIds}
           initialSelectedChar={codexChar}
           initialTab={codexTab}
+          initialStageFilter={codexStageFilter}
+          airiOutfit={save.airiMemory?.preferredOutfit ?? 'tactical_operator'}
+          mode2WordMemory={save.mode2WordMemory}
+          savedAiriNotes={save.savedAiriNotes ?? []}
+          onToggleSaveNote={handleToggleSaveAiriNote}
+          onRemoveSavedNote={handleRemoveSavedAiriNote}
+          onPracticeInMode2={(char) => {
+            setCodexOpen(false);
+            setScreen({ view: 'mode2_workspace', initialTab: 'play', focusKanjiChar: char });
+          }}
           onClose={() => setCodexOpen(false)}
         />
       )}

@@ -12,6 +12,8 @@ import {
   GameMode,
   KanjiEntry,
   KanjiProgress,
+  Mode1HiraganaTarget,
+  Mode1QuestionPromptType,
   Mode2WordMemory,
   RoundResultItem,
   SessionRecord,
@@ -163,10 +165,11 @@ export const AIRI_MOOD_ORDER: AiriMoodId[] = [
   'idle_deadpan',
   'neural_sync',
   'thinking_scan',
-  'kanji_sketch',
+  'aura_focus',
   'explain_holo',
   'shared_memory',
   'noise_dismiss',
+  'crucible_stance',
   'deadpan_tease',
   'quiet_sigh',
   'flustered_sweat',
@@ -324,16 +327,27 @@ export const AIRI_MOOD_META: Record<AiriMoodId, AiriMoodMeta> = {
     auraColor: 'rgba(56, 189, 248, 0.28)',
     borderClass: 'border-[#38bdf8]/50',
   },
-  kanji_sketch: {
-    id: 'kanji_sketch',
-    jpLabel: '形を描く',
-    shortLabel: '描写',
-    emoteJp: '形、見て。',
+  aura_focus: {
+    id: 'aura_focus',
+    jpLabel: '共鳴集中',
+    shortLabel: '結晶',
+    emoteJp: '本質、見て。',
     archetypeAffinity: 'mashiro',
     animClass: 'airi-anim-sketch',
     accentHex: '#67e8f9',
-    auraColor: 'rgba(103, 232, 249, 0.26)',
-    borderClass: 'border-[#67e8f9]/50',
+    auraColor: 'rgba(103, 232, 249, 0.28)',
+    borderClass: 'border-[#67e8f9]/55',
+  },
+  crucible_stance: {
+    id: 'crucible_stance',
+    jpLabel: '試練態勢',
+    shortLabel: '試練',
+    emoteJp: '本気で行くよ',
+    archetypeAffinity: 'origami',
+    animClass: 'airi-anim-alert',
+    accentHex: '#fb7185',
+    auraColor: 'rgba(251, 113, 133, 0.24)',
+    borderClass: 'border-[#fb7185]/50',
   },
   shared_memory: {
     id: 'shared_memory',
@@ -499,6 +513,8 @@ export function assessUserKanjiKnowledge(
 export interface AiriCardContext {
   kanji: KanjiEntry;
   progress: KanjiProgress | undefined;
+  promptType?: Mode1QuestionPromptType;
+  hiraganaChoiceMeta?: Record<string, Mode1HiraganaTarget>;
   choices: string[];
   targetMeanings: string[];
   wrongChoices: string[];
@@ -523,6 +539,8 @@ function toGroundTruth(ctx: AiriCardContext): AiriGroundTruthContext {
   return buildAiriGroundTruthContext({
     kanji: ctx.kanji,
     progress: ctx.progress,
+    promptType: ctx.promptType,
+    hiraganaChoiceMeta: ctx.hiraganaChoiceMeta,
     choices: ctx.choices,
     targetMeanings: ctx.targetMeanings,
     lockedCorrectMulti: ctx.lockedCorrectMulti,
@@ -546,9 +564,10 @@ function toGroundTruth(ctx: AiriCardContext): AiriGroundTruthContext {
 export function buildSpoilerFilter(
   kanji: KanjiEntry,
   targetMeanings: string[],
-  lockedTargets: string[] = []
+  lockedTargets: string[] = [],
+  promptType: Mode1QuestionPromptType = 'english'
 ) {
-  return buildActiveSpoilerFilter(kanji, targetMeanings, lockedTargets);
+  return buildActiveSpoilerFilter(kanji, targetMeanings, lockedTargets, promptType);
 }
 
 export function synthesizeAiriSessionStart(params: {

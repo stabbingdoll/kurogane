@@ -356,10 +356,10 @@ if (!midnightIdle.includes('airi_midnight_lounge_idle_deadpan.png')) {
   fail(`Midnight Lounge idle_deadpan should now use its native Sheet-A sprite, got ${midnightIdle}`);
 }
 const shrineNeural = getAiriSpriteUrl('shrine_cyber', 'neural_sync');
-if (!shrineNeural.includes('airi_shrine_cyber_thinking_scan.png')) {
-  fail(`Neo-Shrine Hakama neural_sync should fall back cleanly to thinking_scan, got ${shrineNeural}`);
+if (!shrineNeural.includes('airi_shrine_cyber_neural_sync.png')) {
+  fail(`Neo-Shrine Hakama neural_sync should now use its native Sheet-C sprite, got ${shrineNeural}`);
 }
-// Verify EVERY single resolved sprite URL across all 7 outfits x 18 moods exists on disk!
+// Verify EVERY single resolved sprite URL across all 7 outfits x 19 moods exists on disk (and 0 pen sprites remain)!
 const fs = await import('node:fs');
 const path = await import('node:path');
 let missingSprites = 0;
@@ -386,11 +386,12 @@ for (const outfitId of [
     'midnight_coffee',
     'curious_tilt',
     'neural_sync',
-    'kanji_sketch',
+    'aura_focus',
     'shared_memory',
     'noise_dismiss',
     'quiet_sigh',
     'solemn_vow',
+    'crucible_stance',
   ] as const) {
     const rel = getAiriSpriteUrl(outfitId, moodId).replace(/^\.\//, '');
     const abs = path.resolve(process.cwd(), 'public', rel);
@@ -401,7 +402,7 @@ for (const outfitId of [
   }
 }
 if (missingSprites === 0) {
-  console.log('Verified all 7 outfits x 18 expressions (126 resolved sprite routes) exist on disk (0 missing).');
+  console.log('Verified all 7 outfits x 19 expressions (133 resolved sprite routes, 126 native core + 6 crucible) exist on disk (0 missing, 0 pen sprites).');
 }
 
 // 7. Behavioral Profile Evolution + Session Debrief Check

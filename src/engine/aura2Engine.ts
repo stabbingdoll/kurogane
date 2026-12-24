@@ -11,7 +11,9 @@
 // src/engine/storage.ts until explicit production cutover is approved.
 // =============================================================================
 
+import { getKanjiByChar } from '../data/kanjiCatalog';
 import { KanjiProgress } from '../types/kanji';
+import { cleanReading, katakanaToHiragana, readingStem } from '../utils/japanese';
 import {
   type AuraPrestigeRank,
   CONDENSED_ESSENCE_ORDER,
@@ -125,6 +127,21 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     ],
     prestigeWeightPerTier: 18,
   },
+  tsukiyomi: {
+    id: 'tsukiyomi',
+    rank: 2,
+    layerChannel: 'LIGHT & FLARE LAYER',
+    mathematicalDriver: 'Japanese Hiragana Reading Coverage (Kun & On Mastery Ratio) × Pure かな Solves',
+    antiCheatGuard: 'English-only recognition can never awaken Tsukiyomi; requires verified Japanese hiragana readings.',
+    tierMilestones: [
+      'First Japanese hiragana reading proved cleanly (かな Track or Forge)',
+      '>= 50% of canonical Kun/On readings proved (or 2+ かな solves)',
+      '100% of canonical Kun & On readings proved (Zero Reading Blindspots)',
+      'All readings + >= 1 Hiragana word mastered · Viterbi >= S3',
+      'All readings + >= 2 Hiragana words mastered · Viterbi >= S4 (Lunar Apex)',
+    ],
+    prestigeWeightPerTier: 20,
+  },
 
   // RANK III — PHYSICAL SUBSTRATE
   mercury: {
@@ -188,6 +205,21 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
       'FSRS Stability >= 75d & spaced gap >= 21d · Viterbi S5',
     ],
     prestigeWeightPerTier: 46,
+  },
+  kotodama: {
+    id: 'kotodama',
+    rank: 4,
+    layerChannel: 'OPTICAL DISTORTION',
+    mathematicalDriver: 'Zero-English-Crutch Immersion: Full Meaning Spectrum ∩ All Kun/On Readings ∩ Real Japanese Words',
+    antiCheatGuard: 'Impossible via English alone; requires balanced meanings, 100% Hiragana readings, and real Japanese vocabulary fluency.',
+    tierMilestones: [
+      'All meanings & all Kun/On readings proved (Balanced Coverage)',
+      'Balanced + >= 1 Japanese word mastered (かな or Mode 2) + 2+ かな clears',
+      'Balanced + >= 2 Japanese words + zero unrecovered reading misses · Viterbi >= S3',
+      'Balanced + >= 3 Japanese words · Viterbi >= S4',
+      'Native Immersion Sovereign: Viterbi S5 + >= 4 Japanese words + Mode 2 context',
+    ],
+    prestigeWeightPerTier: 48,
   },
 
   // RANK V — SECRET-RARE HOLO FOIL
@@ -748,12 +780,89 @@ export function evaluateKanjiAura2(params: {
   }
 
   // =========================================================================
+  // 5B. RANK II · TSUKIYOMI 「月読」 (Pure Japanese Hiragana Reading Mastery)
+  // =========================================================================
+  const catalogEntry = getKanjiByChar(params.char);
+  const canonicalKanaSet = new Set<string>();
+  const canonicalKanaStems = new Map<string, string>();
+  if (catalogEntry) {
+    for (const raw of catalogEntry.kun) {
+      const full = katakanaToHiragana(cleanReading(raw)).replace(/[\s・.,/()（）「」]/g, '').trim();
+      const stem = katakanaToHiragana(cleanReading(readingStem(raw))).replace(/[\s・.,/()（）「」]/g, '').trim();
+      if (full) {
+        canonicalKanaSet.add(full);
+        if (stem) canonicalKanaStems.set(full, stem);
+      }
+    }
+    for (const raw of catalogEntry.on) {
+      const full = katakanaToHiragana(cleanReading(raw)).replace(/[\s・.,/()（）「」]/g, '').trim();
+      if (full) canonicalKanaSet.add(full);
+    }
+  }
+  const knownKanaSet = new Set<string>();
+  for (const r of [...(p?.masteredReadings ?? []), ...(p?.typedReadings ?? [])]) {
+    const clean = katakanaToHiragana(cleanReading(r)).replace(/[\s・.,/()（）「」]/g, '').trim();
+    if (clean) knownKanaSet.add(clean);
+  }
+  const canonicalTotal = Math.max(1, canonicalKanaSet.size);
+  let canonicalProved = 0;
+  for (const r of canonicalKanaSet) {
+    const stem = canonicalKanaStems.get(r);
+    if (knownKanaSet.has(r) || (stem && knownKanaSet.has(stem))) {
+      canonicalProved++;
+    }
+  }
+  const readingCoverageRatio = canonicalProved / canonicalTotal;
+  const readingSolves = p?.readingCorrectCount ?? 0;
+  const masteredKanaWords = p?.masteredHiraganaWords?.length ?? 0;
+  const totalJapaneseWords =
+    masteredKanaWords +
+    (p?.typedWordIds?.length ?? 0) +
+    (p?.mode2MasteredWords?.length ?? 0) +
+    (p?.mode2AcquaintedWords?.length ?? 0);
+
+  {
+    const allReadingsProved = canonicalProved >= canonicalTotal && knownKanaSet.size > 0;
+    let t: EvolutionTier = 0;
+    if (canonicalProved >= 1 || readingSolves >= 1) t = 1;
+    if (t >= 1 && (readingCoverageRatio >= 0.5 || readingSolves >= 2) && canonicalProved >= 1) t = 2;
+    if (t >= 2 && allReadingsProved) t = 3;
+    if (t >= 3 && allReadingsProved && masteredKanaWords + (p?.typedWordIds?.length ?? 0) >= 1 && qStar >= 3) t = 4;
+    if (t >= 4 && allReadingsProved && masteredKanaWords + (p?.typedWordIds?.length ?? 0) >= 2 && qStar >= 4) t = 5;
+
+    const nextPct =
+      t === 5
+        ? 100
+        : t === 0
+          ? 0
+          : t === 1
+            ? Math.round(Math.min(1, readingCoverageRatio / 0.5) * 100)
+            : t === 2
+              ? Math.round(readingCoverageRatio * 100)
+              : t === 3
+                ? Math.min(95, Math.round((masteredKanaWords > 0 ? 60 : 20) + ratioPct(eMastery, 0, 3) * 0.4))
+                : Math.min(95, Math.round(((masteredKanaWords + (p?.typedWordIds?.length ?? 0)) / 2) * 60 + ratioPct(eMastery, 3, 4) * 0.4));
+
+    tiers.tsukiyomi = t;
+    details.tsukiyomi = {
+      id: 'tsukiyomi',
+      rank: 2,
+      tier: t,
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      formulaSummary: `かな Readings ${canonicalProved}/${canonicalTotal} · かな Words=${masteredKanaWords} · Solves=${readingSolves}`,
+      nextRequirement: nextMilestoneText('tsukiyomi', t, 'Sovereign Tsukiyomi 「月読」 Reading Apex Reached'),
+    };
+  }
+
+  // =========================================================================
   // 6. RANK III · MERCURY (Active Production: Golden Forge & Type-Bar)
   // =========================================================================
   {
     const prodIndex =
       (p?.forgePerfectEntries ?? 0) * 1.5 +
       (p?.typedReadings.length ?? 0) * 1.2 +
+      (p?.masteredReadings?.length ?? 0) * 0.9 +
       (p?.typedWordIds.length ?? 0) * 1.6 +
       (p?.mode2PromotionTestsPassed ?? 0) * 2.5 +
       obsTypebarClean * 2.2;
@@ -893,14 +1002,56 @@ export function evaluateKanjiAura2(params: {
   }
 
   // =========================================================================
+  // 9B. RANK IV · KOTODAMA 「言霊」 (Zero-English-Crutch Native Immersion!)
+  // =========================================================================
+  {
+    const totalMeanings = Math.max(1, catalogEntry?.allMeanings.length ?? 1);
+    const knownMeaningsCount = p?.masteredMeanings?.length ?? 0;
+    const allMeaningsProved = knownMeaningsCount >= totalMeanings;
+    const allReadingsProved = canonicalProved >= canonicalTotal && knownKanaSet.size > 0;
+    const hasUnresolvedReadingMiss = (p?.missedReadings?.length ?? 0) > 0;
+    const hasMode2Context = (p?.mode2Correct ?? 0) >= 1 || (p?.mode2AcquaintedWords?.length ?? 0) >= 1;
+    const balancedCore = allMeaningsProved && allReadingsProved;
+
+    let t: EvolutionTier = 0;
+    if (balancedCore && (readingSolves >= 1 || (p?.typedReadings?.length ?? 0) >= 1)) t = 1;
+    if (t >= 1 && totalJapaneseWords >= 1 && (readingSolves >= 2 || masteredKanaWords >= 1)) t = 2;
+    if (t >= 2 && totalJapaneseWords >= 2 && !hasUnresolvedReadingMiss && qStar >= 3) t = 3;
+    if (t >= 3 && totalJapaneseWords >= 3 && !hasUnresolvedReadingMiss && qStar >= 4) t = 4;
+    if (t >= 4 && totalJapaneseWords >= 4 && hasMode2Context && !hasUnresolvedReadingMiss && qStar >= 5) t = 5;
+
+    const coverageBlend =
+      (Math.min(1, knownMeaningsCount / totalMeanings) * 0.45 +
+        Math.min(1, readingCoverageRatio) * 0.55) *
+      100;
+    const nextPct =
+      t === 5
+        ? 100
+        : t === 0
+          ? Math.round(coverageBlend * 0.92)
+          : Math.min(95, Math.round((totalJapaneseWords / (t + 1)) * 70 + ratioPct(eMastery, t, t + 1) * 0.3));
+
+    tiers.kotodama = t;
+    details.kotodama = {
+      id: 'kotodama',
+      rank: 4,
+      tier: t,
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      formulaSummary: `Balanced=${balancedCore ? 'YES' : 'NO'} · かな ${canonicalProved}/${canonicalTotal} · JP Words=${totalJapaneseWords}`,
+      nextRequirement: nextMilestoneText('kotodama', t, 'Sovereign Kotodama 「言霊」 Native Immersion Reached'),
+    };
+  }
+
+  // =========================================================================
   // 10. RANK V · CELESTIAL · 極 (Mode 3 Kiwami + Multi-Rank Synthesis!)
   // =========================================================================
   {
     const rankMax = {
       1: Math.max(tiers.starlight, tiers.sakura, tiers.aurora),
-      2: Math.max(tiers.solaris, tiers.redshift),
+      2: Math.max(tiers.solaris, tiers.redshift, tiers.tsukiyomi),
       3: Math.max(tiers.mercury, tiers.eclipse),
-      4: Math.max(tiers.quasar, tiers.singularity),
+      4: Math.max(tiers.quasar, tiers.singularity, tiers.kotodama),
     };
     const lowerRanksActive = [rankMax[1], rankMax[2], rankMax[3], rankMax[4]].filter((v) => v >= 1).length;
     const lowerRanksT2 = [rankMax[1], rankMax[2], rankMax[3], rankMax[4]].filter((v) => v >= 2).length;
@@ -973,6 +1124,12 @@ export function evaluateKanjiAura2(params: {
       'Single careless slip detected — Viterbi preserved your mastery; 1 clean review restores peak confidence.';
   } else if (qStar === 0) {
     recommendedAction = 'Empty Vessel (S0) — complete your first Mode 1 or Mode 2 encounter to spark Tier 1.';
+  } else if (tiers.tsukiyomi === 0 && (p?.masteredMeanings?.length ?? 0) >= 1) {
+    recommendedAction =
+      'English meaning proved, 0 Japanese readings verified — switch to Hiragana / Adaptive Immersion to awaken Rank II Tsukiyomi 「月読」!';
+  } else if (tiers.tsukiyomi >= 1 && tiers.tsukiyomi < 3) {
+    recommendedAction =
+      'Close the remaining Kun/On reading blindspot in Hiragana Track to reach Tsukiyomi T3 and unlock Rank IV Kotodama 「言霊」!';
   } else if (tiers.mercury === 0 && qStar >= 2) {
     recommendedAction =
       'Solid recognition! Enter the Golden Active Recall Forge / Type-Bar to unlock Rank III Mercury Liquid Chrome.';

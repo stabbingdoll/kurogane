@@ -6,10 +6,14 @@
  * and UI labels can never drift out of sync.
  */
 
-export const DEFAULT_AIRI_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-export const DEFAULT_AIRI_FALLBACK_MODELS = ['gemini-3.1-flash-lite'] as const;
-export const DEFAULT_AIRI_PRIMARY_TIMEOUT_MS = 8000;
-export const DEFAULT_AIRI_FALLBACK_TIMEOUT_MS = 6500;
+export const DEFAULT_AIRI_GEMINI_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_AIRI_DEEP_FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash',
+] as const;
+export const DEFAULT_AIRI_FALLBACK_MODELS = DEFAULT_AIRI_DEEP_FALLBACK_MODELS;
+export const DEFAULT_AIRI_PRIMARY_TIMEOUT_MS = 20000;
+export const DEFAULT_AIRI_FALLBACK_TIMEOUT_MS = 25000;
 export const AIRI_RESPONSE_MODE_STORAGE_KEY = 'kurogane_airi_response_mode';
 
 export type AiriResponseMode = 'gemini' | 'offline';
@@ -82,14 +86,16 @@ export function formatAiriModelLabel(modelId: string | undefined | null): string
 }
 
 export function loadAiriResponseMode(): AiriResponseMode {
-  if (typeof window === 'undefined') return 'gemini';
+  if (typeof window === 'undefined') return 'offline';
   try {
     const saved = window.localStorage.getItem(AIRI_RESPONSE_MODE_STORAGE_KEY);
     if (saved === 'offline' || saved === 'gemini') return saved;
   } catch {
     // Ignore storage quota / private mode errors
   }
-  return 'gemini';
+  // Offline compositional engine is now the fast instant default;
+  // Upgraded Deep-Thinking Gemini is triggered explicitly as a premium hint & Ask-Ai.ri option!
+  return 'offline';
 }
 
 export function saveAiriResponseMode(mode: AiriResponseMode): void {

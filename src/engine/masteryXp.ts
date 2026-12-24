@@ -4,6 +4,7 @@ import {
   MasteryXpBreakdown,
   Mode1QuestionVariant,
 } from '../types/kanji';
+import { getKanjiByChar } from '../data/kanjiCatalog';
 import { MODE2_BALANCE_CONFIG } from './balanceConfig';
 
 export interface RankTierDef {
@@ -96,6 +97,8 @@ export interface Mode1XpInput {
   hintsUsed: number;
   skipped: boolean;
   variant: Mode1QuestionVariant;
+  promptType?: 'english' | 'hiragana';
+  kanjiChar?: string;
   testedMeanings: string[];
   prevProgress?: KanjiProgress;
   dailyStreak: number;
@@ -134,16 +137,40 @@ export function computeMode1MasteryXp(input: Mode1XpInput): MasteryXpBreakdown {
   // Base recognition XP is deliberately modest (24 XP max) to prevent mindless score inflation
   let baseRec = Math.round(24 * qualityRatio);
 
-  // Diminishing returns on raw repetition within the same day or already-mastered single gloss
+  // Diminishing returns on raw repetition within the same day or already-mastered single gloss/reading
+  const isHiragana = input.promptType === 'hiragana';
   const sameDayRepeats =
     prev && prev.lastRepeatDate === today ? prev.sameDayRepeatCount : 0;
-  const masteredSet = new Set((prev?.masteredMeanings ?? []).map((m) => m.toLowerCase()));
-  const newlyMasteredMeanings = input.testedMeanings.filter(
-    (m) => !masteredSet.has(m.toLowerCase())
+  const masteredSet = isHiragana
+    ? new Set([
+        ...(prev?.masteredReadings ?? []).map((r) => r.trim()),
+        ...(prev?.typedReadings ?? []).map((r) => r.trim()),
+      ])
+    : new Set((prev?.masteredMeanings ?? []).map((m) => m.toLowerCase()));
+  const newlyMasteredMeanings = input.testedMeanings.filter((m) =>
+    isHiragana ? !masteredSet.has(m.trim()) : !masteredSet.has(m.toLowerCase())
   );
 
+  // Anti-English-Crutch Balance:
+  // If the learner already mastered ALL English meanings of this kanji yet has 0 Japanese hiragana readings,
+  // gently dampen repeated pure-English XP while rewarding Hiragana blindspot closures generously!
+  const kanjiEntry = input.kanjiChar ? getKanjiByChar(input.kanjiChar) : undefined;
+  const totalMeaningCount = kanjiEntry?.allMeanings.length ?? 0;
+  const alreadyHasReadings =
+    (prev?.masteredReadings?.length ?? 0) > 0 || (prev?.typedReadings?.length ?? 0) > 0;
+  const englishCrutchMaxed =
+    !isHiragana &&
+    totalMeaningCount > 0 &&
+    (prev?.masteredMeanings?.length ?? 0) >= totalMeaningCount &&
+    !alreadyHasReadings &&
+    newlyMasteredMeanings.length === 0;
+
   let repeatDecayApplied = false;
-  if (sameDayRepeats >= 1 && newlyMasteredMeanings.length === 0) {
+  if (englishCrutchMaxed) {
+    repeatDecayApplied = true;
+    baseRec = Math.max(5, Math.round(baseRec * 0.35));
+    notes.push('English maxed (0 かな) — switch to Hiragana for full XP & Tsukiyomi Aura');
+  } else if (sameDayRepeats >= 1 && newlyMasteredMeanings.length === 0) {
     repeatDecayApplied = true;
     const decayFactor = sameDayRepeats === 1 ? 0.55 : sameDayRepeats === 2 ? 0.32 : 0.2;
     baseRec = Math.max(5, Math.round(baseRec * decayFactor));
@@ -157,19 +184,23 @@ export function computeMode1MasteryXp(input: Mode1XpInput): MasteryXpBreakdown {
     }
   }
 
-  // Novelty bonuses: first time ever conquering this kanji OR unlocking a brand-new meaning nuance
+  // Novelty bonuses: first time ever conquering this kanji OR unlocking a brand-new meaning / Japanese reading!
   let noveltyXp = 0;
   if (!prev || prev.correctCount === 0) {
     noveltyXp += isClean ? 28 : 14;
     notes.push('First-time Kanji mastery');
   }
   if (newlyMasteredMeanings.length > 0) {
-    const perSense = isClean ? 22 : 10;
+    const perSense = isHiragana ? (isClean ? 28 : 14) : isClean ? 22 : 10;
     noveltyXp += newlyMasteredMeanings.length * perSense;
     notes.push(
-      newlyMasteredMeanings.length > 1
-        ? `${newlyMasteredMeanings.length} new meaning nuances unlocked`
-        : 'New meaning nuance unlocked'
+      isHiragana
+        ? newlyMasteredMeanings.length > 1
+          ? `${newlyMasteredMeanings.length} new Japanese versions unlocked (Blindspot Bonus)`
+          : 'New Japanese reading unlocked (Blindspot Bonus)'
+        : newlyMasteredMeanings.length > 1
+          ? `${newlyMasteredMeanings.length} new meaning nuances unlocked`
+          : 'New meaning nuance unlocked'
     );
   }
 

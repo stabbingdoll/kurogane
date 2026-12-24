@@ -1,4 +1,4 @@
-import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
+import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../data/kanjiCatalog';
 import { ALL_LEXICON_ENTRIES, LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
 import {
   ActiveAura,
@@ -291,7 +291,7 @@ export const MASTERY_RANK_PROFILES: MasteryRankProfile[] = [
     xpBonusPct: 50,
     perkTitle: '+50% Grand Master Resonance',
     perkSummary: 'Maximum +50% Mastery XP across Kurogane + Celestial Apex Sovereign Crown.',
-    loreNote: 'The 1,410-kanji manuscript stands forged in living neon — mastery without limits.',
+    loreNote: 'All 2,136 official Jōyō and Frontier kanji stand forged in living neon, mastery without limits.',
   },
 ];
 
@@ -519,7 +519,7 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
     });
   }
 
-  const stageRows: StageTelemetryRow[] = ([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
+  const stageRows: StageTelemetryRow[] = STAGE_ORDER.map((st) => {
     const meta = STAGE_METADATA[st];
     const list = KANJI_BY_STAGE[st];
     let seen = 0;
@@ -601,10 +601,12 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
     aurora: '◈',
     solaris: '☀',
     redshift: '✧',
+    tsukiyomi: '☽',
     mercury: '⬡',
     eclipse: '◉',
     quasar: '❖',
     singularity: '◎',
+    kotodama: '言',
     celestial: '極',
   };
 

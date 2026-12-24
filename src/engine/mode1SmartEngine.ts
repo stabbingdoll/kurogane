@@ -1,5 +1,12 @@
 import { STAGE_METADATA } from '../data/kanjiCatalog';
-import { KanjiEntry, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
+import {
+  KanjiEntry,
+  KanjiProgress,
+  Mode1AnswerTrack,
+  RoundResultItem,
+  StageNumber,
+} from '../types/kanji';
+import { evaluateKanjiFacetProfile } from './kanjiFacetTracker';
 import {
   KanjiPsychometricStatus,
   KanjiPsychometricSummary,
@@ -9,7 +16,12 @@ import { shuffleArray } from './scheduler';
 
 export type Mode1SessionDifficulty = 'guided' | 'adaptive' | 'hard';
 export type Mode1ChoiceDensity = 'stage' | 12 | 16;
-export type Mode1FocusMode = 'smart_fsrs' | 'weak_rescue' | 'new_discovery' | 'review_spaced';
+export type Mode1FocusMode =
+  | 'smart_fsrs'
+  | 'weak_rescue'
+  | 'version_gaps'
+  | 'new_discovery'
+  | 'review_spaced';
 
 export interface Mode1SessionConfig {
   roundCount: number;
@@ -17,6 +29,10 @@ export interface Mode1SessionConfig {
   choiceDensity: Mode1ChoiceDensity;
   focusMode: Mode1FocusMode;
   selectAllEnabled: boolean;
+  /** Answer script track: English Meanings, Japanese Hiragana Readings/Words, or Dual Immersion Mix */
+  answerTrack: Mode1AnswerTrack;
+  /** Optional aid on Hiragana cards: show subtle Kun / On / Word badges during the round (default OFF = Pure Hiragana) */
+  showKanaKindTags: boolean;
 }
 
 export const MODE1_ROUND_OPTIONS = [5, 8, 10, 12, 15, 20] as const;
@@ -27,6 +43,8 @@ export const DEFAULT_MODE1_SESSION_CONFIG: Mode1SessionConfig = {
   choiceDensity: 'stage',
   focusMode: 'smart_fsrs',
   selectAllEnabled: true,
+  answerTrack: 'dual',
+  showKanaKindTags: false,
 };
 
 const MODE1_PREFS_KEY = 'kurogane_mode1_session_prefs_v1';
@@ -53,11 +71,18 @@ export function loadMode1SessionPrefs(): Mode1SessionConfig {
       parsed.choiceDensity === 12 || parsed.choiceDensity === 16 ? parsed.choiceDensity : 'stage';
     const focusMode: Mode1FocusMode =
       parsed.focusMode === 'weak_rescue' ||
+      parsed.focusMode === 'version_gaps' ||
       parsed.focusMode === 'new_discovery' ||
       parsed.focusMode === 'review_spaced' ||
       parsed.focusMode === 'smart_fsrs'
         ? parsed.focusMode
         : 'smart_fsrs';
+    const answerTrack: Mode1AnswerTrack =
+      parsed.answerTrack === 'hiragana' ||
+      parsed.answerTrack === 'dual' ||
+      parsed.answerTrack === 'english'
+        ? parsed.answerTrack
+        : DEFAULT_MODE1_SESSION_CONFIG.answerTrack;
     return {
       roundCount,
       difficulty,
@@ -65,6 +90,9 @@ export function loadMode1SessionPrefs(): Mode1SessionConfig {
       focusMode,
       selectAllEnabled:
         typeof parsed.selectAllEnabled === 'boolean' ? parsed.selectAllEnabled : true,
+      answerTrack,
+      showKanaKindTags:
+        typeof parsed.showKanaKindTags === 'boolean' ? parsed.showKanaKindTags : false,
     };
   } catch {
     return DEFAULT_MODE1_SESSION_CONFIG;
@@ -520,8 +548,9 @@ export function buildMode1SmartQueue(
 
   for (const k of stageKanji) {
     const p = progressMap[k.char];
-    const seen = Boolean(p && p.seenCount > 0);
+    const seen = Boolean(p && (p.seenCount > 0 || (p.readingSeenCount ?? 0) > 0 || (p.typedReadings?.length ?? 0) > 0));
     const diag = evaluateMode1KanjiPsychometrics(p, nowMs);
+    const facet = evaluateKanjiFacetProfile(k, p);
     const weak = diag.status === 'failing' || diag.status === 'shaky';
     const jitter = (rng() - 0.5) * 5;
 
@@ -530,19 +559,31 @@ export function buildMode1SmartQueue(
       priority =
         config.focusMode === 'new_discovery'
           ? 125
-          : config.focusMode === 'weak_rescue'
-            ? 25
-            : config.focusMode === 'review_spaced'
-              ? 18
-              : 58;
+          : config.focusMode === 'version_gaps'
+            ? 20
+            : config.focusMode === 'weak_rescue'
+              ? 25
+              : config.focusMode === 'review_spaced'
+                ? 18
+                : 58;
     } else {
       const recallDeficit = (1 - diag.posteriorRecall) * 55;
       const forgettingUrgency = (1 - diag.retrievability) * 48;
       const missPenalty = Math.min(35, diag.ewmaMisses * 18) + diag.consecutiveLosses * 14;
-      const masteryDamp = p?.mastered ? 24 : 0;
-      const base = 36 + recallDeficit + forgettingUrgency + missPenalty - masteryDamp;
+      const masteryDamp = p?.mastered && !facet.hasVersionGap ? 24 : 0;
+      const facetGapBoost =
+        facet.hasVersionGap && (config.answerTrack === 'hiragana' || config.answerTrack === 'dual')
+          ? 14
+          : facet.hasVersionGap
+            ? 6
+            : 0;
+      const base = 36 + recallDeficit + forgettingUrgency + missPenalty + facetGapBoost - masteryDamp;
 
-      if (config.focusMode === 'weak_rescue') {
+      if (config.focusMode === 'version_gaps') {
+        priority = facet.hasVersionGap
+          ? 85 + facet.blindspotPriorityScore * 0.9 + missPenalty * 0.4
+          : base * 0.45;
+      } else if (config.focusMode === 'weak_rescue') {
         priority = base + (weak ? 55 : -10);
       } else if (config.focusMode === 'review_spaced') {
         priority = base + forgettingUrgency * 0.7 + 25;
@@ -651,5 +692,170 @@ export function computeMode1SessionGrade(results: RoundResultItem[]): Mode1Sessi
     perfectCount,
     avgMisses,
     speedBonusTotal,
+  };
+}
+
+// =============================================================================
+// SMART GUIDED PRE-GAME SETUP ADVISOR ("RECOMMENDED FOR YOU")
+// Analyzes live player history in the selected stage (unseen count, English-only
+// crutches, version blindspots, failing/shaky kanji, and FSRS due reviews) and
+// produces a tailored 1-click session configuration with clear rationale!
+// =============================================================================
+
+export interface RecommendedMode1Plan {
+  headline: string;
+  rationale: string;
+  badgeText: string;
+  accentHex: string;
+  config: Mode1SessionConfig;
+  isSurvivalRecommended: boolean;
+  stats: {
+    englishOnlyCount: number;
+    versionGapCount: number;
+    weakCount: number;
+    unseenCount: number;
+    dueCount: number;
+    seenCount: number;
+  };
+}
+
+export function buildRecommendedMode1Preset(
+  stageKanji: KanjiEntry[],
+  progressMap: Record<string, KanjiProgress>,
+  stage: StageNumber,
+  nowMs: number = Date.now()
+): RecommendedMode1Plan {
+  let seenCount = 0;
+  let weakCount = 0;
+  let dueCount = 0;
+  let englishOnlyCount = 0;
+  let versionGapCount = 0;
+
+  for (const k of stageKanji) {
+    const p = progressMap[k.char];
+    const hasSeen = Boolean(
+      p && (p.seenCount > 0 || (p.readingSeenCount ?? 0) > 0 || (p.typedReadings?.length ?? 0) > 0)
+    );
+    if (!hasSeen) continue;
+    seenCount++;
+    const diag = evaluateMode1KanjiPsychometrics(p, nowMs);
+    if (diag.status === 'failing' || diag.status === 'shaky') weakCount++;
+    if (diag.retrievability < 0.88) dueCount++;
+    const facet = evaluateKanjiFacetProfile(k, p);
+    if (facet.hasVersionGap) versionGapCount++;
+    if (facet.status === 'english_only') englishOnlyCount++;
+  }
+
+  const unseenCount = Math.max(0, stageKanji.length - seenCount);
+  const stats = {
+    englishOnlyCount,
+    versionGapCount,
+    weakCount,
+    unseenCount,
+    dueCount,
+    seenCount,
+  };
+
+  // Case 1: Brand new / very early in this stage -> Gentle Guided Discovery with Adaptive Immersion
+  if (seenCount < 6) {
+    return {
+      headline: 'Gentle First-Contact Discovery',
+      rationale: `${unseenCount} fresh kanji ahead in Stage ${stage}. Starts with comfortable English hooks, generous Lumen, and free first clues so you learn without guessing.`,
+      badgeText: 'Best for Starting',
+      accentHex: '#34d399',
+      config: {
+        roundCount: 8,
+        difficulty: 'guided',
+        choiceDensity: 'stage',
+        focusMode: 'new_discovery',
+        selectAllEnabled: true,
+        answerTrack: 'dual',
+        showKanaKindTags: false,
+      },
+      isSurvivalRecommended: false,
+      stats,
+    };
+  }
+
+  // Case 2: Heavy English-Only Crutch (>= 8 English-only kanji or >= 50% of seen kanji have 0 hiragana!)
+  if (englishOnlyCount >= 8 || (seenCount >= 10 && englishOnlyCount / seenCount >= 0.45)) {
+    return {
+      headline: 'Break the English Crutch (かな Immersion)',
+      rationale: `${englishOnlyCount} of your ${seenCount} seen kanji only have English proved (0 Japanese readings). Switch to Adaptive Immersion on Version Blindspots to unlock Hiragana readings & Tsukiyomi Aura.`,
+      badgeText: `${englishOnlyCount} English-Only`,
+      accentHex: '#f472b6',
+      config: {
+        roundCount: 10,
+        difficulty: 'adaptive',
+        choiceDensity: 'stage',
+        focusMode: 'version_gaps',
+        selectAllEnabled: true,
+        answerTrack: 'dual',
+        showKanaKindTags: false,
+      },
+      isSurvivalRecommended: false,
+      stats,
+    };
+  }
+
+  // Case 3: Significant Version Blindspots (knows 1 reading or 1 meaning, missing another)
+  if (versionGapCount >= 6) {
+    return {
+      headline: 'Close Your Single-Version Blindspots',
+      rationale: `${versionGapCount} kanji have partial coverage (you know one reading or meaning, missing another). Adaptive Immersion targets the exact missing version on each card.`,
+      badgeText: `${versionGapCount} Version Gaps`,
+      accentHex: '#f5d076',
+      config: {
+        roundCount: 10,
+        difficulty: 'adaptive',
+        choiceDensity: 'stage',
+        focusMode: 'version_gaps',
+        selectAllEnabled: true,
+        answerTrack: 'dual',
+        showKanaKindTags: false,
+      },
+      isSurvivalRecommended: false,
+      stats,
+    };
+  }
+
+  // Case 4: High Weak/Failing Backlog -> Focused Recovery with Guided support
+  if (weakCount >= 8 && weakCount >= Math.round(seenCount * 0.35)) {
+    return {
+      headline: 'Stabilize Shaky & Failing Kanji',
+      rationale: `${weakCount} kanji are currently shaky or failing. A focused 8-round recovery run with full hints and Study-First re-queueing will rebuild stability fast.`,
+      badgeText: `${weakCount} Shaky`,
+      accentHex: '#fbbf24',
+      config: {
+        roundCount: 8,
+        difficulty: 'guided',
+        choiceDensity: 'stage',
+        focusMode: 'weak_rescue',
+        selectAllEnabled: true,
+        answerTrack: 'dual',
+        showKanaKindTags: false,
+      },
+      isSurvivalRecommended: false,
+      stats,
+    };
+  }
+
+  // Case 5: Healthy Momentum -> Balanced Smart Adaptive Immersion (FSRS + New + Hiragana Progression)
+  return {
+    headline: 'Smart Adaptive Immersion (FSRS)',
+    rationale: `${dueCount} due reviews and ${unseenCount} unseen kanji ready. Blends spaced recall, fresh discoveries, and automatic English → Hiragana → Words progression.`,
+    badgeText: 'Balanced Growth',
+    accentHex: '#38bdf8',
+    config: {
+      roundCount: 10,
+      difficulty: 'adaptive',
+      choiceDensity: 'stage',
+      focusMode: 'smart_fsrs',
+      selectAllEnabled: true,
+      answerTrack: 'dual',
+      showKanaKindTags: false,
+    },
+    isSurvivalRecommended: false,
+    stats,
   };
 }

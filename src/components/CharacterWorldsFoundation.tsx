@@ -313,7 +313,7 @@ export function CharacterWorldsFoundation({
                 <span className="text-xs text-[#7c869b] font-normal"> / 2,500+</span>
               </div>
               <div className="text-[10px] text-[#68e6b0]">
-                1,000 Base + {frontier.registeredExpansionKanji} New
+                2,136 Jōyō + {Math.max(0, frontier.totalRegisteredKanji - 2136)} Frontier
               </div>
             </div>
 
@@ -355,12 +355,12 @@ export function CharacterWorldsFoundation({
         <div className="pt-3 border-t border-white/[0.07] space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-[#c5cedf]">
-              Kanji Frontier Registry: <strong className="text-white">1,000 Base Core</strong> +{' '}
+              Kanji Library: <strong className="text-white">2,136 Official Jōyō</strong> +{' '}
               <strong className="text-[#f5d076]">
-                {frontier.registeredExpansionKanji} Expansion Kanji
+                {Math.max(0, frontier.totalRegisteredKanji - 2136)} Frontier Kanji
               </strong>{' '}
-              ({frontier.starterUniqueKanjiUnion} unique kanji actively used across these 1,500
-              words)
+              ({frontier.starterUniqueKanjiUnion} unique kanji across the 1,500 starter trio words;
+              all {frontier.totalRegisteredKanji.toLocaleString()} playable in Full Jōyō Context)
             </span>
             <span className="font-mono text-[#f5d076] tabular-nums">{frontierPercent}% of 2.5k+</span>
           </div>
@@ -368,14 +368,21 @@ export function CharacterWorldsFoundation({
             <div
               className="h-full bg-[#68e6b0]/85"
               style={{ width: `${Math.round((1000 / 2500) * 100)}%` }}
-              title="1,000 Base Core Kanji"
+              title="1,000 Core Stages I–IV"
             />
             <div
               className="h-full bg-[#f5d076]"
               style={{
                 width: `${Math.round((frontier.registeredExpansionKanji / 2500) * 100)}%`,
               }}
-              title={`${frontier.registeredExpansionKanji} Phase 1 Expansion Kanji`}
+              title={`${frontier.registeredExpansionKanji} Heroine Frontier Kanji`}
+            />
+            <div
+              className="h-full bg-[#38bdf8]"
+              style={{
+                width: `${Math.round((frontier.joyoCompleteCount / 2500) * 100)}%`,
+              }}
+              title={`${frontier.joyoCompleteCount} Complete Jōyō Completion Kanji`}
             />
           </div>
         </div>

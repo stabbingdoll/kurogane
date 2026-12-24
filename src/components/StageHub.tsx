@@ -15,7 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ALL_STARTER_WORDS } from '../data/characterWorlds/characterWorlds';
-import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
+import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../data/kanjiCatalog';
 import { LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
 import { evaluateLiveKanjiAura2 } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCE_ORDER } from '../engine/auraEssencePrototype';
@@ -60,7 +60,7 @@ function loadSavedStageRounds(): Partial<Record<StageNumber, number>> {
     if (!parsed || typeof parsed !== 'object') return {};
     const allowed = new Set([5, 10, 12, 15, 20]);
     const clean: Partial<Record<StageNumber, number>> = {};
-    for (const st of [1, 2, 3, 4, 5] as StageNumber[]) {
+    for (const st of STAGE_ORDER) {
       const val = Number((parsed as Record<string, unknown>)[String(st)]);
       if (allowed.has(val)) clean[st] = val;
     }
@@ -150,7 +150,7 @@ export function StageHub({
         mastered: number;
       }
     >;
-    ([1, 2, 3, 4, 5] as StageNumber[]).forEach((st) => {
+    STAGE_ORDER.forEach((st) => {
       const list = KANJI_BY_STAGE[st];
       let seen = 0;
       let acquainted = 0;
@@ -444,22 +444,22 @@ export function StageHub({
             </span>
           </div>
           <div className="text-[11px] font-mono tabular-nums text-[#8994a9]">
-            {ALL_KANJI.length.toLocaleString()} Kanji across 5 freely selectable stages
+            {ALL_KANJI.length.toLocaleString()} Kanji across 6 balanced Jōyō stages + ★ Frontier
           </div>
         </div>
 
         <div
-          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
+          className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5"
           role="tablist"
           aria-label="Difficulty stages"
         >
-          {([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
+          {STAGE_ORDER.map((st) => {
             const meta = STAGE_METADATA[st];
             const stats = stageStats[st];
             const isSelected = selectedStage === st;
             const pct = Math.round((stats.acquainted / stats.total) * 100);
-            const shortTitle = meta.title.replace(/^Stage\s+[IVX]+\s*·\s*/i, '');
-            const numeral = ['I', 'II', 'III', 'IV', 'V'][st - 1];
+            const shortTitle = meta.title.replace(/^(?:Stage\s+[IVX]+|★\s*Frontier)\s*·\s*/i, '');
+            const numeral = ['I', 'II', 'III', 'IV', 'V', 'VI', '★F'][st - 1];
 
             return (
               <button

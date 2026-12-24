@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { ALL_KANJI } from '../data/kanjiCatalog';
 import { getUnifiedReadings } from '../data/sentenceEngine';
+import { type AiriSpeechPacket } from '../engine/airiFormula';
+import { POS_TAG_META, summarizeTargetPosTags } from '../engine/airi/airiTacticalEconomy';
 import { useColorMode } from '../engine/colorMode';
 import {
   buildSpecializedGridScaled,
@@ -40,7 +42,15 @@ import {
   playSound,
   playWinStreakSound,
 } from '../engine/soundEngine';
-import { KanjiEntry, KanjiProgress, RoundResultItem } from '../types/kanji';
+import {
+  AiriMemoryProfile,
+  AiriOutfitId,
+  KanjiEntry,
+  KanjiProgress,
+  Mode2WordMemory,
+  RoundResultItem,
+  SavedAiriNote,
+} from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { JapaneseSentenceView } from './JapaneseSentenceView';
 import {
@@ -50,6 +60,8 @@ import {
   evaluateLiveKanjiAura2,
   loadAura2CardTuning,
 } from '../engine/aura2Engine';
+import { AiriCompanion } from './ui/AiriCompanion';
+import { AiriPostCardAsk } from './ui/AiriPostCardAsk';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { FlameButton, FlameHoverCard, FlameInteractiveTile } from './ui/FlameButton';
 import GlowingEffect from './ui/GlowingEffect';
@@ -59,6 +71,15 @@ interface SpecializedLessonArenaProps {
   queue: KanjiEntry[];
   progressMap: Record<string, KanjiProgress>;
   dailyStreak?: number;
+  airiMemory?: AiriMemoryProfile;
+  mode2WordMemory?: Record<string, Mode2WordMemory>;
+  savedAiriNotes?: SavedAiriNote[];
+  sessionCount?: number;
+  onSelectAiriOutfit?: (outfit: AiriOutfitId) => void;
+  onToggleSaveNote?: (
+    note: Omit<SavedAiriNote, 'id' | 'savedAt'> & { id?: string }
+  ) => void;
+  onOpenSessionHistory?: () => void;
   onRecordSprintOutcome: (params: {
     char: string;
     score: number;
@@ -94,6 +115,13 @@ export function SpecializedLessonArena({
   queue: fullFlaggedQueue,
   progressMap,
   dailyStreak = 1,
+  airiMemory,
+  mode2WordMemory,
+  savedAiriNotes = [],
+  sessionCount = 0,
+  onSelectAiriOutfit,
+  onToggleSaveNote,
+  onOpenSessionHistory,
   onRecordSprintOutcome,
   onFinishSession,
   onExitToMenu,
@@ -105,6 +133,19 @@ export function SpecializedLessonArena({
   const [phase, setPhase] = useState<'setup' | 'situate' | 'sprint'>('setup');
   const [activeQueue, setActiveQueue] = useState<KanjiEntry[]>(fullFlaggedQueue);
   const [situateIdx, setSituateIdx] = useState(0);
+
+  // Project Ai.ri Redemption Crucible Companion (instant offline leech coaching!)
+  const [localOutfit, setLocalOutfit] = useState<AiriOutfitId>(
+    airiMemory?.preferredOutfit ?? 'tactical_operator'
+  );
+  const activeOutfit = airiMemory?.preferredOutfit ?? localOutfit;
+  const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket | null>(null);
+  const [airiNonce, setAiriNonce] = useState(0);
+
+  const pushAiri = useCallback((packet: AiriSpeechPacket) => {
+    setAiriSpeech(packet);
+    setAiriNonce((n) => n + 1);
+  }, []);
 
   // Sprint state
   const [sprintIdx, setSprintIdx] = useState(0);
@@ -201,6 +242,59 @@ export function SpecializedLessonArena({
     setEvolutionEvent(null);
   }, [phase, activeSprintKanji, sprintIdx]);
 
+  // Ai.ri Situate & Sprint instant leech-recovery commentary
+  useEffect(() => {
+    if (phase === 'situate' && activeSituateKanji && activeSituateAnchor) {
+      const posInfo = summarizeTargetPosTags(activeSituateKanji.allMeanings.slice(0, 3), activeSituateKanji);
+      const castMatch = mode2WordMemory
+        ? Object.values(mode2WordMemory).find(
+            (m) => m.targetChar === activeSituateKanji.char && m.attempts > 0
+          )
+        : undefined;
+      const castLabel = castMatch
+        ? castMatch.characterId === 'kuroha'
+          ? 'Kuroha'
+          : castMatch.characterId === 'shiori'
+            ? 'Shiori'
+            : 'Hina'
+        : null;
+      pushAiri({
+        mood: castMatch ? 'shared_memory' : 'solemn_vow',
+        archetype: castMatch ? 'rei' : 'kanade',
+        tag: `Rescue Lock-In · ${posInfo.tags.join(' / ')}`,
+        contextClass: castMatch ? 'mode2_word_seen' : 'recurring_leech',
+        jpLead: castMatch ? '……覚えてる。' : '……今度は逃さない。',
+        enBody: `「${activeSituateKanji.char}」 (${activeSituateKanji.meaning}) keeps slipping in your logs. Anchor it straight to 「${activeSituateAnchor.featuredWord}」 (${activeSituateAnchor.featuredReading}, "${activeSituateAnchor.featuredMeaning}").${
+          castLabel ? ` You already ran into it with ${castLabel} in Mode 2.` : ''
+        }`,
+        compoundChip: {
+          word: activeSituateAnchor.featuredWord,
+          reading: activeSituateAnchor.featuredReading,
+        },
+      });
+    } else if (phase === 'sprint' && activeSprintKanji && activeSprintAnchor) {
+      pushAiri({
+        mood: 'crucible_stance',
+        archetype: 'origami',
+        tag: `Rescue Sprint · ${sprintIdx + 1}/${activeQueue.length}`,
+        contextClass: 'recurring_leech',
+        jpLead: '「照合開始。」',
+        enBody: `Locate 「${activeSprintKanji.meaning}」 for 「${activeSprintAnchor.featuredReading}」 before the clock expires. Scan the shape cleanly instead of rushing.`,
+      });
+    }
+  }, [
+    phase,
+    activeSituateKanji?.char,
+    activeSprintKanji?.char,
+    situateIdx,
+    sprintIdx,
+    activeQueue.length,
+    activeSituateAnchor,
+    activeSprintAnchor,
+    mode2WordMemory,
+    pushAiri,
+  ]);
+
   useEffect(() => {
     if (phase !== 'sprint' || !activeSprintKanji || !prevAura2Ref.current) return;
     const latest = evaluateLiveKanjiAura2(
@@ -282,6 +376,32 @@ export function SpecializedLessonArena({
         timedOut: params.timedOut,
         lost: evaluation.lost,
         xpEarned: evaluation.xpEarned,
+      });
+
+      pushAiri({
+        mood: evaluation.lost
+          ? 'solemn_vow'
+          : evaluation.isFastSolve && params.wrongs === 0
+            ? 'quiet_approve'
+            : 'gentle_care',
+        archetype: evaluation.lost ? 'rei' : params.wrongs === 0 ? 'origami' : 'kanade',
+        tag: evaluation.lost ? 'Kept in Rescue' : 'Leech Repaired',
+        contextClass: evaluation.lost ? 'recurring_leech' : 'steady_climb',
+        jpLead: evaluation.lost
+          ? '……次で取り戻す。'
+          : params.wrongs === 0
+            ? '記録更新。……悪くない。'
+            : '……よかった。修正できた。',
+        enBody: evaluation.lost
+          ? `${params.timedOut ? 'Clock ran out' : 'Attempts ran out'} on 「${activeSprintKanji.char}」 (${activeSprintKanji.meaning}). Keep the scene word 「${activeSprintAnchor.featuredWord}」 (${activeSprintAnchor.featuredReading}) in view and ask me below if you want a memory anchor.`
+          : `Repaired 「${activeSprintKanji.char}」 (${activeSprintKanji.meaning}) inside 「${activeSprintAnchor.featuredWord}」.${
+              evaluation.isFastSolve ? ' Fast retrieval under pressure; your FSRS stability just climbed.' : ''
+            }`,
+        reactionOutcome: evaluation.lost ? 'wrong' : 'correct',
+        compoundChip: {
+          word: activeSprintAnchor.featuredWord,
+          reading: activeSprintAnchor.featuredReading,
+        },
       });
 
       const nextResultItem: RoundResultItem = {
@@ -382,6 +502,15 @@ export function SpecializedLessonArena({
       }
 
       playSound('wrong');
+      pushAiri({
+        mood: 'tactical_alert',
+        archetype: 'origami',
+        tag: 'Wrong Kanji Tile',
+        contextClass: 'fast_slip_repeat',
+        jpLead: '焦点修正。',
+        enBody: `「${kanji.char}」 means "${kanji.meaning}", not "${activeSprintKanji.meaning}". Match the reading 「${activeSprintAnchor?.featuredReading ?? ''}」 on the board.`,
+        reactionOutcome: 'wrong',
+      });
     }
   };
 
@@ -1342,6 +1471,47 @@ export function SpecializedLessonArena({
               </FlameInteractiveTile>
             </div>
           )}
+
+          {/* Post-Card Ask-Ai.ri inside Rescue Sprint Resolution */}
+          {resolved && (
+            <AiriPostCardAsk
+              kanji={activeSprintKanji}
+              progress={progressMap[activeSprintKanji.char]}
+              mode2WordMemory={mode2WordMemory}
+              savedNotes={savedAiriNotes}
+              onToggleSaveNote={onToggleSaveNote}
+              compact
+              roundSummary={{
+                mode: 'Specialized Redemption Crucible',
+                outcomeLabel: resolved.evaluation.label,
+                wrongChoices: wrongChars,
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Project Ai.ri Rescue Companion across Situate & Sprint */}
+      {airiSpeech && (
+        <div className="mt-5">
+          <AiriCompanion
+            outfit={activeOutfit}
+            onSelectOutfit={(o) => {
+              setLocalOutfit(o);
+              onSelectAiriOutfit?.(o);
+            }}
+            speech={airiSpeech}
+            reactionNonce={airiNonce}
+            knowledgeBadge={
+              phase === 'situate'
+                ? `Anchor ${situateIdx + 1}/${activeQueue.length}`
+                : `Rescue ${sprintIdx + 1}/${activeQueue.length}`
+            }
+            hintsAllowed={false}
+            resolved={Boolean(resolved)}
+            sessionCount={sessionCount}
+            onOpenSessionHistory={onOpenSessionHistory}
+          />
         </div>
       )}
     </div>

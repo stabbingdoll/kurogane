@@ -1,0 +1,1069 @@
+import { getLexiconForKanji } from '../data/lexiconIndex';
+import {
+  HiraganaTargetKind,
+  KanjiEntry,
+  KanjiProgress,
+  LexiconEntry,
+  Mode1AnswerTrack,
+  Mode1HiraganaTarget,
+  Mode1Question,
+  Mode1QuestionPromptType,
+} from '../types/kanji';
+import { cleanReading, katakanaToHiragana, readingStem } from '../utils/japanese';
+
+export type KanjiFacetStatus =
+  | 'unseen'
+  | 'english_only'
+  | 'hiragana_only'
+  | 'partial_versions'
+  | 'balanced';
+
+export type KanjiBlindspotKind =
+  | 'none'
+  | 'english_only'
+  | 'hiragana_only'
+  | 'missing_other_readings'
+  | 'missing_other_meanings'
+  | 'missing_both_versions';
+
+export interface KanjiFacetProfile {
+  char: string;
+  status: KanjiFacetStatus;
+  blindspotKind: KanjiBlindspotKind;
+  /** True whenever the user knows at least one version/side, yet is missing another version/side */
+  hasVersionGap: boolean;
+  /** True specifically when the user proved hiragana reading(s)/word(s) while missing English meaning(s) */
+  hasTypedOrKnownHiraganaWithMeaningGap: boolean;
+  /** Canonical meanings & per-meaning coverage */
+  allMeanings: string[];
+  knownMeanings: string[];
+  missingMeanings: string[];
+  missedMeanings: string[];
+  /** Canonical hiragana readings (kun + on) & per-reading coverage */
+  canonicalReadings: Mode1HiraganaTarget[];
+  knownReadings: string[];
+  missingReadings: string[];
+  missedReadings: string[];
+  knownKun: string[];
+  missingKun: string[];
+  knownOn: string[];
+  missingOn: string[];
+  /** Number of real lexicon words typed in Forge/Promotion */
+  typedWordsCount: number;
+  /** Real Japanese Hiragana vocabulary words mastered in Phase 4 Fluency */
+  masteredHiraganaWords: string[];
+  /** Progressive 4-stage Japanese immersion weaning phase (1=English Hook, 2=Meanings, 3=Hiragana Readings, 4=Hiragana Words) */
+  immersionPhase: 1 | 2 | 3 | 4;
+  immersionPhaseLabel: string;
+  /** True when all English meanings are mastered while 0 Japanese hiragana readings are proved */
+  isEnglishCrutchMaxed: boolean;
+  /** 0..100 priority score for the "Version Blindspots" smart queue */
+  blindspotPriorityScore: number;
+  /** In Dual Immersion mode, recommends which track closes this kanji's active gap */
+  recommendedTrack: Mode1QuestionPromptType;
+  /** Concise UI badge (e.g., "1/3 かな · Missing 「すい」") */
+  summaryBadge: string;
+  /** Detailed human-readable explanation for Codex Dossier & Ai.ri context */
+  detailNote: string;
+}
+
+const PURE_HIRAGANA_RE = /^[ぁ-んー]+$/;
+
+function normalizeKanaTile(raw: string): string {
+  return katakanaToHiragana(cleanReading(raw))
+    .replace(/[\s・.,/()（）「」]/g, '')
+    .trim();
+}
+
+function isCleanHiragana(str: string): boolean {
+  return str.length >= 1 && PURE_HIRAGANA_RE.test(str);
+}
+
+/**
+ * Finds the best real Japanese lexicon word matching a specific reading of a kanji
+ * so post-lock reveals & Ai.ri hints show authentic context instead of bare labels.
+ */
+function findMatchingWordForReading(
+  kanji: KanjiEntry,
+  hira: string,
+  stemHira: string,
+  kind: 'kun' | 'on',
+  lexicon: LexiconEntry[]
+): {
+  exactStandalone?: LexiconEntry;
+  exampleWord?: string;
+  exampleReading?: string;
+  exampleEnglish?: string;
+} {
+  // 1. Check exact standalone kun word match in lexicon (e.g. 空 -> そら, 生きる -> いきる, 金 -> かね)
+  let exactStandalone: LexiconEntry | undefined;
+  if (kind === 'kun') {
+    exactStandalone = lexicon.find((w) => {
+      const wRead = normalizeKanaTile(w.reading);
+      return wRead === hira && w.word.includes(kanji.char);
+    });
+  }
+
+  // 2. Check curated kanji.examples first for clean pedagogical examples
+  for (const ex of kanji.examples) {
+    const exTarget = normalizeKanaTile(ex.targetPronunciation);
+    const exFull = normalizeKanaTile(ex.reading);
+    if (
+      exTarget === hira ||
+      (stemHira && exTarget === stemHira) ||
+      exFull === hira ||
+      (hira.length >= 2 && exFull.includes(hira))
+    ) {
+      return {
+        exactStandalone,
+        exampleWord: ex.word,
+        exampleReading: ex.reading,
+        exampleEnglish: ex.english,
+      };
+    }
+  }
+
+  // 3. Fall back to our 13,270-word indexed lexicon
+  const lexMatch =
+    exactStandalone ??
+    lexicon.find((w) => {
+      const wRead = normalizeKanaTile(w.reading);
+      return wRead === hira || (hira.length >= 2 && wRead.includes(hira));
+    }) ??
+    lexicon.find((w) => {
+      const wRead = normalizeKanaTile(w.reading);
+      return stemHira.length >= 2 && wRead.includes(stemHira);
+    });
+
+  if (lexMatch) {
+    return {
+      exactStandalone,
+      exampleWord: lexMatch.word,
+      exampleReading: lexMatch.reading,
+      exampleEnglish: lexMatch.meaning,
+    };
+  }
+
+  return { exactStandalone };
+}
+
+/**
+ * Extracts all canonical Hiragana readings (Kun'yomi standalone words + On'yomi readings)
+ * for any of Kurogane's 2,227 kanji, enriched with exact meanings and example words.
+ */
+export function getCanonicalKanjiReadings(kanji: KanjiEntry): Mode1HiraganaTarget[] {
+  const lexicon = getLexiconForKanji(kanji.char);
+  const seen = new Set<string>();
+  const out: Mode1HiraganaTarget[] = [];
+
+  // 1. Kun'yomi first (native Japanese meaning-bearing words, e.g. そら, あく, いきる, うまれる, みず)
+  for (let i = 0; i < kanji.kun.length; i++) {
+    const raw = kanji.kun[i];
+    if (!raw) continue;
+    const hira = normalizeKanaTile(raw);
+    if (!isCleanHiragana(hira) || seen.has(hira)) continue;
+    seen.add(hira);
+
+    const stem = normalizeKanaTile(readingStem(raw));
+    const match = findMatchingWordForReading(kanji, hira, stem, 'kun', lexicon);
+    const meaningGloss =
+      match.exactStandalone?.meaning ??
+      kanji.allMeanings[i] ??
+      kanji.meaning;
+
+    out.push({
+      hiragana: hira,
+      canonicalKey: hira,
+      kind: 'kun',
+      annotatedReading: raw.includes('.') ? katakanaToHiragana(raw) : undefined,
+      nativeWord: match.exactStandalone?.word,
+      meaningGloss,
+      exampleWord: match.exampleWord,
+      exampleReading: match.exampleReading,
+      exampleEnglish: match.exampleEnglish,
+    });
+  }
+
+  // 2. On'yomi next (compound readings in hiragana, e.g. すい, きん, くう, せい)
+  for (const raw of kanji.on) {
+    if (!raw) continue;
+    const hira = normalizeKanaTile(raw);
+    if (!isCleanHiragana(hira) || seen.has(hira)) continue;
+    seen.add(hira);
+
+    const match = findMatchingWordForReading(kanji, hira, hira, 'on', lexicon);
+    const meaningGloss = match.exampleEnglish
+      ? `${kanji.meaning} (in ${match.exampleWord}: ${match.exampleEnglish})`
+      : kanji.meaning;
+
+    out.push({
+      hiragana: hira,
+      canonicalKey: hira,
+      kind: 'on',
+      meaningGloss,
+      exampleWord: match.exampleWord,
+      exampleReading: match.exampleReading,
+      exampleEnglish: match.exampleEnglish,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Returns real Japanese Hiragana vocabulary words containing this kanji (from the 13,270-word lexicon),
+ * used to enrich single-reading kanji (like 駅 -> えき, えきまえ; 電 -> でん, でんしゃ)
+ * so every kanji can offer rich multi-answer Hiragana Select-All rounds!
+ */
+export function getKanjiHiraganaWordTargets(
+  kanji: KanjiEntry,
+  excludeHiragana: Set<string>,
+  maxWords: number = 3
+): Mode1HiraganaTarget[] {
+  const lexicon = getLexiconForKanji(kanji.char);
+  const out: Mode1HiraganaTarget[] = [];
+  const seen = new Set<string>(excludeHiragana);
+
+  // Prefer crisp, everyday 2–5 mora words (avoid giant 7+ mora sentences/phrases)
+  const candidates: Array<{
+    word: string;
+    reading: string;
+    meaning: string;
+    priority: number;
+  }> = [];
+
+  // Curated kanji examples first (highest pedagogical quality)
+  for (const ex of kanji.examples) {
+    const hira = normalizeKanaTile(ex.reading);
+    if (isCleanHiragana(hira) && hira.length >= 2 && hira.length <= 6 && !seen.has(hira)) {
+      candidates.push({
+        word: ex.word,
+        reading: hira,
+        meaning: ex.english,
+        priority: ex.word.length === 2 ? 100 : 88,
+      });
+    }
+  }
+
+  // Verified lexicon entries next (prefer Daily domain & concise 2-kanji compounds)
+  for (const entry of lexicon) {
+    const hira = normalizeKanaTile(entry.reading);
+    if (!isCleanHiragana(hira) || hira.length < 2 || hira.length > 6 || seen.has(hira)) continue;
+    // Skip single-char identical gloss already covered by kun/on
+    if (entry.word === kanji.char) continue;
+    const domainBonus = entry.domain === 'daily' ? 20 : entry.domain === 'anime' ? 10 : 6;
+    const lengthBonus = entry.word.length === 2 ? 18 : entry.word.length === 3 ? 10 : 2;
+    candidates.push({
+      word: entry.word,
+      reading: hira,
+      meaning: entry.meaning,
+      priority: 50 + domainBonus + lengthBonus,
+    });
+  }
+
+  candidates.sort((a, b) => b.priority - a.priority || a.reading.length - b.reading.length);
+
+  for (const cand of candidates) {
+    if (out.length >= maxWords) break;
+    if (seen.has(cand.reading)) continue;
+    seen.add(cand.reading);
+    out.push({
+      hiragana: cand.reading,
+      canonicalKey: cand.reading,
+      kind: 'word',
+      nativeWord: cand.word,
+      meaningGloss: cand.meaning,
+      exampleWord: cand.word,
+      exampleReading: cand.reading,
+      exampleEnglish: cand.meaning,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Evaluates a learner's granular Reading-vs-Meaning & Multi-Version coverage for a single Kanji.
+ * Explicitly detects when a learner only knows 1 version of a kanji (e.g., can type/match
+ * one hiragana reading or knows one English meaning, while missing the other reading(s) or meaning(s)).
+ */
+export function evaluateKanjiFacetProfile(
+  kanji: KanjiEntry,
+  progress?: KanjiProgress
+): KanjiFacetProfile {
+  const allMeanings =
+    kanji.allMeanings.length > 0
+      ? kanji.allMeanings
+      : [kanji.meaning, ...kanji.altMeanings].filter(Boolean);
+  const canonicalReadings = getCanonicalKanjiReadings(kanji);
+
+  // Deduplicate known English meanings against the kanji's actual meaning spectrum
+  const masteredMeaningSet = new Set(
+    (progress?.masteredMeanings ?? []).map((m) => m.toLowerCase().trim())
+  );
+  const missedMeaningSet = new Set(
+    (progress?.missedMeanings ?? []).map((m) => m.toLowerCase().trim())
+  );
+
+  const knownMeanings = allMeanings.filter((m) => masteredMeaningSet.has(m.toLowerCase().trim()));
+  const missingMeanings = allMeanings.filter((m) => !masteredMeaningSet.has(m.toLowerCase().trim()));
+  const missedMeanings = allMeanings.filter(
+    (m) =>
+      missedMeaningSet.has(m.toLowerCase().trim()) &&
+      !masteredMeaningSet.has(m.toLowerCase().trim())
+  );
+
+  // Unify Hiragana readings proved via Mode 1 Hiragana Track OR typed in Golden Forge / Mode 2 Gate!
+  const knownReadingSet = new Set<string>();
+  for (const r of progress?.masteredReadings ?? []) {
+    const clean = normalizeKanaTile(r);
+    if (clean) knownReadingSet.add(clean);
+  }
+  for (const r of progress?.typedReadings ?? []) {
+    const clean = normalizeKanaTile(r);
+    if (clean) knownReadingSet.add(clean);
+  }
+  const missedReadingSet = new Set<string>(
+    (progress?.missedReadings ?? []).map((r) => normalizeKanaTile(r)).filter(Boolean)
+  );
+
+  const isReadingKnown = (target: Mode1HiraganaTarget): boolean => {
+    if (knownReadingSet.has(target.hiragana)) return true;
+    // Also credit if the player typed the kun stem (e.g. "あ" or "あが" vs "あがる")
+    if (target.annotatedReading) {
+      const stem = normalizeKanaTile(readingStem(target.annotatedReading));
+      if (stem && knownReadingSet.has(stem)) return true;
+    }
+    return false;
+  };
+
+  const knownReadingTargets = canonicalReadings.filter(isReadingKnown);
+  const missingReadingTargets = canonicalReadings.filter((t) => !isReadingKnown(t));
+  const knownReadings = knownReadingTargets.map((t) => t.hiragana);
+  const missingReadings = missingReadingTargets.map((t) => t.hiragana);
+  const missedReadings = missingReadingTargets
+    .filter((t) => missedReadingSet.has(t.hiragana))
+    .map((t) => t.hiragana);
+
+  const knownKun = knownReadingTargets.filter((t) => t.kind === 'kun').map((t) => t.hiragana);
+  const missingKun = missingReadingTargets.filter((t) => t.kind === 'kun').map((t) => t.hiragana);
+  const knownOn = knownReadingTargets.filter((t) => t.kind === 'on').map((t) => t.hiragana);
+  const missingOn = missingReadingTargets.filter((t) => t.kind === 'on').map((t) => t.hiragana);
+
+  const typedWordsCount = progress?.typedWordIds?.length ?? 0;
+  const masteredHiraganaWords = progress?.masteredHiraganaWords ?? [];
+  const hasAnyReadingOrWordKnowledge =
+    knownReadings.length > 0 || typedWordsCount > 0 || masteredHiraganaWords.length > 0;
+  const hasAnyMeaningKnowledge = knownMeanings.length > 0;
+  const isEnglishCrutchMaxed =
+    allMeanings.length > 0 && missingMeanings.length === 0 && !hasAnyReadingOrWordKnowledge;
+
+  let immersionPhase: 1 | 2 | 3 | 4 = 1;
+  let immersionPhaseLabel = 'Phase 1 · English Hook';
+  if (!hasAnyMeaningKnowledge && !hasAnyReadingOrWordKnowledge) {
+    immersionPhase = 1;
+    immersionPhaseLabel = 'Phase 1 · English Hook';
+  } else if (missingMeanings.length > 0 && knownMeanings.length < allMeanings.length && !hasAnyReadingOrWordKnowledge) {
+    immersionPhase = 2;
+    immersionPhaseLabel = 'Phase 2 · Meaning Spectrum';
+  } else if (missingReadings.length > 0) {
+    immersionPhase = 3;
+    immersionPhaseLabel = 'Phase 3 · Hiragana Readings';
+  } else {
+    immersionPhase = 4;
+    immersionPhaseLabel = 'Phase 4 · Hiragana Words';
+  }
+  const hasSeenBefore =
+    (progress?.seenCount ?? 0) > 0 ||
+    (progress?.readingSeenCount ?? 0) > 0 ||
+    (progress?.mode2Attempts ?? 0) > 0 ||
+    hasAnyReadingOrWordKnowledge ||
+    hasAnyMeaningKnowledge;
+
+  const hasTypedOrKnownHiraganaWithMeaningGap =
+    hasAnyReadingOrWordKnowledge && missingMeanings.length > 0;
+
+  let status: KanjiFacetStatus = 'unseen';
+  let blindspotKind: KanjiBlindspotKind = 'none';
+
+  if (!hasSeenBefore || (!hasAnyMeaningKnowledge && !hasAnyReadingOrWordKnowledge)) {
+    status = 'unseen';
+    blindspotKind = 'none';
+  } else if (hasAnyMeaningKnowledge && !hasAnyReadingOrWordKnowledge) {
+    status = 'english_only';
+    blindspotKind = 'english_only';
+  } else if (!hasAnyMeaningKnowledge && hasAnyReadingOrWordKnowledge) {
+    status = 'hiragana_only';
+    blindspotKind = 'hiragana_only';
+  } else if (missingReadings.length > 0 && missingMeanings.length > 0) {
+    status = 'partial_versions';
+    blindspotKind = 'missing_both_versions';
+  } else if (missingReadings.length > 0) {
+    status = 'partial_versions';
+    blindspotKind = 'missing_other_readings';
+  } else if (missingMeanings.length > 0) {
+    status = 'partial_versions';
+    blindspotKind = 'missing_other_meanings';
+  } else {
+    status = 'balanced';
+    blindspotKind = 'none';
+  }
+
+  const hasVersionGap = blindspotKind !== 'none';
+
+  // Compute smart priority score (0..100) for "Version Blindspots" queue
+  let blindspotPriorityScore = 0;
+  if (hasVersionGap) {
+    if (blindspotKind === 'hiragana_only') blindspotPriorityScore = 82;
+    else if (blindspotKind === 'missing_both_versions') blindspotPriorityScore = 76;
+    else if (blindspotKind === 'missing_other_readings') blindspotPriorityScore = 74;
+    else if (blindspotKind === 'missing_other_meanings') blindspotPriorityScore = 72;
+    else if (blindspotKind === 'english_only') blindspotPriorityScore = 66;
+
+    // Explicit recent misses on a specific version shoot straight to the top!
+    if (missedReadings.length > 0) blindspotPriorityScore += 16;
+    if (missedMeanings.length > 0) blindspotPriorityScore += 14;
+    // Kun-vs-On split gap (e.g., knows Kun みず, missing On すい) is a classic JLPT blindspot
+    if ((knownKun.length > 0 && missingOn.length > 0) || (knownOn.length > 0 && missingKun.length > 0)) {
+      blindspotPriorityScore += 8;
+    }
+    blindspotPriorityScore = Math.min(100, blindspotPriorityScore);
+  }
+
+  // Dual Immersion (Adaptive Weaning) track recommendation:
+  // Unseen kanji starts in English Hook (Phase 1), then automatically shifts to Hiragana Readings (Phase 3)
+  // once core English is known, and graduates into Hiragana Words (Phase 4) once all Kun/On are proved!
+  let recommendedTrack: Mode1QuestionPromptType = 'english';
+  if (blindspotKind === 'english_only' || blindspotKind === 'missing_other_readings') {
+    recommendedTrack = 'hiragana';
+  } else if (blindspotKind === 'hiragana_only' || blindspotKind === 'missing_other_meanings') {
+    recommendedTrack = 'english';
+  } else if (blindspotKind === 'missing_both_versions') {
+    const mRatio = knownMeanings.length / Math.max(1, allMeanings.length);
+    const rRatio = knownReadings.length / Math.max(1, canonicalReadings.length);
+    recommendedTrack = rRatio <= mRatio ? 'hiragana' : 'english';
+  } else if (status === 'balanced') {
+    recommendedTrack =
+      masteredHiraganaWords.length < 2
+        ? 'hiragana'
+        : (progress?.readingSeenCount ?? 0) <=
+            Math.max(1, (progress?.seenCount ?? 0) - (progress?.readingSeenCount ?? 0))
+          ? 'hiragana'
+          : 'english';
+  } else {
+    recommendedTrack = 'english';
+  }
+
+  // Build crisp badge & plain-language diagnostic note (zero em-dashes!)
+  let summaryBadge = 'Unseen';
+  let detailNote = 'Not yet proved in English meanings or Japanese hiragana readings.';
+
+  if (blindspotKind === 'english_only') {
+    summaryBadge = `English Only · 0/${canonicalReadings.length} かな`;
+    detailNote = `You know ${knownMeanings.length}/${allMeanings.length} English meaning${knownMeanings.length === 1 ? '' : 's'} ("${knownMeanings.slice(0, 2).join('", "')}"), but none of its Japanese hiragana readings yet.`;
+  } else if (blindspotKind === 'hiragana_only') {
+    const knownLabel =
+      knownReadings.length > 0
+        ? `「${knownReadings.slice(0, 2).join('・')}」`
+        : `${typedWordsCount} typed word${typedWordsCount === 1 ? '' : 's'}`;
+    summaryBadge = `Hiragana Only · 0/${allMeanings.length} Meanings`;
+    detailNote = `You proved ${knownLabel} in Japanese, but have not yet verified its English meanings (${allMeanings.length} total).`;
+  } else if (blindspotKind === 'missing_other_readings') {
+    const firstMissing = missingReadings[0];
+    summaryBadge = `${knownReadings.length}/${canonicalReadings.length} かな · Missing 「${firstMissing}」`;
+    if (knownKun.length > 0 && missingOn.length > 0) {
+      detailNote = `You know kun'yomi 「${knownKun[0]}」, but are still missing on'yomi 「${missingOn.join('・')}」.`;
+    } else if (knownOn.length > 0 && missingKun.length > 0) {
+      detailNote = `You know on'yomi 「${knownOn[0]}」, but are still missing kun'yomi 「${missingKun.join('・')}」.`;
+    } else {
+      detailNote = `You know 「${knownReadings.join('・')}」, while ${missingReadings.length} other reading${missingReadings.length === 1 ? '' : 's'} remain unverified.`;
+    }
+  } else if (blindspotKind === 'missing_other_meanings') {
+    summaryBadge = `${knownMeanings.length}/${allMeanings.length} Meanings · Gap`;
+    detailNote = `You locked "${knownMeanings.slice(0, 2).join('", "')}", while ${missingMeanings.length} other meaning nuance${missingMeanings.length === 1 ? '' : 's'} remain unverified.`;
+  } else if (blindspotKind === 'missing_both_versions') {
+    summaryBadge = `${knownReadings.length}/${canonicalReadings.length} かな · ${knownMeanings.length}/${allMeanings.length} En`;
+    detailNote = `Partial coverage on both sides: ${knownReadings.length}/${canonicalReadings.length} hiragana versions and ${knownMeanings.length}/${allMeanings.length} meanings proved so far.`;
+  } else if (status === 'balanced') {
+    summaryBadge = `Balanced · ${knownReadings.length}/${canonicalReadings.length} かな`;
+    detailNote = `All ${allMeanings.length} meanings and ${canonicalReadings.length} Japanese hiragana versions verified.`;
+  }
+
+  return {
+    char: kanji.char,
+    status,
+    blindspotKind,
+    hasVersionGap,
+    hasTypedOrKnownHiraganaWithMeaningGap,
+    allMeanings,
+    knownMeanings,
+    missingMeanings,
+    missedMeanings,
+    canonicalReadings,
+    knownReadings,
+    missingReadings,
+    missedReadings,
+    knownKun,
+    missingKun,
+    knownOn,
+    missingOn,
+    typedWordsCount,
+    masteredHiraganaWords,
+    immersionPhase,
+    immersionPhaseLabel,
+    isEnglishCrutchMaxed,
+    blindspotPriorityScore,
+    recommendedTrack,
+    summaryBadge,
+    detailNote,
+  };
+}
+
+/**
+ * Resolves the prompt type ('english' | 'hiragana') for a specific card given the session's track.
+ */
+export function resolveCardPromptType(params: {
+  track: Mode1AnswerTrack;
+  kanji: KanjiEntry;
+  progress?: KanjiProgress;
+  questionIndex: number;
+}): Mode1QuestionPromptType {
+  if (params.track === 'english') return 'english';
+  if (params.track === 'hiragana') return 'hiragana';
+  // Dual Immersion (Adaptive Weaning): always follows the kanji's progressive 4-stage weaning phase!
+  const facet = evaluateKanjiFacetProfile(params.kanji, params.progress);
+  return facet.recommendedTrack;
+}
+
+function localShuffle<T>(items: T[], rng: () => number): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Builds a 100% collision-free Kanji -> Japanese Hiragana question (single OR Select-All multiples!).
+ *
+ * - Draws from the kanji's Kun'yomi standalone words + On'yomi readings (e.g. 空 -> そら, あく, くう).
+ * - For single-reading kanji (e.g. 駅 -> えき, 電 -> でん), seamlessly enriches Select-All rounds
+ *   with verified Hiragana vocabulary words from our 13,270-word lexicon (e.g. えきまえ, でんしゃ).
+ * - Guarantees ZERO reading collisions: every normalized kun, kun-stem, on, and lexicon-word reading
+ *   of the target kanji is forbidden from ever appearing as a wrong distractor tile!
+ * - Smartly pairs known + missing versions when a single-version blindspot exists!
+ */
+export function buildMode1HiraganaQuestion(params: {
+  target: KanjiEntry;
+  stagePool: KanjiEntry[];
+  allPool: KanjiEntry[];
+  choiceCount: number;
+  progress?: KanjiProgress;
+  questionIndex: number;
+  forceVariant?: 'single' | 'select-all';
+  rng?: () => number;
+}): Mode1Question {
+  const rng = params.rng ?? Math.random;
+  const canonicalReadings = getCanonicalKanjiReadings(params.target);
+  const facet = evaluateKanjiFacetProfile(params.target, params.progress);
+
+  // Build forbidden set of EVERY valid hiragana reading or word reading belonging to target kanji
+  const forbidden = new Set<string>();
+  for (const r of canonicalReadings) {
+    forbidden.add(r.hiragana);
+    if (r.annotatedReading) {
+      const stem = normalizeKanaTile(readingStem(r.annotatedReading));
+      if (stem) forbidden.add(stem);
+    }
+  }
+  for (const rawKun of params.target.kun) {
+    const full = normalizeKanaTile(rawKun);
+    const stem = normalizeKanaTile(readingStem(rawKun));
+    if (full) forbidden.add(full);
+    if (stem) forbidden.add(stem);
+  }
+  for (const rawOn of params.target.on) {
+    const full = normalizeKanaTile(rawOn);
+    if (full) forbidden.add(full);
+  }
+  for (const w of getLexiconForKanji(params.target.char)) {
+    const wRead = normalizeKanaTile(w.reading);
+    if (wRead) forbidden.add(wRead);
+  }
+
+  // Enrich with verified Hiragana words when:
+  // (A) Single-reading kanji (< 2 canonical readings, e.g. 駅 -> えき, えきまえ), OR
+  // (B) Phase 4 Graduation: ALL canonical Kun/On readings are ALREADY mastered -> graduate into
+  //     matching real Japanese Hiragana vocabulary words from our 13,270-word lexicon!
+  const allCanonicalMastered =
+    canonicalReadings.length > 0 && facet.missingReadings.length === 0;
+  const wordCandidates = getKanjiHiraganaWordTargets(
+    params.target,
+    new Set(canonicalReadings.map((r) => r.hiragana)),
+    4
+  );
+  const masteredWordSet = new Set(facet.masteredHiraganaWords);
+  const unmasteredWords = wordCandidates.filter((w) => !masteredWordSet.has(w.hiragana));
+  const extraWordTargets =
+    canonicalReadings.length < 2
+      ? wordCandidates.slice(0, 2)
+      : allCanonicalMastered && wordCandidates.length >= 2
+        ? (unmasteredWords.length >= 2 ? unmasteredWords : wordCandidates).slice(0, 3)
+        : [];
+  const shouldGraduateToWords =
+    allCanonicalMastered &&
+    extraWordTargets.length >= 2 &&
+    (params.questionIndex % 2 === 0 || unmasteredWords.length > 0);
+
+  const allTargetsPool: Mode1HiraganaTarget[] = shouldGraduateToWords
+    ? extraWordTargets
+    : [...canonicalReadings, ...extraWordTargets];
+  const canSelectAll = allTargetsPool.length >= 2;
+  const shouldSelectAll =
+    canSelectAll &&
+    (params.forceVariant === 'select-all' ||
+      (params.forceVariant !== 'single' &&
+        (params.questionIndex % 3 !== 0 ||
+          facet.blindspotKind === 'missing_other_readings' ||
+          shouldGraduateToWords ||
+          rng() < 0.58)));
+
+  let chosenTargets: Mode1HiraganaTarget[] = [];
+
+  if (shouldGraduateToWords) {
+    chosenTargets = shouldSelectAll
+      ? extraWordTargets.slice(0, Math.min(2, extraWordTargets.length))
+      : [extraWordTargets[0]];
+  } else if (shouldSelectAll) {
+    const desiredCount =
+      allTargetsPool.length >= 3 && params.choiceCount >= 8 && rng() < 0.48 ? 3 : 2;
+
+    // Prioritize: (1) explicitly missed readings, (2) missing/untested readings, (3) 1 known anchor reading to bridge!
+    const missedSet = new Set(facet.missedReadings);
+    const missingSet = new Set(facet.missingReadings);
+    const knownSet = new Set(facet.knownReadings);
+
+    const missedPool = localShuffle(
+      canonicalReadings.filter((t) => missedSet.has(t.hiragana)),
+      rng
+    );
+    const missingPool = localShuffle(
+      canonicalReadings.filter((t) => missingSet.has(t.hiragana) && !missedSet.has(t.hiragana)),
+      rng
+    );
+    const knownPool = localShuffle(
+      canonicalReadings.filter((t) => knownSet.has(t.hiragana)),
+      rng
+    );
+
+    const picked: Mode1HiraganaTarget[] = [];
+    const pickedKeys = new Set<string>();
+    const addTarget = (t: Mode1HiraganaTarget) => {
+      if (!pickedKeys.has(t.hiragana) && picked.length < desiredCount) {
+        pickedKeys.add(t.hiragana);
+        picked.push(t);
+      }
+    };
+
+    // Always put missed/missing readings first; if user knows 1 reading & misses 1, pair both!
+    for (const t of missedPool) addTarget(t);
+    for (const t of missingPool) {
+      if (picked.length < Math.max(1, desiredCount - (knownPool.length > 0 ? 1 : 0))) {
+        addTarget(t);
+      }
+    }
+    if (knownPool.length > 0 && picked.length < desiredCount) {
+      addTarget(knownPool[0]);
+    }
+    // Fill remaining slots from remaining canonical readings, then extra lexicon words
+    for (const t of [...missingPool, ...knownPool, ...extraWordTargets]) {
+      addTarget(t);
+    }
+
+    chosenTargets = picked.length >= 2 ? picked : allTargetsPool.slice(0, Math.min(2, allTargetsPool.length));
+  } else {
+    // Single-target Hiragana card: prioritize missed -> missing -> rotate canonical readings!
+    const missedPool = canonicalReadings.filter((t) => facet.missedReadings.includes(t.hiragana));
+    const missingPool = canonicalReadings.filter((t) => facet.missingReadings.includes(t.hiragana));
+    const pickFrom =
+      missedPool.length > 0
+        ? missedPool
+        : missingPool.length > 0
+          ? missingPool
+          : canonicalReadings.length > 0
+            ? canonicalReadings
+            : allTargetsPool;
+    const single = pickFrom[Math.floor(rng() * pickFrom.length)] ?? allTargetsPool[0];
+    chosenTargets = single ? [single] : [];
+  }
+
+  const metaMap: Record<string, Mode1HiraganaTarget> = {};
+  for (const t of chosenTargets) {
+    metaMap[t.hiragana] = t;
+    forbidden.add(t.hiragana);
+  }
+
+  const neededDistractors = Math.max(3, params.choiceCount - chosenTargets.length);
+  const hasWordTarget = chosenTargets.some((t) => t.kind === 'word');
+  const hasBareTarget = chosenTargets.some((t) => t.kind !== 'word');
+
+  // Collect collision-free hiragana distractors matching the target shape band
+  const distractorTargets: Mode1HiraganaTarget[] = [];
+  const usedDistractorHira = new Set<string>(forbidden);
+
+  const stageCandidates = localShuffle(
+    params.stagePool.filter((k) => k.char !== params.target.char),
+    rng
+  );
+  const fallbackCandidates = localShuffle(
+    params.allPool.filter((k) => k.char !== params.target.char),
+    rng
+  );
+
+  // If the board includes a lexicon word target (e.g. でんしゃ), mix in ~35% real hiragana words
+  // from other kanji so word length doesn't give away the answer!
+  const desiredWordDistractors = hasWordTarget
+    ? hasBareTarget
+      ? Math.max(2, Math.round(neededDistractors * 0.4))
+      : neededDistractors
+    : 0;
+
+  let addedWordDistractors = 0;
+  if (desiredWordDistractors > 0) {
+    for (const cand of [...stageCandidates, ...fallbackCandidates]) {
+      if (addedWordDistractors >= desiredWordDistractors) break;
+      const candWords = getKanjiHiraganaWordTargets(cand, usedDistractorHira, 2);
+      for (const w of candWords) {
+        if (addedWordDistractors >= desiredWordDistractors) break;
+        if (w.nativeWord?.includes(params.target.char)) continue;
+        if (usedDistractorHira.has(w.hiragana)) continue;
+        usedDistractorHira.add(w.hiragana);
+        distractorTargets.push(w);
+        addedWordDistractors++;
+      }
+    }
+  }
+
+  // Fill remaining distractors from other kanji's canonical kun/on readings (same stage first!)
+  const pickFromKanjiList = (list: KanjiEntry[]) => {
+    for (const cand of list) {
+      if (distractorTargets.length >= neededDistractors) break;
+      const candReads = localShuffle(getCanonicalKanjiReadings(cand), rng);
+      for (const r of candReads) {
+        if (distractorTargets.length >= neededDistractors) break;
+        if (usedDistractorHira.has(r.hiragana)) continue;
+        // Skip ultra-rare 1-char ambiguous distractors if board targets are multi-char, occasionally allow for realism
+        usedDistractorHira.add(r.hiragana);
+        distractorTargets.push(r);
+        break; // max 1 reading per distractor kanji for diversity
+      }
+    }
+  };
+
+  pickFromKanjiList(stageCandidates);
+  if (distractorTargets.length < neededDistractors) {
+    pickFromKanjiList(fallbackCandidates);
+  }
+
+  for (const d of distractorTargets) {
+    metaMap[d.hiragana] = d;
+  }
+
+  const targetStrings = chosenTargets.map((t) => t.hiragana);
+  const allChoices = localShuffle(
+    [...targetStrings, ...distractorTargets.map((d) => d.hiragana)],
+    rng
+  );
+
+  return {
+    kanji: params.target,
+    variant: targetStrings.length >= 2 ? 'select-all' : 'single',
+    promptType: 'hiragana',
+    targetMeanings: targetStrings,
+    choices: allChoices,
+    hiraganaChoiceMeta: metaMap,
+  };
+}
+
+/**
+ * Counts how many kanji in a pool currently have an active Single-Version / Reading-vs-Meaning blindspot.
+ */
+export function countVersionBlindspots(
+  kanjiPool: KanjiEntry[],
+  progressMap: Record<string, KanjiProgress>
+): {
+  totalGaps: number;
+  englishOnly: number;
+  hiraganaOnly: number;
+  partialVersions: number;
+  balanced: number;
+} {
+  let totalGaps = 0;
+  let englishOnly = 0;
+  let hiraganaOnly = 0;
+  let partialVersions = 0;
+  let balanced = 0;
+
+  for (const k of kanjiPool) {
+    const p = progressMap[k.char];
+    if (!p) continue;
+    const facet = evaluateKanjiFacetProfile(k, p);
+    if (facet.hasVersionGap) totalGaps++;
+    if (facet.status === 'english_only') englishOnly++;
+    else if (facet.status === 'hiragana_only') hiraganaOnly++;
+    else if (facet.status === 'partial_versions') partialVersions++;
+    else if (facet.status === 'balanced') balanced++;
+  }
+
+  return { totalGaps, englishOnly, hiraganaOnly, partialVersions, balanced };
+}
+
+// =============================================================================
+// SMART HIRAGANA MEANING, MASKED COMPOUND & PHONETIC DEDUCTION SYSTEM
+// Zero distractor garbage — teaches the target kanji's real Japanese versions!
+// =============================================================================
+
+const HIRAGANA_ROW_MAP: Array<{ chars: string; rowLabel: string }> = [
+  { chars: 'あいうえおぁぃぅぇぉ', rowLabel: 'a-row (あ行, pure vowel)' },
+  { chars: 'かきくけこ', rowLabel: 'k-row (か行)' },
+  { chars: 'がぎぐげご', rowLabel: 'g-row (が行, voiced)' },
+  { chars: 'さしすせそ', rowLabel: 's-row (さ行)' },
+  { chars: 'ざじずぜぞ', rowLabel: 'z/j-row (ざ行, voiced)' },
+  { chars: 'たちつてとっ', rowLabel: 't/ch-row (た行)' },
+  { chars: 'だぢづでど', rowLabel: 'd-row (だ行, voiced)' },
+  { chars: 'なにぬねの', rowLabel: 'n-row (な行)' },
+  { chars: 'はひふへほ', rowLabel: 'h/f-row (は行)' },
+  { chars: 'ばびぶべぼ', rowLabel: 'b-row (ば行, voiced)' },
+  { chars: 'ぱぴぷぺぽ', rowLabel: 'p-row (ぱ行)' },
+  { chars: 'まみむめも', rowLabel: 'm-row (ま行)' },
+  { chars: 'やゆよゃゅょ', rowLabel: 'y-row (や行)' },
+  { chars: 'らりるれろ', rowLabel: 'r-row (ら行)' },
+  { chars: 'わをん', rowLabel: 'w-row (わ行)' },
+];
+
+const VOWEL_ENDING_MAP: Array<{ chars: string; vowel: string }> = [
+  { chars: 'あかがさざただなはばぱまやらわゃぁ', vowel: '-a' },
+  { chars: 'いきぎしじちぢにひびぴみりぃ', vowel: '-i' },
+  { chars: 'うくぐすずつづぬふぶぷむゆるゅぅ', vowel: '-u' },
+  { chars: 'えけげせぜてでねへべぺめれぇ', vowel: '-e' },
+  { chars: 'おこごそぞとどのほぼぽもよろょぉ', vowel: '-o' },
+  { chars: 'ん', vowel: '-n' },
+  { chars: 'ー', vowel: 'long vowel' },
+];
+
+function classifyKanaRow(ch: string): string {
+  for (const row of HIRAGANA_ROW_MAP) {
+    if (row.chars.includes(ch)) return row.rowLabel;
+  }
+  return 'hiragana';
+}
+
+function classifyKanaVowel(ch: string): string {
+  for (const v of VOWEL_ENDING_MAP) {
+    if (v.chars.includes(ch)) return v.vowel;
+  }
+  return '';
+}
+
+/**
+ * Strips clunky "(in 昼夜逆転: ...)" parentheticals from a meaning gloss so hints stay crisp & natural.
+ */
+export function cleanGlossForHint(gloss: string | undefined, fallback: string): string {
+  if (!gloss) return fallback;
+  const stripped = gloss.replace(/\s*\(in\s+[^)]*\)\s*/gi, '').trim();
+  return stripped || fallback;
+}
+
+/**
+ * Builds a spoiler-safe Masked Compound Sound Bridge (Cloze Phonological Retrieval!).
+ * Example: for 休 (きゅう) in 休日 (きゅうじつ, "holiday") -> "「[ ? ] + じつ」"
+ * Example: for 空 (そら) in 青空 (あおぞら, "blue sky") -> "「あお + [ ? ]」"
+ * Never leaks the target hiragana string or any other unchosen target on the board!
+ */
+export function buildMaskedCompoundClue(
+  kanji: KanjiEntry,
+  target: Mode1HiraganaTarget,
+  hasLeak?: (text: string) => boolean
+): string {
+  const hira = target.hiragana;
+  const moraText = `${hira.length}-hiragana`;
+  const cleanGloss = cleanGlossForHint(target.meaningGloss, kanji.meaning);
+
+  if (target.kind === 'word') {
+    const wordNote = target.nativeWord ? ` written 「${target.nativeWord}」` : '';
+    return `Look for the ${moraText} Japanese word${wordNote} meaning "${cleanGloss}", built around 「${kanji.char}」 ("${kanji.meaning}").`;
+  }
+
+  const exWord = target.exampleWord;
+  const exRead = target.exampleReading ? normalizeKanaTile(target.exampleReading) : '';
+  const exEn = target.exampleEnglish;
+
+  if (exWord && exRead && exEn && exRead !== hira) {
+    const stem = target.annotatedReading ? normalizeKanaTile(readingStem(target.annotatedReading)) : '';
+    let masked = '';
+    if (exRead.includes(hira)) {
+      const idx = exRead.indexOf(hira);
+      const before = exRead.slice(0, idx);
+      const after = exRead.slice(idx + hira.length);
+      masked = `${before ? `${before} + ` : ''}[ ? ]${after ? ` + ${after}` : ''}`;
+    } else if (stem.length >= 1 && exRead.includes(stem)) {
+      const idx = exRead.indexOf(stem);
+      const before = exRead.slice(0, idx);
+      const after = exRead.slice(idx + stem.length);
+      masked = `${before ? `${before} + ` : ''}[ ? ]${after ? ` + ${after}` : ''}`;
+    }
+
+    if (masked) {
+      const candidate =
+        target.kind === 'on'
+          ? `Think of the everyday word 「${exWord}」 ("${exEn}"): it sounds like 「${masked}」. Which ${moraText} compound reading of 「${kanji.char}」 fits the [ ? ] slot?`
+          : `Think of 「${exWord}」 ("${exEn}"): 「${masked}」. Which native ${moraText} reading of 「${kanji.char}」 ("${cleanGloss}") belongs in the [ ? ] slot?`;
+      if (!hasLeak || !hasLeak(candidate)) {
+        return candidate;
+      }
+    }
+
+    const wordOnly = `Recall the everyday Japanese word 「${exWord}」 ("${exEn}"). Sound out the ${moraText} piece that 「${kanji.char}」 contributes there.`;
+    if (!hasLeak || !hasLeak(wordOnly)) {
+      return wordOnly;
+    }
+  }
+
+  if (target.kind === 'kun') {
+    return `Say the standalone native Japanese word for "${cleanGloss}" quietly to yourself (${moraText}).`;
+  }
+  return `Think of how 「${kanji.char}」 ("${kanji.meaning}") sounds inside a 2-kanji Japanese compound (${moraText}).`;
+}
+
+/**
+ * Builds a 100% spoiler-safe Phonetic Sound Shape clue (First-Mora / Row + Ending + Length)
+ * that instantly jogs spoken Japanese memory without ever printing the answer tile!
+ */
+export function buildPhoneticShapeClue(
+  kanji: KanjiEntry,
+  target: Mode1HiraganaTarget,
+  hasLeak?: (text: string) => boolean
+): string {
+  const hira = target.hiragana;
+  const len = hira.length;
+  const firstCh = hira[0] ?? '';
+  const lastCh = hira[len - 1] ?? '';
+  const rowLabel = classifyKanaRow(firstCh);
+  const vowelEnd = classifyKanaVowel(lastCh);
+  const cleanGloss = cleanGlossForHint(target.meaningGloss, kanji.meaning);
+  const kindDesc =
+    target.kind === 'kun'
+      ? "native kun'yomi"
+      : target.kind === 'on'
+        ? "compound on'yomi"
+        : 'Japanese vocabulary word';
+
+  let shape = '';
+  if (len >= 3) {
+    const isVerbEnd =
+      target.kind === 'kun' &&
+      Boolean(target.annotatedReading?.includes('.')) &&
+      /[うくぐすつぬぶむる]$/.test(lastCh);
+    const isAdjEnd =
+      target.kind === 'kun' && Boolean(target.annotatedReading?.includes('.')) && lastCh === 'い';
+    const isLongVowel = lastCh === 'う' || lastCh === 'ー';
+    const endCue = isVerbEnd
+      ? `and closes like a dictionary verb in 「…${lastCh}」`
+      : isAdjEnd
+        ? 'and ends with an i-adjective 「…い」'
+        : isLongVowel
+          ? 'and stretches into a long vowel ending'
+          : vowelEnd
+            ? `and ends on an "${vowelEnd}" sound`
+            : '';
+    shape = `${len} hiragana (${kindDesc} for "${cleanGloss}"): starts with 「${firstCh}…」 (${rowLabel}) ${endCue}.`.replace(
+      /\s+\./g,
+      '.'
+    );
+  } else if (len === 2) {
+    const endCue = vowelEnd ? ` and finishes on an "${vowelEnd}" sound` : '';
+    shape = `2 hiragana (${kindDesc} for "${cleanGloss}"): opens in the ${rowLabel}${endCue}.`;
+  } else {
+    const vowelNote = vowelEnd ? ` with an "${vowelEnd}" vowel` : '';
+    shape = `1 single hiragana character (${kindDesc} for "${cleanGloss}"): sits in the ${rowLabel}${vowelNote}.`;
+  }
+
+  if (hasLeak && hasLeak(shape)) {
+    return `${len} hiragana (${kindDesc} for "${cleanGloss}"): opens in the ${rowLabel}.`;
+  }
+  return shape;
+}
+
+/**
+ * Builds a comprehensive, human-centered Broad Understanding Hook for a Hiragana board:
+ * explains what the kanji means overall, acknowledges what version(s) the user already knows/locked,
+ * and gives a distinct conceptual hook for EACH remaining missing hiragana target!
+ */
+export function buildBroadHiraganaHook(params: {
+  kanji: KanjiEntry;
+  facet: KanjiFacetProfile;
+  lockedTargets: string[];
+  remainingTargets: string[];
+  metaMap: Record<string, Mode1HiraganaTarget>;
+  hasLeak?: (text: string) => boolean;
+}): string {
+  const { kanji, facet, lockedTargets, remainingTargets, metaMap, hasLeak } = params;
+  const meaningsPreview = kanji.allMeanings.slice(0, 3).join(', ');
+  const parts: string[] = [];
+
+  if (lockedTargets.length > 0) {
+    const lockedLabels = lockedTargets.map((t) => {
+      const m = metaMap[t];
+      const g = cleanGlossForHint(m?.meaningGloss, kanji.meaning);
+      return `「${t}」 ("${g}")`;
+    });
+    parts.push(`You already locked ${lockedLabels.join(' and ')} for 「${kanji.char}」 (${meaningsPreview}).`);
+  } else if (facet.knownMeanings.length > 0 && facet.knownReadings.length === 0) {
+    parts.push(
+      `You already know 「${kanji.char}」 means "${facet.knownMeanings[0]}" in English; now connect it to its spoken Japanese version${remainingTargets.length === 1 ? '' : 's'}.`
+    );
+  } else {
+    parts.push(`「${kanji.char}」 carries the meaning: ${meaningsPreview}.`);
+  }
+
+  const describeRole = (t: string): string => {
+    const m = metaMap[t];
+    const g = cleanGlossForHint(m?.meaningGloss, kanji.meaning);
+    const len = t.length;
+    if (!m) return `a ${len}-hiragana reading tied to "${kanji.meaning}"`;
+    if (m.kind === 'word') {
+      return `a ${len}-hiragana Japanese word meaning "${g}"`;
+    }
+    if (m.kind === 'kun') {
+      const isOkuri = Boolean(m.annotatedReading?.includes('.'));
+      const isAdj = isOkuri && t.endsWith('い');
+      const formLabel = isAdj
+        ? 'native adjective'
+        : isOkuri
+          ? 'native Japanese verb'
+          : 'standalone native Japanese word';
+      return `the ${formLabel} for "${g}" (${len} hiragana)`;
+    }
+    if (m.exampleWord && m.exampleEnglish) {
+      return `the ${len}-hiragana compound sound heard in words like 「${m.exampleWord}」 ("${m.exampleEnglish}")`;
+    }
+    return `the ${len}-hiragana compound reading used when 「${kanji.char}」 joins another kanji`;
+  };
+
+  if (remainingTargets.length === 1) {
+    parts.push(`For the remaining tile, look for ${describeRole(remainingTargets[0])}.`);
+  } else if (remainingTargets.length >= 2) {
+    const described = remainingTargets
+      .slice(0, 3)
+      .map((t, idx) => `Missing #${idx + 1}: ${describeRole(t)}`);
+    parts.push(`Still open on this board: ${described.join('; ')}.`);
+  }
+
+  const combined = parts.join(' ');
+  if (hasLeak && hasLeak(combined)) {
+    return `「${kanji.char}」 expresses "${meaningsPreview}". Look for the Japanese reading that fits how you say "${kanji.meaning}" aloud.`;
+  }
+  return combined;
+}
+

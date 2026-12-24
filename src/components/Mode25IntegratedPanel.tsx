@@ -234,6 +234,7 @@ export function Mode25IntegratedPanel({
       kuroha: 0,
       hina: 0,
       shiori: 0,
+      full_joyo: earnedMemories.length,
     };
     for (const m of earnedMemories) {
       counts[m.characterId] += 1;
@@ -338,8 +339,8 @@ export function Mode25IntegratedPanel({
     const queue = buildMode25ContainedQueue(save, targetRounds, effectiveBishoujoFilter, Math.random);
     if (queue.length === 0) return;
     const girlLabel =
-      effectiveBishoujoFilter === 'all'
-        ? 'All Bishoujo'
+      effectiveBishoujoFilter === 'all' || effectiveBishoujoFilter === 'full_joyo'
+        ? 'All Earned Sentences'
         : STARTER_CHARACTER_WORLDS[effectiveBishoujoFilter].name;
     const diffLabel =
       config.difficulty === 'hard'

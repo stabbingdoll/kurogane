@@ -17,7 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ALL_STARTER_WORDS } from '../../../data/characterWorlds/characterWorlds';
-import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../../../data/kanjiCatalog';
+import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../../../data/kanjiCatalog';
 import { evaluateKanjiAuras } from '../../../engine/auras';
 import { useColorMode } from '../../../engine/colorMode';
 import { lockDevMode, useDevModeUnlocked } from '../../../engine/devAuth';
@@ -197,7 +197,7 @@ export function Profile2BlackShader2Hub({
         mastered: number;
       }
     >;
-    ([1, 2, 3, 4, 5] as StageNumber[]).forEach((st) => {
+    STAGE_ORDER.forEach((st) => {
       const list = KANJI_BY_STAGE[st];
       let seen = 0;
       let acquainted = 0;
@@ -406,7 +406,7 @@ export function Profile2BlackShader2Hub({
             Choose any difficulty stage freely ({ALL_KANJI.length.toLocaleString()} Kanji total)
           </div>
 
-          {([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
+          {STAGE_ORDER.map((st) => {
             const meta = STAGE_METADATA[st];
             const stats = stageStats[st];
             const isSelected = selectedStage === st;

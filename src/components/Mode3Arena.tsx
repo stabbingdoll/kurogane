@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,12 +9,29 @@ import {
   XCircle,
 } from 'lucide-react';
 import { KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
+import { getUnifiedReadings } from '../data/sentenceEngine';
+import {
+  resolveSharedCastEncounters,
+  type AiriSpeechPacket,
+} from '../engine/airiFormula';
+import { summarizeTargetPosTags } from '../engine/airi/airiTacticalEconomy';
 import { buildMode3Trial } from '../engine/scheduler';
 import { evaluateMode3Score, Mode3Evaluation } from '../engine/scoring';
 import { playSound } from '../engine/soundEngine';
-import { KanjiEntry, KanjiProgress, RoundResultItem, StageNumber } from '../types/kanji';
+import {
+  AiriMemoryProfile,
+  AiriOutfitId,
+  KanjiEntry,
+  KanjiProgress,
+  Mode2WordMemory,
+  RoundResultItem,
+  SavedAiriNote,
+  StageNumber,
+} from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
+import { AiriCompanion } from './ui/AiriCompanion';
+import { AiriPostCardAsk } from './ui/AiriPostCardAsk';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { StrokePracticePad } from './StrokePracticePad';
 
@@ -22,6 +39,15 @@ interface Mode3ArenaProps {
   stage: StageNumber;
   queue: KanjiEntry[];
   progressMap: Record<string, KanjiProgress>;
+  airiMemory?: AiriMemoryProfile;
+  mode2WordMemory?: Record<string, Mode2WordMemory>;
+  savedAiriNotes?: SavedAiriNote[];
+  sessionCount?: number;
+  onSelectAiriOutfit?: (outfit: AiriOutfitId) => void;
+  onToggleSaveNote?: (
+    note: Omit<SavedAiriNote, 'id' | 'savedAt'> & { id?: string }
+  ) => void;
+  onOpenSessionHistory?: () => void;
   onRecordMastery: (params: {
     char: string;
     score: number;
@@ -44,6 +70,13 @@ export function Mode3Arena({
   stage,
   queue,
   progressMap,
+  airiMemory,
+  mode2WordMemory,
+  savedAiriNotes = [],
+  sessionCount = 0,
+  onSelectAiriOutfit,
+  onToggleSaveNote,
+  onOpenSessionHistory,
   onRecordMastery,
   onFinishSession,
   onExitToMenu,
@@ -66,6 +99,19 @@ export function Mode3Arena({
   const [synthesisWrongIdx, setSynthesisWrongIdx] = useState<number[]>([]);
   const [evaluation, setEvaluation] = useState<Mode3Evaluation | null>(null);
 
+  // Live Project Ai.ri Mode 3 Kiwami Mastery Companion (instant offline!)
+  const [localOutfit, setLocalOutfit] = useState<AiriOutfitId>(
+    airiMemory?.preferredOutfit ?? 'tactical_operator'
+  );
+  const activeOutfit = airiMemory?.preferredOutfit ?? localOutfit;
+  const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket | null>(null);
+  const [airiNonce, setAiriNonce] = useState(0);
+
+  const pushAiri = useCallback((packet: AiriSpeechPacket) => {
+    setAiriSpeech(packet);
+    setAiriNonce((n) => n + 1);
+  }, []);
+
   const currentKanji = queue[index];
   const stageMeta = STAGE_METADATA[stage];
   const stagePool = KANJI_BY_STAGE[stage];
@@ -74,6 +120,61 @@ export function Mode3Arena({
     if (!currentKanji) return null;
     return buildMode3Trial(currentKanji, stagePool);
   }, [currentKanji, stagePool]);
+
+  // Phase-aware kanji-grounded commentary on every kanji & trial transition
+  useEffect(() => {
+    if (!currentKanji) return;
+    const readings = getUnifiedReadings(currentKanji, 4);
+    const posSummary = summarizeTargetPosTags(currentKanji.allMeanings.slice(0, 3), currentKanji);
+    const sharedCastList = resolveSharedCastEncounters(
+      currentKanji,
+      progressMap[currentKanji.char],
+      mode2WordMemory
+    );
+    const sharedCast = sharedCastList[0] ?? null;
+    const ex0 = currentKanji.examples[0];
+    const ex1 = currentKanji.examples[1];
+    const castClause = sharedCast
+      ? ` You already handled it with ${sharedCast.heroineName} in 「${sharedCast.words[0]?.word ?? ex0.word}」.`
+      : '';
+
+    if (phase === 'reading') {
+      const readingCountNote =
+        readings.length >= 2
+          ? `It shifts across ${readings.length} readings here, so let the compound around 「${currentKanji.char}」 decide which pronunciation locks in.`
+          : `Anchor the spoken reading of 「${currentKanji.char}」 cleanly inside the full sentence.`;
+      pushAiri({
+        mood: sharedCast ? 'shared_memory' : 'crucible_stance',
+        archetype: 'origami',
+        tag: `Kiwami · Reading Shift`,
+        contextClass: 'steady_climb',
+        jpLead: '「極試験、開始。」',
+        enBody: `Kiwami Trial on 「${currentKanji.char}」 (${currentKanji.meaning}). ${readingCountNote}${castClause}`,
+      });
+    } else if (phase === 'stroke') {
+      pushAiri({
+        mood: 'aura_focus',
+        archetype: 'mashiro',
+        tag: `Kiwami · Stroke Craft`,
+        contextClass: 'steady_climb',
+        jpLead: '……形、そのまま描いて。',
+        enBody: `Hold the whole silhouette of 「${currentKanji.char}」 (${currentKanji.meaning}) in your mind, not just isolated lines. Leave the ghost guide off if you want the full mark.`,
+      });
+    } else if (phase === 'synthesis') {
+      const pairNote =
+        ex0 && ex1 && ex0.word !== ex1.word
+          ? ` Think of how 「${currentKanji.char}」 carries its sense inside real compounds like 「${ex0.word}」 or 「${ex1.word}」.`
+          : '';
+      pushAiri({
+        mood: 'tactical_alert',
+        archetype: 'origami',
+        tag: `Kiwami · Zero-Aid Final`,
+        contextClass: 'steady_climb',
+        jpLead: '「最終検証。」',
+        enBody: `Zero-aid synthesis for 「${currentKanji.char}」. ${posSummary.summaryLine}${pairNote} No romaji, no hints.`,
+      });
+    }
+  }, [currentKanji, index, phase, mode2WordMemory, pushAiri]);
 
   const handleStrokeStatsChange = useCallback(
     (stats: { strokeCount: number; usedGhost: boolean }) => {
@@ -115,6 +216,15 @@ export function Mode3Arena({
 
       if (readingIdx + 1 < trial.readingPrompts.length) {
         setReadingIdx((prev) => prev + 1);
+        pushAiri({
+          mood: wasFirstTry ? 'quiet_approve' : 'thinking_scan',
+          archetype: 'origami',
+          tag: 'Reading Locked',
+          contextClass: 'steady_climb',
+          jpLead: wasFirstTry ? '確認済み。' : '……修正完了。',
+          enBody: `Locked 「${option}」 for 「${currentKanji.char}」. Now check the next sentence; the reading shifts with the compound.`,
+          reactionOutcome: 'correct',
+        });
       } else {
         setPhase('stroke');
       }
@@ -122,6 +232,15 @@ export function Mode3Arena({
       playSound('wrong');
       setReadingWrongIds((prev) => [...prev, option]);
       setReadingTotalMistakes((prev) => prev + 1);
+      pushAiri({
+        mood: 'deadpan_tease',
+        archetype: 'tsukiko',
+        tag: 'Reading Mismatch',
+        contextClass: 'fast_slip_repeat',
+        jpLead: '……今の、急ぎすぎですよ。',
+        enBody: `「${option}」 does not fit 「${activeReadingPrompt.sentence.featuredWord}」 here. Look at the whole word clue "${activeReadingPrompt.sentence.featuredWordEnglish}" before picking again.`,
+        reactionOutcome: 'wrong',
+      });
     }
   };
 
@@ -148,6 +267,17 @@ export function Mode3Arena({
       setEvaluation(evalResult);
       setPhase('result');
       playSound(evalResult.masteryEarned ? 'kiwamiSealUnlock' : 'roundLost');
+      pushAiri({
+        mood: evalResult.masteryEarned ? 'sparkle_surge' : 'solemn_vow',
+        archetype: evalResult.masteryEarned ? 'rei' : 'kanade',
+        tag: evalResult.masteryEarned ? 'Kiwami Seal 「極」' : 'Threshold Missed',
+        contextClass: evalResult.masteryEarned ? 'steady_climb' : 'recurring_leech',
+        jpLead: evalResult.masteryEarned ? '……見事。記録は私が守る。' : '……あと少しだった。',
+        enBody: evalResult.masteryEarned
+          ? `「${currentKanji.char}」 (${currentKanji.meaning}) cleared Kiwami at ${evalResult.score}/100. Readings ${evalResult.readingPoints}/50, strokes ${evalResult.strokePoints}/20, synthesis ${evalResult.synthesisPoints}/30. Permanently sealed.`
+          : `Scored ${evalResult.score}/100 on 「${currentKanji.char}」. You need 85 to stamp 「極」. Review where points slipped, or ask me below before trying again.`,
+        reactionOutcome: evalResult.masteryEarned ? 'correct' : 'wrong',
+      });
 
       onRecordMastery({
         char: currentKanji.char,
@@ -171,6 +301,15 @@ export function Mode3Arena({
     } else {
       playSound('wrong');
       setSynthesisWrongIdx((prev) => [...prev, choiceIdx]);
+      pushAiri({
+        mood: 'tactical_alert',
+        archetype: 'origami',
+        tag: 'Synthesis Slip',
+        contextClass: 'fast_slip_repeat',
+        jpLead: '焦点修正。',
+        enBody: `That option misses the tone of the sentence. Re-read the phrase surrounding 「${currentKanji.char}」 and check how the action lands.`,
+        reactionOutcome: 'wrong',
+      });
     }
   };
 
@@ -443,11 +582,47 @@ export function Mode3Arena({
           <button
             type="button"
             onClick={handleNextKanji}
-            className="squircle-btn px-8 py-3.5 font-[var(--font-display)] font-semibold text-sm text-[#0c0e14] bg-gradient-to-r from-[#d9a441] to-[#ebc06a] hover:brightness-105 inline-flex items-center gap-2"
+            className="squircle-btn px-8 py-3.5 font-[var(--font-display)] font-semibold text-sm text-[#0c0e14] bg-gradient-to-r from-[#d9a441] to-[#ebc06a] hover:brightness-105 inline-flex items-center gap-2 cursor-pointer"
           >
             {index + 1 >= queue.length ? 'Complete Mastery Session' : 'Next Mastery Kanji'}
             <ArrowRight className="w-4 h-4" />
           </button>
+
+          <div className="mt-6 text-left">
+            <AiriPostCardAsk
+              kanji={currentKanji}
+              progress={progressMap[currentKanji.char]}
+              mode2WordMemory={mode2WordMemory}
+              savedNotes={savedAiriNotes}
+              onToggleSaveNote={onToggleSaveNote}
+              compact
+              roundSummary={{
+                mode: 'Mode 3 Kiwami Mastery Trial',
+                outcomeLabel: `${evaluation.label} (${evaluation.score}/100)`,
+                hintsUsed: strokeStats.usedGhost ? 1 : 0,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Persistent Project Ai.ri Companion across all 3 Kiwami Mastery Phases */}
+      {airiSpeech && (
+        <div className="mt-5">
+          <AiriCompanion
+            outfit={activeOutfit}
+            onSelectOutfit={(o) => {
+              setLocalOutfit(o);
+              onSelectAiriOutfit?.(o);
+            }}
+            speech={airiSpeech}
+            reactionNonce={airiNonce}
+            knowledgeBadge={`Kiwami ${index + 1}/${queue.length}`}
+            hintsAllowed={false}
+            resolved={phase === 'result'}
+            sessionCount={sessionCount}
+            onOpenSessionHistory={onOpenSessionHistory}
+          />
         </div>
       )}
     </div>

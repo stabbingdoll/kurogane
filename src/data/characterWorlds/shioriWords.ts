@@ -423,7 +423,7 @@ export const SHIORI_WORDS_RAW = `
 靴下|くつした|slouchy dark socks|outing|U
 運動靴|うんどうぐつ|scuffed black canvas sneakers|outing|U
 肩掛け|かたかけ|worn khaki messenger bag|outing|C
-缶批|かんばっじ|small muted pin badge|outing|S
+缶バッジ|かんばっじ|small muted pin badge|outing|S
 手提げ袋|てさげぶくろ|crinkling white used-bookshop bag|outing|C
 髪留め|かみどめ|two small black hairpins|outing|C
 前髪|まえがみ|uneven overgrown bangs|outing|U

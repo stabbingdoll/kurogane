@@ -83,8 +83,11 @@ import {
   evaluateMode2RoundPerformance,
   MODE2_PSYCHOMETRIC_CONFIG,
 } from '../engine/mode2Psychometrics';
+import { ALL_KANJI, STAGE_METADATA, STAGE_ORDER } from '../data/kanjiCatalog';
 import {
+  buildJoyoWordEntriesForKanji,
   buildMode2CuratedSessionQueue,
+  buildMode2FullJoyoQueue,
   buildMode2KnowledgeNote,
   buildPersonalityWholeWordHint,
   buildRandomizedMode2Choices,
@@ -117,7 +120,7 @@ import {
   playSound,
   playWinStreakSound,
 } from '../engine/soundEngine';
-import { PlayerSaveData } from '../types/kanji';
+import { PlayerSaveData, StageNumber } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { CharacterWorldsFoundation, R2SyncUiState } from './CharacterWorldsFoundation';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
@@ -155,15 +158,20 @@ function loadMode2SessionPrefs(): Mode2SessionConfig {
     const heroineFilter: Mode2HeroineFilter =
       parsed.heroineFilter === 'kuroha' ||
       parsed.heroineFilter === 'hina' ||
-      parsed.heroineFilter === 'shiori'
+      parsed.heroineFilter === 'shiori' ||
+      parsed.heroineFilter === 'full_joyo'
         ? parsed.heroineFilter
         : 'all';
+    const rawStage = Number(parsed.joyoStageFilter ?? 0);
+    const joyoStageFilter: StageNumber | 0 =
+      rawStage >= 1 && rawStage <= 7 ? (rawStage as StageNumber) : 0;
     const tone: BetaTone = parsed.tone === 'polite' ? 'polite' : 'casual';
     return {
       roundCount,
       difficulty,
       optionCount,
       heroineFilter,
+      joyoStageFilter,
       tone,
       autoHiragana: Boolean(parsed.autoHiragana),
       smartChunking: Boolean(parsed.smartChunking),
@@ -205,6 +213,7 @@ interface Mode2SolveFeedback {
 interface Mode2WorkspaceProps {
   save: PlayerSaveData;
   initialTab?: Mode2WorkspaceTab;
+  initialFocusKanjiChar?: string | null;
   onRecordMode2Outcome: (params: Parameters<typeof applyMode2WordOutcome>[1]) => void;
   onRecordMode2Miss: (wordKey: string) => void;
   onRecordMode25Outcome: (params: Parameters<typeof applyMode25ReverseOutcome>[1]) => void;
@@ -243,6 +252,7 @@ interface Mode2WorkspaceProps {
 export function Mode2Workspace({
   save,
   initialTab = 'worlds',
+  initialFocusKanjiChar = null,
   onRecordMode2Outcome,
   onRecordMode2Miss,
   onRecordMode25Outcome,
@@ -461,6 +471,7 @@ export function Mode2Workspace({
       kuroha: 0,
       hina: 0,
       shiori: 0,
+      full_joyo: ALL_KANJI.length,
     };
     for (const c of BETA_MODE2_CARDS) {
       counts[resolveCardCharacterId(c)] += 1;
@@ -642,6 +653,31 @@ export function Mode2Workspace({
 
   const startConfiguredSession = (overrideConfig?: Mode2SessionConfig) => {
     const cfg = overrideConfig ?? sessionConfig;
+    const diffLabel =
+      cfg.difficulty === 'hard'
+        ? 'Hard · Zero Aids'
+        : cfg.difficulty === 'guided'
+          ? 'Guided'
+          : 'Adaptive';
+
+    if (cfg.heroineFilter === 'full_joyo') {
+      const stageFilter = cfg.joyoStageFilter ?? 0;
+      const joyoQueue = buildMode2FullJoyoQueue(save, cfg.roundCount, stageFilter);
+      if (joyoQueue.length > 0) {
+        const stageTag =
+          stageFilter !== 0
+            ? STAGE_METADATA[stageFilter].title.split(' · ')[0]
+            : `All ${ALL_KANJI.length.toLocaleString()} Jōyō`;
+        setDynamicQueue(joyoQueue);
+        setDynamicIndex(0);
+        setForcedR2OverrideUrl(null);
+        setChibiSkin(joyoQueue[0].characterId);
+        beginFreshSessionTracking(`Full Jōyō (${stageTag}) · ${diffLabel}`);
+        setActiveTab('play');
+        return;
+      }
+    }
+
     const queue = buildMode2CuratedSessionQueue(save, cfg.roundCount, cfg.heroineFilter);
     const safeQueue =
       queue.length > 0 ? queue : getSmartOrderedCuratedCards(save).slice(0, cfg.roundCount);
@@ -654,15 +690,9 @@ export function Mode2Workspace({
       setChibiSkin(resolveCardCharacterId(safeQueue[0]));
     }
     const heroineLabel =
-      cfg.heroineFilter === 'all'
+      cfg.heroineFilter === 'all' || cfg.heroineFilter === 'full_joyo'
         ? 'All Bishoujo'
         : STARTER_CHARACTER_WORLDS[cfg.heroineFilter].name;
-    const diffLabel =
-      cfg.difficulty === 'hard'
-        ? 'Hard · Zero Aids'
-        : cfg.difficulty === 'guided'
-          ? 'Guided'
-          : 'Adaptive';
     beginFreshSessionTracking(`${heroineLabel} · ${diffLabel}`);
     setActiveTab('play');
   };
@@ -823,10 +853,9 @@ export function Mode2Workspace({
   };
 
   const handleReviewKanjiInMode2 = (kanjiChar: string) => {
-    const matching = ALL_STARTER_WORDS.filter((w) => w.kanjiChars.includes(kanjiChar));
-    if (matching.length > 0) {
-      const sorted = sortHeroineWords(matching, 'smart_priority', save);
-      startContainedDynamicSession(sorted, `Kanji Focus 「${kanjiChar}」`);
+    const joyoEntries = buildJoyoWordEntriesForKanji(kanjiChar, 3);
+    if (joyoEntries.length > 0) {
+      startContainedDynamicSession(joyoEntries, `Kanji Focus 「${kanjiChar}」`);
       return;
     }
     const allSmart = getSmartOrderedCuratedCards(save);
@@ -844,6 +873,15 @@ export function Mode2Workspace({
     setActiveTab('play');
   };
 
+  // Auto-launch targeted Mode 2 practice when invoked directly from the Kanji Codex for ANY kanji
+  const appliedInitialFocusRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialFocusKanjiChar || appliedInitialFocusRef.current === initialFocusKanjiChar) return;
+    appliedInitialFocusRef.current = initialFocusKanjiChar;
+    handleReviewKanjiInMode2(initialFocusKanjiChar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFocusKanjiChar]);
+
   const handleStartRecoverySet = (kanjiChars: string[]) => {
     const targetSet = new Set(kanjiChars);
     const matches = ALL_STARTER_WORDS.filter((w) =>
@@ -856,6 +894,11 @@ export function Mode2Workspace({
         Math.min(12, sessionConfig.roundCount)
       );
       startContainedDynamicSession(ordered, 'Adaptive Recovery Set');
+      return;
+    }
+    const synthesized = kanjiChars.flatMap((ch) => buildJoyoWordEntriesForKanji(ch, 1));
+    if (synthesized.length > 0) {
+      startContainedDynamicSession(synthesized.slice(0, 12), 'Adaptive Recovery Set');
     }
   };
 
@@ -865,7 +908,7 @@ export function Mode2Workspace({
     const curatedMatches = getSmartOrderedCuratedCards(save).filter((c) =>
       targetSet.has(c.targetChar)
     );
-    if (curatedMatches.length > 0) {
+    if (curatedMatches.length === lostChars.length) {
       setDynamicQueue(null);
       setDynamicIndex(0);
       setCuratedOrder(curatedMatches);
@@ -874,6 +917,11 @@ export function Mode2Workspace({
       setChibiSkin(resolveCardCharacterId(curatedMatches[0]));
       beginFreshSessionTracking(`Lost Kanji Rematch (${curatedMatches.length})`);
       setActiveTab('play');
+      return;
+    }
+    const synthesized = lostChars.flatMap((ch) => buildJoyoWordEntriesForKanji(ch, 1));
+    if (synthesized.length > 0) {
+      startContainedDynamicSession(synthesized, `Lost Kanji Rematch (${lostChars.length})`);
       return;
     }
     handleStartRecoverySet(lostChars);
@@ -1501,7 +1549,7 @@ export function Mode2Workspace({
                 {/* Row 3: Heroine Focus + Reading Preferences */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-1">
                   <div className="space-y-2.5">
-                    <span className="text-xs font-semibold text-white block">Bishoujo World Focus (美少女)</span>
+                    <span className="text-xs font-semibold text-white block">Bishoujo World &amp; Full Jōyō Focus</span>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Bishoujo focus">
                       {(
                         [
@@ -1509,9 +1557,11 @@ export function Mode2Workspace({
                           { id: 'kuroha', label: 'クロハ', sub: `${curatedCountByHeroine.kuroha} scenes`, accent: '#f43f5e' },
                           { id: 'hina', label: '陽菜', sub: `${curatedCountByHeroine.hina} scenes`, accent: '#fb923c' },
                           { id: 'shiori', label: '栞', sub: `${curatedCountByHeroine.shiori} scenes`, accent: '#a78bfa' },
+                          { id: 'full_joyo', label: 'Full Jōyō · All Kanji Context', sub: `${curatedCountByHeroine.full_joyo.toLocaleString()} kanji · Synced with Mode 1`, accent: '#38bdf8' },
                         ] as Array<{ id: Mode2HeroineFilter; label: string; sub: string; accent: string }>
                       ).map((h) => {
                         const active = sessionConfig.heroineFilter === h.id;
+                        const isFullJoyo = h.id === 'full_joyo';
                         return (
                           <button
                             key={h.id}
@@ -1528,19 +1578,48 @@ export function Mode2Workspace({
                                 : undefined
                             }
                             className={`squircle-btn px-3 py-2 text-left border transition-all cursor-pointer ${
+                              isFullJoyo ? 'col-span-2 sm:col-span-4 flex items-center justify-between gap-2' : ''
+                            } ${
                               active
                                 ? 'text-white'
                                 : 'bg-[#121620] border-white/[0.08] text-[#9aa5ba] hover:text-white hover:border-white/20'
                             }`}
                           >
-                            <div className="text-xs font-semibold font-[var(--font-jp)]" style={{ color: active ? '#fff' : h.accent }}>
+                            <div className="text-xs font-semibold font-[var(--font-jp)] whitespace-nowrap" style={{ color: active ? '#fff' : h.accent }}>
                               {h.label}
                             </div>
-                            <div className="text-[10px] font-mono text-[#8994a9]">{h.sub}</div>
+                            <div className="text-[10px] font-mono text-[#8994a9] whitespace-nowrap">{h.sub}</div>
                           </button>
                         );
                       })}
                     </div>
+                    {sessionConfig.heroineFilter === 'full_joyo' && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="text-[10.5px] font-mono text-[#7dd3fc] mr-1">Stage pool:</span>
+                        {([0, ...STAGE_ORDER] as Array<StageNumber | 0>).map((st) => {
+                          const active = (sessionConfig.joyoStageFilter ?? 0) === st;
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              data-testid={`mode2-joyo-stage-${st}`}
+                              onClick={() => updateSessionConfig({ joyoStageFilter: st })}
+                              className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono border transition cursor-pointer ${
+                                active
+                                  ? 'bg-[#38bdf8]/20 border-[#38bdf8]/65 text-white font-semibold'
+                                  : 'bg-[#0e121b] border-white/[0.08] text-[#8994a9] hover:text-white'
+                              }`}
+                            >
+                              {st === 0
+                                ? 'All Stages'
+                                : STAGE_METADATA[st].isFrontier
+                                  ? '★ Frontier'
+                                  : `Stage ${st}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-2.5">

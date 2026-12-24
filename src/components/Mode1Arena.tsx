@@ -2,36 +2,46 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Award,
   Brain,
   Check,
   CheckCircle2,
   Flame,
   Gauge,
+  Heart,
   HelpCircle,
-  Lightbulb,
   Lock,
   PenTool,
+  Shield,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Timer,
+  Volume2,
   XCircle,
   Zap,
 } from 'lucide-react';
-import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
+import {
+  buildPersonalizedWordStory,
+  describeExactActiveMeaning,
+} from '../data/airiKanjiPersonaDb';
+import {
+  ALL_KANJI,
+  getKanjiByStageAndAct,
+  KANJI_BY_STAGE,
+  STAGE_METADATA,
+  STAGE_ORDER,
+} from '../data/kanjiCatalog';
 import { getUnifiedReadings } from '../data/sentenceEngine';
 import {
-  AIRI_MAX_COACHING_STEPS,
   AIRI_OUTFITS,
   type AiriCardContext,
-  type AiriCoachingStepNumber,
   type AiriSpeechPacket,
   assessUserKanjiKnowledge,
   buildAiriGroundTruthContext,
   buildSpoilerFilter,
   enforceAiriVoice,
   getAiriSpriteUrl,
-  getNextCoachingPromptLabel,
   synthesizeAiriCardGreeting,
   synthesizeAiriCoachingStep,
   synthesizeAiriForgeReaction,
@@ -44,13 +54,35 @@ import {
 } from '../engine/airiFormula';
 import {
   type AiriEngineMeta,
-  type AiriResponseMode,
   type AiriThinkingLevel,
   type AiriThinkingState,
   DEFAULT_AIRI_GEMINI_MODEL,
-  loadAiriResponseMode,
-  saveAiriResponseMode,
+  formatAiriModelLabel,
 } from '../engine/airi/airiModelMeta';
+import {
+  AIRI_SHOP_ACTIONS,
+  type AdaptiveSessionBudget,
+  type AiriPointContext,
+  type AiriShopActionId,
+  CRUCIBLE_BADGES,
+  type CrucibleBadgeId,
+  LUMEN_CURRENCY_NAME,
+  LUMEN_CURRENCY_SYMBOL,
+  POS_TAG_META,
+  SURVIVAL_MAX_LIVES,
+  SURVIVAL_STARTING_LIVES,
+  SURVIVAL_STREAK_FOR_HEART_RECOVERY,
+  buildAiriPointAwarenessRemark,
+  classifyAiriPointPlaystyle,
+  classifyMeaningPos,
+  computeAdaptiveSessionBudget,
+  computeCardSolvePointReward,
+  computePartialLockPointReward,
+  computePushYourLuckMultiplier,
+  computeWrongChoicePointPenalty,
+  evaluateCrucibleBadges,
+  summarizeTargetPosTags,
+} from '../engine/airi/airiTacticalEconomy';
 import {
   type Aura2KanjiEvaluation,
   type Aura2UpgradeEvent,
@@ -60,10 +92,19 @@ import {
 } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
 import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
+import {
+  buildBroadHiraganaHook,
+  buildMaskedCompoundClue,
+  buildPhoneticShapeClue,
+  countVersionBlindspots,
+  evaluateKanjiFacetProfile,
+  resolveCardPromptType,
+} from '../engine/kanjiFacetTracker';
 import { useColorMode } from '../engine/colorMode';
 import { computeMode1MasteryXp } from '../engine/masteryXp';
 import {
   buildMode1SmartQueue,
+  buildRecommendedMode1Preset,
   computeMode1ChoiceMultiplier,
   computeMode1ParMs,
   evaluateMode1KanjiPsychometrics,
@@ -95,17 +136,26 @@ import {
   KanjiEntry,
   KanjiProgress,
   MasteryXpBreakdown,
+  Mode1AnswerTrack,
   Mode2WordMemory,
   RoundResultItem,
+  SavedAiriNote,
   SessionRecord,
   StageNumber,
 } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
+import { isJapaneseSpeechSupported, speakJapanese } from '../utils/japaneseSpeech';
 import { GoldenTypingBar } from './GoldenTypingBar';
-import { AiriCompanion, type AiriCoachingNoteItem } from './ui/AiriCompanion';
+import {
+  AiriBoughtHintsTray,
+  AiriCompanion,
+  type AiriBoughtHintEntry,
+} from './ui/AiriCompanion';
+import { AiriPostCardAsk } from './ui/AiriPostCardAsk';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { FlameButton, FlameInteractiveTile } from './ui/FlameButton';
 import GlowingEffect from './ui/GlowingEffect';
+import { LumenIcon } from './ui/LumenIcon';
 import { StrokePracticePad } from './StrokePracticePad';
 
 interface Mode1ArenaProps {
@@ -114,13 +164,22 @@ interface Mode1ArenaProps {
   progressMap: Record<string, KanjiProgress>;
   dailyStreak: number;
   roundCounter: number;
-  /** Opens pre-game customizer by default; set 'playing' for ?autostart=1 or Play Again */
+  /** Opens pre-game customizer by default; set 'playing' for ?autostart=1 or Follow-Up Drills */
   initialPhase?: 'setup' | 'playing';
+  /** Optional launch straight into Iron Crucible Survival Lives Mode */
+  initialSurvivalMode?: boolean;
+  /** Persisted Crucible Badges & Survival clear counters for Setup showcase */
+  unlockedCrucibleBadges?: string[];
+  survivalClears?: number;
   mode2WordMemory?: Record<string, Mode2WordMemory>;
   airiMemory?: AiriMemoryProfile;
+  savedAiriNotes?: SavedAiriNote[];
   recentSessions?: SessionRecord[];
   sessionCount?: number;
   onSelectAiriOutfit?: (outfit: AiriOutfitId) => void;
+  onToggleSaveNote?: (
+    note: Omit<SavedAiriNote, 'id' | 'savedAt'> & { id?: string }
+  ) => void;
   onRecordAiriTelemetry?: (patch: {
     hintsDelta?: number;
     fastSlipsDelta?: number;
@@ -141,6 +200,7 @@ interface Mode1ArenaProps {
     };
   }) => void;
   onOpenSessionHistory?: () => void;
+  onInspectStageKanji?: (stage: StageNumber) => void;
   onChangeStage?: (stage: StageNumber) => void;
   onRecordAnswer: (params: {
     char: string;
@@ -156,6 +216,10 @@ interface Mode1ArenaProps {
     isHardCrucible?: boolean;
     xpEarned: number;
     testedMeanings: string[];
+    promptType?: 'english' | 'hiragana';
+    lockedCorrectTargets?: string[];
+    missedTargets?: string[];
+    masteredHiraganaWordKeys?: string[];
   }) => void;
   onForgeTriggered: (char: string) => void;
   onForgeEntry: (params: {
@@ -173,6 +237,11 @@ interface Mode1ArenaProps {
       hintsUsed: number;
       fastSlips: number;
       partialCreditCount: number;
+      survivalMode?: boolean;
+      survivalCleared?: boolean;
+      survivalLivesLeft?: number;
+      survivalMaxLives?: number;
+      crucibleBadgesEarned?: CrucibleBadgeId[];
     }
   ) => void;
   onExitToMenu: () => void;
@@ -185,13 +254,19 @@ export function Mode1Arena({
   dailyStreak,
   roundCounter,
   initialPhase = 'setup',
+  initialSurvivalMode = false,
+  unlockedCrucibleBadges = [],
+  survivalClears = 0,
   mode2WordMemory,
   airiMemory,
+  savedAiriNotes = [],
   recentSessions,
   sessionCount = 0,
   onSelectAiriOutfit,
+  onToggleSaveNote,
   onRecordAiriTelemetry,
   onOpenSessionHistory,
+  onInspectStageKanji,
   onChangeStage,
   onRecordAnswer,
   onForgeTriggered,
@@ -205,6 +280,7 @@ export function Mode1Arena({
   // Customizable Pre-Game Session Configuration (persisted locally)
   const [phase, setPhase] = useState<'setup' | 'playing'>(initialPhase);
   const [activeStage, setActiveStage] = useState<StageNumber>(stage);
+  const [activeAct, setActiveAct] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [config, setConfig] = useState<Mode1SessionConfig>(() => loadMode1SessionPrefs());
   const [activeQueue, setActiveQueue] = useState<KanjiEntry[]>(initialQueue);
 
@@ -228,6 +304,13 @@ export function Mode1Arena({
   } | null>(null);
   const [showWritingPad, setShowWritingPad] = useState(false);
 
+  // Interactive Pedagogy Sparks (Study-First Mini-Lesson & Trace-to-Recharge Lumen!)
+  const [studyFirstOpen, setStudyFirstOpen] = useState(false);
+  const [studiedInSessionChars, setStudiedInSessionChars] = useState<string[]>([]);
+  const [traceChargeOpen, setTraceChargeOpen] = useState(false);
+  const [traceChargedOnCard, setTraceChargedOnCard] = useState(false);
+  const [customOptionsExpanded, setCustomOptionsExpanded] = useState(true);
+
   // Golden Active Recall Forge state
   const [forgeActive, setForgeActive] = useState(false);
   const [forgeSessionXp, setForgeSessionXp] = useState(0);
@@ -239,7 +322,7 @@ export function Mode1Arena({
   const prevAura2Ref = useRef<Aura2KanjiEvaluation | null>(null);
   const cardTuning = useMemo(() => loadAura2CardTuning(), []);
 
-  // Project Ai.ri Live Companion & Telemetry state (Gemini-Only Default + Toggleable Offline Mode)
+  // Project Ai.ri Live Companion, Tactical Insight Economy & Iron Crucible Survival Mode state
   const [localAiriOutfit, setLocalAiriOutfit] = useState<AiriOutfitId>(
     airiMemory?.preferredOutfit ?? 'tactical_operator'
   );
@@ -247,18 +330,72 @@ export function Mode1Arena({
   const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket | null>(null);
   const [airiThinking, setAiriThinking] = useState<AiriThinkingState | null>(null);
   const [airiNonce, setAiriNonce] = useState(0);
-  const [coachingNotes, setCoachingNotes] = useState<AiriCoachingNoteItem[]>([]);
+  const [boughtHints, setBoughtHints] = useState<AiriBoughtHintEntry[]>([]);
+  const [actionUseCounts, setActionUseCounts] = useState<Partial<Record<AiriShopActionId, number>>>({});
+  const [autoDecoyBonusUsed, setAutoDecoyBonusUsed] = useState(false);
+  const [deepGeminiLoading, setDeepGeminiLoading] = useState(false);
   const [airiEliminatedChoices, setAiriEliminatedChoices] = useState<string[]>([]);
-  const [airiResponseMode, setAiriResponseMode] = useState<AiriResponseMode>(() =>
-    loadAiriResponseMode()
-  );
+
+  // Iron Crucible Survival Lives Mode state
+  const [isSurvivalMode, setIsSurvivalMode] = useState<boolean>(initialSurvivalMode);
+  const [survivalLives, setSurvivalLives] = useState<number>(SURVIVAL_STARTING_LIVES);
+  const [survivalLivesLostTotal, setSurvivalLivesLostTotal] = useState<number>(0);
+  const [survivalHeartsRecovered, setSurvivalHeartsRecovered] = useState<number>(0);
+  const [survivalCleanStreak, setSurvivalCleanStreak] = useState<number>(0);
+  const [survivalFallen, setSurvivalFallen] = useState<boolean>(false);
+  const [heartPulseNotice, setHeartPulseNotice] = useState<{
+    delta: number;
+    label: string;
+    key: number;
+  } | null>(null);
+
+  // Adaptive Tactical Lumen (◆) Economy state (seeded from queue mastery + pre-game options!)
+  const [sessionBudget, setSessionBudget] = useState<AdaptiveSessionBudget>(() => {
+    const prefs = loadMode1SessionPrefs();
+    return computeAdaptiveSessionBudget(initialQueue, progressMap, initialSurvivalMode, {
+      difficulty: prefs.difficulty,
+      choiceCount: resolveMode1ChoiceCount(stage, prefs.choiceDensity),
+      stage,
+      selectAllEnabled: prefs.selectAllEnabled,
+      answerTrack: prefs.answerTrack,
+    });
+  });
+  const [insightPoints, setInsightPoints] = useState<number>(() => sessionBudget.startingPoints);
+  const sessionMaxBankRef = useRef<number>(sessionBudget.maxBankCap);
+  sessionMaxBankRef.current = sessionBudget.maxBankCap;
+  const [pointDeltaBanner, setPointDeltaBanner] = useState<{
+    delta: number;
+    label: string;
+    key: number;
+  } | null>(null);
+  const [hintlessStreak, setHintlessStreak] = useState<number>(0);
+  const [spentThisSession, setSpentThisSession] = useState<number>(0);
+  const [spentOnCard, setSpentOnCard] = useState<number>(0);
+  const insightPointsRef = useRef<number>(insightPoints);
+  insightPointsRef.current = insightPoints;
+  const hintlessStreakRef = useRef<number>(0);
+  hintlessStreakRef.current = hintlessStreak;
+  const spentThisSessionRef = useRef<number>(0);
+  spentThisSessionRef.current = spentThisSession;
+  const spentOnCardRef = useRef<number>(0);
+  spentOnCardRef.current = spentOnCard;
+  const totalHintsBoughtSessionRef = useRef<number>(0);
+  const survivalLivesRef = useRef<number>(SURVIVAL_STARTING_LIVES);
+  survivalLivesRef.current = survivalLives;
+  const survivalLivesLostRef = useRef<number>(0);
+  survivalLivesLostRef.current = survivalLivesLostTotal;
+  const survivalHeartsRecoveredRef = useRef<number>(0);
+  survivalHeartsRecoveredRef.current = survivalHeartsRecovered;
+  const boughtHintsRef = useRef<AiriBoughtHintEntry[]>(boughtHints);
+  boughtHintsRef.current = boughtHints;
+
   const [airiEngineMeta, setAiriEngineMeta] = useState<AiriEngineMeta>(() => ({
     serverConfigured: false,
     serverStatus: 'checking',
-    mode: loadAiriResponseMode(),
+    mode: 'offline',
     primaryModel: '',
     activeModel: '',
-    thinkingLevel: 'LOW',
+    thinkingLevel: 'MEDIUM',
     fallbackModels: [],
     usedFallbackModel: false,
     reason: 'checking_server',
@@ -270,29 +407,8 @@ export function Mode1Arena({
   const hesitationFiredRef = useRef<boolean>(false);
   const hintAbortRef = useRef<AbortController | null>(null);
   const airiReqSeqRef = useRef<number>(0);
-  const airiResponseModeRef = useRef<AiriResponseMode>(airiResponseMode);
-  airiResponseModeRef.current = airiResponseMode;
   const airiEngineMetaRef = useRef<AiriEngineMeta>(airiEngineMeta);
   airiEngineMetaRef.current = airiEngineMeta;
-  const airiThinkingRef = useRef<AiriThinkingState | null>(airiThinking);
-  airiThinkingRef.current = airiThinking;
-  const coachingNotesRef = useRef<AiriCoachingNoteItem[]>(coachingNotes);
-  coachingNotesRef.current = coachingNotes;
-  const pendingTurnRef = useRef<{
-    commitOffline: () => void;
-    dispatchGemini: (skipCache?: boolean) => void;
-  } | null>(null);
-  const lastTurnRef = useRef<{
-    cardKey: string;
-    commitOffline: () => void;
-    dispatchGemini: (skipCache?: boolean) => void;
-    thinkingState: AiriThinkingState;
-  } | null>(null);
-  const pendingAuraMilestoneRef = useRef<{
-    char: string;
-    note: string;
-    isRare: boolean;
-  } | null>(null);
   const currentCardKeyRef = useRef<string>('');
   const questionStartRef = useRef<number>(Date.now());
   const lossStreakRef = useRef<number>(0);
@@ -301,7 +417,44 @@ export function Mode1Arena({
   const airiMemoryRef = useRef(airiMemory);
   airiMemoryRef.current = airiMemory;
 
-  // Probe server-side Gemini availability once on mount (single source of truth; NEVER exposes API keys!)
+  const adjustInsightPoints = (delta: number, label: string) => {
+    if (delta === 0) return;
+    const cap = sessionMaxBankRef.current || 60;
+    const nextVal = Math.max(0, Math.min(cap, insightPointsRef.current + delta));
+    insightPointsRef.current = nextVal;
+    setInsightPoints(nextVal);
+    setPointDeltaBanner({ delta, label, key: Date.now() + Math.random() });
+  };
+
+  const buildPointContext = (overrides?: Partial<AiriPointContext>): AiriPointContext => {
+    const curPts = overrides?.currentPoints ?? insightPointsRef.current;
+    const hStreak = overrides?.hintlessStreak ?? hintlessStreakRef.current;
+    const spentSess = overrides?.spentThisSession ?? spentThisSessionRef.current;
+    const spentCard = overrides?.spentOnCard ?? spentOnCardRef.current;
+    const cardsPlayed = overrides?.cardsPlayed ?? results.length;
+    const startingPoints = overrides?.startingPoints ?? sessionBudget.startingPoints;
+    const momentumMult = computePushYourLuckMultiplier(hStreak);
+    const playstyle = classifyAiriPointPlaystyle({
+      currentPoints: curPts,
+      startingPoints,
+      spentThisSession: spentSess,
+      hintlessStreak: hStreak,
+      cardsPlayed,
+    });
+    return {
+      currentPoints: curPts,
+      startingPoints,
+      spentOnCard: spentCard,
+      spentThisSession: spentSess,
+      momentumMult,
+      hintlessStreak: hStreak,
+      cardsPlayed,
+      playstyle,
+      ...overrides,
+    };
+  };
+
+  // Probe server-side Gemini availability once on mount (for Upgraded Deep Gemini Hints + Ask-Ai.ri!)
   useEffect(() => {
     let active = true;
     fetch('/api/airi/status')
@@ -319,17 +472,15 @@ export function Mode1Arena({
           if (!active) return;
           const configured = Boolean(data?.configured);
           const primaryModel = data?.model || DEFAULT_AIRI_GEMINI_MODEL;
-          const rawLvl = (data?.thinkingLevel || 'LOW').toUpperCase();
+          const rawLvl = (data?.thinkingLevel || 'MEDIUM').toUpperCase();
           const thinkingLevel: AiriThinkingLevel =
             rawLvl === 'HIGH' || rawLvl === 'MEDIUM' || rawLvl === 'LOW' || rawLvl === 'NONE'
               ? (rawLvl as AiriThinkingLevel)
-              : 'LOW';
-          const effectiveMode: AiriResponseMode =
-            configured && airiResponseModeRef.current === 'gemini' ? 'gemini' : 'offline';
+              : 'MEDIUM';
           const nextMeta: AiriEngineMeta = {
             serverConfigured: configured,
             serverStatus: configured ? 'ready' : 'unavailable',
-            mode: effectiveMode,
+            mode: 'offline',
             primaryModel,
             activeModel: primaryModel,
             thinkingLevel,
@@ -342,15 +493,6 @@ export function Mode1Arena({
           if (typeof window !== 'undefined') {
             (window as unknown as Record<string, unknown>).__AIRI_ENGINE_STATUS__ = nextMeta;
           }
-          // Flush any Card 0 turn that waited for status probe (zero mid-read offline flash!)
-          if (pendingTurnRef.current) {
-            const pending = pendingTurnRef.current;
-            if (configured && airiResponseModeRef.current === 'gemini') {
-              pending.dispatchGemini();
-            } else {
-              pending.commitOffline();
-            }
-          }
         }
       )
       .catch(() => {
@@ -361,16 +503,13 @@ export function Mode1Arena({
           mode: 'offline',
           primaryModel: DEFAULT_AIRI_GEMINI_MODEL,
           activeModel: DEFAULT_AIRI_GEMINI_MODEL,
-          thinkingLevel: 'LOW',
+          thinkingLevel: 'MEDIUM',
           fallbackModels: [],
           usedFallbackModel: false,
           reason: 'server_unreachable',
         };
         airiEngineMetaRef.current = nextMeta;
         setAiriEngineMeta(nextMeta);
-        if (pendingTurnRef.current) {
-          pendingTurnRef.current.commitOffline();
-        }
       });
     return () => {
       active = false;
@@ -378,73 +517,41 @@ export function Mode1Arena({
     };
   }, []);
 
-  const handleToggleAiriResponseMode = () => {
-    const meta = airiEngineMetaRef.current;
-    if (!meta.serverConfigured) return;
-    const nextMode: AiriResponseMode = airiResponseModeRef.current === 'gemini' ? 'offline' : 'gemini';
-    saveAiriResponseMode(nextMode);
-    airiResponseModeRef.current = nextMode;
-    setAiriResponseMode(nextMode);
-    const updatedMeta: AiriEngineMeta = {
-      ...meta,
-      mode: nextMode,
-      usedFallbackModel: false,
-      activeModel: meta.primaryModel,
-      reason: nextMode === 'offline' ? 'user_offline_toggle' : 'configured',
-    };
-    airiEngineMetaRef.current = updatedMeta;
-    setAiriEngineMeta(updatedMeta);
-    if (typeof window !== 'undefined') {
-      (window as unknown as Record<string, unknown>).__AIRI_ENGINE_STATUS__ = updatedMeta;
-    }
-
-    // Immediately re-render the current turn in the newly chosen mode so users see the live contrast right away!
-    hintAbortRef.current?.abort();
-    airiReqSeqRef.current += 1;
-    const pending = pendingTurnRef.current;
-    pendingTurnRef.current = null;
-
-    if (nextMode === 'offline') {
-      setAiriThinking(null);
-      if (pending) {
-        pending.commitOffline();
-      } else if (
-        lastTurnRef.current &&
-        lastTurnRef.current.cardKey === currentCardKeyRef.current
-      ) {
-        lastTurnRef.current.commitOffline();
-      }
-      return;
-    }
-
-    // Switched Offline -> Live Gemini: immediately compose a fresh live Gemini reply for the current turn!
-    if (
-      lastTurnRef.current &&
-      lastTurnRef.current.cardKey === currentCardKeyRef.current
-    ) {
-      const last = lastTurnRef.current;
-      pendingTurnRef.current = {
-        commitOffline: last.commitOffline,
-        dispatchGemini: last.dispatchGemini,
-      };
-      setAiriThinking(last.thinkingState);
-      last.dispatchGemini(true);
-    }
-  };
-
   const handleSelectAiriOutfit = (next: AiriOutfitId) => {
     setLocalAiriOutfit(next);
     onSelectAiriOutfit?.(next);
   };
 
   const stageMeta = STAGE_METADATA[activeStage];
-  const stagePool = KANJI_BY_STAGE[activeStage];
+  const fullStagePool = KANJI_BY_STAGE[activeStage];
+  const stagePool = useMemo(
+    () => getKanjiByStageAndAct(activeStage, activeAct),
+    [activeStage, activeAct]
+  );
   const effectiveChoiceCount = resolveMode1ChoiceCount(activeStage, config.choiceDensity);
   const maxAttempts = getMode1MaxAttempts(config.difficulty);
   const parMs = computeMode1ParMs(effectiveChoiceCount);
   const choiceMult = computeMode1ChoiceMultiplier(effectiveChoiceCount, stageMeta.mode1ChoiceCount);
 
-  // Stage psychometric preview stats for Setup Screen
+  // Preview adaptive Lumen budget for the Setup Screen (reacts smoothly to EVERY pre-game knob!)
+  const setupPreviewBudget = useMemo(() => {
+    const sampleQueue = buildMode1SmartQueue(stagePool, progressMap, config);
+    return computeAdaptiveSessionBudget(sampleQueue, progressMap, isSurvivalMode, {
+      difficulty: config.difficulty,
+      choiceCount: effectiveChoiceCount,
+      stage: activeStage,
+      selectAllEnabled: config.selectAllEnabled,
+      answerTrack: config.answerTrack,
+    });
+  }, [stagePool, progressMap, config, isSurvivalMode, effectiveChoiceCount, activeStage]);
+
+  // Smart Guided Setup Recommendation ("Recommended For You") computed from real user history!
+  const recommendedPlan = useMemo(
+    () => buildRecommendedMode1Preset(stagePool, progressMap, activeStage),
+    [stagePool, progressMap, activeStage]
+  );
+
+  // Stage psychometric + Version Blindspot preview stats for Setup Screen
   const setupStats = useMemo(() => {
     let seen = 0;
     let weak = 0;
@@ -452,18 +559,20 @@ export function Mode1Arena({
     const now = Date.now();
     for (const k of stagePool) {
       const p = progressMap[k.char];
-      if (!p || p.seenCount === 0) continue;
+      if (!p || (p.seenCount === 0 && (p.readingSeenCount ?? 0) === 0)) continue;
       seen++;
       const diag = evaluateMode1KanjiPsychometrics(p, now);
       if (diag.status === 'failing' || diag.status === 'shaky') weak++;
       if (diag.retrievability < 0.88) due++;
     }
+    const gapCounts = countVersionBlindspots(stagePool, progressMap);
     return {
       total: stagePool.length,
       seen,
       unseen: Math.max(0, stagePool.length - seen),
       weak,
       due,
+      versionGaps: gapCounts.totalGaps,
     };
   }, [stagePool, progressMap]);
 
@@ -475,10 +584,46 @@ export function Mode1Arena({
     });
   };
 
-  const launchCustomizedSession = () => {
+  const launchWithConfig = (launchCfg: Mode1SessionConfig, launchSurvival: boolean) => {
     playSound('stageSelect');
-    const smartQueue = buildMode1SmartQueue(stagePool, progressMap, config);
+    const launchChoiceCount = resolveMode1ChoiceCount(activeStage, launchCfg.choiceDensity);
+    const smartQueue = buildMode1SmartQueue(stagePool, progressMap, launchCfg);
+    const budget = computeAdaptiveSessionBudget(smartQueue, progressMap, launchSurvival, {
+      difficulty: launchCfg.difficulty,
+      choiceCount: launchChoiceCount,
+      stage: activeStage,
+      selectAllEnabled: launchCfg.selectAllEnabled,
+      answerTrack: launchCfg.answerTrack,
+    });
+    setConfig(launchCfg);
+    saveMode1SessionPrefs(launchCfg);
+    setIsSurvivalMode(launchSurvival);
     setActiveQueue(smartQueue);
+    setSessionBudget(budget);
+    sessionMaxBankRef.current = budget.maxBankCap;
+    insightPointsRef.current = budget.startingPoints;
+    setInsightPoints(budget.startingPoints);
+    hintlessStreakRef.current = 0;
+    setHintlessStreak(0);
+    spentThisSessionRef.current = 0;
+    setSpentThisSession(0);
+    spentOnCardRef.current = 0;
+    setSpentOnCard(0);
+    setPointDeltaBanner(null);
+    totalHintsBoughtSessionRef.current = 0;
+    setStudiedInSessionChars([]);
+    setStudyFirstOpen(false);
+    setTraceChargeOpen(false);
+    setTraceChargedOnCard(false);
+    setSurvivalLives(SURVIVAL_STARTING_LIVES);
+    survivalLivesRef.current = SURVIVAL_STARTING_LIVES;
+    setSurvivalLivesLostTotal(0);
+    survivalLivesLostRef.current = 0;
+    setSurvivalHeartsRecovered(0);
+    survivalHeartsRecoveredRef.current = 0;
+    setSurvivalCleanStreak(0);
+    setSurvivalFallen(false);
+    setHeartPulseNotice(null);
     setIndex(0);
     setResults([]);
     setLiveCombo(0);
@@ -487,6 +632,10 @@ export function Mode1Arena({
     sessionFastSlipsRef.current = 0;
     resetQuestionState();
     setPhase('playing');
+  };
+
+  const launchCustomizedSession = () => {
+    launchWithConfig(config, isSurvivalMode);
   };
 
   const currentKanji = activeQueue[index];
@@ -504,6 +653,13 @@ export function Mode1Arena({
   // Freeze each card's question on card index so options never shift on resolve
   const question = useMemo(() => {
     if (phase !== 'playing' || !currentKanji) return null;
+    const progressSnap = progressMapRef.current[currentKanji.char];
+    const promptType = resolveCardPromptType({
+      track: config.answerTrack,
+      kanji: currentKanji,
+      progress: progressSnap,
+      questionIndex: index,
+    });
     const forceVariant = !config.selectAllEnabled
       ? ('single' as const)
       : config.difficulty === 'hard' && index % 3 === 1
@@ -514,9 +670,10 @@ export function Mode1Arena({
       stagePool,
       allPool: ALL_KANJI,
       choiceCount: effectiveChoiceCount,
-      progress: progressMapRef.current[currentKanji.char],
+      progress: progressSnap,
       questionIndex: index,
       forceVariant,
+      promptType,
     });
   }, [
     phase,
@@ -526,6 +683,7 @@ export function Mode1Arena({
     effectiveChoiceCount,
     config.selectAllEnabled,
     config.difficulty,
+    config.answerTrack,
   ]);
 
   // Capture baseline Viterbi × Aura 2.0 evaluation on card entry, and detect live evolutions
@@ -556,34 +714,31 @@ export function Mode1Arena({
         const milestoneNote = isRareTier
           ? `Your recall also pushed 「${currentKanji.char}」 into a rare high-tier aura state. That kind of stability lasts.`
           : `「${currentKanji.char}」 settled deeper into your memory curve after that solve.`;
-        if (airiThinkingRef.current?.active) {
-          // Live Gemini is still composing the end-of-round remark; store cleanly to weave on commit
-          pendingAuraMilestoneRef.current = {
-            char: currentKanji.char,
-            note: milestoneNote,
-            isRare: isRareTier,
+        setAiriSpeech((prev) => {
+          if (!prev) return prev;
+          if (prev.enBody.includes('memory curve') || prev.enBody.includes('high-tier aura')) {
+            return prev;
+          }
+          return {
+            ...prev,
+            mood: isRareTier ? 'sparkle_surge' : prev.mood,
+            enBody: `${prev.enBody} ${milestoneNote}`,
           };
-        } else {
-          setAiriSpeech((prev) => {
-            if (!prev) return prev;
-            if (prev.enBody.includes('memory curve') || prev.enBody.includes('high-tier aura')) {
-              return prev;
-            }
-            return {
-              ...prev,
-              mood: isRareTier ? 'sparkle_surge' : prev.mood,
-              enBody: `${prev.enBody} ${milestoneNote}`,
-            };
-          });
-        }
+        });
       }
     }
   }, [phase, currentKanji, currentAura2]);
 
   const choices = question?.choices ?? [];
   const isSelectAll = question?.variant === 'select-all';
+  const isHiraganaPrompt = question?.promptType === 'hiragana';
+  const hiraganaChoiceMeta = question?.hiraganaChoiceMeta;
   const targetMeanings = question?.targetMeanings ?? (currentKanji ? [currentKanji.meaning] : []);
   const sessionEarlierChars = useMemo(() => results.map((r) => r.kanji.char), [results]);
+  const currentFacet = useMemo(
+    () => (currentKanji ? evaluateKanjiFacetProfile(currentKanji, currentProgress) : null),
+    [currentKanji, currentProgress]
+  );
   const currentKnowledge = useMemo(
     () =>
       currentKanji
@@ -616,14 +771,30 @@ export function Mode1Arena({
       !wrongChoices.includes(c) &&
       !airiEliminatedChoices.includes(c)
   ).length;
-  const canEliminateNoise =
-    !resolved && hintsAllowed && activeWrongRemainingCount >= 2 && airiEliminatedChoices.length < 4;
+  const canEliminateNoise = !resolved && hintsAllowed && activeWrongRemainingCount >= 1;
+  const isUnseenCard = !currentProgress || currentProgress.seenCount === 0;
+  const isFirstHiraganaCard = isHiraganaPrompt && (currentProgress?.readingSeenCount ?? 0) === 0;
+  const freeFirstClueAvailable =
+    !resolved &&
+    hintsAllowed &&
+    (isUnseenCard || isFirstHiraganaCard) &&
+    (actionUseCounts.sense_map ?? 0) === 0;
+  const canStudyFirst =
+    !resolved &&
+    hintsAllowed &&
+    !isSurvivalMode &&
+    Boolean(currentKanji) &&
+    !studiedInSessionChars.includes(currentKanji.char) &&
+    (isUnseenCard || isFirstHiraganaCard || insightPoints <= 6);
+  const canTraceCharge = !resolved && hintsAllowed && !traceChargedOnCard && Boolean(currentKanji);
 
   const buildAiriContext = (overrides?: Partial<AiriCardContext>): AiriCardContext | null => {
     if (!currentKanji) return null;
     return {
       kanji: currentKanji,
       progress: progressMapRef.current[currentKanji.char],
+      promptType: question?.promptType ?? 'english',
+      hiraganaChoiceMeta: question?.hiraganaChoiceMeta,
       choices,
       targetMeanings,
       wrongChoices,
@@ -645,516 +816,29 @@ export function Mode1Arena({
     };
   };
 
-  // Builds calm, composed, deadpan thinking cues while Gemini generates (ZERO em-dashes!)
-  const buildAiriThinkingState = (
-    event: string,
-    opts?: {
-      isLastAttempt?: boolean;
-      coachingStepMeta?: { step: AiriCoachingStepNumber; shortLabel: string };
-    }
-  ): AiriThinkingState => {
-    if (event.startsWith('coaching_step_') && opts?.coachingStepMeta) {
-      return {
-        active: true,
-        event,
-        bubbleJp: '……整理中',
-        leadJp: '……少し待って。',
-        tag: `Preparing Clue ${opts.coachingStepMeta.step}`,
-        cueEn: 'Composing a deductive clue for the remaining meaning.',
-        pendingStep: opts.coachingStepMeta.step,
-        pendingStepLabel: opts.coachingStepMeta.shortLabel,
-      };
-    }
-    if (event === 'session_start') {
-      return {
-        active: true,
-        event,
-        bubbleJp: '……解析中',
-        leadJp: '……接続を確認。',
-        tag: 'Reading Session',
-        cueEn: 'Checking your recall curve and the opening board.',
-      };
-    }
-    if (event === 'card_open') {
-      return {
-        active: true,
-        event,
-        bubbleJp: '……観察中',
-        leadJp: '……確認中。',
-        tag: 'Reading Board',
-        cueEn: 'Scanning this kanji against your history and live choices.',
-      };
-    }
-    if (event === 'partial_correct_choice') {
-      return {
-        active: true,
-        event,
-        bubbleJp: '……確認中',
-        leadJp: '……了解。',
-        tag: 'Checking Next Sense',
-        cueEn: 'Locking that answer and preparing the cue for what remains.',
-      };
-    }
-    if (event === 'wrong_choice' || event === 'wrong_last_attempt') {
-      return {
-        active: true,
-        event,
-        bubbleJp: '……照合中',
-        leadJp: '……確認中。',
-        tag: opts?.isLastAttempt ? 'Final Attempt' : 'Checking Choice',
-        cueEn: 'Comparing that choice against the kanji on this board.',
-      };
-    }
-    if (event === 'selective_eliminate') {
-      return {
-        active: true,
-        event,
-        bubbleJp: '……除外中',
-        leadJp: '……整理中。',
-        tag: 'Filtering Noise',
-        cueEn: 'Clearing the decoys and noting why they do not belong.',
-      };
-    }
-    if (event === 'hesitation_nudge') {
-      return {
-        active: true,
-        event,
-        bubbleJp: '……待機中',
-        leadJp: '……静かに。',
-        tag: 'Checking In',
-        cueEn: 'Reviewing the board with you.',
-      };
-    }
-    if (event === 'forge_accept') {
-      return {
-        active: true,
-        event,
-        bubbleJp: '……記録中',
-        leadJp: '……確認済み。',
-        tag: 'Logging Recall',
-        cueEn: 'Logging that active reading.',
-      };
-    }
-    return {
-      active: true,
-      event,
-      bubbleJp: '……記録中',
-      leadJp: '……記録を整理中。',
-      tag: 'Logging Round',
-      cueEn: 'Writing a closing note on how this card went.',
-    };
-  };
-
   /**
-   * Unified Ai.ri Turn Dispatcher:
-   * - When Gemini is configured & enabled (default): enters calm Thinking state and shows ONLY Gemini's response
-   *   once ready — NEVER flashing offline text first and overwriting mid-read!
-   * - Falls back to the offline compositional engine ONLY if Gemini is unconfigured, toggled to Offline,
-   *   rate-limited, times out, or errors.
+   * Instant 0ms Offline Speech Commit (used by DEFAULT for ALL normal turns,
+   * choices, partial locks, resolves, session start, and hesitation!).
+   * Live Gemini is reserved strictly for the Upgraded Deep Gemini Hint & Ask-Ai.ri!
    */
-  const dispatchAiriTurn = (params: {
-    event: string;
-    ctx: AiriCardContext;
-    baseSpeech: AiriSpeechPacket;
-    clickedChoice?: string;
-    eliminatedNow?: string[];
-    wasFastSlip?: boolean;
-    elapsedMs?: number;
-    allowSpoilers?: boolean;
-    isLastAttempt?: boolean;
-    roundOutcome?: {
-      lost: boolean;
-      gaveUp: boolean;
-      partialCredit: boolean;
-      wrongAttempts: number;
-      hintsUsed: number;
-      speedBonus: number;
-      wasSlumping: boolean;
-      forgeOpened: boolean;
-    };
-    forgeDisplayText?: string;
-    coachingStepMeta?: {
-      step: AiriCoachingStepNumber;
-      shortLabel: string;
-      hintText: string;
-    };
-    onCommitted?: (finalSpeech: AiriSpeechPacket) => void;
-  }) => {
-    hintAbortRef.current?.abort();
-    airiReqSeqRef.current += 1;
-    const cardKeyAtRequest = `${params.ctx.cardIndex}:${params.ctx.kanji.char}`;
-
-    const applyPendingAuraMilestone = (speech: AiriSpeechPacket): AiriSpeechPacket => {
-      const pendingAura = pendingAuraMilestoneRef.current;
-      if (
-        !pendingAura ||
-        pendingAura.char !== params.ctx.kanji.char ||
-        (!params.event.startsWith('card_resolved') && params.event !== 'card_lost_or_skipped')
-      ) {
-        return speech;
-      }
-      pendingAuraMilestoneRef.current = null;
-      if (
-        speech.enBody.includes('memory curve') ||
-        speech.enBody.includes('high-tier aura') ||
-        speech.enBody.toLowerCase().includes('aura')
-      ) {
-        return {
-          ...speech,
-          mood: pendingAura.isRare ? 'sparkle_surge' : speech.mood,
-        };
-      }
-      return {
-        ...speech,
-        mood: pendingAura.isRare ? 'sparkle_surge' : speech.mood,
-        enBody: `${speech.enBody} ${pendingAura.note}`,
-      };
-    };
-
-    const commitFinal = (finalSpeechRaw: AiriSpeechPacket, finalHintText?: string) => {
-      if (currentCardKeyRef.current !== cardKeyAtRequest) return;
-      const finalSpeech = applyPendingAuraMilestone(finalSpeechRaw);
-      pendingTurnRef.current = null;
-      setAiriThinking(null);
-      setAiriSpeech(finalSpeech);
-      setAiriNonce((n) => n + 1);
-      if (params.coachingStepMeta) {
-        const step = params.coachingStepMeta.step;
-        const noteItem: AiriCoachingNoteItem = {
-          step,
-          shortLabel: params.coachingStepMeta.shortLabel,
-          hintText: finalHintText ?? finalSpeech.enBody,
-          speech: finalSpeech,
-        };
-        setCoachingNotes((prev) => {
-          const filtered = prev.filter((n) => n.step !== step);
-          return [...filtered, noteItem].sort((a, b) => a.step - b.step);
-        });
-      }
-      params.onCommitted?.(finalSpeech);
-    };
-
-    const commitOffline = () => {
-      commitFinal(params.baseSpeech, params.coachingStepMeta?.hintText);
-    };
-
-    const thinkingState = buildAiriThinkingState(params.event, {
-      isLastAttempt: params.isLastAttempt,
-      coachingStepMeta: params.coachingStepMeta,
-    });
-
-    const coachingFocus =
-      params.event === 'coaching_step_1'
-        ? 'Step 1 (Vivid Scene Deduction): Paint a concrete real-world image, physical contrast, or pointed question leading to the remaining target meaning(s) without using any forbidden word.'
-        : params.event === 'coaching_step_2'
-          ? 'Step 2 (Spoken Word & Sound Anchor): Anchor the kanji in a real everyday Japanese compound word and spoken reading from exampleWords/kanjiReadings (mention sharedCastDetail if present), without spoiling the target English word.'
-          : params.event === 'coaching_step_3'
-            ? 'Step 3 (Live Board Contrast): Contrast the real remaining target sense against 1 or 2 actual decoy tiles sitting in activeWrongPool (or liveBoardTrap if present) on THIS exact board, without leaking the target word.'
-            : params.event === 'coaching_step_4'
-              ? 'Step 4 (Final Stand Narrowing): Give a razor-sharp final deductive cue that narrows the exact remaining meaning down calmly with zero spoilers.'
-              : undefined;
-
-    const dispatchGemini = (skipCache = false) => {
-      const activeSeq = ++airiReqSeqRef.current;
-      if (currentCardKeyRef.current !== cardKeyAtRequest) return;
-      hintAbortRef.current?.abort();
-      const controller = new AbortController();
-      hintAbortRef.current = controller;
-
-      const gt = buildAiriGroundTruthContext({
-        kanji: params.ctx.kanji,
-        progress: params.ctx.progress,
-        choices: params.ctx.choices,
-        targetMeanings: params.ctx.targetMeanings,
-        lockedCorrectMulti: params.ctx.lockedCorrectMulti,
-        wrongChoices: params.ctx.wrongChoices,
-        eliminatedChoices: params.ctx.airiEliminatedChoices ?? [],
-        hintsRevealed: params.ctx.hintsRevealed,
-        attemptsLeft: params.ctx.attemptsLeft,
-        maxAttempts: params.ctx.maxAttempts,
-        liveCombo: params.ctx.liveCombo,
-        lossStreak: params.ctx.lossStreak,
-        sessionEarlierChars: params.ctx.sessionEarlierChars,
-        mode2WordMemory: params.ctx.mode2WordMemory,
-        airiMemory: params.ctx.airiMemory,
-        recentSessions: params.ctx.recentSessions,
-        cardIndex: params.ctx.cardIndex,
-        totalCards: params.ctx.totalCards ?? activeQueue.length,
-      });
-      const spoiler = buildSpoilerFilter(
-        params.ctx.kanji,
-        gt.remainingTargets.length > 0 ? gt.remainingTargets : gt.activeTargets,
-        gt.lockedTargets
-      );
-
-      const clickedInfoRaw = params.clickedChoice
-        ? gt.distractorLookup[params.clickedChoice]
-        : undefined;
-      const clickedChoiceInfo = clickedInfoRaw
-        ? {
-            choice: clickedInfoRaw.choice,
-            ownerKanji: clickedInfoRaw.ownerKanji?.char,
-            isVisualTwinTrap: clickedInfoRaw.isVisualTwinTrap,
-            whyNotReason: clickedInfoRaw.whyNotReason,
-          }
-        : undefined;
-
-      const topCast = gt.encounter.topSharedCast;
-      const topCastWord = topCast?.words[0];
-      const sharedCastDetail = topCast
-        ? {
-            heroineName: topCast.heroineName,
-            word: topCastWord?.word ?? '',
-            reading: topCastWord?.reading ?? '',
-            daysAgo:
-              topCast.lastSeenAt > 0
-                ? Math.max(0, Math.round((Date.now() - topCast.lastSeenAt) / 86_400_000))
-                : undefined,
-            wasClean: topCast.overallClean,
-            stumbled: !topCast.overallClean,
-          }
-        : undefined;
-
-      const priorHintsGiven = params.coachingStepMeta
-        ? coachingNotesRef.current
-            .filter((n) => n.step < params.coachingStepMeta!.step)
-            .map((n) => n.hintText)
-        : [];
-
-      const pendingAuraForPrompt =
-        pendingAuraMilestoneRef.current?.char === params.ctx.kanji.char
-          ? pendingAuraMilestoneRef.current.note
-          : undefined;
-
-      fetch('/api/airi/respond', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          event: params.event,
-          char: params.ctx.kanji.char,
-          jlpt: params.ctx.kanji.jlpt,
-          category: params.ctx.kanji.category,
-          sessionProgress: `Card ${params.ctx.cardIndex + 1} of ${params.ctx.totalCards ?? activeQueue.length}`,
-          kanjiReadings: {
-            spokenKana: gt.spokenKana,
-            spokenRomaji: gt.spokenRomaji,
-            kun: params.ctx.kanji.kun.slice(0, 3),
-            on: params.ctx.kanji.on.slice(0, 3),
-          },
-          exampleWords: gt.compoundLinks.slice(0, 4).map((l) => ({
-            word: l.word,
-            reading: l.reading,
-            meaning: l.meaning,
-            source: l.source,
-          })),
-          activeTargets: gt.activeTargets,
-          lockedTargets: gt.lockedTargets,
-          remainingTargets: gt.remainingTargets,
-          targetRelation: gt.targetRelation,
-          activeWrongPool: gt.activeWrongPool.slice(0, 8),
-          clickedChoice: params.clickedChoice,
-          clickedChoiceInfo,
-          eliminatedNow: params.eliminatedNow,
-          liveBoardTrap: gt.liveBoardTrap ?? undefined,
-          sharedCastDetail,
-          attemptsLeft: gt.attemptsLeft,
-          isLastAttempt: Boolean(params.isLastAttempt ?? gt.attemptsLeft === 1),
-          hintsRevealed: gt.hintsRevealed,
-          coachingFocus,
-          priorHintsGiven,
-          behaviorSummary: {
-            dominantStyle: gt.behavior.dominantStyle,
-            impulsiveness: gt.behavior.impulsivenessIndex,
-            hintReliance: gt.behavior.hintRelianceIndex,
-            recoveryGrit: gt.behavior.recoveryGritIndex,
-            liveCombo: gt.liveCombo,
-            lossStreak: gt.lossStreak,
-            isLateNight: gt.isLateNight,
-            wasFastSlip: Boolean(params.wasFastSlip),
-            elapsedMs: params.elapsedMs,
-            seenCount: gt.encounter.mode1SeenCount,
-            missCount: gt.encounter.mode1MissCount,
-            isLeech: gt.encounter.mode1MissCount >= 2 && gt.encounter.mode1MissCount >= gt.encounter.mode1CorrectCount,
-            daysSinceLastSeen: gt.encounter.daysSinceLastSeen ?? undefined,
-            pastConfusions: gt.encounter.pastConfusions.map((c) => c.confusedWith),
-            readinessTier: gt.readiness.predictedOutcome,
-          },
-          roundOutcome: params.roundOutcome,
-          auraMilestone: pendingAuraForPrompt,
-          forgeDisplayText: params.forgeDisplayText,
-          baseEnBody: params.baseSpeech.enBody,
-          skipCache,
-          allowSpoilers: Boolean(params.allowSpoilers),
-          forbidden: params.allowSpoilers
-            ? []
-            : Array.from(new Set([params.ctx.kanji.meaning, ...gt.remainingTargets])),
-        }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then(
-          (
-            data: {
-              ok?: boolean;
-              fallback?: boolean;
-              cached?: boolean;
-              model?: string;
-              primaryModel?: string;
-              thinkingLevel?: string;
-              usedFallbackModel?: boolean;
-              fallbackReason?: string;
-              latencyMs?: number;
-              reason?: string;
-              jpLead?: string;
-              enBody?: string;
-              nextTileText?: string;
-            } | null
-          ) => {
-            if (activeSeq !== airiReqSeqRef.current || currentCardKeyRef.current !== cardKeyAtRequest) {
-              return;
-            }
-            const curMeta = airiEngineMetaRef.current;
-            if (!data || data.fallback || !data.ok || !data.enBody) {
-              const missingKey = data?.reason === 'missing_api_key';
-              const nextMeta: AiriEngineMeta = {
-                ...curMeta,
-                serverConfigured: missingKey ? false : curMeta.serverConfigured,
-                serverStatus: missingKey ? 'unavailable' : curMeta.serverStatus,
-                mode: missingKey ? 'offline' : curMeta.mode,
-                usedFallbackModel: false,
-                reason: data?.reason || 'fallback_offline',
-              };
-              airiEngineMetaRef.current = nextMeta;
-              setAiriEngineMeta(nextMeta);
-              if (typeof window !== 'undefined') {
-                (window as unknown as Record<string, unknown>).__AIRI_ENGINE_STATUS__ = nextMeta;
-              }
-              commitOffline();
-              return;
-            }
-
-            const validated = enforceAiriVoice(
-              {
-                jpLead: data.jpLead || params.baseSpeech.jpLead,
-                enBody: data.enBody,
-                tag: params.baseSpeech.tag,
-              },
-              {
-                allowSpoilers: Boolean(params.allowSpoilers),
-                spoilerFilter: spoiler,
-                fallbackEnBody: params.baseSpeech.enBody,
-              }
-            );
-
-            let nextTileCue = params.baseSpeech.nextTileCue;
-            if (nextTileCue && data.nextTileText) {
-              const validatedTile = enforceAiriVoice(
-                {
-                  jpLead: validated.jpLead,
-                  enBody: data.nextTileText,
-                  tag: nextTileCue.label,
-                },
-                {
-                  allowSpoilers: false,
-                  spoilerFilter: spoiler,
-                  fallbackEnBody: nextTileCue.text,
-                }
-              );
-              nextTileCue = {
-                ...nextTileCue,
-                text: validatedTile.enBody,
-              };
-            }
-
-            const rawLvl = (data.thinkingLevel || curMeta.thinkingLevel || 'LOW').toUpperCase();
-            const thinkingLevel: AiriThinkingLevel =
-              rawLvl === 'HIGH' || rawLvl === 'MEDIUM' || rawLvl === 'LOW' || rawLvl === 'NONE'
-                ? (rawLvl as AiriThinkingLevel)
-                : curMeta.thinkingLevel;
-
-            const liveMeta: AiriEngineMeta = {
-              ...curMeta,
-              serverConfigured: true,
-              serverStatus: 'ready',
-              mode: 'gemini',
-              primaryModel: data.primaryModel || curMeta.primaryModel || DEFAULT_AIRI_GEMINI_MODEL,
-              activeModel: data.model || curMeta.primaryModel || DEFAULT_AIRI_GEMINI_MODEL,
-              thinkingLevel,
-              usedFallbackModel: Boolean(data.usedFallbackModel),
-              lastLatencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
-              cached: Boolean(data.cached),
-              reason: data.usedFallbackModel
-                ? data.fallbackReason || 'fallback_model'
-                : data.cached
-                  ? 'live_cached'
-                  : 'live_response',
-            };
-            airiEngineMetaRef.current = liveMeta;
-            setAiriEngineMeta(liveMeta);
-            if (typeof window !== 'undefined') {
-              (window as unknown as Record<string, unknown>).__AIRI_ENGINE_STATUS__ = liveMeta;
-            }
-
-            const liveSpeech: AiriSpeechPacket = {
-              ...params.baseSpeech,
-              jpLead: validated.jpLead,
-              enBody: validated.enBody,
-              nextTileCue,
-            };
-            commitFinal(liveSpeech, validated.enBody);
-          }
-        )
-        .catch((err: unknown) => {
-          if (
-            activeSeq !== airiReqSeqRef.current ||
-            currentCardKeyRef.current !== cardKeyAtRequest ||
-            (err instanceof Error && err.name === 'AbortError')
-          ) {
-            return;
-          }
-          const curMeta = airiEngineMetaRef.current;
-          const nextMeta: AiriEngineMeta = {
-            ...curMeta,
-            reason: 'network_fallback_offline',
-          };
-          airiEngineMetaRef.current = nextMeta;
-          setAiriEngineMeta(nextMeta);
-          commitOffline();
-        });
-    };
-
-    lastTurnRef.current = {
-      cardKey: cardKeyAtRequest,
-      commitOffline,
-      dispatchGemini,
-      thinkingState,
-    };
-
-    const meta = airiEngineMetaRef.current;
-    const wantsGemini = airiResponseModeRef.current === 'gemini';
-
-    // Explicit Offline Mode OR confirmed no API key -> instant 0ms offline engine
-    if (!wantsGemini || meta.serverStatus === 'unavailable' || (meta.serverStatus === 'ready' && !meta.serverConfigured)) {
-      commitOffline();
-      return;
-    }
-
-    // Gemini Mode Active (either ready OR waiting ~15ms for initial /api/airi/status probe)
-    // Show composed Thinking state immediately — NEVER flash offline text first!
-    pendingTurnRef.current = { commitOffline, dispatchGemini };
-    setAiriThinking(thinkingState);
-
-    if (meta.serverStatus === 'ready' && meta.serverConfigured) {
-      dispatchGemini(false);
-    }
+  const commitOfflineSpeech = (
+    speech: AiriSpeechPacket,
+    onCommitted?: (finalSpeech: AiriSpeechPacket) => void
+  ) => {
+    setAiriThinking(null);
+    setAiriSpeech(speech);
+    setAiriNonce((n) => n + 1);
+    onCommitted?.(speech);
   };
 
-  // Fire Ai.ri's Session Start (Card 0) or Card Opening (Card 1+) whenever a card enters
+  // Fire Ai.ri's Session Start (Card 0) or Card Opening (Card 1+) whenever a card enters — instant offline!
   useEffect(() => {
     if (phase !== 'playing' || !currentKanji || !question) return;
     const ctx: AiriCardContext = {
       kanji: currentKanji,
       progress: progressMapRef.current[currentKanji.char],
+      promptType: question.promptType ?? 'english',
+      hiraganaChoiceMeta: question.hiraganaChoiceMeta,
       choices: question.choices,
       targetMeanings: question.targetMeanings,
       wrongChoices: [],
@@ -1173,7 +857,7 @@ export function Mode1Arena({
       cardIndex: index,
       totalCards: activeQueue.length,
     };
-    const opening =
+    let opening =
       index === 0
         ? synthesizeAiriSessionStart({
             ctx,
@@ -1183,22 +867,37 @@ export function Mode1Arena({
             recentSessions,
           })
         : synthesizeAiriCardGreeting(ctx);
-    setCoachingNotes([]);
+    if (isSurvivalMode && index === 0) {
+      opening = {
+        ...opening,
+        mood: 'crucible_stance',
+        tag: `Iron Crucible · ${SURVIVAL_STARTING_LIVES} Lives`,
+        enBody: `Iron Crucible active with ${SURVIVAL_STARTING_LIVES} hearts and ${insightPointsRef.current} ${LUMEN_CURRENCY_NAME} (${sessionBudget.calibrationLabel}). Every wrong tap cracks a heart; four clean solves mend one back. ${opening.enBody}`,
+      };
+    } else if (index > 0) {
+      const pointRemark = buildAiriPointAwarenessRemark(buildPointContext(), 'card_open');
+      if (pointRemark) {
+        opening = {
+          ...opening,
+          enBody: `${opening.enBody} ${pointRemark}`,
+        };
+      }
+    }
+    spentOnCardRef.current = 0;
+    setSpentOnCard(0);
+    setBoughtHints([]);
+    setActionUseCounts({});
+    setAutoDecoyBonusUsed(false);
+    setDeepGeminiLoading(false);
     setAiriEliminatedChoices([]);
-    pendingAuraMilestoneRef.current = null;
     lastActivityRef.current = Date.now();
     hesitationFiredRef.current = false;
 
-    dispatchAiriTurn({
-      event: index === 0 ? 'session_start' : 'card_open',
-      ctx,
-      baseSpeech: opening,
-      allowSpoilers: false,
-    });
+    commitOfflineSpeech(opening);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, currentKanji?.char, index, question]);
 
-  // Gentle ONE-TIME hesitation check ONLY when user hasn't opened any hint or clicked yet.
+  // Gentle ONE-TIME hesitation check ONLY when user hasn't bought a hint or clicked yet (instant offline!).
   useEffect(() => {
     if (
       phase !== 'playing' ||
@@ -1213,20 +912,13 @@ export function Mode1Arena({
       return;
     }
     const timer = window.setTimeout(() => {
-      if (hesitationFiredRef.current || airiThinkingRef.current?.active) return;
+      if (hesitationFiredRef.current || deepGeminiLoading) return;
       hesitationFiredRef.current = true;
       const ctx = buildAiriContext();
       if (!ctx) return;
       const nudge = synthesizeAiriHesitationNudge(ctx);
-      dispatchAiriTurn({
-        event: 'hesitation_nudge',
-        ctx,
-        baseSpeech: nudge,
-        elapsedMs: Date.now() - questionStartRef.current,
-        allowSpoilers: false,
-        onCommitted: (finalSpeech) => {
-          onRecordAiriTelemetry?.({ hesitationsDelta: 1, phraseUsed: finalSpeech.jpLead });
-        },
+      commitOfflineSpeech(nudge, (finalSpeech) => {
+        onRecordAiriTelemetry?.({ hesitationsDelta: 1, phraseUsed: finalSpeech.jpLead });
       });
     }, 14000);
     return () => window.clearTimeout(timer);
@@ -1239,102 +931,736 @@ export function Mode1Arena({
     hintsRevealed,
     wrongAttemptCount,
     lockedCorrectMulti.length,
+    deepGeminiLoading,
   ]);
 
-  const triggerAiriHint = (
-    overrideCtx?: Partial<AiriCardContext>,
-    updateBubble = true
+  /**
+   * 3rd-Hint Auto-Elimination Bonus:
+   * When the learner buys their 3rd hint on a card (and hasn't already cleared noise),
+   * Ai.ri automatically strips 1 to 2 wrong decoys for free and logs why they do not fit.
+   */
+  const maybeApplyThirdHintAutoDecoyBonus = (
+    nextBoughtCount: number,
+    actionJustBought: AiriShopActionId,
+    currentElims: string[]
   ) => {
-    if (!hintsAllowed || !currentKanji) return;
-    if (airiThinkingRef.current?.active && airiThinkingRef.current?.pendingStep) return;
-    const nextStepNum = Math.min(AIRI_MAX_COACHING_STEPS, hintsRevealed + 1);
-    if (nextStepNum <= hintsRevealed) return;
-    const step = nextStepNum as AiriCoachingStepNumber;
-    const ctx = buildAiriContext({ hintsRevealed: step, ...overrideCtx });
-    if (!ctx) return;
-
-    const result = synthesizeAiriCoachingStep(ctx, step);
-    setHintsRevealed(step);
-    hesitationFiredRef.current = true;
-    lastActivityRef.current = Date.now();
-
-    if (updateBubble) {
-      dispatchAiriTurn({
-        event: `coaching_step_${step}`,
-        ctx,
-        baseSpeech: result.speech,
-        allowSpoilers: false,
-        coachingStepMeta: {
-          step: result.step,
-          shortLabel: result.shortLabel,
-          hintText: result.hintText,
-        },
-        onCommitted: (finalSpeech) => {
-          onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: finalSpeech.jpLead });
-        },
-      });
-    } else {
-      const noteItem: AiriCoachingNoteItem = {
-        step: result.step,
-        shortLabel: result.shortLabel,
-        hintText: result.hintText,
-        speech: result.speech,
-      };
-      setCoachingNotes((prev) => {
-        const filtered = prev.filter((n) => n.step !== step);
-        return [...filtered, noteItem].sort((a, b) => a.step - b.step);
-      });
-      onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: result.speech.jpLead });
+    if (
+      nextBoughtCount < 3 ||
+      autoDecoyBonusUsed ||
+      actionJustBought === 'rule_out' ||
+      !currentKanji
+    ) {
+      return null;
     }
+    const remainingWrong = choices.filter(
+      (c) => !targetMeanings.includes(c) && !wrongChoices.includes(c) && !currentElims.includes(c)
+    );
+    if (remainingWrong.length < 2) return null;
+
+    const ctx = buildAiriContext({ airiEliminatedChoices: currentElims });
+    if (!ctx) return null;
+    const autoElim = synthesizeAiriSelectiveElimination(ctx, remainingWrong.length >= 3 ? 2 : 1);
+    if (!autoElim || autoElim.eliminatedChoices.length === 0) return null;
+
+    setAutoDecoyBonusUsed(true);
+    const updatedElims = Array.from(new Set([...currentElims, ...autoElim.eliminatedChoices]));
+    setAiriEliminatedChoices(updatedElims);
+
+    const bonusEntry: AiriBoughtHintEntry = {
+      id: `auto_elim_${Date.now()}`,
+      badgeLabel: `3rd-Hint Auto-Clear (${autoElim.eliminatedChoices.length} decoys)`,
+      text: autoElim.speech.enBody,
+      speech: autoElim.speech,
+      isBonusAutoElim: true,
+    };
+    setBoughtHints((prev) => [...prev, bonusEntry]);
+    return bonusEntry;
   };
 
-  const handleEliminateNoise = () => {
-    if (!canEliminateNoise || !currentKanji) return;
-    const ctx = buildAiriContext();
-    if (!ctx) return;
-    const elim = synthesizeAiriSelectiveElimination(ctx, 2);
-    if (!elim || elim.eliminatedChoices.length === 0) return;
+  /**
+   * Reusable Tactical Lumen (◆) Shop Handler:
+   * ALL 5 hints are reusable across multi-meaning rounds & repeat passes!
+   * - Sense Map cycles updated remaining targets & per-slot POS details
+   * - Scene Clue cycles across each remaining unchosen meaning (or escalates Steps 3->4 on single targets)
+   * - Word Link cycles through distinct verified Japanese compounds (excluding already-shown words)
+   * - Cut 2 Decoys stays reusable as long as wrong decoys remain on the board
+   * - Upgraded Gemini Hint stays reusable, forwarding prior hints + remaining targets for fresh angles
+   */
+  const handleBuyShopAction = (actionId: AiriShopActionId) => {
+    if (resolved || !hintsAllowed || !currentKanji) return;
+    const spec = AIRI_SHOP_ACTIONS[actionId];
+    const prevUses = actionUseCounts[actionId] ?? 0;
+    const isFreeFirst = actionId === 'sense_map' && freeFirstClueAvailable && prevUses === 0;
+    const effectiveCost = isFreeFirst
+      ? 0
+      : isHiraganaPrompt && actionId === 'word_sound'
+        ? 3
+        : spec.cost;
+    if (insightPointsRef.current < effectiveCost) return;
+    if (actionId === 'rule_out' && !canEliminateNoise) return;
+    if (actionId === 'deep_gemini' && deepGeminiLoading) return;
 
-    playSound('uiClick');
+    playSound('hint');
     hesitationFiredRef.current = true;
     lastActivityRef.current = Date.now();
-    const nextEliminated = Array.from(
-      new Set([...airiEliminatedChoices, ...elim.eliminatedChoices])
-    );
-    setAiriEliminatedChoices(nextEliminated);
+    setShowIDontKnowPrompt(false);
 
-    const updatedCtx = buildAiriContext({ airiEliminatedChoices: nextEliminated }) ?? ctx;
-    dispatchAiriTurn({
-      event: 'selective_eliminate',
-      ctx: updatedCtx,
-      baseSpeech: elim.speech,
-      eliminatedNow: elim.eliminatedChoices,
-      allowSpoilers: false,
-      onCommitted: (finalSpeech) => {
-        onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: finalSpeech.jpLead });
-      },
+    const nextUses = prevUses + 1;
+    const nextHintsCount = hintsRevealed + 1;
+    setHintsRevealed(nextHintsCount);
+    totalHintsBoughtSessionRef.current += 1;
+    setActionUseCounts((prev) => ({ ...prev, [actionId]: nextUses }));
+    if (effectiveCost > 0) {
+      spentThisSessionRef.current += effectiveCost;
+      setSpentThisSession(spentThisSessionRef.current);
+      spentOnCardRef.current += effectiveCost;
+      setSpentOnCard(spentOnCardRef.current);
+      adjustInsightPoints(-effectiveCost, spec.shortLabel);
+    }
+
+    const ctx = buildAiriContext({ hintsRevealed: nextHintsCount });
+    if (!ctx) return;
+
+    const gt = buildAiriGroundTruthContext({
+      kanji: currentKanji,
+      progress: progressMapRef.current[currentKanji.char],
+      promptType: question?.promptType ?? 'english',
+      hiraganaChoiceMeta: question?.hiraganaChoiceMeta,
+      choices,
+      targetMeanings,
+      lockedCorrectMulti,
+      wrongChoices,
+      eliminatedChoices: airiEliminatedChoices,
+      hintsRevealed: nextHintsCount,
+      attemptsLeft,
+      maxAttempts,
+      liveCombo,
+      lossStreak: lossStreakRef.current,
+      sessionEarlierChars,
+      mode2WordMemory,
+      airiMemory: airiMemoryRef.current,
+      recentSessions,
+      cardIndex: index,
+      totalCards: activeQueue.length,
     });
+    const remainingList = gt.remainingTargets.length > 0 ? gt.remainingTargets : targetMeanings;
+    const spoiler = buildSpoilerFilter(
+      currentKanji,
+      remainingList,
+      gt.lockedTargets,
+      question?.promptType ?? 'english'
+    );
+
+    // 1. Sense Map & Part-of-Speech (or Broad Meaning & Missing-Version Hook on Hiragana boards!)
+    if (actionId === 'sense_map') {
+      const remCount = remainingList.length;
+      if (isHiraganaPrompt) {
+        const metaMap = hiraganaChoiceMeta ?? {};
+        const fullText =
+          prevUses === 0 || lockedCorrectMulti.length > 0
+            ? buildBroadHiraganaHook({
+                kanji: currentKanji,
+                facet: gt.facetProfile,
+                lockedTargets: gt.lockedTargets,
+                remainingTargets: remainingList,
+                metaMap,
+                hasLeak: spoiler.hasLeak,
+              })
+            : remainingList
+                .map((t, idx) => {
+                  const m = metaMap[t];
+                  return m
+                    ? `Missing #${idx + 1}: ${buildMaskedCompoundClue(currentKanji, m, spoiler.hasLeak)}`
+                    : `Missing #${idx + 1}: ${t.length} hiragana characters`;
+                })
+                .join(' ');
+        const speech: AiriSpeechPacket = {
+          mood: 'explain_holo',
+          archetype: 'mashiro',
+          tag: isFreeFirst
+            ? 'Meaning Hook (FREE)'
+            : nextUses > 1
+              ? `Meaning Hook #${nextUses}`
+              : `Meaning Hook · ${remCount} Left`,
+          contextClass: remCount > 1 ? 'select_all_remaining' : 'steady_climb',
+          jpLead: nextUses > 1 ? '……意味から繋ぐ。' : '……形と意味を繋げて。',
+          enBody: fullText,
+        };
+        const entry: AiriBoughtHintEntry = {
+          id: `sense_map_${nextUses}_${Date.now()}`,
+          actionId: 'sense_map',
+          badgeLabel: isFreeFirst
+            ? 'Meaning Hook (FREE)'
+            : nextUses > 1
+              ? `Meaning Hook #${nextUses}`
+              : 'Meaning Hook',
+          text: fullText,
+          speech,
+          costPaid: effectiveCost,
+        };
+        const nextCount = boughtHintsRef.current.length + 1;
+        setBoughtHints((prev) => [...prev, entry]);
+        commitOfflineSpeech(speech, (s) =>
+          onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
+        );
+        maybeApplyThirdHintAutoDecoyBonus(nextCount, 'sense_map', airiEliminatedChoices);
+        return;
+      }
+
+      const posInfo = summarizeTargetPosTags(remainingList, currentKanji);
+      let fullText = '';
+
+      if (prevUses === 0 || lockedCorrectMulti.length > 0) {
+        let relationLine = '';
+        if (remCount <= 1) {
+          relationLine =
+            lockedCorrectMulti.length > 0
+              ? `1 final valid meaning remains for 「${currentKanji.char}」 after locking "${lockedCorrectMulti[lockedCorrectMulti.length - 1]}".`
+              : `There is 1 valid meaning for 「${currentKanji.char}」 on this board.`;
+        } else if (gt.targetRelation === 'close_nuances') {
+          relationLine = `${remCount} valid answers remain, and they are near-synonyms sharing one core idea with slight English phrasing differences.`;
+        } else if (gt.targetRelation === 'related_meanings') {
+          relationLine = `${remCount} valid answers remain, and they are related angles of one underlying domain rather than unrelated definitions.`;
+        } else {
+          relationLine = `${remCount} valid answers remain, and they point to genuinely distinct meanings of 「${currentKanji.char}」.`;
+        }
+        const trapLine = gt.liveBoardTrap
+          ? ` Watch out for 「${gt.liveBoardTrap.twinChar}」 bait ("${gt.liveBoardTrap.distractorChoice}") nearby.`
+          : '';
+        fullText = `${relationLine} ${posInfo.summaryLine}${trapLine}`;
+      } else {
+        // Deeper Pass #2+: per-slot grammatical map + category/JLPT anchor!
+        const perSlot =
+          remCount > 1
+            ? remainingList
+                .map((m, idx) => `Sense #${idx + 1} acts as ${POS_TAG_META[classifyMeaningPos(m, currentKanji)].shortLabel}`)
+                .join('; ')
+            : `The remaining answer acts strictly as ${POS_TAG_META[classifyMeaningPos(remainingList[0], currentKanji)].shortLabel}`;
+        const trapDetail = gt.liveBoardTrap
+          ? ` Do not confuse 「${currentKanji.char}」 with its look-alike 「${gt.liveBoardTrap.twinChar}」 ("${gt.liveBoardTrap.distractorChoice}").`
+          : ` Core theme: ${currentKanji.category} (${currentKanji.jlpt}).`;
+        fullText = `${perSlot}.${trapDetail}`;
+      }
+
+      const speech: AiriSpeechPacket = {
+        mood: 'explain_holo',
+        archetype: 'origami',
+        tag:
+          nextUses > 1
+            ? `Sense Map #${nextUses} · ${remCount} Left`
+            : `Sense Map · ${remCount} Left`,
+        contextClass: remCount > 1 ? 'select_all_remaining' : 'steady_climb',
+        jpLead: nextUses > 1 ? '……さらに分解する。' : '……構造を確認。',
+        enBody: fullText,
+      };
+      const entry: AiriBoughtHintEntry = {
+        id: `sense_map_${nextUses}_${Date.now()}`,
+        actionId: 'sense_map',
+        badgeLabel: isFreeFirst
+          ? 'Sense Map (FREE)'
+          : nextUses > 1
+            ? `Sense Map #${nextUses}`
+            : 'Sense Map & POS',
+        text: fullText,
+        speech,
+        posTags: posInfo.tags,
+        costPaid: effectiveCost,
+      };
+      const nextCount = boughtHintsRef.current.length + 1;
+      setBoughtHints((prev) => [...prev, entry]);
+      commitOfflineSpeech(speech, (s) =>
+        onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
+      );
+      maybeApplyThirdHintAutoDecoyBonus(nextCount, 'sense_map', airiEliminatedChoices);
+      return;
+    }
+
+    // 2. Scene Clue (English) OR Masked Compound Word Bridge (Hiragana!) — cycles across each remaining target!
+    if (actionId === 'scene_clue') {
+      if (isHiraganaPrompt) {
+        const targetIdx = prevUses % remainingList.length;
+        const focusTarget = remainingList[targetIdx];
+        const targetMeta = hiraganaChoiceMeta?.[focusTarget];
+        const bridgeText = targetMeta
+          ? buildMaskedCompoundClue(currentKanji, targetMeta, spoiler.hasLeak)
+          : synthesizeAiriCoachingStep(ctx, 2).hintText;
+        const badgeLabel =
+          remainingList.length > 1
+            ? `Word Bridge (${targetIdx + 1}/${remainingList.length})`
+            : nextUses > 1
+              ? `Word Bridge #${nextUses}`
+              : 'Word Bridge';
+        const speech: AiriSpeechPacket = {
+          mood: 'explain_holo',
+          archetype: 'origami',
+          tag: badgeLabel,
+          contextClass: remainingList.length > 1 ? 'select_all_remaining' : 'steady_climb',
+          jpLead: targetIdx === 0 ? '……言葉で聴いて。' : '……もう一つの言葉。',
+          enBody: bridgeText,
+        };
+        const entry: AiriBoughtHintEntry = {
+          id: `scene_clue_${nextUses}_${Date.now()}`,
+          actionId: 'scene_clue',
+          badgeLabel,
+          text: bridgeText,
+          speech,
+          costPaid: effectiveCost,
+        };
+        const nextCount = boughtHintsRef.current.length + 1;
+        setBoughtHints((prev) => [...prev, entry]);
+        commitOfflineSpeech(speech, (s) =>
+          onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
+        );
+        maybeApplyThirdHintAutoDecoyBonus(nextCount, 'scene_clue', airiEliminatedChoices);
+        return;
+      }
+
+      const targetIdx = prevUses % remainingList.length;
+      const focusTarget = remainingList[targetIdx];
+      const focusPos = [classifyMeaningPos(focusTarget, currentKanji)];
+
+      let clueText = '';
+      let speech: AiriSpeechPacket;
+      let badgeLabel = 'Scene Clue';
+
+      if (remainingList.length > 1) {
+        // Multi-meaning board: illuminate a distinct remaining unchosen meaning each click!
+        const desc = describeExactActiveMeaning(
+          currentKanji,
+          focusTarget,
+          spoiler.hasLeak,
+          index + nextUses * 7
+        );
+        const validated = enforceAiriVoice(
+          {
+            jpLead: targetIdx === 0 ? '……形、よく見て。' : '……もう一つの意味。',
+            enBody: desc.text,
+            tag: `Scene · Sense ${targetIdx + 1}/${remainingList.length}`,
+          },
+          { allowSpoilers: false, spoilerFilter: spoiler, fallbackEnBody: desc.text }
+        );
+        clueText = validated.enBody;
+        badgeLabel = `Scene · Sense ${targetIdx + 1}/${remainingList.length}`;
+        speech = {
+          mood: 'explain_holo',
+          archetype: 'mashiro',
+          tag: badgeLabel,
+          contextClass: 'select_all_remaining',
+          jpLead: validated.jpLead,
+          enBody: validated.enBody,
+        };
+      } else if (prevUses === 0) {
+        const res = synthesizeAiriCoachingStep(ctx, 1);
+        clueText = res.hintText;
+        speech = res.speech;
+      } else if (prevUses === 1) {
+        const res = synthesizeAiriCoachingStep(ctx, 3);
+        clueText = res.hintText;
+        speech = res.speech;
+        badgeLabel = 'Scene · Deeper Contrast';
+      } else {
+        const res = synthesizeAiriCoachingStep(ctx, 4);
+        clueText = res.hintText;
+        speech = res.speech;
+        badgeLabel = `Scene · Pass #${nextUses}`;
+      }
+
+      const entry: AiriBoughtHintEntry = {
+        id: `scene_clue_${nextUses}_${Date.now()}`,
+        actionId: 'scene_clue',
+        badgeLabel,
+        text: clueText,
+        speech,
+        posTags: focusPos,
+        costPaid: spec.cost,
+        compoundChip: speech.compoundChip,
+      };
+      const nextCount = boughtHintsRef.current.length + 1;
+      setBoughtHints((prev) => [...prev, entry]);
+      commitOfflineSpeech(speech, (s) =>
+        onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
+      );
+      maybeApplyThirdHintAutoDecoyBonus(nextCount, 'scene_clue', airiEliminatedChoices);
+      return;
+    }
+
+    // 3. Word Link (English) OR Phonetic Sound Shape (Hiragana: row, first-mora & length/ending!)
+    if (actionId === 'word_sound') {
+      if (isHiraganaPrompt) {
+        const targetIdx = prevUses % remainingList.length;
+        const focusTarget = remainingList[targetIdx];
+        const targetMeta = hiraganaChoiceMeta?.[focusTarget];
+        const shapeText = targetMeta
+          ? buildPhoneticShapeClue(currentKanji, targetMeta, spoiler.hasLeak)
+          : synthesizeAiriCoachingStep(ctx, 3).hintText;
+        const badgeLabel =
+          remainingList.length > 1
+            ? `Sound Shape (${targetIdx + 1}/${remainingList.length})`
+            : nextUses > 1
+              ? `Sound Shape #${nextUses}`
+              : 'Sound Shape';
+        const speech: AiriSpeechPacket = {
+          mood: 'explain_holo',
+          archetype: 'mashiro',
+          tag: badgeLabel,
+          contextClass: remainingList.length > 1 ? 'select_all_remaining' : 'steady_climb',
+          jpLead: '……音の輪郭。',
+          enBody: shapeText,
+        };
+        const entry: AiriBoughtHintEntry = {
+          id: `word_sound_${nextUses}_${Date.now()}`,
+          actionId: 'word_sound',
+          badgeLabel,
+          text: shapeText,
+          speech,
+          costPaid: effectiveCost,
+        };
+        const nextCount = boughtHintsRef.current.length + 1;
+        setBoughtHints((prev) => [...prev, entry]);
+        commitOfflineSpeech(speech, (s) =>
+          onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
+        );
+        maybeApplyThirdHintAutoDecoyBonus(nextCount, 'word_sound', airiEliminatedChoices);
+        return;
+      }
+
+      const targetIdx = prevUses % remainingList.length;
+      const focusTarget = remainingList[targetIdx];
+      const lastUsedWord = [...boughtHintsRef.current]
+        .reverse()
+        .find((h) => h.actionId === 'word_sound' && h.compoundChip?.word)
+        ?.compoundChip?.word;
+
+      let clueText = '';
+      let speech: AiriSpeechPacket;
+      let compoundChip: { word: string; reading: string } | undefined;
+
+      if (prevUses === 0) {
+        const res = synthesizeAiriCoachingStep(ctx, 2);
+        clueText = res.hintText;
+        speech = res.speech;
+        compoundChip = res.speech.compoundChip;
+      } else {
+        const story = buildPersonalizedWordStory({
+          kanji: currentKanji,
+          mode2WordMemory,
+          seed: index + nextUses * 11,
+          hasLeak: spoiler.hasLeak,
+          spokenKana: gt.spokenKana,
+          spokenRomaji: gt.spokenRomaji,
+          targetMeaning: focusTarget,
+          sharedCast: gt.encounter.topSharedCast,
+          excludeWord: lastUsedWord,
+        });
+        const validated = enforceAiriVoice(
+          {
+            jpLead: story.mentionedHeroine ? '……別の記憶もある。' : '……別の言葉で繋ぐ。',
+            enBody: story.text,
+            tag: `Word Link #${nextUses}`,
+          },
+          { allowSpoilers: false, spoilerFilter: spoiler, fallbackEnBody: story.text }
+        );
+        clueText = validated.enBody;
+        compoundChip = story.compoundChip;
+        speech = {
+          mood: story.mentionedHeroine ? 'shared_memory' : 'explain_holo',
+          archetype: 'kanade',
+          tag: `Word Link #${nextUses}`,
+          contextClass: 'steady_climb',
+          jpLead: validated.jpLead,
+          enBody: validated.enBody,
+          compoundChip,
+        };
+      }
+
+      const entry: AiriBoughtHintEntry = {
+        id: `word_sound_${nextUses}_${Date.now()}`,
+        actionId: 'word_sound',
+        badgeLabel: nextUses > 1 ? `Word Link #${nextUses}` : 'Word & Sound',
+        text: clueText,
+        speech,
+        costPaid: spec.cost,
+        compoundChip,
+      };
+      const nextCount = boughtHintsRef.current.length + 1;
+      setBoughtHints((prev) => [...prev, entry]);
+      commitOfflineSpeech(speech, (s) =>
+        onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
+      );
+      maybeApplyThirdHintAutoDecoyBonus(nextCount, 'word_sound', airiEliminatedChoices);
+      return;
+    }
+
+    // 4. Cut 2 Decoys (4 ◆, reusable while wrong decoys remain!)
+    if (actionId === 'rule_out') {
+      const elimCount = Math.min(2, activeWrongRemainingCount);
+      const elim = synthesizeAiriSelectiveElimination(ctx, elimCount);
+      if (!elim || elim.eliminatedChoices.length === 0) {
+        adjustInsightPoints(spec.cost, 'Refund');
+        spentThisSessionRef.current = Math.max(0, spentThisSessionRef.current - spec.cost);
+        setSpentThisSession(spentThisSessionRef.current);
+        setActionUseCounts((prev) => ({ ...prev, rule_out: prevUses }));
+        return;
+      }
+      const nextEliminated = Array.from(
+        new Set([...airiEliminatedChoices, ...elim.eliminatedChoices])
+      );
+      setAiriEliminatedChoices(nextEliminated);
+      const entry: AiriBoughtHintEntry = {
+        id: `rule_out_${nextUses}_${Date.now()}`,
+        actionId: 'rule_out',
+        badgeLabel: `Cut ${elim.eliminatedChoices.length} Decoy${elim.eliminatedChoices.length === 1 ? '' : 's'}`,
+        text: elim.speech.enBody,
+        speech: elim.speech,
+        costPaid: spec.cost,
+      };
+      setBoughtHints((prev) => [...prev, entry]);
+      commitOfflineSpeech(elim.speech, (s) =>
+        onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
+      );
+      return;
+    }
+
+    // 5. ✦ Upgraded Deep-Thinking Gemini Hint (6 ◆, reusable — multi-meaning & multi-pass aware!)
+    if (actionId === 'deep_gemini') {
+      const cardKeyAtRequest = currentCardKeyRef.current;
+      const activeSeq = ++airiReqSeqRef.current;
+      hintAbortRef.current?.abort();
+      const controller = new AbortController();
+      hintAbortRef.current = controller;
+
+      const offlineFallbackStep = synthesizeAiriCoachingStep(ctx, prevUses === 0 ? 3 : 4);
+      const posInfo = summarizeTargetPosTags(remainingList, currentKanji);
+      const livePointCtx = buildPointContext();
+      const buyDeepRemark = buildAiriPointAwarenessRemark(livePointCtx, 'buy_deep');
+
+      setDeepGeminiLoading(true);
+      setAiriThinking({
+        active: true,
+        event: 'deep_gemini_hint',
+        bubbleJp: '……深く解析中',
+        leadJp: '……少し待って。',
+        tag: nextUses > 1 ? `Upgraded Gemini #${nextUses}` : 'Upgraded Gemini Thinking',
+        cueEn:
+          buyDeepRemark ||
+          'Composing a clear, unforgettable mental picture in Ai.ri voice.',
+      });
+
+      const topCast = gt.encounter.topSharedCast;
+      const topCastWord = topCast?.words[0];
+      const repeatFocusNote =
+        prevUses > 0
+          ? ` This is Deep Hint #${nextUses} on this card (${remainingList.length} remaining target${remainingList.length === 1 ? '' : 's'}). Do NOT repeat earlier hints; illuminate an unaddressed remaining meaning or give a completely fresh vivid mental picture.`
+          : '';
+
+      fetch('/api/airi/respond', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          event: 'deep_gemini_hint',
+          deepThinking: true,
+          promptType: question?.promptType ?? 'english',
+          char: currentKanji.char,
+          jlpt: currentKanji.jlpt,
+          category: currentKanji.category,
+          facetBlindspotSummary: currentFacet?.hasVersionGap ? currentFacet.detailNote : undefined,
+          hiraganaTargetDetails: isHiraganaPrompt
+            ? remainingList.map((t) => {
+                const m = hiraganaChoiceMeta?.[t];
+                return {
+                  kind: m?.kind ?? 'kun',
+                  moraCount: t.length,
+                  meaningGloss: m?.meaningGloss ?? currentKanji.meaning,
+                  exampleWord: m?.exampleWord,
+                  exampleEnglish: m?.exampleEnglish,
+                };
+              })
+            : undefined,
+          sessionProgress: `Card ${index + 1} of ${activeQueue.length}${isSurvivalMode ? ` (Iron Crucible Survival · ${survivalLivesRef.current} hearts left)` : ''}`,
+          kanjiReadings: {
+            spokenKana: gt.spokenKana,
+            spokenRomaji: gt.spokenRomaji,
+            kun: currentKanji.kun.slice(0, 3),
+            on: currentKanji.on.slice(0, 3),
+          },
+          exampleWords: gt.compoundLinks.slice(0, 4).map((l) => ({
+            word: l.word,
+            reading: l.reading,
+            meaning: l.meaning,
+            source: l.source,
+          })),
+          activeTargets: gt.activeTargets,
+          lockedTargets: gt.lockedTargets,
+          remainingTargets: remainingList,
+          targetRelation: gt.targetRelation,
+          activeWrongPool: gt.activeWrongPool.slice(0, 8),
+          liveBoardTrap: gt.liveBoardTrap ?? undefined,
+          sharedCastDetail: topCast
+            ? {
+                heroineName: topCast.heroineName,
+                word: topCastWord?.word ?? '',
+                reading: topCastWord?.reading ?? '',
+                wasClean: topCast.overallClean,
+                stumbled: !topCast.overallClean,
+              }
+            : undefined,
+          attemptsLeft: gt.attemptsLeft,
+          isLastAttempt: gt.attemptsLeft === 1,
+          hintsRevealed: nextHintsCount,
+          coachingFocus: `6-Lumen Upgraded Deep Hint (${posInfo.summaryLine}): Deliver an unforgettable, lived, intuitive scene or analogy in Ai.ri's natural kuudere voice that makes this kanji click effortlessly. NEVER narrate the quiz board or say "distractors", NEVER drop unexplained Japanese kanji without (hiragana, English gloss), NEVER end with "Take your time.", and NEVER leak any forbidden answer word.${repeatFocusNote}`,
+          priorHintsGiven: boughtHintsRef.current.map((h) => h.text).slice(-4),
+          pointEconomy: {
+            currentPoints: livePointCtx.currentPoints,
+            startingPoints: livePointCtx.startingPoints,
+            spentThisSession: livePointCtx.spentThisSession,
+            momentumMult: livePointCtx.momentumMult,
+            hintlessStreak: livePointCtx.hintlessStreak,
+            playstyle: livePointCtx.playstyle,
+          },
+          behaviorSummary: {
+            dominantStyle: gt.behavior.dominantStyle,
+            impulsiveness: gt.behavior.impulsivenessIndex,
+            hintReliance: gt.behavior.hintRelianceIndex,
+            recoveryGrit: gt.behavior.recoveryGritIndex,
+            liveCombo: gt.liveCombo,
+            lossStreak: gt.lossStreak,
+            isLateNight: gt.isLateNight,
+            seenCount: gt.encounter.mode1SeenCount,
+            missCount: gt.encounter.mode1MissCount,
+            readinessTier: gt.readiness.predictedOutcome,
+          },
+          skipCache: true,
+          allowSpoilers: false,
+          forbidden: isHiraganaPrompt
+            ? Array.from(new Set(remainingList))
+            : Array.from(new Set([currentKanji.meaning, ...remainingList])),
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then(
+          (
+            data: {
+              ok?: boolean;
+              fallback?: boolean;
+              model?: string;
+              thinkingLevel?: string;
+              latencyMs?: number;
+              jpLead?: string;
+              enBody?: string;
+            } | null
+          ) => {
+            if (activeSeq !== airiReqSeqRef.current || currentCardKeyRef.current !== cardKeyAtRequest) {
+              return;
+            }
+            setDeepGeminiLoading(false);
+            setAiriThinking(null);
+
+            const nextCount = boughtHintsRef.current.length + 1;
+            if (data && data.ok && !data.fallback && data.enBody) {
+              const validated = enforceAiriVoice(
+                {
+                  jpLead: data.jpLead || '……深く整理した。',
+                  enBody: data.enBody,
+                  tag: '✦ Upgraded Gemini Hint',
+                },
+                {
+                  allowSpoilers: false,
+                  spoilerFilter: spoiler,
+                  fallbackEnBody: offlineFallbackStep.hintText,
+                }
+              );
+              const modelNice = formatAiriModelLabel(data.model);
+              const lvl =
+                data.thinkingLevel && data.thinkingLevel !== 'NONE'
+                  ? ` · ${data.thinkingLevel}`
+                  : '';
+              const liveSpeech: AiriSpeechPacket = {
+                ...offlineFallbackStep.speech,
+                mood: 'explain_holo',
+                tag: `✦ ${modelNice}${lvl}`,
+                jpLead: validated.jpLead,
+                enBody: validated.enBody,
+              };
+              const entry: AiriBoughtHintEntry = {
+                id: `deep_gemini_${nextUses}_${Date.now()}`,
+                actionId: 'deep_gemini',
+                badgeLabel: nextUses > 1 ? `✦ Upgraded Gemini #${nextUses}` : '✦ Upgraded Gemini',
+                text: validated.enBody,
+                speech: liveSpeech,
+                posTags: posInfo.tags,
+                costPaid: spec.cost,
+                isGeminiDeep: true,
+                modelLabel: `${modelNice}${lvl}`,
+                compoundChip: offlineFallbackStep.speech.compoundChip,
+              };
+              setBoughtHints((prev) => [...prev, entry]);
+              commitOfflineSpeech(liveSpeech, (s) =>
+                onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
+              );
+              maybeApplyThirdHintAutoDecoyBonus(nextCount, 'deep_gemini', airiEliminatedChoices);
+            } else {
+              adjustInsightPoints(3, 'Deep Refund');
+              const fallbackSpeech: AiriSpeechPacket = {
+                ...offlineFallbackStep.speech,
+                tag: 'Board Contrast (3◆ refunded)',
+                enBody: offlineFallbackStep.hintText,
+              };
+              const entry: AiriBoughtHintEntry = {
+                id: `deep_gemini_fb_${nextUses}_${Date.now()}`,
+                actionId: 'deep_gemini',
+                badgeLabel: 'Board Contrast (Offline)',
+                text: offlineFallbackStep.hintText,
+                speech: fallbackSpeech,
+                posTags: posInfo.tags,
+                costPaid: 3,
+              };
+              setBoughtHints((prev) => [...prev, entry]);
+              commitOfflineSpeech(fallbackSpeech, (s) =>
+                onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
+              );
+              maybeApplyThirdHintAutoDecoyBonus(nextCount, 'deep_gemini', airiEliminatedChoices);
+            }
+          }
+        )
+        .catch((err: unknown) => {
+          if (
+            activeSeq !== airiReqSeqRef.current ||
+            currentCardKeyRef.current !== cardKeyAtRequest ||
+            (err instanceof Error && err.name === 'AbortError')
+          ) {
+            return;
+          }
+          setDeepGeminiLoading(false);
+          setAiriThinking(null);
+          adjustInsightPoints(3, 'Deep Refund');
+          const entry: AiriBoughtHintEntry = {
+            id: `deep_gemini_err_${nextUses}_${Date.now()}`,
+            actionId: 'deep_gemini',
+            badgeLabel: 'Board Contrast (Offline)',
+            text: offlineFallbackStep.hintText,
+            speech: offlineFallbackStep.speech,
+            posTags: posInfo.tags,
+            costPaid: 3,
+          };
+          setBoughtHints((prev) => [...prev, entry]);
+          commitOfflineSpeech(offlineFallbackStep.speech);
+        });
+    }
   };
 
   const resetQuestionState = () => {
     hintAbortRef.current?.abort();
     airiReqSeqRef.current += 1;
-    pendingTurnRef.current = null;
-    lastTurnRef.current = null;
-    pendingAuraMilestoneRef.current = null;
     setAiriSpeech(null);
-    if (
-      airiResponseModeRef.current === 'gemini' &&
-      airiEngineMetaRef.current.serverConfigured
-    ) {
-      setAiriThinking(buildAiriThinkingState('card_open'));
-    } else {
-      setAiriThinking(null);
-    }
+    setAiriThinking(null);
+    setDeepGeminiLoading(false);
     setWrongChoices([]);
     setLockedCorrectMulti([]);
     setHintsRevealed(0);
-    setCoachingNotes([]);
+    setBoughtHints([]);
+    setActionUseCounts({});
+    setAutoDecoyBonusUsed(false);
     setAiriEliminatedChoices([]);
     setUsedIDontKnow(false);
     setShowIDontKnowPrompt(false);
@@ -1342,6 +1668,9 @@ export function Mode1Arena({
     setCardHadFastSlip(false);
     setResolved(null);
     setShowWritingPad(false);
+    setStudyFirstOpen(false);
+    setTraceChargeOpen(false);
+    setTraceChargedOnCard(false);
     setForgeActive(false);
     setForgeSessionXp(0);
     setEvolutionEvent(null);
@@ -1387,19 +1716,23 @@ export function Mode1Arena({
     const isPartialCredit = Boolean(evaluation.partialCredit);
     const testedForXp = isPartialCredit ? matchedMeanings : question.targetMeanings;
 
+    const cardPromptType = question.promptType ?? 'english';
     const baseXpBreakdown = computeMode1MasteryXp({
       score: evaluation.baseScore,
       wrongAttempts: isPartialCredit ? Math.max(1, params.wrongAttempts) : params.wrongAttempts,
       hintsUsed: params.hintsUsed,
       skipped: evaluation.lost,
       variant: isPartialCredit ? 'single' : question.variant,
+      promptType: cardPromptType,
+      kanjiChar: currentKanji.char,
       testedMeanings: testedForXp,
       prevProgress,
       dailyStreak: Math.max(1, dailyStreak),
     });
 
-    // Apply Shannon Choice Density & Difficulty scaling cleanly (strictly 0 on loss, proportional on partial!)
-    const scaledMult = evaluation.choiceMultiplier * evaluation.difficultyMultiplier;
+    // Apply Shannon Choice Density, Difficulty & Iron Crucible Survival (×1.45) scaling cleanly
+    const survivalXpMult = isSurvivalMode ? 1.45 : 1;
+    const scaledMult = evaluation.choiceMultiplier * evaluation.difficultyMultiplier * survivalXpMult;
     const speedXpBonus =
       !isPartialCredit && evaluation.speedBonus >= 12
         ? 8
@@ -1432,6 +1765,9 @@ export function Mode1Arena({
       }
       if (config.difficulty === 'hard') {
         notes.push('Hard Crucible +35% XP');
+      }
+      if (isSurvivalMode) {
+        notes.push('Iron Crucible Survival ×1.45 XP');
       }
     } else {
       notes.splice(
@@ -1541,6 +1877,22 @@ export function Mode1Arena({
       ? Math.max(1, params.wrongAttempts)
       : params.wrongAttempts;
 
+    const lockedTargetsFinal = evaluation.lost
+      ? []
+      : isPartialCredit
+        ? matchedMeanings
+        : question.targetMeanings;
+    const missedTargetsFinal = evaluation.lost
+      ? question.targetMeanings
+      : isPartialCredit
+        ? question.targetMeanings.filter((t) => !matchedMeanings.includes(t))
+        : [];
+
+    const masteredHiraganaWordKeys =
+      cardPromptType === 'hiragana' && !evaluation.lost
+        ? lockedTargetsFinal.filter((t) => question.hiraganaChoiceMeta?.[t]?.kind === 'word')
+        : [];
+
     onRecordAnswer({
       char: currentKanji.char,
       score: evaluation.totalScore,
@@ -1555,6 +1907,10 @@ export function Mode1Arena({
       isHardCrucible: config.difficulty === 'hard',
       xpEarned: xpBreakdown.totalXp,
       testedMeanings: testedForXp,
+      promptType: cardPromptType,
+      lockedCorrectTargets: lockedTargetsFinal,
+      missedTargets: missedTargetsFinal,
+      masteredHiraganaWordKeys,
     });
 
     // Golden Active Recall Forge triggers on clean zero-hint first-guess solves
@@ -1571,13 +1927,94 @@ export function Mode1Arena({
       totalCardsInRound: activeQueue.length,
     });
 
-    // Live Ai.ri Specialized End-of-Card Reaction (NEVER stomped over by Forge or Aura T1, ZERO offline flash!)
+    // Push-Your-Luck Adaptive Solve Payout & Momentum Tracking:
+    // - Clean hintless solve advances Momentum (1.0x -> 2.0x)
+    // - Clean solve WITH bought hints preserves existing Momentum (buying insurance!)
+    // - Wrong attempts / loss reset Momentum back to 0 (1.0x), while 2nd-try recovery gets a Grit Rebate!
+    const isEarlyOrShaky =
+      !prevProgress ||
+      prevProgress.seenCount <= 1 ||
+      currentDiag.status === 'failing' ||
+      currentDiag.status === 'shaky';
+    const nextHintlessStreak =
+      evaluation.lost || isPartialCredit || params.wrongAttempts > 0
+        ? 0
+        : params.hintsUsed === 0
+          ? hintlessStreakRef.current + 1
+          : hintlessStreakRef.current;
+    hintlessStreakRef.current = nextHintlessStreak;
+    setHintlessStreak(nextHintlessStreak);
+
+    const solveReward = computeCardSolvePointReward({
+      wrongAttempts: params.wrongAttempts,
+      hintsUsed: params.hintsUsed,
+      isMultiMeaning: question.variant === 'select-all',
+      lockedCount: matchedMeanings.length > 0 ? matchedMeanings.length : targetMeanings.length,
+      totalTargets: targetMeanings.length,
+      lost: evaluation.lost,
+      partialCredit: isPartialCredit,
+      nextCombo: nextComboForAiri,
+      hintlessStreak: nextHintlessStreak,
+      choiceCount: effectiveChoiceCount,
+      paceRatio: evaluation.paceRatio,
+      isEarlyOrShaky,
+      isHiraganaPrompt: cardPromptType === 'hiragana',
+      currentPoints: insightPointsRef.current,
+    });
+    if (solveReward.earned > 0) {
+      adjustInsightPoints(solveReward.earned, solveReward.label.replace(/^\+\d+\s*/, '') || 'Solve');
+    }
+
+    // Iron Crucible Survival Lives Mode: heart recovery (+1 on 4 clean solves) & give-up heart crack!
+    let survivalHeartNote = '';
+    if (isSurvivalMode) {
+      if (evaluation.lost && params.gaveUp) {
+        const extraCrack = Math.max(1, 2 - params.wrongAttempts);
+        const nextLives = Math.max(0, survivalLivesRef.current - extraCrack);
+        survivalLivesRef.current = nextLives;
+        setSurvivalLives(nextLives);
+        survivalLivesLostRef.current += extraCrack;
+        setSurvivalLivesLostTotal(survivalLivesLostRef.current);
+        setSurvivalCleanStreak(0);
+        setHeartPulseNotice({
+          delta: -extraCrack,
+          label: nextLives <= 0 ? 'Crucible Fallen' : `-${extraCrack} ♥`,
+          key: Date.now(),
+        });
+        if (nextLives <= 0) {
+          setSurvivalFallen(true);
+          survivalHeartNote = ' Your final heart broke. The Iron Crucible run ends here.';
+        }
+      } else if (!evaluation.lost && !isPartialCredit && params.wrongAttempts === 0) {
+        const nextClean = survivalCleanStreak + 1;
+        if (
+          nextClean >= SURVIVAL_STREAK_FOR_HEART_RECOVERY &&
+          survivalLivesRef.current < SURVIVAL_MAX_LIVES
+        ) {
+          const restored = Math.min(SURVIVAL_MAX_LIVES, survivalLivesRef.current + 1);
+          survivalLivesRef.current = restored;
+          setSurvivalLives(restored);
+          survivalHeartsRecoveredRef.current += 1;
+          setSurvivalHeartsRecovered(survivalHeartsRecoveredRef.current);
+          setSurvivalCleanStreak(0);
+          setHeartPulseNotice({ delta: 1, label: '+1 ♥ Mended!', key: Date.now() });
+          window.setTimeout(() => playSound('streakComeback'), 220);
+          survivalHeartNote = ` Four clean solves in a row mended 1 heart (${restored}/${SURVIVAL_MAX_LIVES} ♥).`;
+        } else {
+          setSurvivalCleanStreak(nextClean);
+        }
+      } else if (evaluation.lost || params.wrongAttempts > 0) {
+        setSurvivalCleanStreak(0);
+      }
+    }
+
+    // Instant Offline Ai.ri End-of-Card Reaction (NO Gemini call on after-choosing!)
     const resolveAiriCtx = buildAiriContext({
       hintsRevealed: params.hintsUsed,
       lockedCorrectMulti: matchedMeanings.length > 0 ? matchedMeanings : lockedCorrectMulti,
     });
     if (resolveAiriCtx) {
-      const resolveSpeech = synthesizeAiriResolveReaction(resolveAiriCtx, {
+      const baseResolveSpeech = synthesizeAiriResolveReaction(resolveAiriCtx, {
         lost: evaluation.lost,
         gaveUp: evaluation.gaveUp,
         partialCredit: isPartialCredit,
@@ -1593,47 +2030,48 @@ export function Mode1Arena({
         isHardDifficulty: config.difficulty === 'hard',
         forgeOpened: forgePrediction.shouldTrigger,
       });
-      dispatchAiriTurn({
-        event: evaluation.lost
-          ? 'card_lost_or_skipped'
-          : isPartialCredit
-            ? 'card_resolved_partial'
-            : 'card_resolved_clean',
-        ctx: resolveAiriCtx,
-        baseSpeech: resolveSpeech,
-        elapsedMs,
-        allowSpoilers: true,
-        roundOutcome: {
+      const resolvePointRemark = buildAiriPointAwarenessRemark(
+        buildPointContext({ hintlessStreak: nextHintlessStreak }),
+        'card_resolved',
+        {
+          wasBoldRecall: solveReward.wasBoldRecall,
+          wasGritRecovery: solveReward.wasGritRecovery,
           lost: evaluation.lost,
-          gaveUp: evaluation.gaveUp,
-          partialCredit: isPartialCredit,
-          wrongAttempts: params.wrongAttempts,
-          hintsUsed: params.hintsUsed,
-          speedBonus: evaluation.speedBonus,
-          wasSlumping: wasSlumpingBefore,
-          forgeOpened: forgePrediction.shouldTrigger,
-        },
-        onCommitted: (finalSpeech) => {
-          onRecordAiriTelemetry?.({
-            cleanStreak: nextComboForAiri,
-            phraseUsed: finalSpeech.jpLead,
-            cardBehaviorObs: {
-              char: currentKanji.char,
-              elapsedMs,
-              wrongClicks: params.wrongAttempts,
-              hintsUsed: params.hintsUsed,
-              fastSlipOccurred: cardHadFastSlip,
-              lost: evaluation.lost,
-              skipped: evaluation.gaveUp,
-              partialCredit: isPartialCredit,
-              isMultiMeaning: question.variant === 'select-all',
-            },
-          });
-        },
+        }
+      );
+      const extraClosing = [
+        survivalHeartNote.trim(),
+        !survivalHeartNote ? resolvePointRemark : null,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const resolveSpeech: AiriSpeechPacket = extraClosing
+        ? {
+            ...baseResolveSpeech,
+            mood: survivalLivesRef.current <= 0 ? 'solemn_vow' : baseResolveSpeech.mood,
+            enBody: `${baseResolveSpeech.enBody} ${extraClosing}`,
+          }
+        : baseResolveSpeech;
+      commitOfflineSpeech(resolveSpeech, (finalSpeech) => {
+        onRecordAiriTelemetry?.({
+          cleanStreak: nextComboForAiri,
+          phraseUsed: finalSpeech.jpLead,
+          cardBehaviorObs: {
+            char: currentKanji.char,
+            elapsedMs,
+            wrongClicks: params.wrongAttempts,
+            hintsUsed: params.hintsUsed,
+            fastSlipOccurred: cardHadFastSlip,
+            lost: evaluation.lost,
+            skipped: evaluation.gaveUp,
+            partialCredit: isPartialCredit,
+            isMultiMeaning: question.variant === 'select-all',
+          },
+        });
       });
     }
 
-    if (forgePrediction.shouldTrigger) {
+    if (forgePrediction.shouldTrigger && (!isSurvivalMode || survivalLivesRef.current > 0)) {
       setForgeActive(true);
       setForgeTriggersInRound((c) => c + 1);
       onForgeTriggered(currentKanji.char);
@@ -1657,7 +2095,9 @@ export function Mode1Arena({
         xpEarned: xpBreakdown.totalXp,
         xpBreakdown,
         questionVariant: question.variant,
-        testedMeanings: question.targetMeanings,
+        promptType: cardPromptType,
+        testedMeanings: cardPromptType === 'english' ? question.targetMeanings : undefined,
+        testedReadings: cardPromptType === 'hiragana' ? question.targetMeanings : undefined,
         forgeXpEarned: 0,
         forgeEntriesCount: 0,
       },
@@ -1676,19 +2116,7 @@ export function Mode1Arena({
 
     setForgeSessionXp((prev) => prev + entry.xpAwarded);
     const forgeSpeech = synthesizeAiriForgeReaction(currentKanji, entry.displayText);
-    const forgeCtx = buildAiriContext();
-    if (forgeCtx) {
-      dispatchAiriTurn({
-        event: 'forge_accept',
-        ctx: forgeCtx,
-        baseSpeech: forgeSpeech,
-        forgeDisplayText: entry.displayText,
-        allowSpoilers: true,
-      });
-    } else {
-      setAiriSpeech(forgeSpeech);
-      setAiriNonce((n) => n + 1);
-    }
+    commitOfflineSpeech(forgeSpeech);
     setResults((prev) => {
       if (prev.length === 0) return prev;
       const next = [...prev];
@@ -1713,7 +2141,7 @@ export function Mode1Arena({
 
   /**
    * Strict Single-Choice-at-a-Time Handler (for BOTH single-target and multi-meaning boards!).
-   * Every single click immediately evaluates that 1 choice and triggers an immediate specific Ai.ri reaction.
+   * Every single click immediately evaluates that 1 choice and triggers an instant 0ms offline Ai.ri reaction.
    */
   const handleSelectChoice = (choice: string) => {
     if (
@@ -1744,24 +2172,20 @@ export function Mode1Arena({
         return;
       }
 
-      // Multi-meaning board still has 1+ valid meanings remaining -> lock green & react immediately!
+      // Multi-meaning board still has 1+ valid meanings remaining -> lock green, reward Insight pts & react instantly offline!
       playSound('choiceSelect');
       lastActivityRef.current = Date.now();
       hesitationFiredRef.current = true;
+      const partialPts = computePartialLockPointReward(nextLocked.length, targetMeanings.length);
+      if (partialPts > 0) {
+        adjustInsightPoints(partialPts, `${nextLocked.length}/${targetMeanings.length} Lock`);
+      }
 
       const partialCtx = buildAiriContext({ lockedCorrectMulti: nextLocked });
       if (partialCtx) {
         const partialSpeech = synthesizeAiriPartialChoiceReaction(partialCtx, choice);
-        dispatchAiriTurn({
-          event: 'partial_correct_choice',
-          ctx: partialCtx,
-          baseSpeech: partialSpeech,
-          clickedChoice: choice,
-          elapsedMs: Date.now() - questionStartRef.current,
-          allowSpoilers: false,
-          onCommitted: (finalSpeech) => {
-            onRecordAiriTelemetry?.({ phraseUsed: finalSpeech.jpLead });
-          },
+        commitOfflineSpeech(partialSpeech, (finalSpeech) => {
+          onRecordAiriTelemetry?.({ phraseUsed: finalSpeech.jpLead });
         });
       }
       return;
@@ -1773,6 +2197,40 @@ export function Mode1Arena({
     setLastWrongShake(choice);
     window.setTimeout(() => setLastWrongShake(null), 320);
 
+    // Deduct smart adaptive Push-Your-Luck risk stake (forgiving on unseen/shaky/dense, sharper on mastered!)
+    hintlessStreakRef.current = 0;
+    setHintlessStreak(0);
+    const penaltyInfo = computeWrongChoicePointPenalty(currentProgress, isSurvivalMode, {
+      choiceCount: effectiveChoiceCount,
+      difficulty: config.difficulty,
+      wrongAttemptIndex: wrongChoices.length,
+      currentPoints: insightPointsRef.current,
+      isFirstHiraganaEncounter: isFirstHiraganaCard,
+    });
+    if (penaltyInfo.penalty > 0) {
+      adjustInsightPoints(-penaltyInfo.penalty, 'Miss');
+    }
+
+    // Iron Crucible Survival Mode: crack 1 heart immediately on wrong click!
+    let heartDepleted = false;
+    if (isSurvivalMode) {
+      const nextLives = Math.max(0, survivalLivesRef.current - 1);
+      survivalLivesRef.current = nextLives;
+      setSurvivalLives(nextLives);
+      survivalLivesLostRef.current += 1;
+      setSurvivalLivesLostTotal(survivalLivesLostRef.current);
+      setSurvivalCleanStreak(0);
+      setHeartPulseNotice({
+        delta: -1,
+        label: nextLives <= 0 ? '0 ♥ Fallen' : '-1 ♥',
+        key: Date.now(),
+      });
+      if (nextLives <= 0) {
+        heartDepleted = true;
+        setSurvivalFallen(true);
+      }
+    }
+
     const elapsedSinceCardMs = Date.now() - questionStartRef.current;
     const wasFastSlip = elapsedSinceCardMs < 1300 && wrongChoices.length === 0;
     if (wasFastSlip) {
@@ -1780,15 +2238,16 @@ export function Mode1Arena({
       setCardHadFastSlip(true);
     }
 
-    if (nextWrong.length >= maxAttempts) {
-      // Honest Partial Credit if user already locked 1+ valid meanings on a multi-meaning board!
+    if (heartDepleted || nextWrong.length >= maxAttempts) {
+      // Honest Partial Credit if user already locked 1+ valid meanings on a multi-meaning board (unless hearts depleted)!
       finalizeQuestion({
         wrongAttempts: nextWrong.length,
         hintsUsed: hintsRevealed,
         idontKnow: usedIDontKnow,
-        lost: lockedCorrectMulti.length === 0,
+        lost: heartDepleted || lockedCorrectMulti.length === 0,
         gaveUp: false,
-        partialMatchedMeanings: lockedCorrectMulti.length > 0 ? lockedCorrectMulti : undefined,
+        partialMatchedMeanings:
+          !heartDepleted && lockedCorrectMulti.length > 0 ? lockedCorrectMulti : undefined,
       });
       return;
     }
@@ -1835,27 +2294,21 @@ export function Mode1Arena({
       attemptsLeft: nextAttemptsLeft,
     });
     if (wrongCtx) {
-      const reaction = synthesizeAiriWrongReaction(wrongCtx, {
+      const baseReaction = synthesizeAiriWrongReaction(wrongCtx, {
         clickedChoice: choice,
         elapsedSinceCardMs,
         wasFastSlip,
       });
-      dispatchAiriTurn({
-        event: nextAttemptsLeft === 1 ? 'wrong_last_attempt' : 'wrong_choice',
-        ctx: wrongCtx,
-        baseSpeech: reaction,
-        clickedChoice: choice,
-        wasFastSlip,
-        elapsedMs: elapsedSinceCardMs,
-        isLastAttempt: nextAttemptsLeft === 1,
-        allowSpoilers: false,
-        onCommitted: (finalSpeech) => {
-          onRecordAiriTelemetry?.({
-            fastSlipsDelta: wasFastSlip ? 1 : 0,
-            phraseUsed: finalSpeech.jpLead,
-            confusionPair: { char: currentKanji.char, confusedWith: choice },
-          });
-        },
+      const wrongPointRemark = buildAiriPointAwarenessRemark(buildPointContext(), 'wrong_choice');
+      const reaction: AiriSpeechPacket = wrongPointRemark
+        ? { ...baseReaction, enBody: `${baseReaction.enBody} ${wrongPointRemark}` }
+        : baseReaction;
+      commitOfflineSpeech(reaction, (finalSpeech) => {
+        onRecordAiriTelemetry?.({
+          fastSlipsDelta: wasFastSlip ? 1 : 0,
+          phraseUsed: finalSpeech.jpLead,
+          confusionPair: { char: currentKanji.char, confusedWith: choice },
+        });
       });
     }
   };
@@ -1869,9 +2322,15 @@ export function Mode1Arena({
 
   const handleTakeHintFromPrompt = () => {
     setShowIDontKnowPrompt(false);
-    if (hintsAllowed && hintsRevealed < AIRI_MAX_COACHING_STEPS) {
-      playSound('hint');
-      triggerAiriHint(undefined, true);
+    const nextAction: AiriShopActionId | undefined = (
+      ['sense_map', 'scene_clue', 'word_sound', 'rule_out', 'deep_gemini'] as AiriShopActionId[]
+    ).find(
+      (id) =>
+        insightPointsRef.current >= AIRI_SHOP_ACTIONS[id].cost &&
+        (id !== 'rule_out' || canEliminateNoise)
+    );
+    if (hintsAllowed && nextAction) {
+      handleBuyShopAction(nextAction);
     }
   };
 
@@ -1887,11 +2346,54 @@ export function Mode1Arena({
     });
   };
 
-  const handleDirectHint = () => {
-    if (resolved || !hintsAllowed || hintsRevealed >= AIRI_MAX_COACHING_STEPS) return;
-    playSound('hint');
-    setShowIDontKnowPrompt(false);
-    triggerAiriHint(undefined, true);
+  /**
+   * Study First & Re-Queue (+4 ◆):
+   * Research-backed Pre-Study + Lagged Retrieval Practice!
+   * Lets learners genuinely study an unseen/unfamiliar kanji (meanings, kun/on readings with TTS,
+   * and 2 everyday words), earns +4 ◆ Lumen, avoids a discouraging loss, and re-inserts the exact
+   * kanji 3 cards ahead in the current session to verify real memory retention!
+   */
+  const handleCompleteStudyFirstAndRequeue = () => {
+    if (!currentKanji || resolved) return;
+    playSound('bonus');
+    setStudiedInSessionChars((prev) =>
+      prev.includes(currentKanji.char) ? prev : [...prev, currentKanji.char]
+    );
+    adjustInsightPoints(4, 'Study Spark');
+
+    // Insert this exact kanji 3 cards ahead (or at the end if < 3 cards remain)
+    const nextQueue = [...activeQueue];
+    const insertAt = Math.min(nextQueue.length, index + 4);
+    nextQueue.splice(insertAt, 0, currentKanji);
+    setActiveQueue(nextQueue);
+    setStudyFirstOpen(false);
+    setIndex((prev) => prev + 1);
+    resetQuestionState();
+  };
+
+  /**
+   * Kinesthetic Trace-to-Recharge (+4 ◆):
+   * Tracing >= 60% of a kanji's strokes on the inline pad triggers motor memory encoding
+   * and immediately refills +4 ◆ Lumen (once per card) without ever forcing blind guesses!
+   */
+  const handleTraceSparkStrokeChange = (stats: { strokeCount: number; usedGhost: boolean }) => {
+    if (!currentKanji || traceChargedOnCard || resolved) return;
+    const needed = Math.max(2, Math.min(currentKanji.strokes, Math.ceil(currentKanji.strokes * 0.6)));
+    if (stats.strokeCount >= needed) {
+      setTraceChargedOnCard(true);
+      playSound('forgeAccept');
+      adjustInsightPoints(4, 'Trace Charge');
+      setTraceChargeOpen(false);
+      commitOfflineSpeech({
+        mood: 'quiet_approve',
+        archetype: 'mashiro',
+        jpLead: '……手でも覚えたね。',
+        enBody: `Motor trace logged for 「${currentKanji.char}」 (+4 ${LUMEN_CURRENCY_NAME}). Your hand now remembers its balance; use that clarity on the board.`,
+        tag: '+4 ◆ Trace Charge',
+        contextClass: 'steady_climb',
+        earnedSmile: false,
+      });
+    }
   };
 
   const handleNext = () => {
@@ -1899,17 +2401,39 @@ export function Mode1Arena({
     if (typeof window !== 'undefined' && window.scrollY > 80) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-    if (index + 1 >= activeQueue.length) {
+    const isEndOfRun = survivalFallen || index + 1 >= activeQueue.length;
+    if (isEndOfRun) {
       const durationSec = Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 1000));
       const hintsUsed = results.reduce((sum, r) => sum + r.hintsUsed, 0);
       const partialCreditCount = results.filter(
         (r) => !r.lost && r.questionVariant === 'select-all' && r.ratingLabel.includes('Partial')
       ).length;
+      const survivalCleared = isSurvivalMode && !survivalFallen && survivalLivesRef.current > 0;
+      const earnedBadges = isSurvivalMode
+        ? evaluateCrucibleBadges({
+            survived: survivalCleared,
+            livesRemaining: survivalLivesRef.current,
+            livesLostTotal: survivalLivesLostRef.current,
+            heartsRecovered: survivalHeartsRecoveredRef.current,
+            totalHintsBought: totalHintsBoughtSessionRef.current,
+            choiceCount: effectiveChoiceCount,
+            cardsCompleted: results.length,
+          })
+        : [];
       onFinishSession(results, activeStage, {
         durationSec,
         hintsUsed,
         fastSlips: sessionFastSlipsRef.current,
         partialCreditCount,
+        ...(isSurvivalMode
+          ? {
+              survivalMode: true,
+              survivalCleared,
+              survivalLivesLeft: survivalLivesRef.current,
+              survivalMaxLives: SURVIVAL_MAX_LIVES,
+              crucibleBadgesEarned: earnedBadges,
+            }
+          : {}),
       });
     } else {
       setIndex((prev) => prev + 1);
@@ -1967,6 +2491,12 @@ export function Mode1Arena({
         badge: `${setupStats.weak} flagged`,
       },
       {
+        id: 'version_gaps',
+        label: 'Version Blindspots',
+        desc: 'Drills kanji where you know 1 version (reading or meaning) and miss the other.',
+        badge: `${setupStats.versionGaps} gaps`,
+      },
+      {
         id: 'new_discovery',
         label: 'New Discovery Push',
         desc: 'Prioritizes unseen kanji to expand your Kanji Atlas rapidly.',
@@ -2014,19 +2544,19 @@ export function Mode1Arena({
     }> = [
       {
         id: 'stage',
-        label: `Stage Default (${stageMeta.mode1ChoiceCount})`,
+        label: `Default (${stageMeta.mode1ChoiceCount})`,
         count: stageMeta.mode1ChoiceCount,
         mult: 1.0,
       },
       {
         id: 12,
-        label: 'Expanded (12)',
+        label: '12 Choices',
         count: 12,
         mult: computeMode1ChoiceMultiplier(12, stageMeta.mode1ChoiceCount),
       },
       {
         id: 16,
-        label: 'Master Grid (16)',
+        label: '16 Choices',
         count: 16,
         mult: computeMode1ChoiceMultiplier(16, stageMeta.mode1ChoiceCount),
       },
@@ -2085,41 +2615,339 @@ export function Mode1Arena({
             </div>
           </div>
 
-          {/* 1. Stage Selector */}
-          <div className="space-y-2">
-            <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
-              1. Difficulty Stage ({stagePool.length} Kanji · {setupStats.seen} seen)
+          {/* RECOMMENDED FOR YOU — Smart Guided Setup Advisor (1-Click Launch or Apply!) */}
+          <div
+            data-testid="mode1-recommended-card"
+            className="rounded-[14px] border p-4 sm:p-5 bg-gradient-to-br from-[#0c1424]/95 via-[#0a0f1c]/95 to-[#101224]/95 space-y-3.5"
+            style={{ borderColor: `${recommendedPlan.accentHex}55` }}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <img
+                  src={getAiriSpriteUrl(activeAiriOutfit, 'explain_holo')}
+                  alt="Ai.ri Recommendation"
+                  className="w-12 h-12 object-contain shrink-0 rounded-lg bg-white/[0.03] border border-white/[0.08] p-0.5"
+                />
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border"
+                      style={{
+                        color: recommendedPlan.accentHex,
+                        borderColor: `${recommendedPlan.accentHex}60`,
+                        backgroundColor: `${recommendedPlan.accentHex}18`,
+                      }}
+                    >
+                      <Sparkles className="w-2.5 h-2.5" />
+                      Recommended For You
+                    </span>
+                    <span className="text-[10.5px] font-mono text-[#9aa5ba]">
+                      {recommendedPlan.badgeText}
+                    </span>
+                  </div>
+                  <h2 className="font-[var(--font-display)] text-base sm:text-lg font-bold text-white leading-snug">
+                    {recommendedPlan.headline}
+                  </h2>
+                  <p className="text-xs text-[#b8c4d9] leading-relaxed">
+                    {recommendedPlan.rationale}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap sm:flex-col items-stretch gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="mode1-quick-launch-recommended"
+                  data-sfx="custom"
+                  data-keep-white="true"
+                  onClick={() =>
+                    launchWithConfig(recommendedPlan.config, recommendedPlan.isSurvivalRecommended)
+                  }
+                  style={{
+                    background: 'linear-gradient(90deg, #38bdf8 0%, #67e8f9 55%, #68e6b0 100%)',
+                    color: '#041019',
+                  }}
+                  className="rounded-[10px] px-4 py-2 font-[var(--font-display)] font-bold text-xs inline-flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-[0.98] whitespace-nowrap cursor-pointer shadow-[0_0_20px_-6px_rgba(56,189,248,0.65)]"
+                >
+                  <span>Quick Launch Recommended</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode1-apply-recommended"
+                  data-sfx="custom"
+                  onClick={() => {
+                    playSound('uiClick');
+                    updateConfig(recommendedPlan.config);
+                    setIsSurvivalMode(recommendedPlan.isSurvivalRecommended);
+                  }}
+                  className="rounded-[10px] px-3 py-1.5 text-[11px] font-medium text-[#cfd6e3] hover:text-white bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.10] whitespace-nowrap cursor-pointer"
+                >
+                  Apply to Customizer
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
+
+            {/* 3 Clean 1-Click Quick-Play Presets */}
+            <div className="pt-2.5 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-[#7c869b] mr-1">
+                  Quick Presets:
+                </span>
+                <button
+                  type="button"
+                  data-testid="mode1-preset-immersion"
+                  data-sfx="custom"
+                  onClick={() => {
+                    playSound('uiClick');
+                    updateConfig({
+                      roundCount: 10,
+                      difficulty: 'adaptive',
+                      choiceDensity: 'stage',
+                      focusMode: 'version_gaps',
+                      selectAllEnabled: true,
+                      answerTrack: 'hiragana',
+                      showKanaKindTags: false,
+                    });
+                    setIsSurvivalMode(false);
+                  }}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#f472b6]/12 hover:bg-[#f472b6]/22 border border-[#f472b6]/35 text-[#fbcfe8] cursor-pointer transition-colors"
+                >
+                  Pure かな Immersion
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode1-preset-new-kanji"
+                  data-sfx="custom"
+                  onClick={() => {
+                    playSound('uiClick');
+                    updateConfig({
+                      roundCount: 8,
+                      difficulty: 'guided',
+                      choiceDensity: 'stage',
+                      focusMode: 'new_discovery',
+                      selectAllEnabled: true,
+                      answerTrack: 'dual',
+                      showKanaKindTags: false,
+                    });
+                    setIsSurvivalMode(false);
+                  }}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#34d399]/12 hover:bg-[#34d399]/22 border border-[#34d399]/35 text-[#a7f3d0] cursor-pointer transition-colors"
+                >
+                  Learn New Kanji (Gentle)
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode1-preset-adaptive"
+                  data-sfx="custom"
+                  onClick={() => {
+                    playSound('uiClick');
+                    updateConfig({
+                      roundCount: 10,
+                      difficulty: 'adaptive',
+                      choiceDensity: 'stage',
+                      focusMode: 'smart_fsrs',
+                      selectAllEnabled: true,
+                      answerTrack: 'dual',
+                      showKanaKindTags: false,
+                    });
+                    setIsSurvivalMode(false);
+                  }}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#38bdf8]/12 hover:bg-[#38bdf8]/22 border border-[#38bdf8]/35 text-[#bae6fd] cursor-pointer transition-colors"
+                >
+                  Adaptive English → かな
+                </button>
+              </div>
+              <button
+                type="button"
+                data-testid="mode1-toggle-customizer"
+                onClick={() => setCustomOptionsExpanded((v) => !v)}
+                className="text-[11px] font-mono text-[#9aa5ba] hover:text-white cursor-pointer"
+              >
+                {customOptionsExpanded ? 'Hide Advanced Options ▲' : 'Customize Manually ▼'}
+              </button>
+            </div>
+          </div>
+
+          {/* 1. Stage Selector (6 Balanced Jōyō Stages × 356 + ★ Frontier 91) + Act Sub-Chapters */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
+                1. Difficulty Stage ({stagePool.length} Kanji · {setupStats.seen} seen
+                {activeAct > 0 ? ` · Act ${activeAct} of ${stageMeta.actCount}` : ''})
+              </div>
+              {onInspectStageKanji && (
+                <button
+                  type="button"
+                  data-testid="mode1-browse-stage-kanji-btn"
+                  onClick={() => onInspectStageKanji(activeStage)}
+                  className="text-[11px] font-mono text-[#7dd3fc] hover:text-white hover:underline cursor-pointer"
+                >
+                  View {stageMeta.title.split(' · ')[0]} Kanji List ({fullStagePool.length}) ↗
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+              {STAGE_ORDER.map((st) => {
                 const meta = STAGE_METADATA[st];
                 const active = activeStage === st;
+                const count = KANJI_BY_STAGE[st].length;
                 return (
                   <button
                     key={st}
                     type="button"
                     data-sfx="custom"
+                    data-testid={`mode1-setup-stage-${st}`}
                     onClick={() => {
                       playSound('uiClick');
                       setActiveStage(st);
+                      setActiveAct(0);
                       onChangeStage?.(st);
                     }}
-                    className={`rounded-[8px] border px-3 py-2 text-left transition-all cursor-pointer ${
+                    className={`rounded-[8px] border px-2.5 py-2 text-left transition-all cursor-pointer ${
                       active
                         ? isLight
                           ? 'bg-sky-50 border-sky-400 text-slate-900 font-semibold'
-                          : 'bg-white/[0.10] border-white/35 text-white font-semibold'
-                        : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.08] text-[#a1a1aa]'
+                          : 'bg-white/[0.11] border-white/40 text-white font-semibold'
+                        : meta.isFrontier
+                          ? 'bg-[#f472b6]/[0.05] hover:bg-[#f472b6]/[0.11] border-[#f472b6]/25 text-[#f9a8d4]'
+                          : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.08] text-[#a1a1aa]'
                     }`}
                   >
-                    <div className="text-xs font-semibold truncate">{meta.title.split(' · ')[0]}</div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-semibold truncate">{meta.title.split(' · ')[0]}</span>
+                      <span className="text-[9.5px] font-mono opacity-65 shrink-0">{count}</span>
+                    </div>
                     <div className="text-[10px] font-mono opacity-75 truncate">{meta.title.split(' · ')[1]}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Sub-Chapter Act Focus (4 × 89 kanji in Stages I–VI; 2 Acts in ★ Frontier) */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span className="text-[10.5px] font-mono text-[#7c869b] mr-1">Sub-Chapter:</span>
+              {Array.from(
+                { length: stageMeta.actCount + 1 },
+                (_, idx) => idx as 0 | 1 | 2 | 3 | 4
+              ).map((act) => {
+                const actCount = getKanjiByStageAndAct(activeStage, act).length;
+                const active = activeAct === act;
+                return (
+                  <button
+                    key={act}
+                    type="button"
+                    data-sfx="custom"
+                    data-testid={`mode1-setup-act-${act}`}
+                    onClick={() => {
+                      playSound('uiClick');
+                      setActiveAct(act);
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-mono border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#38bdf8]/20 border-[#38bdf8]/60 text-white font-semibold'
+                        : 'bg-white/[0.02] border-white/[0.08] text-[#8994a9] hover:text-white'
+                    }`}
+                  >
+                    {act === 0 ? `All (${actCount})` : `Act ${act} (${actCount})`}
                   </button>
                 );
               })}
             </div>
           </div>
 
+          {/* 1B. Answer Script Track Switcher (English Meanings | Japanese Hiragana | Dual Immersion Mix) */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
+                Answer Script Track (Kanji → English vs. Japanese かな)
+              </span>
+              {(config.answerTrack === 'hiragana' || config.answerTrack === 'dual') && (
+                <label className="inline-flex items-center gap-2 text-xs text-[#cfd6e3] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-testid="mode1-toggle-kana-kind-tags"
+                    checked={config.showKanaKindTags}
+                    onChange={(e) => {
+                      playSound('uiClick');
+                      updateConfig({ showKanaKindTags: e.target.checked });
+                    }}
+                    className="accent-[#38bdf8] rounded cursor-pointer"
+                  />
+                  <span>Show Kun / On / Word tags during round</span>
+                </label>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {(
+                [
+                  {
+                    id: 'english' as Mode1AnswerTrack,
+                    label: 'English Meanings',
+                    jp: '英語意味',
+                    desc: 'Classic Kanji → English sense matching (single & multi-meaning).',
+                    accent: '#38bdf8',
+                  },
+                  {
+                    id: 'hiragana' as Mode1AnswerTrack,
+                    label: 'Hiragana Readings & Words',
+                    jp: 'かな・読み',
+                    desc: "Match Kanji to pure Japanese hiragana (kun'yomi, on'yomi & real words).",
+                    accent: '#f472b6',
+                  },
+                  {
+                    id: 'dual' as Mode1AnswerTrack,
+                    label: 'Adaptive Immersion (Default)',
+                    jp: '英＋かな',
+                    desc: 'Starts with English hooks, automatically shifts into pure かな readings & words.',
+                    accent: '#f5d076',
+                  },
+                ] as const
+              ).map((tr) => {
+                const active = config.answerTrack === tr.id;
+                return (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    data-sfx="custom"
+                    data-testid={`mode1-track-${tr.id}`}
+                    onClick={() => {
+                      playSound('uiClick');
+                      updateConfig({ answerTrack: tr.id });
+                    }}
+                    className={`rounded-[10px] border p-3 text-left cursor-pointer transition-all ${
+                      active
+                        ? isLight
+                          ? 'bg-slate-50 shadow-sm'
+                          : 'bg-white/[0.09]'
+                        : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/[0.08]'
+                    }`}
+                    style={active ? { borderColor: tr.accent } : undefined}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-xs font-bold"
+                        style={{ color: active ? tr.accent : undefined }}
+                      >
+                        {tr.label}
+                      </span>
+                      <span
+                        className="text-[10px] font-[var(--font-jp)] opacity-75 shrink-0"
+                        lang="ja"
+                      >
+                        {tr.jp}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#9aa5ba] mt-1 leading-snug">{tr.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Advanced Custom Controls (Collapsible, Zero Truncated Cards!) */}
+          {customOptionsExpanded && (
+            <>
           {/* 2. Rounds & 3. Choice Density */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
@@ -2247,7 +3075,7 @@ export function Mode1Arena({
                 <span>Select-All Multi-Meaning Rounds</span>
               </label>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {focusOptions.map((f) => {
                 const active = config.focusMode === f.id;
                 return (
@@ -2278,27 +3106,157 @@ export function Mode1Arena({
             </div>
           </div>
 
+          {/* 6. Session Mode: Standard Forge vs. Iron Crucible Survival Lives Mode */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
+                6. Session Format &amp; Adaptive {LUMEN_CURRENCY_NAME} Reserve
+              </span>
+              <span
+                data-testid="setup-adaptive-budget-pill"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-[#38bdf8]/12 border border-[#38bdf8]/40 text-[#bae6fd]"
+              >
+                <LumenIcon className="w-3.5 h-3.5" />
+                <span>
+                  {setupPreviewBudget.startingPoints} {LUMEN_CURRENCY_NAME} · {setupPreviewBudget.calibrationLabel}
+                </span>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-testid="setup-mode-standard"
+                data-sfx="custom"
+                onClick={() => {
+                  playSound('uiClick');
+                  setIsSurvivalMode(false);
+                }}
+                className={`rounded-[10px] border p-3.5 text-left cursor-pointer transition-all ${
+                  !isSurvivalMode
+                    ? isLight
+                      ? 'bg-sky-50 border-sky-400 shadow-sm'
+                      : 'bg-[#38bdf8]/14 border-[#38bdf8]/55'
+                    : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/[0.08]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
+                    <Shield className="w-3.5 h-3.5 text-[#38bdf8]" />
+                    Standard Adaptive Forge
+                  </span>
+                  {!isSurvivalMode && <Check className="w-3.5 h-3.5 text-[#38bdf8]" />}
+                </div>
+                <p className="text-[11px] text-[#9aa5ba] mt-1 leading-snug">
+                  Complete every card with adaptive {LUMEN_CURRENCY_NAME} ({LUMEN_CURRENCY_SYMBOL}), Push-Your-Luck streaks, reusable clues, and optional Upgraded Deep Gemini hints.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                data-testid="setup-mode-survival"
+                data-sfx="custom"
+                onClick={() => {
+                  playSound('uiClick');
+                  setIsSurvivalMode(true);
+                }}
+                className={`rounded-[10px] border p-3.5 text-left cursor-pointer transition-all ${
+                  isSurvivalMode
+                    ? 'bg-[#fb7185]/14 border-[#fb7185]/65 shadow-[0_0_20px_-10px_rgba(251,113,133,0.65)]'
+                    : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/[0.08]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#fda4af]">
+                    <Heart className="w-3.5 h-3.5 fill-current text-[#fb7185]" />
+                    Iron Crucible Survival ({SURVIVAL_STARTING_LIVES} ♥ · ×1.45 XP)
+                  </span>
+                  {isSurvivalMode && <Check className="w-3.5 h-3.5 text-[#fb7185]" />}
+                </div>
+                <p className="text-[11px] text-[#cbd5e1] mt-1 leading-snug">
+                  Wrong taps crack 1 ♥; 0 ♥ ends the run immediately. Four clean solves mend +1 ♥. Unlock 6 exclusive Crucible Badges.
+                </p>
+              </button>
+            </div>
+
+            {/* Adaptive Lumen Calibration Explanation + Unlocked Crucible Badges Strip */}
+            <div className="rounded-[10px] bg-black/40 border border-white/[0.08] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="text-[#a5b0c4]">
+                <strong className="text-[#7dd3fc]">Ai.ri {LUMEN_CURRENCY_NAME} Calibration ({setupPreviewBudget.factorSummary}):</strong>{' '}
+                {setupPreviewBudget.calibrationNote}
+              </span>
+              {unlockedCrucibleBadges.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-mono text-[#fda4af]">
+                    {survivalClears} clear{survivalClears === 1 ? '' : 's'} ·
+                  </span>
+                  {unlockedCrucibleBadges.slice(0, 4).map((bId) => {
+                    const meta = CRUCIBLE_BADGES[bId as CrucibleBadgeId];
+                    if (!meta) return null;
+                    return (
+                      <span
+                        key={bId}
+                        title={meta.description}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-mono border"
+                        style={{
+                          borderColor: `${meta.accentHex}55`,
+                          backgroundColor: `${meta.accentHex}16`,
+                          color: meta.accentHex,
+                        }}
+                      >
+                        <Award className="w-2.5 h-2.5" />
+                        {meta.name}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+            </>
+          )}
+
           {/* Launch Bar */}
           <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <img
-                src={getAiriSpriteUrl(activeAiriOutfit, 'idle_deadpan')}
+                src={getAiriSpriteUrl(
+                  activeAiriOutfit,
+                  isSurvivalMode ? 'crucible_stance' : 'idle_deadpan'
+                )}
                 alt={`Ai.ri (${AIRI_OUTFITS[activeAiriOutfit].name})`}
                 className="w-12 h-12 object-contain shrink-0 airi-anim-idle"
               />
               <div className="text-xs font-mono text-[#9aa5ba] space-y-0.5 min-w-0">
                 <div className="truncate">
-                  <strong className="text-white">{stageMeta.title}</strong> · {config.roundCount} rounds ·{' '}
-                  {effectiveChoiceCount} choices · {maxAttempts} attempts/card
+                  <strong className="text-white">{stageMeta.title}</strong> ·{' '}
+                  <span className="text-[#f9a8d4]">
+                    {config.answerTrack === 'hiragana'
+                      ? 'Hiragana かな'
+                      : config.answerTrack === 'dual'
+                        ? 'Dual 英＋かな'
+                        : 'English'}
+                  </span>{' '}
+                  · {config.roundCount} rounds ·{' '}
+                  {effectiveChoiceCount} choices ·{' '}
+                  <span className="inline-flex items-center gap-1 text-[#bae6fd] align-baseline">
+                    <LumenIcon className="w-3 h-3 inline" />
+                    {setupPreviewBudget.startingPoints} {LUMEN_CURRENCY_NAME}
+                  </span>
+                  {isSurvivalMode && <span className="text-[#fb7185]"> · {SURVIVAL_STARTING_LIVES} ♥ Lives</span>}
                 </div>
                 <div className="text-[11px] text-[#7dd3fc] truncate">
-                  Ai.ri ({AIRI_OUTFITS[activeAiriOutfit].shortName}) online · Live compound hints, trap alerts &amp; session archive
+                  Ai.ri ({AIRI_OUTFITS[activeAiriOutfit].shortName}) · Instant offline reactions + Upgraded Deep Gemini hints &amp; Q&amp;A
                 </div>
               </div>
             </div>
 
             <FlameButton
-              text={`Launch ${config.roundCount} Rounds`}
+              text={
+                isSurvivalMode
+                  ? `Enter Crucible (${config.roundCount} · ${SURVIVAL_STARTING_LIVES} ♥)`
+                  : `Launch ${config.roundCount} Rounds`
+              }
               dataStart
               targetId="btn-launch-mode1-custom"
               targetLabel="Launch Mode 1 Button"
@@ -2345,12 +3303,52 @@ export function Mode1Arena({
           </button>
         </div>
 
-        <div className="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-between sm:justify-center gap-2.5 text-xs sm:text-sm text-[#9aa5ba] min-w-0">
+        <div className="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-between sm:justify-center gap-2 text-xs sm:text-sm text-[#9aa5ba] min-w-0 flex-wrap">
           <span className="font-medium text-[#e5eaf4] truncate">{stageMeta.title}</span>
+          {isHiraganaPrompt && (
+            <span
+              data-testid="mode1-hiragana-active-badge"
+              className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[#f472b6]/16 border border-[#f472b6]/45 text-[#f9a8d4] shrink-0"
+            >
+              かな Readings
+            </span>
+          )}
           <span aria-hidden="true" className="hidden sm:inline shrink-0">·</span>
           <span className="font-mono tabular-nums text-white whitespace-nowrap shrink-0">
             {index + 1} / {activeQueue.length}
           </span>
+          {/* Iron Crucible Survival Hearts HUD */}
+          {isSurvivalMode && (
+            <span
+              data-testid="survival-hearts-hud"
+              title={`Iron Crucible Survival: ${survivalLives}/${SURVIVAL_MAX_LIVES} hearts remaining (4 clean solves restores +1 ♥)`}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-[#fb7185]/45 bg-[#fb7185]/12"
+            >
+              {Array.from({ length: SURVIVAL_MAX_LIVES }, (_, i) => {
+                const alive = i < survivalLives;
+                return (
+                  <Heart
+                    key={i}
+                    className={`w-3.5 h-3.5 transition-all ${
+                      alive
+                        ? 'fill-[#fb7185] text-[#fb7185] drop-shadow-[0_0_5px_rgba(251,113,133,0.75)]'
+                        : 'text-[#fb7185]/25 scale-90'
+                    }`}
+                  />
+                );
+              })}
+              {heartPulseNotice && (
+                <span
+                  key={heartPulseNotice.key}
+                  className={`ml-1 text-[10px] font-mono font-bold animate-pop ${
+                    heartPulseNotice.delta > 0 ? 'text-[#6ee7b7]' : 'text-[#fda4af]'
+                  }`}
+                >
+                  {heartPulseNotice.label}
+                </span>
+              )}
+            </span>
+          )}
           {/* Live Attempts Remaining Pips */}
           <span
             title={`${attemptsLeft} of ${maxAttempts} attempts remaining`}
@@ -2380,24 +3378,53 @@ export function Mode1Arena({
 
         <div
           data-testid="session-xp-hud"
-          className="order-2 sm:order-3 flex items-center gap-2.5 font-mono tabular-nums text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
+          className="order-2 sm:order-3 flex items-center gap-2 font-mono tabular-nums text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
         >
+          <span
+            data-testid="hud-insight-points"
+            title={`${LUMEN_CURRENCY_NAME} (${LUMEN_CURRENCY_SYMBOL}) — spendable hint currency (${sessionBudget.calibrationLabel})`}
+            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/45 text-[#bae6fd] text-xs shadow-[0_0_12px_-4px_rgba(56,189,248,0.5)]"
+          >
+            <LumenIcon className="w-3.5 h-3.5" />
+            <span>{insightPoints}</span>
+            <span className="text-[10px] font-normal text-[#7dd3fc]">{LUMEN_CURRENCY_NAME}</span>
+          </span>
           <span className="text-[#9ad8ff]">{totalSessionPoints} pts</span>
           <span className="text-[#f5d076]">+{totalSessionXp} XP</span>
         </div>
       </div>
 
       {/* Slim Metallic / Neon Progress Rail */}
-      <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden mb-4">
+      <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden mb-3.5">
         <div
           className="h-full rounded-full transition-all duration-300 ease-out"
           style={{
             width: `${progressPct}%`,
-            background: `linear-gradient(90deg, #38bdf8, #a855f7, #f472b6)`,
-            boxShadow: '0 0 12px rgba(168, 85, 247, 0.55)',
+            background: isSurvivalMode
+              ? 'linear-gradient(90deg, #fb7185, #f59e0b, #f472b6)'
+              : 'linear-gradient(90deg, #38bdf8, #a855f7, #f472b6)',
+            boxShadow: isSurvivalMode
+              ? '0 0 12px rgba(251, 113, 133, 0.6)'
+              : '0 0 12px rgba(168, 85, 247, 0.55)',
           }}
         />
       </div>
+
+      {/* FRONT-STAGE GOLDEN ACTIVE RECALL FORGE (Promoted right to the top/front when all answers resolve so it is NEVER missed!) */}
+      {resolved && forgeActive && (
+        <div
+          data-testid="front-stage-typing-forge"
+          className="mb-4 animate-pop"
+        >
+          <GoldenTypingBar
+            kanji={currentKanji}
+            progress={currentProgress}
+            dailyStreak={Math.max(1, dailyStreak)}
+            onEntryAccepted={handleForgeAccepted}
+            onDone={() => setForgeActive(false)}
+          />
+        </div>
+      )}
 
       {/* Primary Arena Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -2540,11 +3567,13 @@ export function Mode1Arena({
                 className="relative mt-3 w-full rounded-[14px] py-2.5 px-4 font-[var(--font-display)] font-bold text-sm hover:brightness-110 active:scale-[0.98] flex items-center justify-center gap-2 transition-all cursor-pointer animate-pop border border-[#a5f3fc]/60"
               >
                 <span>
-                  {index + 1 >= activeQueue.length
-                    ? 'Finish Session & View Report'
-                    : forgeActive
-                      ? 'Skip Forge · Next Kanji'
-                      : 'Next Kanji'}
+                  {survivalFallen
+                    ? 'Crucible Fallen · View Report'
+                    : index + 1 >= activeQueue.length
+                      ? 'Finish Session & View Report'
+                      : forgeActive
+                        ? 'Skip Forge · Next Kanji'
+                        : 'Next Kanji'}
                 </span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
                 {!forgeActive && (
@@ -2556,7 +3585,7 @@ export function Mode1Arena({
             )}
           </div>
 
-          {/* Instant Psychometric Feedback, Points, XP & Reading Breakdown (Seamlessly nestled directly under the Kanji Card & Next Kanji!) */}
+          {/* Instant Psychometric Feedback, Points, XP, POS Clarity & Interactive Ask-Ai.ri — Always ABOVE bought clues when round ends! */}
           {resolved && (
             <div
               data-testid="mode1-result-card-panel"
@@ -2618,12 +3647,43 @@ export function Mode1Arena({
                     </div>
                   )}
 
-                  <p className="text-xs text-[#b4bfd2] mt-1 break-words">
-                    Full Meanings:{' '}
-                    <span className="text-white font-medium capitalize">
-                      {currentKanji.allMeanings.join(', ')}
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                    <span className="text-xs text-[#b4bfd2] break-words">
+                      Full Meanings:{' '}
+                      <span className="text-white font-medium capitalize">
+                        {currentKanji.allMeanings.join(', ')}
+                      </span>
                     </span>
-                  </p>
+                    {currentFacet && (
+                      <span
+                        data-testid="mode1-version-coverage-pill"
+                        title={currentFacet.detailNote}
+                        className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono border ${
+                          currentFacet.status === 'balanced'
+                            ? 'bg-[#2ec486]/14 border-[#2ec486]/45 text-[#68e6b0]'
+                            : currentFacet.hasVersionGap
+                              ? 'bg-[#f59e0b]/14 border-[#f59e0b]/45 text-[#fde68a]'
+                              : 'bg-white/[0.04] border-white/[0.10] text-[#9aa5ba]'
+                        }`}
+                      >
+                        {currentFacet.summaryBadge}
+                      </span>
+                    )}
+                    {summarizeTargetPosTags(currentKanji.allMeanings.slice(0, 4), currentKanji).tags.map(
+                      (tag) => {
+                        const meta = POS_TAG_META[tag];
+                        return (
+                          <span
+                            key={tag}
+                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-semibold border ${meta.bgClass} ${meta.borderClass}`}
+                            style={{ color: meta.colorHex }}
+                          >
+                            {meta.tag}
+                          </span>
+                        );
+                      }
+                    )}
+                  </div>
                 </div>
 
                 <button
@@ -2637,11 +3697,75 @@ export function Mode1Arena({
                 </button>
               </div>
 
+              {isHiraganaPrompt && (
+                <div
+                  data-testid="mode1-hiragana-revealed-breakdown"
+                  className="rounded-[12px] bg-[#0a0d16] border border-[#f472b6]/25 px-3 py-2 space-y-1.5"
+                >
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#f9a8d4]">
+                    Tested Japanese Versions ({targetMeanings.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {targetMeanings.map((t) => {
+                      const meta = hiraganaChoiceMeta?.[t];
+                      const wasLocked = lockedCorrectMulti.includes(t) || (!resolved.evaluation.lost && !resolved.evaluation.partialCredit);
+                      return (
+                        <span
+                          key={t}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs ${
+                            wasLocked
+                              ? 'bg-[#2ec486]/12 border-[#2ec486]/40 text-[#d1fae5]'
+                              : 'bg-[#f59e0b]/12 border-[#f59e0b]/40 text-[#fef3c7]'
+                          }`}
+                        >
+                          <span className="font-[var(--font-jp)] font-semibold text-sm" lang="ja">
+                            {meta?.annotatedReading ?? t}
+                          </span>
+                          {meta?.nativeWord && meta.kind === 'word' && (
+                            <span className="font-[var(--font-jp)] text-[11px] opacity-80" lang="ja">
+                              ({meta.nativeWord})
+                            </span>
+                          )}
+                          <span className="text-[9.5px] font-mono uppercase px-1 rounded bg-white/[0.08]">
+                            {meta?.kind ?? 'kana'}
+                          </span>
+                          {meta?.meaningGloss && (
+                            <span className="text-[11px] text-[#cbd5e1]">{meta.meaningGloss}</span>
+                          )}
+                          {isJapaneseSpeechSupported() && (
+                            <button
+                              type="button"
+                              onClick={() => speakJapanese(meta?.nativeWord ?? t)}
+                              title={`Pronounce ${t}`}
+                              className="p-0.5 rounded hover:bg-white/10 text-[#7dd3fc] cursor-pointer"
+                            >
+                              <Volume2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {!forgeActive && (
                 <>
                   <div className="text-xs">
-                    <div className="text-[10px] font-mono uppercase tracking-wider text-[#8994a9] mb-0.5">
-                      Common Readings
+                    <div className="flex items-center justify-between gap-2 mb-0.5">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#8994a9]">
+                        Common Readings
+                      </span>
+                      {isJapaneseSpeechSupported() && unifiedReadings[0] && (
+                        <button
+                          type="button"
+                          onClick={() => speakJapanese(unifiedReadings[0])}
+                          className="inline-flex items-center gap-1 text-[10px] font-mono text-[#7dd3fc] hover:text-white cursor-pointer"
+                        >
+                          <Volume2 className="w-3 h-3" />
+                          <span>Listen</span>
+                        </button>
+                      )}
                     </div>
                     <div className="text-[#eef2f8] font-[var(--font-jp)] leading-snug break-words" lang="ja">
                       {unifiedReadings.length > 0
@@ -2658,8 +3782,18 @@ export function Mode1Arena({
                       >
                         <GlowingEffect targetId="mode1-example-word" targetLabel="Mode 1 · Example Word" />
                         <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                          <span className="text-sm font-[var(--font-jp)] font-semibold text-white" lang="ja">
-                            {ex.word}
+                          <span className="inline-flex items-center gap-1.5 text-sm font-[var(--font-jp)] font-semibold text-white" lang="ja">
+                            <span>{ex.word}</span>
+                            {isJapaneseSpeechSupported() && (
+                              <button
+                                type="button"
+                                onClick={() => speakJapanese(ex.reading)}
+                                title={`Pronounce ${ex.word} (${ex.reading})`}
+                                className="text-[#7dd3fc]/80 hover:text-white cursor-pointer"
+                              >
+                                <Volume2 className="w-3 h-3" />
+                              </button>
+                            )}
                           </span>
                           <span className="text-[11px] text-[#9bb0d4] font-[var(--font-jp)] break-all" lang="ja">
                             {ex.reading}
@@ -2681,8 +3815,45 @@ export function Mode1Arena({
                   />
                 </div>
               )}
+
+              {/* Interactive Post-Card Ask-Ai.ri (Gemini Deep Q&A with Full Live Round Context & Save Favorite!) */}
+              <div className="pt-1">
+                <AiriPostCardAsk
+                  kanji={currentKanji}
+                  progress={currentProgress}
+                  mode2WordMemory={mode2WordMemory}
+                  pointEconomy={buildPointContext()}
+                  savedNotes={savedAiriNotes}
+                  onToggleSaveNote={onToggleSaveNote}
+                  compact
+                  roundSummary={{
+                    mode: isSurvivalMode ? 'Mode 1 Iron Crucible Survival' : 'Mode 1 Kanji Forge',
+                    outcomeLabel: resolved.evaluation.label,
+                    wrongChoices,
+                    hintsUsed: hintsRevealed,
+                    survivalMode: isSurvivalMode,
+                    livesLeft: isSurvivalMode ? survivalLives : undefined,
+                  }}
+                />
+              </div>
             </div>
           )}
+
+          {/* ALL BOUGHT TACTICAL HINTS — Directly below Kanji Card during play, and cleanly below the Result Card once resolved! */}
+          <AiriBoughtHintsTray
+            entries={boughtHints}
+            deepGeminiLoading={deepGeminiLoading}
+            deepModelLabel={formatAiriModelLabel(airiEngineMeta.primaryModel)}
+            kanjiChar={currentKanji.char}
+            kanjiMeaning={currentKanji.meaning}
+            savedNotes={savedAiriNotes}
+            onToggleSaveNote={onToggleSaveNote}
+            onRecallEntry={(entry) => {
+              if (!entry.speech) return;
+              playSound('uiClick');
+              commitOfflineSpeech(entry.speech);
+            }}
+          />
         </div>
 
         {/* Right: Scaled Choices + Live Ai.ri Companion + Golden Forge */}
@@ -2702,15 +3873,23 @@ export function Mode1Arena({
                       className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f5d076] mb-0.5"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Select-All Multi-Meaning Bonus (+48 XP)</span>
+                      <span>
+                        {isHiraganaPrompt
+                          ? 'Select-All Japanese Readings & Words (+48 XP)'
+                          : 'Select-All Multi-Meaning Bonus (+48 XP)'}
+                      </span>
                     </div>
                     <h2 className="font-[var(--font-display)] text-base sm:text-lg font-medium text-white">
-                      Find all {targetMeanings.length} valid meanings of 「{currentKanji.char}」 (one choice at a time)
+                      {isHiraganaPrompt
+                        ? `Find all ${targetMeanings.length} Japanese readings / words of 「${currentKanji.char}」 (one choice at a time)`
+                        : `Find all ${targetMeanings.length} valid meanings of 「${currentKanji.char}」 (one choice at a time)`}
                     </h2>
                   </>
                 ) : (
                   <h2 className="font-[var(--font-display)] text-base sm:text-lg font-medium text-[#e8ecf2]">
-                    Select a valid meaning of this Kanji
+                    {isHiraganaPrompt
+                      ? `Select the Japanese hiragana reading of 「${currentKanji.char}」`
+                      : 'Select a valid meaning of this Kanji'}
                   </h2>
                 )}
               </div>
@@ -2785,9 +3964,39 @@ export function Mode1Arena({
                       isShaking ? 'animate-shake' : ''
                     }`}
                   >
-                    <span className="text-xs sm:text-[13px] font-semibold uppercase tracking-wide leading-snug break-words">
-                      {choice}
-                    </span>
+                    <div className="flex flex-col items-center justify-center min-w-0">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <span
+                          lang={isHiraganaPrompt ? 'ja' : undefined}
+                          className={
+                            isHiraganaPrompt
+                              ? 'font-[var(--font-jp)] text-base sm:text-lg font-medium tracking-wide leading-snug break-words'
+                              : 'text-xs sm:text-[13px] font-semibold uppercase tracking-wide leading-snug break-words'
+                          }
+                        >
+                          {choice}
+                        </span>
+                        {isHiraganaPrompt &&
+                          hiraganaChoiceMeta?.[choice] &&
+                          (config.showKanaKindTags || showAsCorrect || wasMissedTarget || Boolean(resolved)) && (
+                            <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.08] text-[#cbd5e1] shrink-0">
+                              {hiraganaChoiceMeta[choice].kind === 'word'
+                                ? hiraganaChoiceMeta[choice].nativeWord &&
+                                  (showAsCorrect || wasMissedTarget || Boolean(resolved))
+                                  ? hiraganaChoiceMeta[choice].nativeWord
+                                  : '語'
+                                : hiraganaChoiceMeta[choice].kind}
+                            </span>
+                          )}
+                      </div>
+                      {isHiraganaPrompt &&
+                        hiraganaChoiceMeta?.[choice]?.meaningGloss &&
+                        (showAsCorrect || wasMissedTarget) && (
+                          <span className="text-[10.5px] font-normal text-[#cbd5e1]/90 leading-tight mt-0.5 truncate max-w-full">
+                            {hiraganaChoiceMeta[choice].meaningGloss}
+                          </span>
+                        )}
+                    </div>
 
                     {showAsCorrect && (
                       <CheckCircle2 className="w-4 h-4 text-[#68e6b0] shrink-0" aria-label="Correct" />
@@ -2819,7 +4028,9 @@ export function Mode1Arena({
                 <span>
                   {lockedCorrectMulti.length > 0
                     ? `${lockedCorrectMulti.length} of ${targetMeanings.length} locked. Pick the remaining ${targetMeanings.length - lockedCorrectMulti.length}, one click at a time.`
-                    : `Click 1 meaning at a time. Each valid answer locks immediately and Ai.ri reacts to every choice.`}
+                    : isHiraganaPrompt
+                      ? `Click 1 hiragana reading or word at a time. Each valid match locks and reveals its meaning immediately.`
+                      : `Click 1 meaning at a time. Each valid answer locks immediately and Ai.ri reacts to every choice.`}
                 </span>
               </div>
             )}
@@ -2868,9 +4079,11 @@ export function Mode1Arena({
                 >
                   <GlowingEffect targetId="mode1-next-btn" targetLabel="Mode 1 · Next Kanji Button" />
                   <span>
-                    {index + 1 >= activeQueue.length
-                      ? 'Finish & View Report'
-                      : 'Next Kanji'}
+                    {survivalFallen
+                      ? 'Crucible Fallen · Report'
+                      : index + 1 >= activeQueue.length
+                        ? 'Finish & View Report'
+                        : 'Next Kanji'}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
@@ -2902,7 +4115,9 @@ export function Mode1Arena({
                     />
                     {isSelectAll && lockedCorrectMulti.length > 0
                       ? `Finish Partial (${lockedCorrectMulti.length}/${targetMeanings.length})`
-                      : "I Don't Know (0 pts)"}
+                      : isSurvivalMode
+                        ? "I Don't Know (-2 ♥)"
+                        : "I Don't Know (0 pts)"}
                   </button>
                 ) : (
                   <div className="inline-flex items-center gap-1.5 text-xs font-mono text-[#8d98ad]">
@@ -2913,26 +4128,133 @@ export function Mode1Arena({
 
                 <div className="flex items-center gap-2">
                   {hintsAllowed ? (
-                    <button
-                      type="button"
-                      data-sfx="custom"
-                      onClick={handleDirectHint}
-                      disabled={
-                        hintsRevealed >= AIRI_MAX_COACHING_STEPS ||
-                        Boolean(airiThinking?.active && airiThinking?.pendingStep)
-                      }
-                      className="relative squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm text-[#7dd3fc] bg-[#38bdf8]/10 hover:bg-[#38bdf8]/18 disabled:opacity-35 border border-[#38bdf8]/30 whitespace-nowrap cursor-pointer"
-                    >
-                      <GlowingEffect targetId="mode1-hint-btn" targetLabel="Mode 1 · Hint Button" />
-                      <Lightbulb className="w-4 h-4" />
-                      Ai.ri Coach ({hintsRevealed}/{AIRI_MAX_COACHING_STEPS})
-                    </button>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-[#38bdf8]/10 border border-[#38bdf8]/35 text-[#bae6fd]">
+                      <LumenIcon className="w-3.5 h-3.5" />
+                      <span>{insightPoints} {LUMEN_CURRENCY_NAME} ready in Ai.ri Shop ↓</span>
+                    </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-mono border border-[#fb7185]/35 bg-[#fb7185]/10 text-[#fda4af]">
                       <Lock className="w-3 h-3" />
-                      Hard Mode · Hints Locked
+                      Hard Mode · Shop Locked
                     </span>
                   )}
+                </div>
+              </div>
+            )}
+
+            {/* INTERACTIVE PEDAGOGY PANEL 1: STUDY FIRST & RE-QUEUE (+4 ◆) */}
+            {studyFirstOpen && !resolved && (
+              <div
+                data-testid="mode1-study-first-panel"
+                className="mt-4 p-4 rounded-[16px] bg-[#07111a] border border-[#34d399]/45 space-y-3 animate-pop"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#6ee7b7] font-bold">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Study First · Lagged Retrieval (+4 {LUMEN_CURRENCY_NAME})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStudyFirstOpen(false)}
+                    className="text-[11px] font-mono text-[#8f99ad] hover:text-white cursor-pointer"
+                  >
+                    Back to Guessing ✕
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 text-xs">
+                  <div className="text-[#cbd5e1]">
+                    Meanings:{' '}
+                    <span className="text-white font-semibold capitalize">
+                      {currentKanji.allMeanings.join(', ')}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[#9aa5ba]">Readings:</span>
+                    {currentFacet?.canonicalReadings.map((r) => (
+                      <button
+                        key={`${r.kind}-${r.hiragana}`}
+                        type="button"
+                        onClick={() => speakJapanese(r.hiragana)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-[#e2e8f0] font-[var(--font-jp)] cursor-pointer"
+                        lang="ja"
+                      >
+                        <span>{r.annotatedReading ?? r.hiragana}</span>
+                        <span className="text-[9px] font-mono uppercase text-[#7dd3fc]">{r.kind}</span>
+                        {isJapaneseSpeechSupported() && <Volume2 className="w-2.5 h-2.5 text-[#7dd3fc]" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {currentKanji.examples.map((ex, eIdx) => (
+                    <div
+                      key={eIdx}
+                      className="rounded-[10px] bg-black/40 border border-white/[0.08] px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-[var(--font-jp)] text-sm font-semibold text-white" lang="ja">
+                          {ex.word}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => speakJapanese(ex.reading)}
+                          className="inline-flex items-center gap-1 font-[var(--font-jp)] text-[11px] text-[#7dd3fc] hover:text-white cursor-pointer"
+                          lang="ja"
+                        >
+                          <span>{ex.reading}</span>
+                          {isJapaneseSpeechSupported() && <Volume2 className="w-3 h-3" />}
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-[#9aa5ba] mt-0.5">{ex.english}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-[#9aa5ba]">
+                    No penalty or lapse logged — 「{currentKanji.char}」 returns in 3 cards to prove real recall.
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="mode1-confirm-study-first"
+                    data-sfx="custom"
+                    onClick={handleCompleteStudyFirstAndRequeue}
+                    className="squircle-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-[#34d399] text-[#052e16] hover:brightness-110 whitespace-nowrap cursor-pointer"
+                  >
+                    <span>Got It · Re-Queue in 3 Cards (+4 ◆)</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* INTERACTIVE PEDAGOGY PANEL 2: KINESTHETIC TRACE-TO-RECHARGE (+4 ◆) */}
+            {traceChargeOpen && !resolved && !traceChargedOnCard && (
+              <div
+                data-testid="mode1-trace-charge-panel"
+                className="mt-4 p-4 rounded-[16px] bg-[#120f08] border border-[#f5d076]/45 space-y-2.5 animate-pop"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-mono font-bold text-[#fde68a]">
+                    ✎ Trace 「{currentKanji.char}」 ({Math.max(2, Math.min(currentKanji.strokes, Math.ceil(currentKanji.strokes * 0.6)))} strokes) → Earn +4 {LUMEN_CURRENCY_NAME}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTraceChargeOpen(false)}
+                    className="text-[11px] font-mono text-[#a89a7a] hover:text-white cursor-pointer"
+                  >
+                    Close ✕
+                  </button>
+                </div>
+                <div className="flex justify-center">
+                  <StrokePracticePad
+                    kanjiChar={currentKanji.char}
+                    targetStrokes={currentKanji.strokes}
+                    onStrokeStatsChange={handleTraceSparkStrokeChange}
+                    compact
+                  />
                 </div>
               </div>
             )}
@@ -2948,27 +4270,21 @@ export function Mode1Arena({
               >
                 <p className="text-sm text-[#e8ecf2] font-medium mb-3">
                   {isSelectAll && lockedCorrectMulti.length > 0
-                    ? `You already nailed ${lockedCorrectMulti.length} of ${targetMeanings.length} meanings! Ask Ai.ri to coach the rest, or claim proportional Partial Credit now?`
-                    : hintsAllowed && hintsRevealed < AIRI_MAX_COACHING_STEPS
-                      ? 'Ask Ai.ri for another coaching step to keep trying, or reveal the answer as a Loss (0 pts · 0 XP)?'
-                      : 'Reveal the correct meaning and log this round as a Loss (0 pts · 0 XP)?'}
+                    ? `You already nailed ${lockedCorrectMulti.length} of ${targetMeanings.length} ${isHiraganaPrompt ? 'Japanese readings' : 'meanings'}. Spend ${LUMEN_CURRENCY_NAME} on an Ai.ri clue to finish the rest, or claim Partial Credit now?`
+                    : hintsAllowed && insightPoints >= 2
+                      ? `Spend ${LUMEN_CURRENCY_NAME} on an Ai.ri clue to keep trying, or reveal the answer as a Loss (0 pts · 0 XP)?`
+                      : `Reveal the correct ${isHiraganaPrompt ? 'Japanese reading' : 'meaning'} and log this round as a Loss (0 pts · 0 XP)?`}
                 </p>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {hintsAllowed && hintsRevealed < AIRI_MAX_COACHING_STEPS && (
+                  {hintsAllowed && insightPoints >= 2 && (
                     <button
                       type="button"
                       data-sfx="custom"
                       onClick={handleTakeHintFromPrompt}
                       className="squircle-btn inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-[#38bdf8] text-[#061018] hover:brightness-110 whitespace-nowrap cursor-pointer"
                     >
-                      <Lightbulb className="w-4 h-4" />
-                      {getNextCoachingPromptLabel(
-                        hintsRevealed,
-                        isSelectAll,
-                        lockedCorrectMulti.length,
-                        targetMeanings.length,
-                        attemptsLeft
-                      )}
+                      <LumenIcon className="w-4 h-4" />
+                      Buy Next Tactical Clue
                     </button>
                   )}
                   <button
@@ -2991,7 +4307,7 @@ export function Mode1Arena({
             )}
           </div>
 
-          {/* LIVE PROJECT AI.RI 2.0 CONVERSATIONAL COMPANION & 4-STEP PERSONALIZED COACHING */}
+          {/* LIVE PROJECT AI.RI 3.0 — INSTANT OFFLINE DEFAULT + DYNAMIC TACTICAL INSIGHT SHOP & UPGRADED GEMINI */}
           {(airiSpeech || airiThinking?.active) && (
             <AiriCompanion
               outfit={activeAiriOutfit}
@@ -2999,49 +4315,40 @@ export function Mode1Arena({
               speech={airiSpeech}
               thinking={airiThinking}
               reactionNonce={airiNonce}
-              coachingNotes={coachingNotes}
               knowledgeBadge={currentKnowledge?.knowledgeBadge}
-              nextPromptLabel={getNextCoachingPromptLabel(
-                hintsRevealed,
-                isSelectAll,
-                lockedCorrectMulti.length,
-                targetMeanings.length,
-                attemptsLeft
-              )}
-              maxHints={AIRI_MAX_COACHING_STEPS}
               hintsAllowed={hintsAllowed}
-              canRequestHint={!resolved && hintsAllowed && hintsRevealed < AIRI_MAX_COACHING_STEPS}
-              onRequestHint={handleDirectHint}
-              canEliminateNoise={canEliminateNoise}
-              onEliminateNoise={handleEliminateNoise}
-              eliminatedCount={airiEliminatedChoices.length}
-              onRecallNote={(note) => {
-                hintAbortRef.current?.abort();
-                airiReqSeqRef.current += 1;
-                pendingTurnRef.current = null;
-                setAiriThinking(null);
-                setAiriSpeech(note.speech);
-                setAiriNonce((n) => n + 1);
-              }}
               attemptsLeft={attemptsLeft}
               hasAttemptedOnce={hasAttemptedOnce}
               resolved={Boolean(resolved)}
               sessionCount={sessionCount}
               onOpenSessionHistory={onOpenSessionHistory}
               engineMeta={airiEngineMeta}
-              responseMode={airiResponseMode}
-              onToggleResponseMode={handleToggleAiriResponseMode}
-            />
-          )}
-
-          {/* GOLDEN ACTIVE RECALL FORGE */}
-          {resolved && forgeActive && (
-            <GoldenTypingBar
-              kanji={currentKanji}
-              progress={currentProgress}
-              dailyStreak={Math.max(1, dailyStreak)}
-              onEntryAccepted={handleForgeAccepted}
-              onDone={() => setForgeActive(false)}
+              shopMode
+              hideInlineNotes
+              insightPoints={insightPoints}
+              pointDeltaBanner={pointDeltaBanner}
+              actionUseCounts={actionUseCounts}
+              onBuyShopAction={handleBuyShopAction}
+              canRuleOutDecoys={canEliminateNoise}
+              deepGeminiAvailable={airiEngineMeta.serverConfigured}
+              deepGeminiLoading={deepGeminiLoading}
+              boughtHintsCountOnCard={boughtHints.length}
+              autoDecoyBonusUsed={autoDecoyBonusUsed}
+              isHiraganaPrompt={isHiraganaPrompt}
+              freeFirstClueAvailable={freeFirstClueAvailable}
+              canStudyFirst={canStudyFirst}
+              onOpenStudyFirst={() => {
+                playSound('uiClick');
+                setTraceChargeOpen(false);
+                setStudyFirstOpen((v) => !v);
+              }}
+              canTraceCharge={canTraceCharge}
+              traceChargeOpen={traceChargeOpen}
+              onToggleTraceCharge={() => {
+                playSound('uiClick');
+                setStudyFirstOpen(false);
+                setTraceChargeOpen((v) => !v);
+              }}
             />
           )}
         </div>

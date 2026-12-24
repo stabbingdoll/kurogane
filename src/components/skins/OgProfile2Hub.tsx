@@ -18,7 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ALL_STARTER_WORDS } from '../../data/characterWorlds/characterWorlds';
-import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../../data/kanjiCatalog';
+import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../../data/kanjiCatalog';
 import { evaluateLiveKanjiAura2 } from '../../engine/aura2Engine';
 import { CONDENSED_ESSENCE_ORDER } from '../../engine/auraEssencePrototype';
 import { useColorMode } from '../../engine/colorMode';
@@ -69,7 +69,7 @@ interface OgProfile2HubProps {
   onStartMode: (stage: StageNumber, mode: GameMode, roundCount: number) => void;
   onOpenMode2Workspace: (initialTab: Mode2WorkspaceTab) => void;
   onStartSpecialized: () => void;
-  onOpenCodex: (focusChar?: string | null, initialTab?: 'kanji' | 'lexicon') => void;
+  onOpenCodex: (focusChar?: string | null, initialTab?: 'kanji' | 'lexicon', stageFilter?: StageNumber | 0) => void;
   onOpenAuraShowcase: () => void;
   onOpenSessionHistory?: () => void;
   onPreviewRankUp?: (fromProfile: MasteryRankProfile, toProfile: MasteryRankProfile) => void;
@@ -209,7 +209,7 @@ export function OgProfile2Hub({
         mastered: number;
       }
     >;
-    ([1, 2, 3, 4, 5] as StageNumber[]).forEach((st) => {
+    STAGE_ORDER.forEach((st) => {
       const list = KANJI_BY_STAGE[st];
       let seen = 0;
       let acquainted = 0;
@@ -413,13 +413,21 @@ export function OgProfile2Hub({
 
       {/* Main Split Workspace: Stage Selector (Left) + Stage Mode Deck (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Left: 5 Freely Selectable Difficulty Stages */}
-        <div className="lg:col-span-5 flex flex-col gap-2.5" role="tablist" aria-label="Difficulty stages">
-          <div className="text-xs text-[#8f99ad]">
-            Choose any difficulty stage freely ({ALL_KANJI.length.toLocaleString()} Kanji total)
+        {/* Left: 6 Balanced Official Jōyō Stages + ★ Frontier Bonus */}
+        <div className="lg:col-span-5 flex flex-col gap-2" role="tablist" aria-label="Difficulty stages">
+          <div className="flex items-center justify-between gap-2 text-xs text-[#8f99ad]">
+            <span>Choose any stage ({ALL_KANJI.length.toLocaleString()} Kanji · 6 Jōyō + ★ Frontier)</span>
+            <button
+              type="button"
+              data-testid="profile2-browse-stage-kanji"
+              onClick={() => onOpenCodex(null, 'kanji', selectedStage)}
+              className="text-[11px] font-mono text-[#7dd3fc] hover:text-white hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Browse {STAGE_METADATA[selectedStage].shortCode} Kanji ↗
+            </button>
           </div>
 
-          {([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
+          {STAGE_ORDER.map((st) => {
             const meta = STAGE_METADATA[st];
             const stats = stageStats[st];
             const isSelected = selectedStage === st;

@@ -688,6 +688,155 @@ export const AIRI_CURATED_KANJI_COACHING: Record<string, AiriCuratedKanjiCoachin
       peaceful: 'Calm and untroubled, letting your shoulders relax.',
     },
   },
+  // === High-Frequency Official Jōyō Essentials (Everyday Literacy Coverage) ===
+  '合': {
+    scene: 'Two puzzle pieces sliding together with a soft click, or two friends arriving at the station gate at the exact same minute.',
+    wordStory: 'Shows up constantly in 「試合」 (しあい, match) and 「都合」 (つごう, convenience), whenever parts come together cleanly.',
+  },
+  '代': {
+    scene: 'Passing the baton to the next runner, or swapping one ticket for another when someone steps in for you.',
+    wordStory: 'Heard daily in 「時代」 (じだい, historical era) and 「代わり」 (かわり, taking someone else’s place).',
+  },
+  '氏': {
+    scene: 'The printed placard beside a front door or the formal surname written on an official envelope.',
+    wordStory: 'You hear it in 「彼氏」 (かれし, boyfriend) and 「氏名」 (しめい, full legal name).',
+  },
+  '調': {
+    scene: 'Checking every dial on a soundboard before a show, or flipping through files until the facts line up.',
+    wordStory: 'Anchors 「調べる」 (しらべる, to check into) and 「体調」 (たいちょう, physical condition).',
+  },
+  '用': {
+    scene: 'Picking the right tool off the workbench for an errand that actually needs doing today.',
+    wordStory: 'Used everywhere in 「用意」 (ようい, preparation) and 「利用」 (りよう, putting something to practical service).',
+  },
+  '期': {
+    scene: 'Circling a stretch of weeks on a school calendar, from opening day straight to final exams.',
+    wordStory: 'Lives inside 「学期」 (がっき, school term) and 「期待」 (きたい, looking forward to an outcome).',
+  },
+  '公': {
+    scene: 'A sunlit neighborhood park where anyone can sit on a bench without a membership card.',
+    wordStory: 'Heard constantly in 「公園」 (こうえん, city park) and 「公式」 (こうしき, official release).',
+  },
+  '野': {
+    scene: 'Wide open green turf stretching past the edge of town, whether a ballpark diamond or sunlit farmland.',
+    wordStory: 'Anchors 「野菜」 (やさい, fresh produce) and 「野球」 (やきゅう, baseball).',
+  },
+  '取': {
+    scene: 'Reaching across a counter to pick up your parcel, or grabbing a quick note before you forget it.',
+    wordStory: 'Everyday staple in 「取る」 (とる, to grab or pick up) and 「取引」 (とりひき, business deal).',
+  },
+  '以': {
+    scene: 'Drawing a crisp line on a timeline and pointing strictly to everything before or after that mark.',
+    wordStory: 'Shows up constantly in 「以前」 (いぜん, earlier on) and 「以上」 (いじょう, at least or above).',
+  },
+  '午': {
+    scene: 'The sun sitting directly overhead at twelve sharp, splitting the clock cleanly into morning and later.',
+    wordStory: 'Printed on every timetable in 「午前」 (ごぜん, AM) and 「午後」 (ごご, PM).',
+  },
+  '原': {
+    scene: 'Tracing a river all the way back to its untouched headwaters, or walking across a wide unplowed meadow.',
+    wordStory: 'Lives in 「原因」 (げんいん, root cause) and 「高原」 (こうげん, highland plateau).',
+  },
+  '交': {
+    scene: 'Two busy avenues meeting at a crosswalk, or people trading greetings and ideas back and forth.',
+    wordStory: 'You see it on every street sign in 「交差点」 (こうさてん, intersection) and 「交通」 (こうつう, traffic).',
+  },
+  '昨': {
+    scene: 'Flipping your desk calendar back by one single sheet to what happened twenty-four hours ago.',
+    wordStory: 'Used daily in 「昨日」 (きのう, the day before today) and 「昨年」 (さくねん, last year).',
+  },
+  '増': {
+    scene: 'Watching a modest stack of coins or unread messages quietly grow taller week by week.',
+    wordStory: 'Shows up in 「増える」 (ふえる, to go up in number) and 「増加」 (ぞうか, steady rise).',
+  },
+  '減': {
+    scene: 'Watching your phone battery bar or rainwater puddle slowly shrink down toward empty.',
+    wordStory: 'Paired against 「増」 in 「減る」 (へる, to drop down) and 「減速」 (げんそく, slowing down).',
+  },
+  '私': {
+    scene: 'A quiet hand resting over your own chest, or a notebook tucked strictly out of public view.',
+    wordStory: 'One of the first words learners speak: 「私」 (わたし) and 「私立」 (しりつ, non-public academy).',
+  },
+  '住': {
+    scene: 'Hanging your coat inside the apartment where your mail arrives and your lights turn on every evening.',
+    wordStory: 'Heard in 「住所」 (じゅうしょ, street address) and 「住む」 (すむ, making a place your home).',
+  },
+  '曜': {
+    scene: 'The seven rotating labels printed across the top row of every weekly planner.',
+    wordStory: 'Appears seven times a week in 「月曜日」 (げつようび, Monday) through 「日曜日」 (にちようび, Sunday).',
+  },
+  '緑': {
+    scene: 'Fresh spring leaves catching sunlight over a park path, or the calm emerald tint of steeped sencha.',
+    wordStory: 'Read 「みどり」 (midori) on traffic lights and 「新緑」 (しんりょく, fresh young foliage).',
+  },
+  '黄': {
+    scene: 'Autumn ginkgo leaves carpeting a Tokyo sidewalk, or the bright caution stripe along a train platform.',
+    wordStory: 'Heard in 「黄色」 (きいろ, sunny hue) and 「黄金」 (おうごん, gleaming precious tone).',
+  },
+  '歯': {
+    scene: 'What you brush twice a day in front of the bathroom mirror, or the interlocking notches on a clockwork gear.',
+    wordStory: 'Read 「は」 (ha) in 「歯医者」 (はいしゃ, dentist) and 「歯車」 (はぐるま, cogwheel).',
+  },
+  '泳': {
+    scene: 'Gliding forward through cool blue pool lanes with steady strokes and rhythmic breaths.',
+    wordStory: 'Shows up in 「泳ぐ」 (およぐ, moving through water) and 「水泳」 (すいえい, pool sports).',
+  },
+  '他': {
+    scene: 'Looking past your own chair toward everyone else sitting in the next aisle over.',
+    wordStory: 'Heard daily in 「他人」 (たにん, someone outside your circle) and 「その他」 (そのた, the rest).',
+  },
+  '妻': {
+    scene: 'The partner standing beside a spouse in a wedding photo or sharing the evening table at home.',
+    wordStory: 'Read 「つま」 (tsuma) in 「夫婦」 / 「夫妻」 (ふさい, married couple).',
+  },
+  '若': {
+    scene: 'High-school sneakers sprinting up station stairs, full of early-chapter energy and years still ahead.',
+    wordStory: 'Used constantly in 「若い」 (わかい, early in life) and 「若者」 (わかもの, college-age crowd).',
+  },
+  '皆': {
+    scene: 'Scanning a full homeroom where every single seat is occupied and nobody got left out.',
+    wordStory: 'Heard in almost every polite greeting: 「皆さん」 (みなさん) and 「皆様」 (みなさま).',
+  },
+  '晩': {
+    scene: 'Streetlamps flickering on right after dusk as commuters head home for a hot dinner.',
+    wordStory: 'Used nightly in 「今晩」 (こんばん, tonight) and 「晩ご飯」 (ばんごはん, evening meal).',
+  },
+  '税': {
+    scene: 'That small extra percentage tacked onto the bottom line of every convenience store receipt.',
+    wordStory: 'Printed on every price tag in 「消費税」 (しょうひぜい, sales levy) and 「税込」 (ぜいこみ).',
+  },
+  '職': {
+    scene: 'Clocks punching in at nine AM, uniforms, and the career path written on a resume.',
+    wordStory: 'Heard constantly in 「就職」 (しゅうしょく, landing a career) and 「転職」 (てんしょく, switching careers).',
+  },
+  '費': {
+    scene: 'Opening your monthly budget sheet to see where your Yen quietly flowed out for transit and meals.',
+    wordStory: 'Shows up in 「消費」 (しょうひ, consumption) and 「交通費」 (こうつうひ, transit allowance).',
+  },
+  '歳': {
+    scene: 'Adding one more candle to a birthday cake as another year turns cleanly on the calendar.',
+    wordStory: 'Used for counting birthdays in 「二十歳」 (はたち, turning twenty) and 「お歳暮」 (おせいぼ).',
+  },
+  '求': {
+    scene: 'Reaching out steadily toward a goal you refuse to let go of, or posting a help-wanted sign in a shop window.',
+    wordStory: 'Heard in 「求める」 (もとめる, to seek after) and 「求人」 (きゅうじん, hiring notice).',
+  },
+  '側': {
+    scene: 'Standing cleanly on the left or right flank of a hallway rather than blocking the middle lane.',
+    wordStory: 'Seen on every escalator sign: 「右側」 (みぎがわ) and 「左側」 (ひだりがわ).',
+  },
+  '英': {
+    scene: 'A foreign-language textbook on a school desk, or a standout figure admired across stories.',
+    wordStory: 'Every student knows 「英語」 (えいご, language class) and 「英雄」 (えいゆう, legendary champion).',
+  },
+  '糸': {
+    scene: 'A thin spun strand pulled smoothly through the eye of a sewing needle.',
+    wordStory: 'Read 「いと」 (ito) in 「毛糸」 (けいと, knitting yarn) and 「赤い糸」 (あかいいと, fated string).',
+  },
+  '貝': {
+    scene: 'Picking up a smooth spiral shell along wet tidewater sand after a wave pulls back.',
+    wordStory: 'Read 「かい」 (kai) in 「貝殻」 (かいがら, sea shell) and 「二枚貝」 (にまいがい, clam).',
+  },
 };
 
 // =============================================================================
@@ -731,7 +880,7 @@ export function getMode2SceneForKanji(char: string): Mode2BridgedScene | null {
 }
 
 // =============================================================================
-// DEDUCTIVE CONCEPT SYNTHESIZER FOR ALL 1,410 KANJI (WORD-BOUNDARY VERIFIED!)
+// DEDUCTIVE CONCEPT SYNTHESIZER FOR ALL 2,227 KANJI (WORD-BOUNDARY VERIFIED!)
 // Uses `airiSemantics.ts` strict \b...\b concept families so substring misfires
 // (like "ally" -> "all", "heart" -> "art", "sword" -> "word", "great" -> "eat")
 // are mathematically impossible across the entire catalog.

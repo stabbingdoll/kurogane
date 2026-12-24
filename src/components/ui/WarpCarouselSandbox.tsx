@@ -84,6 +84,8 @@ const STAGE_ROMAN: Record<StageNumber, string> = {
   3: 'III',
   4: 'IV',
   5: 'V',
+  6: 'VI',
+  7: '★F',
 };
 
 function kanjiToWarpCard(
@@ -188,7 +190,7 @@ export const WarpCarouselSandbox: React.FC<WarpCarouselSandboxProps> = ({
         mesh: WARP_CAROUSEL_CARDS[0].mesh,
       },
       {
-        title: 'Kanji Acquainted\nof 1,410 catalog',
+        title: `Kanji Acquainted\nof ${ALL_KANJI.length.toLocaleString()} catalog`,
         value: String(snap.acquaintedCount),
         unit: `/${snap.seenCount}`,
         footer: `${snap.masteredCount} mastered · ${snap.strugglingCount} rescue`,

@@ -1,10 +1,14 @@
 import { ReactNode, useEffect, useState } from 'react';
 import {
+  Bookmark,
+  BookOpen,
   ChevronDown,
   ChevronUp,
+  Compass,
   Cpu,
   EyeOff,
   History,
+  Layers,
   Lock,
   MessageCircle,
   Shirt,
@@ -22,6 +26,14 @@ import {
   getAiriSpriteUrl,
 } from '../../engine/airiFormula';
 import {
+  AIRI_SHOP_ACTIONS,
+  type AiriShopActionId,
+  LUMEN_CURRENCY_NAME,
+  LUMEN_CURRENCY_SYMBOL,
+  type MeaningPosTag,
+  POS_TAG_META,
+} from '../../engine/airi/airiTacticalEconomy';
+import {
   type AiriEngineMeta,
   type AiriResponseMode,
   type AiriThinkingState,
@@ -29,15 +41,16 @@ import {
 } from '../../engine/airi/airiModelMeta';
 import { useColorMode } from '../../engine/colorMode';
 import { playSound } from '../../engine/soundEngine';
-import { AiriMoodId, AiriOutfitId } from '../../types/kanji';
+import { AiriMoodId, AiriOutfitId, SavedAiriNote } from '../../types/kanji';
 import GlowingEffect from './GlowingEffect';
+import { LumenIcon } from './LumenIcon';
 
 /**
  * Highlights inline Japanese kanji/kana runs cleanly (e.g. 「内」, 「金属」, うわさ)
  * with tight baseline alignment and subtle contrast chips so punctuation never drifts
  * or creates awkward vertical gaps when the Kanji Size Boost slider is active.
  */
-function renderWithBoostedKanji(text: string): ReactNode {
+export function renderWithBoostedKanji(text: string): ReactNode {
   const parts = text.split(/(「[^」]+」|[\u3040-\u30ff\u4e00-\u9faf\u3400-\u4dbf]+)/g);
   return parts.map((part, i) => {
     if (!part) return null;
@@ -68,19 +81,232 @@ export interface AiriCoachingNoteItem {
   speech: AiriSpeechPacket;
 }
 
+export interface AiriBoughtHintEntry {
+  id: string;
+  actionId?: AiriShopActionId;
+  badgeLabel: string;
+  text: string;
+  speech?: AiriSpeechPacket;
+  posTags?: MeaningPosTag[];
+  costPaid?: number;
+  isGeminiDeep?: boolean;
+  isBonusAutoElim?: boolean;
+  modelLabel?: string;
+  compoundChip?: { word: string; reading: string };
+}
+
+interface AiriBoughtHintsTrayProps {
+  entries: AiriBoughtHintEntry[];
+  deepGeminiLoading?: boolean;
+  deepModelLabel?: string;
+  onRecallEntry?: (entry: AiriBoughtHintEntry) => void;
+  kanjiChar?: string;
+  kanjiMeaning?: string;
+  savedNotes?: SavedAiriNote[];
+  onToggleSaveNote?: (
+    note: Omit<SavedAiriNote, 'id' | 'savedAt'> & { id?: string }
+  ) => void;
+}
+
+/**
+ * Standalone Bought Hints Tray positioned directly BELOW the Kanji Card
+ * in Mode 1 so bought insights, Part-of-Speech pills, and Upgraded Deep Gemini
+ * clues fill the space under the card cleanly without crowding Ai.ri's panel.
+ */
+export function AiriBoughtHintsTray({
+  entries,
+  deepGeminiLoading = false,
+  deepModelLabel = 'Gemini Deep',
+  onRecallEntry,
+  kanjiChar,
+  kanjiMeaning,
+  savedNotes = [],
+  onToggleSaveNote,
+}: AiriBoughtHintsTrayProps) {
+  if (entries.length === 0 && !deepGeminiLoading) return null;
+
+  return (
+    <div
+      data-testid="airi-bought-hints-below-card"
+      className="relative squircle-panel p-3.5 bg-[#06080f]/95 border border-[#38bdf8]/24 space-y-2.5 animate-fade-up"
+    >
+      <GlowingEffect targetId="mode1-bought-hints-tray" targetLabel="Mode 1 · Bought Hints Tray" />
+      <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.14em] text-[#7dd3fc]">
+        <span className="inline-flex items-center gap-1.5">
+          <Sparkles className="w-3 h-3" />
+          Bought Tactical Hints ({entries.length})
+        </span>
+        {entries.some((e) => e.isGeminiDeep) && (
+          <span className="px-1.5 py-0.5 rounded-full bg-[#a855f7]/15 border border-[#c084fc]/40 text-[#e9d5ff] text-[9px]">
+            ✦ Deep Gemini Active
+          </span>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        {entries.map((entry) => (
+          <div
+            key={entry.id}
+            data-testid={`bought-hint-item-${entry.actionId ?? entry.id}`}
+            onClick={() => onRecallEntry?.(entry)}
+            className={`rounded-[11px] border px-3 py-2.5 space-y-1.5 transition-colors ${
+              onRecallEntry ? 'cursor-pointer hover:border-[#38bdf8]/45' : ''
+            } ${
+              entry.isGeminiDeep
+                ? 'border-[#c084fc]/40 bg-[#120b1f]/80 shadow-[0_0_20px_-12px_rgba(168,85,247,0.55)]'
+                : entry.isBonusAutoElim
+                  ? 'border-[#34d399]/35 bg-[#071813]/75'
+                  : 'border-white/[0.08] bg-white/[0.025]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border font-semibold ${
+                    entry.isGeminiDeep
+                      ? 'bg-[#a855f7]/18 border-[#c084fc]/45 text-[#f3e8ff]'
+                      : entry.isBonusAutoElim
+                        ? 'bg-[#34d399]/15 border-[#34d399]/40 text-[#6ee7b7]'
+                        : 'bg-[#38bdf8]/12 border-[#38bdf8]/28 text-[#7dd3fc]'
+                  }`}
+                >
+                  {entry.isGeminiDeep && <Sparkles className="w-2.5 h-2.5" />}
+                  {entry.badgeLabel}
+                  {typeof entry.costPaid === 'number' && entry.costPaid > 0
+                    ? ` · ${entry.costPaid}${LUMEN_CURRENCY_SYMBOL}`
+                    : entry.isBonusAutoElim
+                      ? ' · FREE BONUS'
+                      : ''}
+                </span>
+                {entry.modelLabel && (
+                  <span className="text-[9px] font-mono text-[#c4b5fd] opacity-90">
+                    {entry.modelLabel}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {entry.compoundChip && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-white/[0.06] border border-white/[0.10] text-[11px] font-[var(--font-jp)] text-white"
+                    lang="ja"
+                  >
+                    <span className="font-semibold">{entry.compoundChip.word}</span>
+                    {entry.compoundChip.reading && (
+                      <span className="text-[#7dd3fc] text-[10px]">{entry.compoundChip.reading}</span>
+                    )}
+                  </span>
+                )}
+                {onToggleSaveNote && kanjiChar && (entry.isGeminiDeep || entry.actionId === 'scene_clue' || entry.actionId === 'word_sound') && (() => {
+                  const isSaved = savedNotes.some(
+                    (n) => n.char === kanjiChar && n.text.trim() === entry.text.trim()
+                  );
+                  return (
+                    <button
+                      type="button"
+                      data-testid={`bought-hint-save-${entry.actionId ?? entry.id}`}
+                      data-sfx="custom"
+                      aria-pressed={isSaved}
+                      title={
+                        isSaved
+                          ? 'Saved to Kanji Codex (click to remove)'
+                          : 'Bookmark this hint to review later in Kanji Codex'
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        playSound(isSaved ? 'uiClick' : 'choiceSelect');
+                        onToggleSaveNote({
+                          char: kanjiChar,
+                          meaning: kanjiMeaning || '',
+                          kind: 'deep_hint',
+                          jpLead: entry.speech?.jpLead || '……確認済み。',
+                          text: entry.text,
+                          modelLabel: entry.modelLabel || entry.badgeLabel,
+                        });
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-mono font-semibold border transition-colors cursor-pointer ${
+                        isSaved
+                          ? 'bg-[#f5d076]/20 border-[#f5d076]/55 text-[#fde68a]'
+                          : 'bg-white/[0.05] hover:bg-[#f5d076]/15 border-white/[0.12] hover:border-[#f5d076]/45 text-[#cbd5e1] hover:text-[#fde68a]'
+                      }`}
+                    >
+                      <Bookmark className={`w-2.5 h-2.5 ${isSaved ? 'fill-current' : ''}`} />
+                      <span>{isSaved ? 'Saved' : 'Save'}</span>
+                    </button>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {entry.posTags && entry.posTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                {entry.posTags.map((tag) => {
+                  const meta = POS_TAG_META[tag];
+                  return (
+                    <span
+                      key={tag}
+                      data-testid={`pos-tag-${tag.toLowerCase()}`}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${meta.bgClass} ${meta.borderClass}`}
+                      style={{ color: meta.colorHex }}
+                    >
+                      {meta.shortLabel}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            <p className="text-xs leading-[1.65] text-[#dce3f0] break-words">
+              {renderWithBoostedKanji(entry.text)}
+            </p>
+          </div>
+        ))}
+
+        {deepGeminiLoading && (
+          <div
+            data-testid="bought-hint-deep-gemini-loading"
+            className="rounded-[11px] border border-[#c084fc]/40 bg-[#120b1f]/85 px-3 py-2.5 space-y-2 animate-fade-up"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#a855f7]/20 border border-[#c084fc]/45 text-[#f3e8ff] font-semibold">
+                <Sparkles className="w-2.5 h-2.5 animate-pulse" />
+                Upgraded Gemini Hint · {deepModelLabel}
+              </span>
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                <span className="airi-think-dot" />
+                <span className="airi-think-dot" />
+                <span className="airi-think-dot" />
+              </span>
+            </div>
+            <p className="text-[11px] text-[#c4b5fd]">
+              Deep-thinking module analyzing your board, choices, and history...
+            </p>
+            <div className="space-y-1.5" aria-hidden="true">
+              <div className="h-2 w-[90%] rounded-full airi-shimmer-bar" />
+              <div className="h-2 w-[66%] rounded-full airi-shimmer-bar" />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface AiriCompanionProps {
   outfit: AiriOutfitId;
   onSelectOutfit: (outfit: AiriOutfitId) => void;
   speech: AiriSpeechPacket | null;
   thinking?: AiriThinkingState | null;
   reactionNonce: number;
-  coachingNotes: AiriCoachingNoteItem[];
+  coachingNotes?: AiriCoachingNoteItem[];
   knowledgeBadge?: string;
-  nextPromptLabel: string;
+  nextPromptLabel?: string;
   maxHints?: number;
-  hintsAllowed: boolean;
-  canRequestHint: boolean;
-  onRequestHint: () => void;
+  hintsAllowed?: boolean;
+  canRequestHint?: boolean;
+  onRequestHint?: () => void;
   canEliminateNoise?: boolean;
   onEliminateNoise?: () => void;
   eliminatedCount?: number;
@@ -93,6 +319,30 @@ interface AiriCompanionProps {
   engineMeta?: AiriEngineMeta;
   responseMode?: AiriResponseMode;
   onToggleResponseMode?: () => void;
+  /** Dynamic Tactical Lumen Shop Mode (reusable hints, replaces linear 1-4 hints in Mode 1!) */
+  shopMode?: boolean;
+  insightPoints?: number;
+  pointDeltaBanner?: { delta: number; label: string; key: number } | null;
+  actionUseCounts?: Partial<Record<AiriShopActionId, number>>;
+  onBuyShopAction?: (actionId: AiriShopActionId) => void;
+  canRuleOutDecoys?: boolean;
+  deepGeminiAvailable?: boolean;
+  deepGeminiLoading?: boolean;
+  hideInlineNotes?: boolean;
+  boughtHintsCountOnCard?: number;
+  autoDecoyBonusUsed?: boolean;
+  /** Tailors shop labels & costs for Hiragana boards + FREE first-contact clue + interactive Study Sparks! */
+  isHiraganaPrompt?: boolean;
+  freeFirstClueAvailable?: boolean;
+  canStudyFirst?: boolean;
+  onOpenStudyFirst?: () => void;
+  canTraceCharge?: boolean;
+  traceChargeOpen?: boolean;
+  onToggleTraceCharge?: () => void;
+  /** Compact optional Upgraded Deep Gemini button for arenas without full shop (Mode 3 / Rescue) */
+  onRequestSimpleDeepHint?: () => void;
+  simpleDeepHintLabel?: string;
+  simpleDeepHintDisabled?: boolean;
 }
 
 export function AiriCompanion({
@@ -101,12 +351,12 @@ export function AiriCompanion({
   speech,
   thinking = null,
   reactionNonce,
-  coachingNotes,
+  coachingNotes = [],
   knowledgeBadge,
-  nextPromptLabel,
+  nextPromptLabel = 'Ask Ai.ri',
   maxHints = AIRI_MAX_COACHING_STEPS,
-  hintsAllowed,
-  canRequestHint,
+  hintsAllowed = true,
+  canRequestHint = false,
   onRequestHint,
   canEliminateNoise = false,
   onEliminateNoise,
@@ -118,8 +368,29 @@ export function AiriCompanion({
   sessionCount = 0,
   onOpenSessionHistory,
   engineMeta,
-  responseMode = 'gemini',
+  responseMode = 'offline',
   onToggleResponseMode,
+  shopMode = false,
+  insightPoints = 0,
+  pointDeltaBanner = null,
+  actionUseCounts = {},
+  onBuyShopAction,
+  canRuleOutDecoys = false,
+  deepGeminiAvailable = false,
+  deepGeminiLoading = false,
+  hideInlineNotes = false,
+  boughtHintsCountOnCard = 0,
+  autoDecoyBonusUsed = false,
+  isHiraganaPrompt = false,
+  freeFirstClueAvailable = false,
+  canStudyFirst = false,
+  onOpenStudyFirst,
+  canTraceCharge = false,
+  traceChargeOpen = false,
+  onToggleTraceCharge,
+  onRequestSimpleDeepHint,
+  simpleDeepHintLabel = '✦ Upgraded Gemini Hint',
+  simpleDeepHintDisabled = false,
 }: AiriCompanionProps) {
   const { resolvedTheme } = useColorMode();
   const isLight = resolvedTheme === 'light';
@@ -128,7 +399,7 @@ export function AiriCompanion({
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [poseDrawerOpen, setPoseDrawerOpen] = useState(false);
 
-  const isThinking = Boolean(thinking?.active);
+  const isThinking = Boolean(thinking?.active) || deepGeminiLoading;
   const activeMood: AiriMoodId =
     manualMood ?? (isThinking ? 'neural_sync' : speech?.mood ?? 'idle_deadpan');
   const moodMeta = AIRI_MOOD_META[activeMood];
@@ -138,7 +409,8 @@ export function AiriCompanion({
   const showHoloRing =
     isThinking ||
     activeMood === 'neural_sync' ||
-    activeMood === 'kanji_sketch' ||
+    activeMood === 'aura_focus' ||
+    activeMood === 'crucible_stance' ||
     activeMood === 'noise_dismiss' ||
     activeMood === 'solemn_vow' ||
     activeMood === 'explain_holo' ||
@@ -149,7 +421,7 @@ export function AiriCompanion({
   const activeLabel = formatAiriModelLabel(engineMeta?.activeModel || engineMeta?.primaryModel);
   const isGeminiModeActive = Boolean(engineMeta?.serverConfigured) && responseMode === 'gemini';
   const showCoachingCardSection =
-    coachingNotes.length > 0 || Boolean(isThinking && thinking?.pendingStep);
+    !hideInlineNotes && (coachingNotes.length > 0 || Boolean(isThinking && thinking?.pendingStep));
   const isHintLoading = Boolean(isThinking && thinking?.pendingStep);
 
   // Preload active outfit's core expressions so pose swaps NEVER flash blank!
@@ -158,10 +430,11 @@ export function AiriCompanion({
       'idle_deadpan',
       'neural_sync',
       'thinking_scan',
-      'kanji_sketch',
+      'aura_focus',
       'explain_holo',
       'shared_memory',
       'noise_dismiss',
+      'crucible_stance',
       'quiet_sigh',
       'solemn_vow',
       'curious_tilt',
@@ -220,7 +493,36 @@ export function AiriCompanion({
               {knowledgeBadge}
             </span>
           )}
-          {engineMeta?.serverConfigured && onToggleResponseMode ? (
+          {shopMode ? (
+            <span
+              data-testid="airi-engine-status"
+              title={
+                deepGeminiAvailable
+                  ? `Instant Offline replies by default. Upgraded Deep Gemini Hint powered by ${primaryLabel} (${engineMeta?.thinkingLevel ?? 'MEDIUM'} thinking).`
+                  : 'Instant Offline compositional engine active.'
+              }
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-mono uppercase tracking-wider border shrink-0 ${
+                deepGeminiAvailable
+                  ? 'bg-[#a855f7]/12 border-[#c084fc]/35 text-[#e9d5ff]'
+                  : 'bg-white/[0.04] border-white/[0.09] text-[#8f99ad]'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  deepGeminiLoading
+                    ? 'bg-[#c084fc] animate-pulse'
+                    : deepGeminiAvailable
+                      ? 'bg-[#38bdf8]'
+                      : 'bg-[#64748b]'
+                }`}
+              />
+              <span>
+                {deepGeminiAvailable
+                  ? `Offline · ${primaryLabel} Deep`
+                  : 'Offline Instant'}
+              </span>
+            </span>
+          ) : engineMeta?.serverConfigured && onToggleResponseMode ? (
             <button
               type="button"
               data-testid="airi-mode-toggle"
@@ -612,35 +914,266 @@ export function AiriCompanion({
             ) : null}
           </div>
 
-          {/* Interactive Conversational "Talk to Ai.ri" CTA + Optional Noise Filter + Recall Tabs */}
-          {!resolved && (
+          {/* Interactive Reusable Lumen Tactical Shop (Mode 1) OR Standard Conversational Controls */}
+          {!resolved && shopMode && onBuyShopAction ? (
+            <div
+              data-testid="airi-tactical-shop"
+              className="rounded-[12px] border border-[#38bdf8]/20 bg-[#050811]/70 p-3 space-y-2.5"
+            >
+              {hintsAllowed ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+                    <div className="inline-flex items-center gap-1.5">
+                      <LumenIcon className="w-4 h-4" />
+                      <span
+                        data-testid="airi-insight-points"
+                        className="text-xs font-bold text-[#bae6fd] tabular-nums"
+                      >
+                        {insightPoints} {LUMEN_CURRENCY_NAME}
+                      </span>
+                      {pointDeltaBanner && (
+                        <span
+                          key={pointDeltaBanner.key}
+                          data-testid="airi-point-delta"
+                          className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold animate-pop ${
+                            pointDeltaBanner.delta >= 0
+                              ? 'bg-[#34d399]/18 text-[#6ee7b7] border border-[#34d399]/35'
+                              : 'bg-[#fb7185]/16 text-[#fda4af] border border-[#fb7185]/35'
+                          }`}
+                        >
+                          {pointDeltaBanner.delta >= 0
+                            ? `+${pointDeltaBanner.delta}`
+                            : pointDeltaBanner.delta}{' '}
+                          {pointDeltaBanner.label}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[9.5px] text-[#7c869b]">
+                      {!autoDecoyBonusUsed && boughtHintsCountOnCard < 3
+                        ? `3rd hint auto-clears decoys (${boughtHintsCountOnCard}/3)`
+                        : 'All hints reusable · clues appear below card'}
+                    </span>
+                  </div>
+
+                  {/* Spacious 2-column grid so EVERY label stays 100% readable (zero "Se..." / "Sc..." clipping!) */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'sense_map' as AiriShopActionId, icon: Layers },
+                        { id: 'scene_clue' as AiriShopActionId, icon: Compass },
+                        { id: 'word_sound' as AiriShopActionId, icon: BookOpen },
+                        { id: 'rule_out' as AiriShopActionId, icon: EyeOff },
+                        { id: 'deep_gemini' as AiriShopActionId, icon: Sparkles },
+                      ] as const
+                    ).map(({ id, icon: Icon }) => {
+                      const spec = AIRI_SHOP_ACTIONS[id];
+                      const usedCount = actionUseCounts[id] ?? 0;
+                      const isFreeFirst = id === 'sense_map' && freeFirstClueAvailable && usedCount === 0;
+                      const effectiveCost = isFreeFirst
+                        ? 0
+                        : isHiraganaPrompt && id === 'word_sound'
+                          ? 3
+                          : spec.cost;
+                      const displayLabel = isHiraganaPrompt
+                        ? id === 'sense_map'
+                          ? 'Meaning Hook'
+                          : id === 'scene_clue'
+                            ? 'Word Bridge'
+                            : id === 'word_sound'
+                              ? 'Sound Shape'
+                              : spec.shortLabel
+                        : spec.shortLabel;
+                      const displayDesc = isHiraganaPrompt
+                        ? id === 'sense_map'
+                          ? 'Explains the kanji meanings, what you already know, and what each missing hiragana version means.'
+                          : id === 'scene_clue'
+                            ? 'Shows an everyday Japanese compound with only the target sound masked ([ ? ]).'
+                            : id === 'word_sound'
+                              ? 'Reveals the kana row, starting sound, length, and verb/vowel ending without spoiling.'
+                              : spec.description
+                        : spec.description;
+                      const canAfford = insightPoints >= effectiveCost;
+                      const isRuleOutBlocked = id === 'rule_out' && !canRuleOutDecoys;
+                      const isDeepBusy = id === 'deep_gemini' && deepGeminiLoading;
+                      const disabled = !canAfford || isRuleOutBlocked || isDeepBusy;
+                      const isPremium = Boolean(spec.isPremiumGemini);
+
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          data-testid={`airi-shop-${id}`}
+                          data-sfx="custom"
+                          disabled={disabled}
+                          title={`${displayLabel} (${isFreeFirst ? 'FREE' : `${effectiveCost} ${LUMEN_CURRENCY_NAME}`}): ${displayDesc}`}
+                          onClick={() => {
+                            setManualMood(null);
+                            onBuyShopAction(id);
+                          }}
+                          className={`rounded-[9px] px-2.5 py-2 border text-left transition-all cursor-pointer disabled:opacity-40 disabled:cursor-default overflow-hidden ${
+                            isPremium ? 'col-span-2' : ''
+                          } ${
+                            isPremium
+                              ? 'bg-gradient-to-r from-[#a855f7]/22 via-[#6366f1]/18 to-[#38bdf8]/22 hover:from-[#a855f7]/32 hover:to-[#38bdf8]/32 border-[#c084fc]/55 text-[#f5f3ff] shadow-[0_0_16px_-6px_rgba(168,85,247,0.55)]'
+                              : isFreeFirst
+                                ? 'bg-[#34d399]/12 hover:bg-[#34d399]/22 border-[#34d399]/45 text-[#d1fae5]'
+                                : usedCount > 0
+                                  ? 'bg-[#38bdf8]/10 hover:bg-[#38bdf8]/20 border-[#38bdf8]/38 text-white'
+                                  : 'bg-white/[0.04] hover:bg-[#38bdf8]/15 border-white/[0.11] hover:border-[#38bdf8]/45 text-[#dce3f0]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5 min-w-0">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold min-w-0 truncate">
+                              <Icon
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  isPremium
+                                    ? `text-[#d8b4fe] ${isDeepBusy ? 'animate-pulse' : ''}`
+                                    : isFreeFirst
+                                      ? 'text-[#6ee7b7]'
+                                      : 'text-[#7dd3fc]'
+                                }`}
+                              />
+                              <span>
+                                {isDeepBusy
+                                  ? 'Gemini Thinking...'
+                                  : isPremium
+                                    ? `✦ ${displayLabel}`
+                                    : displayLabel}
+                              </span>
+                              {usedCount > 0 && !isDeepBusy && (
+                                <span
+                                  data-testid={`airi-shop-count-${id}`}
+                                  className="px-1 py-0 rounded text-[9px] font-mono bg-white/[0.10] text-[#bae6fd]"
+                                >
+                                  ×{usedCount}
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-0.5 font-mono text-[10px] font-bold shrink-0 px-1.5 py-0.5 rounded ${
+                                isFreeFirst
+                                  ? 'text-[#052e16] bg-[#6ee7b7]'
+                                  : canAfford
+                                    ? isPremium
+                                      ? 'text-[#e9d5ff] bg-[#a855f7]/28'
+                                      : 'text-[#bae6fd] bg-[#38bdf8]/15'
+                                    : 'text-[#fb7185] bg-[#fb7185]/10'
+                              }`}
+                            >
+                              {isFreeFirst ? (
+                                'FREE'
+                              ) : (
+                                <>
+                                  {effectiveCost}
+                                  <span aria-hidden="true" className="text-[9px] opacity-90">
+                                    {LUMEN_CURRENCY_SYMBOL}
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Interactive Pedagogy Recharge Sparks (Zero Dead-End Guessing!) */}
+                  {(canStudyFirst || canTraceCharge) && (
+                    <div className="pt-2 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono text-[#8f99ad]">
+                        Learn &amp; Recharge Lumen:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {canStudyFirst && onOpenStudyFirst && (
+                          <button
+                            type="button"
+                            data-testid="airi-study-first-btn"
+                            data-sfx="custom"
+                            onClick={onOpenStudyFirst}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[10.5px] font-semibold bg-[#34d399]/14 hover:bg-[#34d399]/24 border border-[#34d399]/40 text-[#a7f3d0] cursor-pointer transition-colors"
+                          >
+                            <BookOpen className="w-3 h-3" />
+                            <span>Study First &amp; Re-Queue (+4 ◆)</span>
+                          </button>
+                        )}
+                        {canTraceCharge && onToggleTraceCharge && (
+                          <button
+                            type="button"
+                            data-testid="airi-trace-charge-btn"
+                            data-sfx="custom"
+                            onClick={onToggleTraceCharge}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[10.5px] font-semibold border cursor-pointer transition-colors ${
+                              traceChargeOpen
+                                ? 'bg-[#f5d076]/20 border-[#f5d076]/55 text-[#fef3c7]'
+                                : 'bg-white/[0.04] hover:bg-[#f5d076]/14 border-white/[0.12] hover:border-[#f5d076]/40 text-[#fde68a]'
+                            }`}
+                          >
+                            <span>✎ {traceChargeOpen ? 'Close Trace Pad' : 'Trace Kanji (+4 ◆)'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono border border-[#fb7185]/35 bg-[#fb7185]/10 text-[#fda4af]">
+                    <Lock className="w-3 h-3" />
+                    Hard Crucible · Lumen Shop Locked
+                  </span>
+                  <span className="text-[10px] font-mono text-[#8f99ad]">
+                    Instant offline telemetry active
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : !resolved && (onRequestHint || onRequestSimpleDeepHint) ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 {hintsAllowed ? (
                   <>
-                    <button
-                      type="button"
-                      data-testid="airi-ask-hint-btn"
-                      data-sfx="custom"
-                      disabled={!canRequestHint || isHintLoading}
-                      onClick={() => {
-                        setManualMood(null);
-                        onRequestHint();
-                      }}
-                      className={`squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border transition-all cursor-pointer disabled:opacity-45 disabled:cursor-default ${
-                        speech?.isLastAttemptStandout && canRequestHint
-                          ? 'bg-[#f59e0b]/20 hover:bg-[#f59e0b]/30 border-[#fbbf24]/70 text-white shadow-[0_0_18px_-4px_rgba(245,158,11,0.65)]'
-                          : speech?.suggestHint && canRequestHint
-                            ? 'bg-[#38bdf8]/22 hover:bg-[#38bdf8]/32 border-[#67e8f9]/70 text-white shadow-[0_0_18px_-4px_rgba(56,189,248,0.68)]'
-                            : 'bg-[#38bdf8]/12 hover:bg-[#38bdf8]/22 border-[#38bdf8]/35 text-[#7dd3fc]'
-                      }`}
-                    >
-                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isHintLoading ? 'Composing clue...' : nextPromptLabel}</span>
-                      <span className="font-mono text-[10px] opacity-80">
-                        ({coachingNotes.length}/{maxHints})
-                      </span>
-                    </button>
+                    {onRequestHint && (
+                      <button
+                        type="button"
+                        data-testid="airi-ask-hint-btn"
+                        data-sfx="custom"
+                        disabled={!canRequestHint || isHintLoading}
+                        onClick={() => {
+                          setManualMood(null);
+                          onRequestHint();
+                        }}
+                        className={`squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border transition-all cursor-pointer disabled:opacity-45 disabled:cursor-default ${
+                          speech?.isLastAttemptStandout && canRequestHint
+                            ? 'bg-[#f59e0b]/20 hover:bg-[#f59e0b]/30 border-[#fbbf24]/70 text-white shadow-[0_0_18px_-4px_rgba(245,158,11,0.65)]'
+                            : speech?.suggestHint && canRequestHint
+                              ? 'bg-[#38bdf8]/22 hover:bg-[#38bdf8]/32 border-[#67e8f9]/70 text-white shadow-[0_0_18px_-4px_rgba(56,189,248,0.68)]'
+                              : 'bg-[#38bdf8]/12 hover:bg-[#38bdf8]/22 border-[#38bdf8]/35 text-[#7dd3fc]'
+                        }`}
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isHintLoading ? 'Composing clue...' : nextPromptLabel}</span>
+                        <span className="font-mono text-[10px] opacity-80">
+                          ({coachingNotes.length}/{maxHints})
+                        </span>
+                      </button>
+                    )}
+
+                    {onRequestSimpleDeepHint && (
+                      <button
+                        type="button"
+                        data-testid="airi-simple-deep-hint-btn"
+                        data-sfx="custom"
+                        disabled={simpleDeepHintDisabled || deepGeminiLoading}
+                        onClick={() => {
+                          setManualMood(null);
+                          onRequestSimpleDeepHint();
+                        }}
+                        className="squircle-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border bg-gradient-to-r from-[#a855f7]/20 to-[#38bdf8]/20 hover:from-[#a855f7]/30 hover:to-[#38bdf8]/30 border-[#c084fc]/50 text-[#f3e8ff] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                      >
+                        <Sparkles className={`w-3.5 h-3.5 text-[#d8b4fe] ${deepGeminiLoading ? 'animate-pulse' : ''}`} />
+                        <span>{deepGeminiLoading ? 'Gemini Thinking...' : simpleDeepHintLabel}</span>
+                      </button>
+                    )}
 
                     {onEliminateNoise && (
                       <button
@@ -671,7 +1204,7 @@ export function AiriCompanion({
               </div>
 
               {/* Quick Recall Tabs so nothing Ai.ri said is EVER lost! */}
-              {coachingNotes.length > 1 && onRecallNote && (
+              {!hideInlineNotes && coachingNotes.length > 1 && onRecallNote && (
                 <div className="flex items-center gap-1">
                   {coachingNotes.map((note) => {
                     const isViewing = !isThinking && speech?.enBody === note.hintText;
@@ -700,7 +1233,7 @@ export function AiriCompanion({
                 </div>
               )}
             </div>
-          )}
+          ) : null}
         </div>
       </div>
 

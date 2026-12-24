@@ -19,6 +19,12 @@ import {
   StageNumber,
 } from '../../types/kanji';
 import {
+  buildBroadHiraganaHook,
+  buildMaskedCompoundClue,
+  buildPhoneticShapeClue,
+  cleanGlossForHint,
+} from '../kanjiFacetTracker';
+import {
   selectAiriExpression,
   type AiriExpressionSignals,
 } from './airiChibiController';
@@ -260,9 +266,116 @@ function composeSharedCastRemark(
   };
 }
 
+function describeHiraganaTargetComposition(ctx: AiriGroundTruthContext): string {
+  const targets = ctx.remainingTargets.length > 0 ? ctx.remainingTargets : ctx.activeTargets;
+  const meta = ctx.hiraganaChoiceMeta ?? {};
+  let kun = 0;
+  let on = 0;
+  let words = 0;
+  for (const t of targets) {
+    const kind = meta[t]?.kind;
+    if (kind === 'kun') kun++;
+    else if (kind === 'on') on++;
+    else if (kind === 'word') words++;
+  }
+  const bits: string[] = [];
+  if (kun > 0) bits.push(`${kun} native kun'yomi ${kun === 1 ? 'word' : 'words'}`);
+  if (on > 0) bits.push(`${on} on'yomi compound ${on === 1 ? 'reading' : 'readings'}`);
+  if (words > 0) bits.push(`${words} vocabulary ${words === 1 ? 'word' : 'words'}`);
+  return bits.join(' and ');
+}
+
+function describeHiraganaSingleTargetClue(
+  ctx: AiriGroundTruthContext,
+  targetHira: string,
+  includeMoraAndWord: boolean
+): string {
+  const meta = ctx.hiraganaChoiceMeta?.[targetHira];
+  const moraCount = targetHira.length;
+  const moraText = `${moraCount} hiragana character${moraCount === 1 ? '' : 's'}`;
+
+  if (!meta) {
+    return includeMoraAndWord
+      ? `Think of how 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}") sounds in natural Japanese (${moraText}).`
+      : `Picture how 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}") is pronounced in everyday speech.`;
+  }
+
+  if (meta.kind === 'word') {
+    const gloss = meta.meaningGloss || ctx.kanji.meaning;
+    return includeMoraAndWord
+      ? `Look for the real Japanese word meaning "${gloss}" (${moraText}), written with 「${ctx.kanji.char}」${meta.nativeWord ? ` as 「${meta.nativeWord}」` : ''}.`
+      : `One valid tile is a real Japanese word built with 「${ctx.kanji.char}」 that means "${gloss}".`;
+  }
+
+  if (meta.kind === 'kun') {
+    const gloss = meta.meaningGloss || ctx.kanji.meaning;
+    const isOkuri = Boolean(meta.annotatedReading?.includes('.'));
+    const shapeHint = isOkuri
+      ? 'a standalone kun\'yomi verb or adjective form'
+      : 'a standalone native Japanese kun\'yomi word';
+    return includeMoraAndWord
+      ? `Target ${shapeHint} meaning "${gloss}" (${moraText}). Say the everyday Japanese word for "${gloss}" quietly to yourself.`
+      : `Target ${shapeHint} carrying the meaning "${gloss}".`;
+  }
+
+  // On'yomi compound reading
+  const exWord = meta.exampleWord;
+  const exEn = meta.exampleEnglish;
+  if (exWord && exEn) {
+    return includeMoraAndWord
+      ? `Target the on'yomi compound sound (${moraText}) you hear inside 「${exWord}」 ("${exEn}").`
+      : `Target the compound on'yomi reading used inside 「${exWord}」 ("${exEn}").`;
+  }
+  return includeMoraAndWord
+    ? `Target the compound on'yomi reading of 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}"), ${moraText} long.`
+    : `Target the compound on'yomi reading of 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}").`;
+}
+
+function composeFacetBlindspotOpening(ctx: AiriGroundTruthContext): string | null {
+  const f = ctx.facetProfile;
+  if (!f.hasVersionGap) return null;
+
+  if (ctx.promptType === 'hiragana') {
+    if (f.blindspotKind === 'english_only' && f.knownMeanings.length > 0) {
+      return `You already proved "${f.knownMeanings[0]}" in English, yet none of the Japanese readings of 「${ctx.kanji.char}」 are verified yet. Close that gap here.`;
+    }
+    if (f.knownReadings.length > 0 && f.missingReadings.length > 0) {
+      // Only cite a known reading if it is NOT an unchosen target on this board!
+      const safeKnown = f.knownReadings.find((r) => !ctx.remainingTargets.includes(r));
+      if (safeKnown) {
+        return `You already know 「${safeKnown}」 for 「${ctx.kanji.char}」, while ${f.missingReadings.length} other Japanese version${f.missingReadings.length === 1 ? '' : 's'} remain unverified.`;
+      }
+      return `You know ${f.knownReadings.length} of ${f.canonicalReadings.length} Japanese versions of 「${ctx.kanji.char}」. Let us test whether the missing reading clicks today.`;
+    }
+    return null;
+  }
+
+  // English board blindspot callouts
+  if (f.blindspotKind === 'hiragana_only' && f.knownReadings.length > 0) {
+    return `You already proved the Japanese reading 「${f.knownReadings[0]}」 for 「${ctx.kanji.char}」, yet its English meaning side is still unverified. Anchor it here.`;
+  }
+  if (
+    (f.blindspotKind === 'missing_other_meanings' || f.blindspotKind === 'missing_both_versions') &&
+    f.knownMeanings.length > 0 &&
+    f.missingMeanings.length > 0
+  ) {
+    const safeKnown = f.knownMeanings.find((m) => !ctx.spoilerFilter.hasLeak(m));
+    if (safeKnown) {
+      return `You already locked "${safeKnown}" for 「${ctx.kanji.char}」, while ${f.missingMeanings.length} other sense${f.missingMeanings.length === 1 ? '' : 's'} remain open.`;
+    }
+  }
+  return null;
+}
+
 function describeMultiMeaningScope(ctx: AiriGroundTruthContext): string {
   const rem = ctx.remainingTargets.length;
   if (!ctx.isMultiMeaning || rem <= 1) return '';
+  if (ctx.promptType === 'hiragana') {
+    const comp = describeHiraganaTargetComposition(ctx);
+    return comp
+      ? `There are ${rem} valid Japanese tiles for 「${ctx.kanji.char}」 on this board (${comp}). Pick one choice at a time.`
+      : `There are ${rem} valid Japanese hiragana readings for 「${ctx.kanji.char}」 on this board. Pick one choice at a time.`;
+  }
   if (ctx.targetRelation === 'close_nuances') {
     return `There are ${rem} valid answers for 「${ctx.kanji.char}」 on this board, and they are near-synonyms sharing the same core idea. Pick one choice at a time.`;
   }
@@ -460,8 +573,43 @@ export function composeCardOpeningSpeech(
     );
   }
 
-  // 4. Multi-meaning board explicit briefing (similar vs distinct!)
+  // 3B. Granular Single-Version / Reading-vs-Meaning Blindspot Callout!
+  const blindspotLine = composeFacetBlindspotOpening(ctx);
+  if (blindspotLine) {
+    const scope = ctx.isMultiMeaning ? ` ${describeMultiMeaningScope(ctx)}` : '';
+    return finalizePacket(
+      {
+        mood: expr.mood,
+        archetype: 'origami',
+        jpLead: pickFresh(JP_REGISTERS.origami.trapAlert, seed, recent),
+        enBody: `${blindspotLine}${scope}`,
+        tag: ctx.promptType === 'hiragana' ? 'かな Blindspot' : 'Version Blindspot',
+        contextClass: 'select_all_remaining',
+        earnedSmile: expr.earnedSmile,
+      },
+      {
+        ctx,
+        fallbackEnBody: `You know one side of 「${ctx.kanji.char}」, while another version remains open. Verify the active board calmly.`,
+      }
+    );
+  }
+
+  // 4. Multi-meaning / Multi-reading board explicit briefing
   if (ctx.isMultiMeaning) {
+    if (ctx.promptType === 'hiragana') {
+      return finalizePacket(
+        {
+          mood: expr.mood,
+          archetype: 'origami',
+          jpLead: pickFresh(JP_REGISTERS.tsukiko.partialMulti, seed, recent),
+          enBody: `${describeMultiMeaningScope(ctx)} Match 「${ctx.kanji.char}」 directly to its Japanese readings without translating first.`,
+          tag: `${ctx.activeTargets.length} かな Targets`,
+          contextClass: 'select_all_remaining',
+          earnedSmile: expr.earnedSmile,
+        },
+        { ctx }
+      );
+    }
     const knownCount = ctx.progress?.masteredMeanings?.length ?? 0;
     const familiarityNote =
       knownCount > 0
@@ -520,9 +668,12 @@ export function composeCardOpeningSpeech(
 
   // 7. Brand new kanji (especially intimidating N2/N1 frames)
   if (!ctx.encounter.hasAnyHistory) {
-    const en = isHardKanji
-      ? `First time meeting 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Do not let a dense frame intimidate you. If nothing clicks immediately, ask me for a scene clue and we will build the meaning properly.`
-      : `First encounter with 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Scan the choices without rushing, or ask me for an image anchor if you want to learn it from scratch.`;
+    const en =
+      ctx.promptType === 'hiragana'
+        ? `First Japanese reading pass on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Scan the hiragana tiles calmly, or ask me for its meaning cue if the reading does not surface yet.`
+        : isHardKanji
+          ? `First time meeting 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Do not let a dense frame intimidate you. If nothing clicks immediately, ask me for a scene clue and we will build the meaning properly.`
+          : `First encounter with 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Scan the choices without rushing, or ask me for an image anchor if you want to learn it from scratch.`;
     return finalizePacket(
       {
         mood: expr.mood,
@@ -596,6 +747,67 @@ export function composeSingleChoicePartialCorrect(
     cardIndex: ctx.cardIndex,
     liveCombo: ctx.liveCombo,
   });
+
+  // HIRAGANA BOARD PARTIAL LOCK: reveal the locked reading's Kun/On/Word meaning and cue the next version!
+  if (ctx.promptType === 'hiragana') {
+    const lockedMeta = ctx.hiraganaChoiceMeta?.[clickedChoice];
+    const kindName =
+      lockedMeta?.kind === 'kun'
+        ? 'native kun\'yomi'
+        : lockedMeta?.kind === 'on'
+          ? 'on\'yomi compound reading'
+          : 'Japanese word';
+    const cleanLockedGloss = cleanGlossForHint(lockedMeta?.meaningGloss, ctx.kanji.meaning);
+    const glossPart = cleanLockedGloss ? ` ("${cleanLockedGloss}")` : '';
+    const wordPart =
+      lockedMeta?.kind === 'word' && lockedMeta.nativeWord
+        ? ` for 「${lockedMeta.nativeWord}」`
+        : lockedMeta?.exampleWord
+          ? ` as in 「${lockedMeta.exampleWord}」`
+          : '';
+    const enBody = `Locked 「${clickedChoice}」, the ${kindName}${wordPart}${glossPart}.`;
+
+    const nextUnchosen = ctx.remainingTargets[0];
+    const nextMeta = nextUnchosen ? ctx.hiraganaChoiceMeta?.[nextUnchosen] : undefined;
+    const relationBadge =
+      nextMeta?.kind === 'kun'
+        ? 'Kun\'yomi Word'
+        : nextMeta?.kind === 'on'
+          ? 'On\'yomi Reading'
+          : 'Kanji Word';
+    const nextTileCue: AiriNextTileCue | undefined = nextUnchosen
+      ? {
+          label: `Next Japanese Version (${remainingCount} left)`,
+          relationBadge,
+          text: nextMeta
+            ? buildMaskedCompoundClue(ctx.kanji, nextMeta, ctx.spoilerFilter.hasLeak)
+            : describeHiraganaSingleTargetClue(ctx, nextUnchosen, false),
+        }
+      : undefined;
+
+    return finalizePacket(
+      {
+        mood: expr.mood,
+        archetype: 'origami',
+        jpLead: pickFresh(
+          remainingCount === 1 ? JP_REGISTERS.tsukiko.partialMulti : JP_REGISTERS.origami.partialLock,
+          seed,
+          recent
+        ),
+        enBody,
+        nextTileCue,
+        reactionOutcome: 'partial',
+        tag: `${ctx.lockedTargets.length}/${ctx.activeTargets.length} かな Locked`,
+        contextClass: 'select_all_remaining',
+        suggestHint: remainingCount > 0,
+        earnedSmile: expr.earnedSmile,
+      },
+      {
+        ctx,
+        fallbackEnBody: `Locked 「${clickedChoice}」 for 「${ctx.kanji.char}」. ${remainingCount} Japanese version${remainingCount === 1 ? '' : 's'} left.`,
+      }
+    );
+  }
 
   // Engrave the exact meaning the user just locked (strictly guarding remaining unchosen meanings!)
   const engraving = describeLockedMeaningEngraving(
@@ -689,6 +901,46 @@ export function composeSingleChoiceWrongReaction(
       ? distractorInfo.whyNotReason
       : `"${clickedChoice}" does not belong to 「${ctx.kanji.char}」.`;
     const primaryRemaining = ctx.remainingTargets[0] ?? ctx.activeTargets[0] ?? ctx.kanji.meaning;
+
+    if (ctx.promptType === 'hiragana') {
+      const targetMeta = ctx.hiraganaChoiceMeta?.[primaryRemaining];
+      const bridgeClue = targetMeta
+        ? buildMaskedCompoundClue(ctx.kanji, targetMeta, ctx.spoilerFilter.hasLeak)
+        : describeHiraganaSingleTargetClue(ctx, primaryRemaining, true);
+      const shapeClue = targetMeta
+        ? buildPhoneticShapeClue(ctx.kanji, targetMeta, ctx.spoilerFilter.hasLeak)
+        : '';
+      const enBody = [
+        whyNot,
+        'Last attempt. Pause and check the sound cleanly:',
+        bridgeClue,
+        shapeClue,
+        ctx.remainingTargets.length > 1
+          ? `You still need ${ctx.remainingTargets.length} Japanese tiles (${describeHiraganaTargetComposition(ctx)}).`
+          : 'Match that exact shape against the surviving hiragana tiles before committing.',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return finalizePacket(
+        {
+          mood: expr.mood,
+          archetype: 'rei',
+          jpLead: pickFresh(JP_REGISTERS.rei.lastAttempt, seed, recent),
+          enBody,
+          reactionOutcome: 'wrong',
+          tag: 'Last Attempt · かな Focus',
+          contextClass: 'recurring_leech',
+          suggestHint: true,
+          isLastAttemptStandout: true,
+          earnedSmile: false,
+        },
+        {
+          ctx,
+          fallbackEnBody: `${whyNot} Last attempt. Match 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}") to its true Japanese reading calmly.`,
+        }
+      );
+    }
+
     const sharpImage = describeExactActiveMeaning(
       ctx.kanji,
       primaryRemaining,
@@ -869,6 +1121,133 @@ export function composeAiriCoachingStep(
   const remaining = ctx.remainingTargets.length > 0 ? ctx.remainingTargets : ctx.activeTargets;
   const focusTarget = remaining[0] ?? ctx.kanji.meaning;
   const secondTarget = remaining.length >= 2 ? remaining[1] : null;
+
+  // ===========================================================================
+  // HIRAGANA BOARD COACHING STEPS (1 -> 4) — SMART PEDAGOGY, ZERO DISTRACTOR NOISE!
+  //   Step 1: Broad Meaning & Missing-Version Hook (what you know vs. what's missing!)
+  //   Step 2: Masked Everyday Compound Bridge (「休日」 -> 「[ ? ] + じつ」!)
+  //   Step 3: Phonetic Sound Shape (row, first-mora & verb/vowel ending — or 2nd missing reading!)
+  //   Step 4: Final Sound + Compound Synthesis Push
+  // ===========================================================================
+  if (ctx.promptType === 'hiragana') {
+    const metaMap = ctx.hiraganaChoiceMeta ?? {};
+    const focusMeta = metaMap[focusTarget];
+    const secondMeta = secondTarget ? metaMap[secondTarget] : undefined;
+
+    if (step === 1) {
+      const expr = selectAiriExpression('hint_scene', { cardIndex: ctx.cardIndex });
+      const hookBody = buildBroadHiraganaHook({
+        kanji: ctx.kanji,
+        facet: ctx.facetProfile,
+        lockedTargets: ctx.lockedTargets,
+        remainingTargets: remaining,
+        metaMap,
+        hasLeak: ctx.spoilerFilter.hasLeak,
+      });
+      const speech = finalizePacket(
+        {
+          mood: expr.mood,
+          archetype: 'mashiro',
+          jpLead: pickFresh(JP_REGISTERS.mashiro.sceneHint, seed, recent),
+          enBody: hookBody,
+          reactionOutcome: 'hint',
+          tag: '1 · Meaning Hook',
+          contextClass: ctx.isMultiMeaning ? 'select_all_remaining' : 'unseen_first_contact',
+          suggestHint: true,
+          earnedSmile: false,
+        },
+        {
+          ctx,
+          fallbackEnBody: `「${ctx.kanji.char}」 means "${ctx.kanji.allMeanings.slice(0, 3).join(', ')}". Match that meaning to its spoken Japanese reading on the board.`,
+        }
+      );
+      return { step: 1, shortLabel: 'Meaning', speech, hintText: speech.enBody };
+    }
+
+    if (step === 2) {
+      const expr = selectAiriExpression('hint_word', { cardIndex: ctx.cardIndex });
+      const bridgeText = focusMeta
+        ? buildMaskedCompoundClue(ctx.kanji, focusMeta, ctx.spoilerFilter.hasLeak)
+        : describeHiraganaSingleTargetClue(ctx, focusTarget, true);
+      const speech = finalizePacket(
+        {
+          mood: expr.mood,
+          archetype: 'origami',
+          jpLead: pickFresh(JP_REGISTERS.origami.wordStep, seed, recent),
+          enBody: bridgeText,
+          reactionOutcome: 'hint',
+          tag: '2 · Word Bridge',
+          contextClass: 'steady_climb',
+          suggestHint: true,
+          earnedSmile: false,
+        },
+        {
+          ctx,
+          fallbackEnBody: `Think of an everyday Japanese compound using 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}") and listen for its ${focusTarget.length}-hiragana sound.`,
+        }
+      );
+      return { step: 2, shortLabel: 'Bridge', speech, hintText: speech.enBody };
+    }
+
+    if (step === 3) {
+      const expr = selectAiriExpression('hint_contrast', { cardIndex: ctx.cardIndex });
+      let enBody = '';
+      if (secondTarget && secondMeta) {
+        const secondBridge = buildMaskedCompoundClue(ctx.kanji, secondMeta, ctx.spoilerFilter.hasLeak);
+        const secondShape = buildPhoneticShapeClue(ctx.kanji, secondMeta, ctx.spoilerFilter.hasLeak);
+        enBody = `For the other missing Japanese version: ${secondBridge} Sound shape: ${secondShape}`;
+      } else if (focusMeta) {
+        enBody = `Sound shape for 「${ctx.kanji.char}」: ${buildPhoneticShapeClue(ctx.kanji, focusMeta, ctx.spoilerFilter.hasLeak)}`;
+      } else {
+        enBody = `Focus on the ${focusTarget.length}-hiragana reading of 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}") and tune out unrelated kana.`;
+      }
+      const speech = finalizePacket(
+        {
+          mood: expr.mood,
+          archetype: secondTarget ? 'mashiro' : 'origami',
+          jpLead: pickFresh(JP_REGISTERS.mashiro.contrastHint, seed, recent),
+          enBody,
+          reactionOutcome: 'hint',
+          tag: secondTarget ? '3 · Other Version' : '3 · Sound Shape',
+          contextClass: 'select_all_remaining',
+          suggestHint: true,
+          earnedSmile: false,
+        },
+        {
+          ctx,
+          fallbackEnBody: `Narrow by sound length (${focusTarget.length} hiragana) and match 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}") to its true Japanese reading.`,
+        }
+      );
+      return { step: 3, shortLabel: secondTarget ? '2nd Read' : 'Sound', speech, hintText: speech.enBody };
+    }
+
+    const expr = selectAiriExpression('hint_last_stand', { cardIndex: ctx.cardIndex });
+    const bridgeClue = focusMeta
+      ? buildMaskedCompoundClue(ctx.kanji, focusMeta, ctx.spoilerFilter.hasLeak)
+      : describeHiraganaSingleTargetClue(ctx, focusTarget, true);
+    const shapeClue = focusMeta
+      ? buildPhoneticShapeClue(ctx.kanji, focusMeta, ctx.spoilerFilter.hasLeak)
+      : '';
+    const speech = finalizePacket(
+      {
+        mood: expr.mood,
+        archetype: 'rei',
+        jpLead: pickFresh(JP_REGISTERS.rei.lastAttempt, seed, recent),
+        enBody: [bridgeClue, shapeClue, 'Verify the surviving hiragana tiles calmly.'].filter(Boolean).join(' '),
+        reactionOutcome: 'hint',
+        tag: '4 · Final かな Verify',
+        contextClass: 'recurring_leech',
+        suggestHint: false,
+        isLastAttemptStandout: true,
+        earnedSmile: false,
+      },
+      {
+        ctx,
+        fallbackEnBody: `Core meanings of 「${ctx.kanji.char}」: ${ctx.kanji.allMeanings.slice(0, 3).join(', ')}. Match that exact concept to its true Japanese reading on the board.`,
+      }
+    );
+    return { step: 4, shortLabel: 'Verify', speech, hintText: speech.enBody };
+  }
 
   // STEP 1: Concrete Imagery / Action / Object Clue Strictly Tied to Active Remaining Target(s)
   if (step === 1) {
@@ -1241,7 +1620,10 @@ export function composeAiriHesitationNudge(
       : '';
 
   let enBody = '';
-  if (ctx.liveBoardTrap) {
+  if (ctx.promptType === 'hiragana') {
+    const focusClue = describeHiraganaSingleTargetClue(ctx, focusTarget, false);
+    enBody = `Quiet on 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}"). ${focusClue}`;
+  } else if (ctx.liveBoardTrap) {
     enBody = `You paused on 「${ctx.kanji.char}」. That makes sense: a look-alike decoy from 「${ctx.liveBoardTrap.twinChar}」 is sitting on this board. Separate the two frames before tapping.`;
   } else if (ctx.encounter.topSharedCast) {
     const sh = ctx.encounter.topSharedCast;
@@ -1330,7 +1712,44 @@ export function composeCardResolvedSpeech(
     ? `You see that exact sense live in 「${bestWord.word}」 (${bestWord.reading}, "${bestWord.meaning}").`
     : '';
   const readingNote = ctx.spokenKana ? ` (${ctx.spokenKana})` : '';
-  const activeBoardAnswerList = ctx.activeTargets.map((m) => `"${m}"`).join(' and ');
+  const activeBoardAnswerList =
+    ctx.promptType === 'hiragana'
+      ? ctx.activeTargets
+          .map((t) => {
+            const m = ctx.hiraganaChoiceMeta?.[t];
+            if (m?.kind === 'word' && m.nativeWord) return `「${t}」 (${m.nativeWord}: ${m.meaningGloss})`;
+            if (m?.kind === 'kun') return `「${t}」 (kun: ${m.meaningGloss})`;
+            if (m?.kind === 'on') return `「${t}」 (on)`;
+            return `「${t}」`;
+          })
+          .join(' and ')
+      : ctx.activeTargets.map((m) => `"${m}"`).join(' and ');
+
+  // Check whether this solve closed a single-version blindspot or still leaves another version open!
+  let blindspotClosingNote = '';
+  if (!outcome.lost && !outcome.partialCredit) {
+    const f = ctx.facetProfile;
+    if (ctx.promptType === 'hiragana') {
+      const remainingMissingAfter = f.missingReadings.filter((r) => !ctx.activeTargets.includes(r));
+      if (f.missingReadings.length > 0 && remainingMissingAfter.length === 0) {
+        blindspotClosingNote = `All ${f.canonicalReadings.length} Japanese readings of 「${ctx.kanji.char}」 are now verified.`;
+      } else if (remainingMissingAfter.length > 0) {
+        blindspotClosingNote = `Still missing ${remainingMissingAfter.length} other Japanese version (${remainingMissingAfter.map((r) => `「${r}」`).join('・')}) for full coverage.`;
+      } else if (f.knownMeanings.length === 0) {
+        blindspotClosingNote = `You have the Japanese reading down; English meaning coverage is still unverified.`;
+      }
+    } else {
+      const lockedSetLower = new Set(ctx.activeTargets.map((t) => t.toLowerCase().trim()));
+      const remainingMissingMeanings = f.missingMeanings.filter(
+        (m) => !lockedSetLower.has(m.toLowerCase().trim())
+      );
+      if (f.knownReadings.length === 0 && remainingMissingMeanings.length === 0) {
+        blindspotClosingNote = `English side is clear; try 「${ctx.kanji.char}」 in Hiragana Track to lock its Japanese readings too.`;
+      } else if (remainingMissingMeanings.length > 0 && f.knownMeanings.length > 0) {
+        blindspotClosingNote = `${remainingMissingMeanings.length} other English nuance still remains to verify later.`;
+      }
+    }
+  }
 
   // A. SKIP / GIVE UP OR OUT OF ATTEMPTS (Accurately pairs EVERY board answer to the kanji!)
   if (outcome.lost) {
@@ -1508,6 +1927,10 @@ export function composeCardResolvedSpeech(
 
   if (wordLine) {
     sentences.push(wordLine);
+  }
+
+  if (blindspotClosingNote) {
+    sentences.push(blindspotClosingNote);
   }
 
   // Naturally weave an Aura tier milestone ONLY as a quiet in-character closing touch (zero mechanical tier spam!)

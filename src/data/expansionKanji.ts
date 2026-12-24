@@ -1,4 +1,4 @@
-import { BASE_CORE_KANJI_COUNT, KANJI_BY_CHAR } from './kanjiCatalog';
+import { BASE_CORE_CHAR_SET, BASE_CORE_KANJI_COUNT, KANJI_BY_CHAR } from './kanjiCatalog';
 import {
   EXPANSION_DOMAIN_MAP,
   EXPANSION_KANJI_RAW,
@@ -23,9 +23,7 @@ export const EXPANSION_KANJI_LIST: ExpansionKanjiEntry[] = (() => {
     if (!line) continue;
     const [char, reading, meaning, code] = line.split('|');
     if (!char || seen.has(char)) continue;
-    const entry = KANJI_BY_CHAR[char];
-    // Expansion kanji are those promoted into Stage V (outside Stages I–IV Base 1,000)
-    if (entry && entry.stage <= 4) continue;
+    if (BASE_CORE_CHAR_SET.has(char)) continue;
     seen.add(char);
     out.push({
       char,
@@ -43,8 +41,7 @@ export const EXPANSION_KANJI_BY_CHAR: Record<string, ExpansionKanjiEntry> = Obje
 );
 
 export function isBaseCoreKanji(char: string): boolean {
-  const entry = KANJI_BY_CHAR[char];
-  return Boolean(entry && entry.stage <= 4);
+  return BASE_CORE_CHAR_SET.has(char);
 }
 
 export function isExpansionKanji(char: string): boolean {
@@ -59,7 +56,7 @@ export function getUnifiedKanjiSummary(char: string): {
   domain: string;
 } | null {
   const entry = KANJI_BY_CHAR[char];
-  if (entry && entry.stage <= 4) {
+  if (entry && BASE_CORE_CHAR_SET.has(char)) {
     return {
       char: entry.char,
       reading: [...entry.kun, ...entry.on].slice(0, 2).join('・'),

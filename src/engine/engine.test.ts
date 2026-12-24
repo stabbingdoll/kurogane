@@ -80,6 +80,24 @@ import {
   MODE2_EXCLUSIVE_AURA_TYPES,
 } from './auras';
 import { DEFAULT_MAINFRAME_AURA_CONFIG } from './auraConfig';
+import {
+  buildBroadHiraganaHook,
+  buildMaskedCompoundClue,
+  buildMode1HiraganaQuestion,
+  buildPhoneticShapeClue,
+  evaluateKanjiFacetProfile,
+  resolveCardPromptType,
+} from './kanjiFacetTracker';
+import {
+  buildMode1SmartQueue,
+  buildRecommendedMode1Preset,
+  DEFAULT_MODE1_SESSION_CONFIG,
+} from './mode1SmartEngine';
+import { evaluateLiveKanjiAura2 } from './aura2Engine';
+import {
+  computeAdaptiveSessionBudget,
+  computeWrongChoicePointPenalty,
+} from './airi/airiTacticalEconomy';
 import { MODE2_BALANCE_CONFIG } from './balanceConfig';
 import {
   buildMode2StudyActionPlan,
@@ -167,19 +185,23 @@ import {
 } from './storage';
 import { evaluateForgeSubmission, predictGoldenForgeTrigger } from './typingForge';
 
-test('catalog contains 1,000 Base Core kanji + all Stage V Heroine Frontier kanji with valid metadata and scaled choices', () => {
+test('catalog organizes all 2,136 Official Jōyō across 6 balanced stages (356 each) + 91 ★ Frontier kanji with valid metadata and scaled choices', () => {
   assert.equal(BASE_CORE_KANJI_COUNT, 1000);
-  assert.equal(KANJI_BY_STAGE[1].length, 200);
-  assert.equal(KANJI_BY_STAGE[2].length, 250);
-  assert.equal(KANJI_BY_STAGE[3].length, 250);
-  assert.equal(KANJI_BY_STAGE[4].length, 300);
-  assert.ok(KANJI_BY_STAGE[5].length >= 400, `Expected >= 400 Stage V kanji, got ${KANJI_BY_STAGE[5].length}`);
-  assert.equal(ALL_KANJI.length, BASE_CORE_KANJI_COUNT + KANJI_BY_STAGE[5].length);
+  assert.equal(KANJI_BY_STAGE[1].length, 356);
+  assert.equal(KANJI_BY_STAGE[2].length, 356);
+  assert.equal(KANJI_BY_STAGE[3].length, 356);
+  assert.equal(KANJI_BY_STAGE[4].length, 356);
+  assert.equal(KANJI_BY_STAGE[5].length, 356);
+  assert.equal(KANJI_BY_STAGE[6].length, 356);
+  assert.equal(KANJI_BY_STAGE[7].length, 91);
+  assert.equal(ALL_KANJI.length, 2136 + 91);
   assert.equal(STAGE_METADATA[1].mode1ChoiceCount, 6);
   assert.equal(STAGE_METADATA[2].mode1ChoiceCount, 8);
   assert.equal(STAGE_METADATA[3].mode1ChoiceCount, 9);
   assert.equal(STAGE_METADATA[4].mode1ChoiceCount, 10);
   assert.equal(STAGE_METADATA[5].mode1ChoiceCount, 10);
+  assert.equal(STAGE_METADATA[6].mode1ChoiceCount, 10);
+  assert.equal(STAGE_METADATA[7].mode1ChoiceCount, 10);
 
   const uniqueChars = new Set(ALL_KANJI.map((k) => k.char));
   assert.equal(uniqueChars.size, ALL_KANJI.length);
@@ -664,7 +686,7 @@ test('Living Kanji Evolution Auras evaluate all 8 archetypes, 5 tiers, overlappi
       } as never,
     },
   });
-  assert.equal(migrated.version, 4);
+  assert.equal(migrated.version, 5);
   assert.equal(migrated.progress['買'].consecutiveFailures, 0);
   assert.equal(migrated.progress['買'].historicalStrugglePeak, 2);
 });
@@ -1110,7 +1132,7 @@ test('Mode 2 Phase 1 Foundation delivers exact 600/500/400 words, 60/50/40 scene
   const frontier = getFrontierCatalogSummary();
   assert.equal(frontier.baseCoreKanji, 1000);
   assert.ok(frontier.registeredExpansionKanji >= 400);
-  assert.equal(frontier.totalRegisteredKanji, frontier.baseCoreKanji + frontier.registeredExpansionKanji);
+  assert.equal(frontier.totalRegisteredKanji, ALL_KANJI.length);
   assert.equal(frontier.totalStarterWords, 1500);
   assert.equal(frontier.totalStarterScenes, 195);
   assert.equal(frontier.generatedStarterScenes, 159);
@@ -2776,6 +2798,199 @@ test('Mode 2.5 Reverse Match v6 contained sessions: 4/6 sentence par, Shannon XP
   });
   assert.ok(save.totalXp > xpBeforeWin, 'Mode 2.5 clean win must award positive Mastery XP');
   assert.equal(save.progress[targetMem.targetChar].mode2ConsecutiveLosses, 0);
+});
+
+test('Mode 1 Hiragana Track & Single-Version Blindspot Tracker: collision-free kana boards, partial meaning/reading gaps & dual targeting', () => {
+  const mizu = getKanjiByChar('水')!;
+  const sora = getKanjiByChar('空')!;
+  const eki = getKanjiByChar('駅')!;
+
+  // 1. Typed hiragana reading without English meanings -> hiragana_only blindspot
+  let save = createEmptySaveData();
+  save = applyForgeEntryOutcome(save, {
+    char: '水',
+    kind: 'reading',
+    canonicalId: 'みず',
+    xpAwarded: 65,
+    isPerfectScript: true,
+  });
+  const p1 = evaluateKanjiFacetProfile(mizu, save.progress['水']);
+  assert.equal(p1.status, 'hiragana_only');
+  assert.equal(p1.hasTypedOrKnownHiraganaWithMeaningGap, true);
+  assert.equal(p1.recommendedTrack, 'english');
+
+  // 2. Proving English meanings while still missing On'yomi すい -> missing_other_readings blindspot
+  save = applyMode1Outcome(save, {
+    char: '水',
+    score: 100,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    skipped: false,
+    promptType: 'english',
+    testedMeanings: mizu.allMeanings,
+    lockedCorrectTargets: mizu.allMeanings,
+    missedTargets: [],
+  });
+  const p2 = evaluateKanjiFacetProfile(mizu, save.progress['水']);
+  assert.equal(p2.blindspotKind, 'missing_other_readings');
+  assert.ok(p2.knownKun.includes('みず') && p2.missingOn.includes('すい'));
+  assert.equal(
+    resolveCardPromptType({ track: 'dual', kanji: mizu, progress: save.progress['水'], questionIndex: 0 }),
+    'hiragana'
+  );
+
+  // 3. Solving Hiragana Track closes the blindspot -> balanced
+  save = applyMode1Outcome(save, {
+    char: '水',
+    score: 100,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    skipped: false,
+    promptType: 'hiragana',
+    testedMeanings: ['みず', 'すい'],
+    lockedCorrectTargets: ['みず', 'すい'],
+    missedTargets: [],
+  });
+  const p3 = evaluateKanjiFacetProfile(mizu, save.progress['水']);
+  assert.equal(p3.status, 'balanced');
+  assert.equal(p3.hasVersionGap, false);
+
+  // 4. Partial English hit logs exact locked meaning & exact missed meaning on 空
+  save = applyMode1Outcome(save, {
+    char: '空',
+    score: 48,
+    wrongAttempts: 2,
+    hintsUsed: 0,
+    skipped: false,
+    promptType: 'english',
+    testedMeanings: ['sky'],
+    lockedCorrectTargets: ['sky'],
+    missedTargets: ['empty'],
+  });
+  const soraFacet = evaluateKanjiFacetProfile(sora, save.progress['空']);
+  assert.ok(soraFacet.knownMeanings.includes('sky'));
+  assert.ok(soraFacet.missedMeanings.includes('empty'));
+  assert.equal(soraFacet.hasVersionGap, true);
+
+  // 5. Collision-free Hiragana Select-All board + lexicon enrichment for single-reading kanji (駅)
+  let seed = 99;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const ekiQ = buildMode1HiraganaQuestion({
+    target: eki,
+    stagePool: KANJI_BY_STAGE[eki.stage],
+    allPool: ALL_KANJI,
+    choiceCount: 8,
+    questionIndex: 1,
+    forceVariant: 'select-all',
+    rng,
+  });
+  assert.equal(ekiQ.promptType, 'hiragana');
+  assert.ok(ekiQ.targetMeanings.length >= 2, 'Single-reading kanji 駅 should enrich with lexicon hiragana word');
+  assert.equal(new Set(ekiQ.choices).size, ekiQ.choices.length);
+
+  // 6. Version Blindspots focus queue prioritizes 空 (active blindspot)
+  const queue = buildMode1SmartQueue(
+    KANJI_BY_STAGE[1],
+    save.progress,
+    { ...DEFAULT_MODE1_SESSION_CONFIG, roundCount: 5, focusMode: 'version_gaps', answerTrack: 'dual' },
+    Date.now(),
+    rng
+  );
+  assert.ok(queue.some((k) => k.char === '空'));
+
+  // 7. New Aura 2.0 Japanese-Immersion Essences: Tsukiyomi (Rank II) & Kotodama (Rank IV)
+  // English-only kanji (空) must NEVER awaken Tsukiyomi or Kotodama!
+  const soraAura = evaluateLiveKanjiAura2('空', save.progress['空']);
+  assert.equal(soraAura.tiers.tsukiyomi, 0, 'English-only kanji must have Tsukiyomi T0');
+  assert.equal(soraAura.tiers.kotodama, 0, 'English-only kanji must have Kotodama T0');
+
+  // Fully balanced 水 (all meanings + all Kun/On readings みず & すい) MUST awaken Tsukiyomi T3 & Kotodama T1+!
+  const mizuAura = evaluateLiveKanjiAura2('水', save.progress['水']);
+  assert.ok(mizuAura.tiers.tsukiyomi >= 3, `Expected 水 Tsukiyomi >= T3, got T${mizuAura.tiers.tsukiyomi}`);
+  assert.ok(mizuAura.tiers.kotodama >= 1, `Expected 水 Kotodama >= T1, got T${mizuAura.tiers.kotodama}`);
+
+  // 8. Phase 4 Hiragana Words Graduation: once 水 has all Kun/On readings mastered, Hiragana boards graduate to real words!
+  const mizuPhase4Q = buildMode1HiraganaQuestion({
+    target: mizu,
+    stagePool: KANJI_BY_STAGE[1],
+    allPool: ALL_KANJI,
+    choiceCount: 8,
+    progress: save.progress['水'],
+    questionIndex: 0,
+    forceVariant: 'select-all',
+    rng,
+  });
+  assert.ok(
+    mizuPhase4Q.targetMeanings.every((t) => mizuPhase4Q.hiraganaChoiceMeta?.[t]?.kind === 'word'),
+    `Expected Phase 4 graduation to real Hiragana words for mastered 水, got ${mizuPhase4Q.targetMeanings.join(',')}`
+  );
+
+  // 9. Smart Hiragana Hints (休): zero distractor dumps, masked compound bridge & phonetic shape!
+  const yasumu = getKanjiByChar('休')!;
+  const yasumuQ = buildMode1HiraganaQuestion({
+    target: yasumu,
+    stagePool: KANJI_BY_STAGE[yasumu.stage],
+    allPool: ALL_KANJI,
+    choiceCount: 8,
+    questionIndex: 1,
+    forceVariant: 'select-all',
+    rng,
+  });
+  const yasumuMeta = yasumuQ.hiraganaChoiceMeta!;
+  const hook = buildBroadHiraganaHook({
+    kanji: yasumu,
+    facet: evaluateKanjiFacetProfile(yasumu, undefined),
+    lockedTargets: [],
+    remainingTargets: yasumuQ.targetMeanings,
+    metaMap: yasumuMeta,
+  });
+  assert.ok(!hook.includes('belongs to a different kanji'), 'Hiragana hook must never dump distractor noise');
+  for (const t of yasumuQ.targetMeanings) {
+    const bridge = buildMaskedCompoundClue(yasumu, yasumuMeta[t]);
+    const shape = buildPhoneticShapeClue(yasumu, yasumuMeta[t]);
+    assert.ok(bridge.length > 15 && shape.length > 15, `Expected substantive bridge & shape for 休 (${t})`);
+  }
+
+  // 10. Generous Learning-First Lumen Reserve & Zero-Penalty New/First-Hiragana Safety
+  const freshBudget = computeAdaptiveSessionBudget(KANJI_BY_STAGE[1].slice(0, 10), {}, false, {
+    difficulty: 'adaptive',
+    choiceCount: 12,
+    stage: 1,
+    selectAllEnabled: true,
+    answerTrack: 'hiragana',
+  });
+  assert.ok(freshBudget.startingPoints >= 22, `Expected >= 22 starting Lumen for 10-round fresh Hiragana run, got ${freshBudget.startingPoints}`);
+  assert.equal(
+    computeWrongChoicePointPenalty(undefined, false, { currentPoints: 20, isFirstHiraganaEncounter: true }).penalty,
+    0,
+    'First-time Hiragana encounter must incur 0 Lumen penalty on misses'
+  );
+
+  // 11. Smart Guided Setup Advisor recommends Gentle Discovery on empty save, and English-Crutch Break when >= 8 English-only!
+  const freshPlan = buildRecommendedMode1Preset(KANJI_BY_STAGE[1], {}, 1);
+  assert.equal(freshPlan.config.focusMode, 'new_discovery');
+  assert.equal(freshPlan.config.answerTrack, 'dual');
+
+  let engOnlySave = createEmptySaveData();
+  for (const k of KANJI_BY_STAGE[1].slice(0, 12)) {
+    engOnlySave = applyMode1Outcome(engOnlySave, {
+      char: k.char,
+      score: 100,
+      wrongAttempts: 0,
+      hintsUsed: 0,
+      skipped: false,
+      promptType: 'english',
+      testedMeanings: [k.meaning],
+      lockedCorrectTargets: [k.meaning],
+      missedTargets: [],
+    });
+  }
+  const crutchPlan = buildRecommendedMode1Preset(KANJI_BY_STAGE[1], engOnlySave.progress, 1);
+  assert.equal(crutchPlan.config.focusMode, 'version_gaps');
+  assert.equal(crutchPlan.config.answerTrack, 'dual');
 });
 
 

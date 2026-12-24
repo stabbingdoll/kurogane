@@ -103,7 +103,7 @@ export const CONFUSABLE_TWIN_CLUSTERS: ReadonlyArray<readonly string[]> = [
  * how the strokes/components actually assemble visually.
  */
 export const KANJI_STRUCTURAL_PROFILES: Record<string, KanjiStructuralProfile> = {
-  '一': { shapeCue: 'A single crisp horizontal brush stroke—the simplest baseline mark.' },
+  '一': { shapeCue: 'A single crisp horizontal brush stroke, the simplest baseline mark.' },
   '二': { shapeCue: 'Two stacked horizontal lines, the lower stroke anchoring the upper.' },
   '三': { shapeCue: 'Three parallel horizontal strokes layered evenly like tiers.' },
   '四': { shapeCue: 'An outer frame enclosing two curved legs tucked neatly inside.' },
@@ -113,7 +113,7 @@ export const KANJI_STRUCTURAL_PROFILES: Record<string, KanjiStructuralProfile> =
   '八': { shapeCue: 'Two outward-flaring strokes opening away from a quiet center.' },
   '九': { shapeCue: 'A sweeping curved hook intersecting a single slanted stroke.' },
   '十': { shapeCue: 'One vertical and one horizontal line meeting in a clean cross.' },
-  '百': { shapeCue: 'A top bar crowning 「白」—compact and symmetrically stacked.' },
+  '百': { shapeCue: 'A top bar crowning 「白」, compact and symmetrically stacked.' },
   '千': { shapeCue: 'A slanted top flick resting directly over the cross of 「十」.' },
   '万': { shapeCue: 'A wide flat roof with an angled, sweeping hook underneath.' },
   '円': { shapeCue: 'A tall rounded arch divided cleanly by an inner crosspiece.' },
@@ -128,8 +128,8 @@ export const KANJI_STRUCTURAL_PROFILES: Record<string, KanjiStructuralProfile> =
   '川': { shapeCue: 'Three side-by-side vertical streams flowing smoothly downward.' },
   '田': { shapeCue: 'A square enclosure quartered evenly into four tidy plots.' },
   '人': { shapeCue: 'Two leaning strokes supporting each other like a walking stride.' },
-  '口': { shapeCue: 'A clean open four-sided square—nothing inside.' },
-  '目': { shapeCue: 'A tall vertical frame with two inner bars—one more rung than 「日」.' },
+  '口': { shapeCue: 'A clean open four-sided square, nothing inside.' },
+  '目': { shapeCue: 'A tall vertical frame with two inner bars, one more rung than 「日」.' },
   '耳': { shapeCue: 'A tall bracketed silhouette with inner ledges and an extended right stem.' },
   '手': { shapeCue: 'Three angled crossbars pierced by a gently curving central hook.' },
   '足': { shapeCue: 'A small square 「口」 perched above a striding lower stance.' },
@@ -177,7 +177,7 @@ export const KANJI_STRUCTURAL_PROFILES: Record<string, KanjiStructuralProfile> =
   '花': { shapeCue: 'Grass crown 「艹」 blooming above the transformation piece 「化」.' },
   '草': { shapeCue: 'Grass crown 「艹」 sprouting above 「早」.' },
   '茶': { shapeCue: 'Grass crown 「艹」 shading a peaked roof over 「木」.' },
-  '海': { shapeCue: 'Three water drops 「氵」 beside 「毎」—endless repeating swells.' },
+  '海': { shapeCue: 'Three water drops 「氵」 beside 「毎」, endless repeating swells.' },
   '池': { shapeCue: 'Three water drops 「氵」 beside the curved loop 「也」.' },
   '波': { shapeCue: 'Three water drops 「氵」 rolling along the draped curve 「皮」.' },
   '道': { shapeCue: 'Movement trail 「⻌」 sweeping smoothly beneath 「首」.' },
@@ -243,12 +243,12 @@ export const KANJI_STRUCTURAL_PROFILES: Record<string, KanjiStructuralProfile> =
   '官': { shapeCue: 'A sheltering roof 「宀」 over two stacked enclosures.' },
   '宮': { shapeCue: 'A sheltering roof 「宀」 over two linked rooms 「呂」.' },
   '審': { shapeCue: 'A sheltering roof 「宀」 over dense grain-and-field 「番」.' },
-  '食': { shapeCue: 'A peaked roof over 「良」—balanced top-to-bottom silhouette.' },
+  '食': { shapeCue: 'A peaked roof over 「良」, a balanced top-to-bottom silhouette.' },
   '飲': { shapeCue: 'Food radical 「飠」 on the left paired with open yawning 「欠」.' },
   '飯': { shapeCue: 'Food radical 「飠」 on the left paired with 「反」.' },
   '館': { shapeCue: 'Food radical 「飠」 on the left paired with 「官」.' },
   '買': { shapeCue: 'Horizontal net 「罒」 stacked directly over shell 「貝」.' },
-  '売': { shapeCue: '「士」 and a cover roof sitting over curved legs 「儿」—no shell 「貝」.' },
+  '売': { shapeCue: '「士」 and a cover roof sitting over curved legs 「儿」, with no shell 「貝」.' },
   '貝': { shapeCue: 'A tall 「目」 supported by two crisp feet at the base.' },
   '財': { shapeCue: 'Shell 「貝」 on the left paired with 「才」.' },
   '貯': { shapeCue: 'Shell 「貝」 on the left paired with roofed 「宁」.' },
@@ -593,19 +593,10 @@ export function getKanjiShapeIntuition(kanji: KanjiEntry): string {
 
   if (twins.length > 0) {
     const twinList = twins.map((t) => `「${t.char}」`).join(' / ');
-    return `${kanji.strokes} strokes—shares visual DNA with ${twinList}; isolate the differing radical piece before committing.`;
+    return `Shares visual DNA with ${twinList}; isolate the differing radical piece before committing.`;
   }
 
-  if (kanji.strokes <= 4) {
-    return `Minimal ${kanji.strokes}-stroke silhouette (${kanji.jlpt})—read the whole contour in one glance instead of dissecting parts.`;
-  }
-  if (kanji.strokes <= 8) {
-    return `Compact ${kanji.strokes}-stroke structure (${kanji.jlpt})—trace its primary radical silhouette first, then pair it with its spoken reading.`;
-  }
-  if (kanji.strokes <= 13) {
-    return `Balanced ${kanji.strokes}-stroke composite (${kanji.jlpt})—split the frame mentally into its meaning-bearing radical and sound component.`;
-  }
-  return `Dense ${kanji.strokes}-stroke architecture (${kanji.jlpt})—anchor on the outer radical envelope rather than counting inner lines.`;
+  return `Read 「${kanji.char}」 as one whole silhouette and anchor it to its meaning rather than counting lines.`;
 }
 
 /**

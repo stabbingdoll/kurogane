@@ -1,14 +1,19 @@
-import { ALL_KANJI } from './kanjiCatalog';
+import { ALL_KANJI, KANJI_BY_CHAR } from './kanjiCatalog';
 import { LEXICON_ANIME_RAW } from './lexiconAnime';
 import { LEXICON_DAILY_A_RAW } from './lexiconDailyA';
 import { LEXICON_DAILY_B_RAW } from './lexiconDailyB';
 import { LEXICON_DAILY_C_RAW } from './lexiconDailyC';
+import {
+  LEXICON_JOYO_ANIME_RAW,
+  LEXICON_JOYO_DAILY_RAW,
+  LEXICON_JOYO_SHINTO_RAW,
+} from './lexiconJoyoExpansion';
 import { LEXICON_MANUSCRIPT_RAW } from './lexiconManuscript';
 import { LEXICON_SHINTO_RAW } from './lexiconShinto';
 import { KUROHA_WORDS_RAW } from './characterWorlds/kurohaWords';
 import { HINA_WORDS_RAW } from './characterWorlds/hinaWords';
 import { SHIORI_WORDS_RAW } from './characterWorlds/shioriWords';
-import { HeroineId, LexiconDomain, LexiconEntry } from '../types/kanji';
+import { HeroineId, LexiconDomain, LexiconEntry, StageNumber } from '../types/kanji';
 import { extractKanjiChars, kanaToRomaji, katakanaToHiragana } from '../utils/japanese';
 
 /** Canonical display order matching Red (Kuroha) -> Orange (Hina) -> Purple (Shiori) */
@@ -823,18 +828,22 @@ function buildLexiconIndex() {
     }
   }
 
-  // 3. Merge curated Shinto, Anime, Daily A/B/C, Manuscript, and Extra packs
+  // 3. Merge curated Shinto, Anime, Daily A/B/C, Manuscript, Complete Jōyō Expansion, and Extra packs
   for (const [w, r, m, d] of parseRawLines(LEXICON_SHINTO_RAW, 'shinto')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(LEXICON_ANIME_RAW, 'anime')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(LEXICON_DAILY_A_RAW, 'daily')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(LEXICON_DAILY_B_RAW, 'daily')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(LEXICON_DAILY_C_RAW, 'daily')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(LEXICON_MANUSCRIPT_RAW, 'shinto')) upsert(w, r, m, d);
+  for (const [w, r, m, d] of parseRawLines(LEXICON_JOYO_SHINTO_RAW, 'shinto')) upsert(w, r, m, d);
+  for (const [w, r, m, d] of parseRawLines(LEXICON_JOYO_ANIME_RAW, 'anime')) upsert(w, r, m, d);
+  for (const [w, r, m, d] of parseRawLines(LEXICON_JOYO_DAILY_RAW, 'daily')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(EXTRA_AUTHENTIC_PACK, 'daily')) upsert(w, r, m, d);
   for (const [w, r, m, d] of buildSystematicEverydayJapanese()) upsert(w, r, m, d);
 
   const entries = Array.from(byKey.values());
   const byKanji = new Map<string, LexiconEntry[]>();
+  const byStage = new Map<StageNumber, LexiconEntry[]>();
   const byId = new Map<string, LexiconEntry>();
   const domainCounts: Record<LexiconDomain, number> = { daily: 0, shinto: 0, anime: 0 };
 
@@ -847,6 +856,7 @@ function buildLexiconIndex() {
 
     byId.set(entry.id, entry);
     domainCounts[entry.domain]++;
+    const stageSet = new Set<StageNumber>();
     for (const ch of entry.kanjiChars) {
       let bucket = byKanji.get(ch);
       if (!bucket) {
@@ -854,6 +864,20 @@ function buildLexiconIndex() {
         byKanji.set(ch, bucket);
       }
       bucket.push(entry);
+      const kEntry = KANJI_BY_CHAR[ch];
+      if (kEntry) stageSet.add(kEntry.stage);
+    }
+    if (stageSet.size > 0) {
+      const stages = Array.from(stageSet).sort((a, b) => a - b);
+      entry.stages = stages;
+      for (const st of stages) {
+        let sBucket = byStage.get(st);
+        if (!sBucket) {
+          sBucket = [];
+          byStage.set(st, sBucket);
+        }
+        sBucket.push(entry);
+      }
     }
   }
 
@@ -888,7 +912,7 @@ function buildLexiconIndex() {
     );
   }
 
-  return { entries, byKanji, byId, domainCounts, heroinesByKanji, heroinesByWord };
+  return { entries, byKanji, byStage, byId, domainCounts, heroinesByKanji, heroinesByWord };
 }
 
 const built = buildLexiconIndex();
@@ -896,12 +920,18 @@ const built = buildLexiconIndex();
 export const ALL_LEXICON_ENTRIES: LexiconEntry[] = built.entries;
 export const LEXICON_TOTAL_COUNT: number = built.entries.length;
 export const LEXICON_BY_KANJI: Map<string, LexiconEntry[]> = built.byKanji;
+export const LEXICON_BY_STAGE: Map<StageNumber, LexiconEntry[]> = built.byStage;
 export const LEXICON_BY_ID: Map<string, LexiconEntry> = built.byId;
 export const LEXICON_DOMAIN_COUNTS: Record<LexiconDomain, number> = built.domainCounts;
 
 /** Instant O(1) lookup of all real Japanese words containing the given kanji. */
 export function getLexiconForKanji(char: string): LexiconEntry[] {
   return LEXICON_BY_KANJI.get(char) ?? [];
+}
+
+/** Instant O(1) lookup of all real Japanese words tied to a given Stage (1..7). */
+export function getLexiconForStage(stage: StageNumber): LexiconEntry[] {
+  return LEXICON_BY_STAGE.get(stage) ?? [];
 }
 
 /** Instant O(1) lookup of which heroine paths use a specific word. */

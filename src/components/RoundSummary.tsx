@@ -5,9 +5,11 @@ import {
   Brain,
   CheckCircle2,
   Flame,
+  Heart,
   History,
   RotateCcw,
   Sparkles,
+  Target,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -17,6 +19,10 @@ import {
   AIRI_MOOD_META,
   getAiriSpriteUrl,
 } from '../engine/airiFormula';
+import {
+  CRUCIBLE_BADGES,
+  type CrucibleBadgeId,
+} from '../engine/airi/airiTacticalEconomy';
 import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
 import { getMasteryRank } from '../engine/masteryXp';
@@ -32,12 +38,21 @@ import {
   AiriDebriefSnapshot,
   AiriOutfitId,
   GameMode,
+  KanjiEntry,
   KanjiProgress,
   RoundResultItem,
   StageNumber,
 } from '../types/kanji';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import GlowingEffect from './ui/GlowingEffect';
+
+export interface RoundSurvivalMeta {
+  survivalMode?: boolean;
+  survivalCleared?: boolean;
+  survivalLivesLeft?: number;
+  survivalMaxLives?: number;
+  crucibleBadgesEarned?: string[];
+}
 
 interface RoundSummaryProps {
   stage: StageNumber;
@@ -49,8 +64,11 @@ interface RoundSummaryProps {
   strugglingCount?: number;
   airiDebrief?: AiriDebriefSnapshot;
   airiOutfit?: AiriOutfitId;
+  survivalMeta?: RoundSurvivalMeta;
   onOpenSessionHistory?: () => void;
   onStartSpecialized?: () => void;
+  onRetryMissedKanji?: (missedKanji: KanjiEntry[]) => void;
+  onLaunchSurvivalCrucible?: () => void;
   onPlayAgain: () => void;
   onReturnToMenu: () => void;
   onInspectKanji: (char: string) => void;
@@ -74,8 +92,11 @@ export function RoundSummary({
   strugglingCount = 0,
   airiDebrief,
   airiOutfit = 'tactical_operator',
+  survivalMeta,
   onOpenSessionHistory,
   onStartSpecialized,
+  onRetryMissedKanji,
+  onLaunchSurvivalCrucible,
   onPlayAgain,
   onReturnToMenu,
   onInspectKanji,
@@ -115,6 +136,17 @@ export function RoundSummary({
 
   const acquaintedNow = results.filter((r) => isKanjiAcquainted(progressMap[r.kanji.char])).length;
   const mode3ReadyNow = results.filter((r) => isKanjiMode3Eligible(progressMap[r.kanji.char])).length;
+  const missedKanjiForDrill = useMemo(() => {
+    const seen = new Set<string>();
+    const list: KanjiEntry[] = [];
+    for (const r of results) {
+      if ((r.lost || r.wrongAttempts > 0 || r.skipped) && !seen.has(r.kanji.char)) {
+        seen.add(r.kanji.char);
+        list.push(r.kanji);
+      }
+    }
+    return list;
+  }, [results]);
   const showSpecializedBanner =
     !isSpecialized && strugglingCount >= SPECIALIZED_UNLOCK_THRESHOLD && Boolean(onStartSpecialized);
 
@@ -217,6 +249,137 @@ export function RoundSummary({
             )}
           </div>
         </div>
+
+        {/* Iron Crucible Survival Lives Mode Outcome & Unlocked Badges Banner */}
+        {survivalMeta?.survivalMode && (
+          <div
+            data-testid="round-summary-survival-banner"
+            className={`rounded-[16px] border p-4 sm:p-5 space-y-3 ${
+              survivalMeta.survivalCleared
+                ? 'bg-[#071813]/92 border-[#34d399]/45'
+                : 'bg-[#1a0910]/92 border-[#fb7185]/45'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Heart
+                  className={`w-5 h-5 ${
+                    survivalMeta.survivalCleared
+                      ? 'fill-[#34d399] text-[#34d399]'
+                      : 'text-[#fb7185]'
+                  }`}
+                />
+                <div>
+                  <div
+                    className={`font-[var(--font-display)] text-base sm:text-lg font-bold ${
+                      survivalMeta.survivalCleared ? 'text-[#6ee7b7]' : 'text-[#fda4af]'
+                    }`}
+                  >
+                    {survivalMeta.survivalCleared
+                      ? 'Iron Crucible Survival Cleared · ×1.45 XP'
+                      : 'Iron Crucible Fallen · 0 Hearts Remaining'}
+                  </div>
+                  <div className="text-xs font-mono text-[#cbd5e1]">
+                    {survivalMeta.survivalLivesLeft ?? 0} / {survivalMeta.survivalMaxLives ?? 5} hearts left
+                    {' · '}
+                    {results.length} card{results.length === 1 ? '' : 's'} fought
+                  </div>
+                </div>
+              </div>
+
+              <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/45 border border-white/10">
+                {Array.from({ length: survivalMeta.survivalMaxLives ?? 5 }, (_, i) => {
+                  const alive = i < (survivalMeta.survivalLivesLeft ?? 0);
+                  return (
+                    <Heart
+                      key={i}
+                      className={`w-3.5 h-3.5 ${
+                        alive ? 'fill-[#fb7185] text-[#fb7185]' : 'text-white/20'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            {survivalMeta.crucibleBadgesEarned && survivalMeta.crucibleBadgesEarned.length > 0 && (
+              <div className="pt-2 border-t border-white/[0.08] space-y-2">
+                <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#fde68a]">
+                  Crucible Badges Earned ({survivalMeta.crucibleBadgesEarned.length})
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {survivalMeta.crucibleBadgesEarned.map((bId) => {
+                    const meta = CRUCIBLE_BADGES[bId as CrucibleBadgeId];
+                    if (!meta) return null;
+                    return (
+                      <div
+                        key={bId}
+                        data-testid={`earned-badge-${bId}`}
+                        className="rounded-[10px] border px-3 py-1.5 flex items-center gap-2 bg-black/45"
+                        style={{ borderColor: `${meta.accentHex}60` }}
+                      >
+                        <Award className="w-4 h-4 shrink-0" style={{ color: meta.accentHex }} />
+                        <div className="text-xs">
+                          <div className="font-semibold text-white">
+                            {meta.name}{' '}
+                            <span
+                              className="font-[var(--font-jp)] text-[11px]"
+                              style={{ color: meta.accentHex }}
+                              lang="ja"
+                            >
+                              {meta.jpTitle}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-[#9aa5ba]">{meta.description}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Smart 1-Click Follow-Up Drills Bar */}
+        {(missedKanjiForDrill.length > 0 && onRetryMissedKanji) ||
+        (mode === 'mode1' && onLaunchSurvivalCrucible) ? (
+          <div
+            data-testid="smart-followup-drills"
+            className="rounded-[14px] bg-[#070b14]/92 border border-[#38bdf8]/28 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-[#cbd5e1]">
+              <Target className="w-4 h-4 text-[#38bdf8] shrink-0" />
+              <span>
+                <strong className="text-white">Smart Follow-Up Drills:</strong> Jump straight into your exact weak spots or test your streak in Survival.
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {missedKanjiForDrill.length > 0 && onRetryMissedKanji && (
+                <button
+                  type="button"
+                  data-testid="drill-retry-missed-btn"
+                  onClick={() => onRetryMissedKanji(missedKanjiForDrill)}
+                  className="squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#38bdf8]/18 hover:bg-[#38bdf8]/28 border border-[#38bdf8]/50 text-[#bae6fd] whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Retry {missedKanjiForDrill.length} Missed Kanji
+                </button>
+              )}
+              {mode === 'mode1' && onLaunchSurvivalCrucible && (
+                <button
+                  type="button"
+                  data-testid="drill-launch-survival-btn"
+                  onClick={onLaunchSurvivalCrucible}
+                  className="squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#fb7185]/16 hover:bg-[#fb7185]/26 border border-[#fb7185]/50 text-[#fda4af] whitespace-nowrap cursor-pointer"
+                >
+                  <Heart className="w-3.5 h-3.5 fill-current" />
+                  Enter Iron Crucible (5 ♥)
+                </button>
+              )}
+            </div>
+          </div>
+        ) : null}
 
         {/* Project Ai.ri Saved Session Debrief Card */}
         {airiDebrief && (

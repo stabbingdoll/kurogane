@@ -12,10 +12,16 @@ import {
   AiriUserBehaviorProfile,
   KanjiEntry,
   KanjiProgress,
+  Mode1HiraganaTarget,
+  Mode1QuestionPromptType,
   Mode2WordMemory,
   SessionRecord,
 } from '../../types/kanji';
 import { kanaToRomaji } from '../../utils/japanese';
+import {
+  evaluateKanjiFacetProfile,
+  type KanjiFacetProfile,
+} from '../kanjiFacetTracker';
 import {
   type KanjiEncounterMemory,
   type KanjiReadinessPrediction,
@@ -50,6 +56,12 @@ export interface VerifiedTargetDescriptor {
 export interface AiriGroundTruthContext {
   kanji: KanjiEntry;
   progress: KanjiProgress | undefined;
+  /** Whether this board tests English meanings or Japanese Hiragana readings/words */
+  promptType: Mode1QuestionPromptType;
+  /** Rich per-tile metadata when promptType === 'hiragana' */
+  hiraganaChoiceMeta?: Record<string, Mode1HiraganaTarget>;
+  /** Granular Reading-vs-Meaning & Single-Version Blindspot profile */
+  facetProfile: KanjiFacetProfile;
   choices: string[];
   /** Exact verified correct answers present on THIS board */
   activeTargets: string[];
@@ -237,6 +249,8 @@ export function pickWordLinkForTarget(
 export interface BuildGroundTruthParams {
   kanji: KanjiEntry;
   progress: KanjiProgress | undefined;
+  promptType?: Mode1QuestionPromptType;
+  hiraganaChoiceMeta?: Record<string, Mode1HiraganaTarget>;
   choices: string[];
   targetMeanings: string[];
   lockedCorrectMulti: string[];
@@ -267,6 +281,8 @@ export function buildAiriGroundTruthContext(
   const now = params.nowMs ?? Date.now();
   const hour = new Date(now).getHours();
   const isLateNight = hour >= 23 || hour < 5;
+  const promptType: Mode1QuestionPromptType = params.promptType ?? 'english';
+  const facetProfile = evaluateKanjiFacetProfile(params.kanji, params.progress);
 
   const activeTargets = (
     params.targetMeanings.length > 0 ? params.targetMeanings : [params.kanji.meaning]
@@ -287,15 +303,34 @@ export function buildAiriGroundTruthContext(
 
   const distractorLookup: Record<string, BoardDistractorAnalysis> = {};
   for (const w of allWrongChoices) {
-    distractorLookup[w] = inspectBoardDistractor(w, params.kanji);
+    if (promptType === 'hiragana') {
+      const meta = params.hiraganaChoiceMeta?.[w];
+      // Clean, focused wrong-choice note — NEVER dump clunky dictionary parentheticals of unrelated kanji!
+      const whyNotReason =
+        meta?.kind === 'word'
+          ? `「${w}」 is a different Japanese word that does not use 「${params.kanji.char}」.`
+          : `「${w}」 is not a reading of 「${params.kanji.char}」.`;
+      distractorLookup[w] = {
+        choice: w,
+        ownerKanji: null,
+        isVisualTwinTrap: false,
+        sameCategory: false,
+        whyNotReason,
+      };
+    } else {
+      distractorLookup[w] = inspectBoardDistractor(w, params.kanji);
+    }
   }
 
-  const liveBoardTrap = detectLiveBoardVisualTrap(
-    params.kanji.char,
-    params.choices,
-    activeTargets,
-    [...params.wrongChoices, ...params.eliminatedChoices]
-  );
+  const liveBoardTrap =
+    promptType === 'hiragana'
+      ? null
+      : detectLiveBoardVisualTrap(
+          params.kanji.char,
+          params.choices,
+          activeTargets,
+          [...params.wrongChoices, ...params.eliminatedChoices]
+        );
 
   const sessionCrossLink = findSessionCrossLink(params.kanji, params.sessionEarlierChars);
   const compoundLinks = getKanjiCompoundLinks(params.kanji, params.mode2WordMemory);
@@ -310,7 +345,8 @@ export function buildAiriGroundTruthContext(
   const spoilerFilter = buildActiveSpoilerFilter(
     params.kanji,
     remainingTargets.length > 0 ? remainingTargets : activeTargets,
-    lockedTargets
+    lockedTargets,
+    promptType
   );
 
   const encounter = resolveKanjiEncounterMemory(
@@ -338,6 +374,9 @@ export function buildAiriGroundTruthContext(
   return {
     kanji: params.kanji,
     progress: params.progress,
+    promptType,
+    hiraganaChoiceMeta: params.hiraganaChoiceMeta,
+    facetProfile,
     choices: params.choices,
     activeTargets,
     lockedTargets,

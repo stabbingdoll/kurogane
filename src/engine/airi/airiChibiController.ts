@@ -3,21 +3,11 @@ import { AiriArchetypeId, AiriMoodId, AiriOutfitId } from '../../types/kanji';
 /**
  * Strict Kuudere Chibi Expression Controller for Ai.ri Shirokami.
  *
- * Visual Audit Policy (verified directly against all 102 rendered sprites across 7 outfits):
- * - DEFAULT / ROUTINE POSES (Deadpan, Calm, Observing, Analytical — 12 core + 6 Pure-Honne architecture poses):
- *     idle_deadpan, thinking_scan, explain_holo, curious_tilt, deadpan_tease, tactical_alert,
- *     neural_sync, kanji_sketch, shared_memory, noise_dismiss, quiet_sigh, solemn_vow
- * - RARE / EARNED SMILING & SOFT POSES (Strictly Gated, NEVER Upfront or Routine):
- *     sparkle_surge   -> Big open smile: ONLY S+ session, 8+ clean streak milestone, Kiwami, or T4-T5 Celestial Aura
- *     quiet_approve   -> Warm smile + thumbs up: ONLY 5+ clean streak, leech comeback, or zero-miss Hard Crucible
- *     reluctant_praise -> Blushing praise: ONLY breaking a 2+ loss slump or overcoming fast-slip pattern on 4+ streak
- *     gentle_care     -> Soft smile: ONLY genuine multi-loss exhaustion (lossStreak >= 2) or heavy session setback
- *     midnight_coffee -> Soft smile w/ mug: ONLY genuine late-night hours (23:00-04:59) after cardIndex >= 2
- *     flustered_sweat -> Caught off guard: ONLY sudden edge reactions (not routine misses)
- *
- * All 5 flagship outfits (tactical_operator, casual_tech, white_dress, cyber_academy, midnight_lounge)
- * now ship with 18/18 native sprites. The 2 new bonus outfits (shrine_cyber, stargazer_coat) ship with
- * full native Sheet A (6 core deadpan poses) and clean deadpan fallback mapping for Sheets B & C.
+ * Visual Audit Policy (verified directly against all 132 rendered sprites across 7 outfits):
+ * - ALL 7 OUTFITS (tactical_operator, casual_tech, white_dress, cyber_academy, midnight_lounge,
+ *   shrine_cyber, stargazer_coat) now ship with 18/18 100% NATIVE core expressions (126 native sprites),
+ *   PLUS 6 native `crucible_stance` Survival-Mode poses (stargazer_coat maps `crucible_stance` -> `tactical_alert`).
+ * - The old pen-holding pose (`kanji_sketch`) has been scrapped and replaced by crystalline `aura_focus`.
  */
 
 export const DEADPAN_SAFE_MOODS: ReadonlySet<AiriMoodId> = new Set([
@@ -28,11 +18,12 @@ export const DEADPAN_SAFE_MOODS: ReadonlySet<AiriMoodId> = new Set([
   'deadpan_tease',
   'tactical_alert',
   'neural_sync',
-  'kanji_sketch',
+  'aura_focus',
   'shared_memory',
   'noise_dismiss',
   'quiet_sigh',
   'solemn_vow',
+  'crucible_stance',
 ]);
 
 export const RARE_EARNED_SMILE_MOODS: ReadonlySet<AiriMoodId> = new Set([
@@ -47,34 +38,9 @@ export function isSmilingAiriMood(mood: AiriMoodId): boolean {
   return RARE_EARNED_SMILE_MOODS.has(mood);
 }
 
-/**
- * Clean deadpan fallback mapping for bonus Sheet-A-only outfits (shrine_cyber, stargazer_coat)
- * until their optional Sheets B & C are added. Guarantees 0 broken image URLs across all 7x18 pairs.
- */
-export const BONUS_OUTFIT_SHEET_A_FALLBACK: Partial<Record<AiriMoodId, AiriMoodId>> = {
-  neural_sync: 'thinking_scan',
-  kanji_sketch: 'explain_holo',
-  shared_memory: 'idle_deadpan',
-  noise_dismiss: 'tactical_alert',
-  quiet_sigh: 'deadpan_tease',
-  solemn_vow: 'idle_deadpan',
-  quiet_approve: 'idle_deadpan',
-  reluctant_praise: 'flustered_sweat',
-  sparkle_surge: 'explain_holo',
-  gentle_care: 'idle_deadpan',
-  midnight_coffee: 'thinking_scan',
-  curious_tilt: 'thinking_scan',
-};
-
-const SHEET_A_ONLY_OUTFITS: ReadonlySet<AiriOutfitId> = new Set([
-  'shrine_cyber',
-  'stargazer_coat',
-]);
-
 export function resolveAiriSpritePath(outfit: AiriOutfitId, mood: AiriMoodId): string {
-  const effectiveMood = SHEET_A_ONLY_OUTFITS.has(outfit)
-    ? BONUS_OUTFIT_SHEET_A_FALLBACK[mood] ?? mood
-    : mood;
+  const effectiveMood: AiriMoodId =
+    outfit === 'stargazer_coat' && mood === 'crucible_stance' ? 'tactical_alert' : mood;
   return `./chibis/airi/airi_${outfit}_${effectiveMood}.png`;
 }
 
@@ -183,7 +149,7 @@ export function selectAiriExpression(
     }
 
     case 'hint_scene': {
-      return { mood: 'kanji_sketch', archetype: 'mashiro', earnedSmile: false };
+      return { mood: 'aura_focus', archetype: 'mashiro', earnedSmile: false };
     }
 
     case 'hint_word': {
@@ -282,11 +248,11 @@ export function selectAiriExpression(
     }
 
     case 'forge_open': {
-      return { mood: 'kanji_sketch', archetype: 'origami', earnedSmile: false };
+      return { mood: 'aura_focus', archetype: 'origami', earnedSmile: false };
     }
 
     case 'forge_accept': {
-      return { mood: 'kanji_sketch', archetype: 'mashiro', earnedSmile: false };
+      return { mood: 'aura_focus', archetype: 'mashiro', earnedSmile: false };
     }
 
     case 'session_end': {

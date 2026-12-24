@@ -16,7 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ALL_STARTER_WORDS } from '../data/characterWorlds/characterWorlds';
-import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from '../data/kanjiCatalog';
+import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../data/kanjiCatalog';
 import { LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
 import { evaluateLiveKanjiAura2 } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCE_ORDER } from '../engine/auraEssencePrototype';
@@ -42,7 +42,7 @@ export interface ReflectStageHubProps {
   onStartMode: (stage: StageNumber, mode: GameMode, roundCount: number) => void;
   onOpenMode2Workspace: (initialTab: Mode2WorkspaceTab) => void;
   onStartSpecialized: () => void;
-  onOpenCodex: () => void;
+  onOpenCodex: (focusChar?: string | null, initialTab?: 'kanji' | 'lexicon', stageFilter?: StageNumber | 0) => void;
   onOpenAuraShowcase: () => void;
   onExportSave: () => void;
   onImportSave: (jsonText: string) => boolean;
@@ -62,7 +62,7 @@ function loadSavedStageRounds(): Partial<Record<StageNumber, number>> {
     if (!parsed || typeof parsed !== 'object') return {};
     const allowed = new Set([5, 10, 12, 15, 20]);
     const clean: Partial<Record<StageNumber, number>> = {};
-    for (const st of [1, 2, 3, 4, 5] as StageNumber[]) {
+    for (const st of STAGE_ORDER) {
       const val = Number((parsed as Record<string, unknown>)[String(st)]);
       if (allowed.has(val)) clean[st] = val;
     }
@@ -170,7 +170,7 @@ export function ReflectStageHub({
         mastered: number;
       }
     >;
-    ([1, 2, 3, 4, 5] as StageNumber[]).forEach((st) => {
+    STAGE_ORDER.forEach((st) => {
       const list = KANJI_BY_STAGE[st];
       let seen = 0;
       let acquainted = 0;
@@ -296,7 +296,7 @@ export function ReflectStageHub({
             <button
               type="button"
               data-testid="open-codex-btn"
-              onClick={onOpenCodex}
+              onClick={() => onOpenCodex()}
               className="reflect-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5 text-[#f5d076]" />
@@ -469,7 +469,7 @@ export function ReflectStageHub({
                 <aside className="lg:col-span-3 p-4 sm:p-5 space-y-5 bg-[#040115]/48 backdrop-blur-md">
                   <button
                     type="button"
-                    onClick={onOpenCodex}
+                    onClick={() => onOpenCodex()}
                     className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-white/[0.03] border border-white/[0.08] text-xs text-[#efedfd]/65 hover:border-[#ba9cff]/40 hover:text-white transition-colors cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-2">
@@ -767,18 +767,25 @@ export function ReflectStageHub({
                     </div>
                   </div>
 
-                  {/* Interactive Stage I–V Difficulty Matrix */}
+                  {/* Interactive Stage I–VI + ★ Frontier Difficulty Matrix */}
                   <div className="space-y-2 pt-3 border-t border-white/[0.07]">
-                    <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#efedfd]/45">
-                      Difficulty Stages (I–V)
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.14em] text-[#efedfd]/45">
+                      <span>Stages (I–VI + ★F)</span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenCodex(null, 'kanji', selectedStage)}
+                        className="text-[#7dd3fc] hover:text-white normal-case tracking-normal cursor-pointer"
+                      >
+                        List ↗
+                      </button>
                     </div>
                     <div className="space-y-1.5" role="tablist" aria-label="Difficulty stages">
-                      {([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
+                      {STAGE_ORDER.map((st) => {
                         const meta = STAGE_METADATA[st];
                         const stStats = stageStats[st];
                         const selected = selectedStage === st;
-                        const shortTitle = meta.title.replace(/^Stage\s+[IVX]+\s*·\s*/i, '');
-                        const numeral = ['I', 'II', 'III', 'IV', 'V'][st - 1];
+                        const shortTitle = meta.title.replace(/^(?:Stage\s+[IVX]+|★\s*Frontier)\s*·\s*/i, '');
+                        const numeral = ['I', 'II', 'III', 'IV', 'V', 'VI', '★F'][st - 1];
                         return (
                           <button
                             key={st}

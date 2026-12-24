@@ -1,4 +1,5 @@
-import { KanjiEntry } from '../../types/kanji';
+import { KanjiEntry, Mode1QuestionPromptType } from '../../types/kanji';
+import { kanaToRomaji, katakanaToHiragana } from '../../utils/japanese';
 
 /**
  * Strict voice, formatting, and ground-truth safety validator for Ai.ri Shirokami.
@@ -45,6 +46,34 @@ export const BANNED_CLICHE_PATTERNS: ReadonlyArray<RegExp> = [
   /\bask me for a concrete scene clue instead of guessing blind\b/i,
   /\badjusting after a wrong turn matters more than guessing lucky\b/i,
   /\bholding that link after coaching is how the trace actually sticks\b/i,
+  // Hard block dry quiz-analyzer narration & trailing filler padding (especially on 6pt Deep Hints!)
+  /\blook at the board layout\b/i,
+  /\bnotice how distractors\b/i,
+  /\bdistractors? like\b/i,
+  /\bstanding in direct contrast\b/i,
+  /\bthis kanji is a (?:verb|noun|adjective) denoting\b/i,
+  /\btake your time\.?$/i,
+  /\bno rush\.?$/i,
+  /\bthink carefully\.?$/i,
+  // Hard block internal code/payload identifiers from EVER leaking into Ai.ri's spoken dialogue!
+  /\bactiveWrongPool\b/i,
+  /\btargetRelation\b/i,
+  /\bclose_nuances\b/i,
+  /\brelated_meanings\b/i,
+  /\bdistinct_meanings\b/i,
+  /\bsharedCastDetail\b/i,
+  /\bclickedChoiceInfo\b/i,
+  /\bbehaviorSummary\b/i,
+  /\bcoachingFocus\b/i,
+  /\bremainingTargets\b/i,
+  /\bactiveTargets\b/i,
+  /\blockedTargets\b/i,
+  /\bverifiedOfflineDraft\b/i,
+  /\bbaseEnBody\b/i,
+  /\bkanjiReadings\b/i,
+  /\bexampleWords\b/i,
+  /\bliveBoardTrap\b/i,
+  /\broundOutcome\b/i,
 ];
 
 export function hasEmDash(text: string): boolean {
@@ -171,10 +200,28 @@ export function buildSpoilerFilterFromLists(
     }
   }
 
+  const forbiddenKana: string[] = [];
+  const forbiddenRomaji = new Set<string>();
+  const lockedKanaSet = new Set(
+    lockedTargets.map((s) => katakanaToHiragana(s).trim()).filter((s) => /[ぁ-ん]/.test(s))
+  );
+
+  for (const src of forbiddenSources) {
+    const hira = katakanaToHiragana(src).trim();
+    if (/[ぁ-ん]/.test(hira) && !lockedKanaSet.has(hira)) {
+      forbiddenKana.push(hira);
+      const rom = kanaToRomaji(hira).toLowerCase().replace(/[^a-z]/g, '');
+      if (rom.length >= 3 && !STOPWORDS.has(rom)) {
+        forbiddenRomaji.add(rom);
+      }
+    }
+  }
+
   const hasLeak = (text: string): boolean => {
     const lower = text.toLowerCase();
     for (const phrase of forbiddenFull) {
       if (phrase.length < 3 || STOPWORDS.has(phrase)) continue;
+      if (/[ぁ-んァ-ヶ]/.test(phrase)) continue;
       const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) return true;
     }
@@ -182,6 +229,21 @@ export function buildSpoilerFilterFromLists(
     for (const tok of tokens) {
       for (const ft of forbiddenTokens) {
         if (tokenMatches(tok, ft)) return true;
+      }
+      if (forbiddenRomaji.has(tok)) return true;
+    }
+    if (forbiddenKana.length > 0) {
+      const hiraText = katakanaToHiragana(text);
+      for (const fk of forbiddenKana) {
+        if (fk.length >= 2) {
+          if (hiraText.includes(fk)) return true;
+        } else if (fk.length === 1) {
+          // Guard single-mora hiragana readings inside brackets/quotes/delimiters without false-matching inside longer words
+          const esc = fk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          if (new RegExp(`[「『"'\`(\\s・、]${esc}[」』"'\`)\\s・、,.?!]`).test(` ${hiraText} `)) {
+            return true;
+          }
+        }
       }
     }
     return false;
@@ -191,14 +253,19 @@ export function buildSpoilerFilterFromLists(
 }
 
 /**
- * Builds a strict spoiler filter against active unchosen target meanings
- * (plus the primary meaning if not already locked) so hints NEVER leak answers.
+ * Builds a strict spoiler filter against active unchosen target meanings OR hiragana readings
+ * so hints NEVER leak answers on either English or Japanese Hiragana boards.
  */
 export function buildActiveSpoilerFilter(
   kanji: KanjiEntry,
   activeUnchosenTargets: string[],
-  lockedTargets: string[] = []
+  lockedTargets: string[] = [],
+  promptType: Mode1QuestionPromptType = 'english'
 ): SpoilerFilter {
+  if (promptType === 'hiragana') {
+    const rawTargets = activeUnchosenTargets.length > 0 ? activeUnchosenTargets : [];
+    return buildSpoilerFilterFromLists(rawTargets, lockedTargets);
+  }
   const lockedLower = new Set(lockedTargets.map((m) => m.toLowerCase().trim()));
   const rawTargets =
     activeUnchosenTargets.length > 0
@@ -261,7 +328,7 @@ export function enforceAiriVoice(
     if (candidateFallback && !options.spoilerFilter.hasLeak(candidateFallback)) {
       cleanEn = candidateFallback;
     } else {
-      cleanEn = 'Inspect the surviving tiles quietly and test which one matches the real Japanese usage.';
+      cleanEn = 'Pause and narrow the remaining choices calmly, weighing which one truly fits here.';
     }
   }
 

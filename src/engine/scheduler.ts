@@ -12,9 +12,11 @@ import {
   KanjiProgress,
   KanjiWordExample,
   Mode1Question,
+  Mode1QuestionPromptType,
 } from '../types/kanji';
 import { cleanReading, katakanaToHiragana } from '../utils/japanese';
 import { isDistractorTooCloseToTargets } from './airi/airiSemantics';
+import { buildMode1HiraganaQuestion } from './kanjiFacetTracker';
 import {
   computeStruggleIndex,
   getMode1Average,
@@ -220,8 +222,12 @@ export function buildMode1Question(params: {
   progress?: KanjiProgress;
   questionIndex: number;
   forceVariant?: 'single' | 'select-all';
+  promptType?: Mode1QuestionPromptType;
   rng?: () => number;
 }): Mode1Question {
+  if (params.promptType === 'hiragana') {
+    return buildMode1HiraganaQuestion(params);
+  }
   const rng = params.rng ?? Math.random;
   const meaningsPool =
     params.target.allMeanings.length > 0
@@ -272,14 +278,21 @@ export function buildMode1Question(params: {
     return {
       kanji: params.target,
       variant: 'select-all',
+      promptType: 'english',
       targetMeanings: pickedTargets,
       choices: shuffleArray([...pickedTargets, ...distractors], rng),
     };
   }
 
-  // Rotating Single-Sense Mode: prioritize nuances not yet mastered so answers diversify!
+  // Rotating Single-Sense Mode: prioritize missed meanings first, then unmastered nuances!
   const masteredSet = new Set(
     (params.progress?.masteredMeanings ?? []).map((m) => m.toLowerCase())
+  );
+  const missedSet = new Set(
+    (params.progress?.missedMeanings ?? []).map((m) => m.toLowerCase())
+  );
+  const missedUnmastered = meaningsPool.filter(
+    (m) => missedSet.has(m.toLowerCase()) && !masteredSet.has(m.toLowerCase())
   );
   const unmastered = meaningsPool.filter((m) => !masteredSet.has(m.toLowerCase()));
   let chosenMeaning: string;
@@ -287,6 +300,8 @@ export function buildMode1Question(params: {
   if (!params.progress || params.progress.seenCount === 0) {
     // First exposure can show primary or occasionally a vivid secondary sense
     chosenMeaning = meaningsPool.length >= 2 && rng() < 0.35 ? meaningsPool[1] : meaningsPool[0];
+  } else if (missedUnmastered.length > 0) {
+    chosenMeaning = missedUnmastered[Math.floor(rng() * missedUnmastered.length)];
   } else if (unmastered.length > 0) {
     chosenMeaning = unmastered[Math.floor(rng() * unmastered.length)];
   } else {
@@ -305,6 +320,7 @@ export function buildMode1Question(params: {
   return {
     kanji: params.target,
     variant: 'single',
+    promptType: 'english',
     targetMeanings: [chosenMeaning],
     choices: shuffleArray([chosenMeaning, ...distractors], rng),
   };

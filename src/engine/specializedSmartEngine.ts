@@ -456,7 +456,7 @@ function convertBetaCardToContextSentence(
     targetReading: card.targetChar === kanji.char ? card.targetReading : kanji.kun[0] || kanji.on[0] || '',
     featuredWord: card.featuredWord,
     featuredWordEnglish: card.featuredWordMeaning,
-    hint: `${card.featuredWord} (${card.featuredWordReading}) — ${card.featuredWordMeaning}`,
+    hint: `${card.featuredWord} (${card.featuredWordReading}): ${card.featuredWordMeaning}`,
   };
 }
 
@@ -569,7 +569,7 @@ export function buildSpecializedSituationAnchor(kanji: KanjiEntry): SpecializedS
       featuredWord: built.featuredWord,
       featuredReading: built.featuredWordReading,
       featuredMeaning: built.featuredWordMeaning,
-      situationalCue: `Real Mode 2 situational word: ${built.featuredWord} (${built.featuredWordReading}) — "${built.featuredWordMeaning}".`,
+      situationalCue: `Real Mode 2 situational word: ${built.featuredWord} (${built.featuredWordReading}), "${built.featuredWordMeaning}".`,
       sentence,
     };
   }
@@ -591,7 +591,7 @@ export function buildSpecializedSituationAnchor(kanji: KanjiEntry): SpecializedS
       featuredWord: built.featuredWord,
       featuredReading: built.featuredWordReading,
       featuredMeaning: built.featuredWordMeaning,
-      situationalCue: `Mode 2 word context (no scene art yet): ${built.featuredWord} (${built.featuredWordReading}) — "${built.featuredWordMeaning}".`,
+      situationalCue: `Mode 2 word context (no scene art yet): ${built.featuredWord} (${built.featuredWordReading}), "${built.featuredWordMeaning}".`,
       sentence,
     };
   }
@@ -614,7 +614,7 @@ export function buildSpecializedSituationAnchor(kanji: KanjiEntry): SpecializedS
     featuredWord: sentence.featuredWord,
     featuredReading: kanji.examples[0]?.reading || sentence.targetReading,
     featuredMeaning: sentence.featuredWordEnglish,
-    situationalCue: `No Mode 2 scene exists yet for 「${kanji.char}」 — anchor it via 「${sentence.featuredWord}」 (${sentence.featuredWordEnglish}).`,
+    situationalCue: `No Mode 2 scene exists yet for 「${kanji.char}」. Anchor it via 「${sentence.featuredWord}」 (${sentence.featuredWordEnglish}).`,
     sentence,
   };
 }

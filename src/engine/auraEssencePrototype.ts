@@ -17,10 +17,12 @@ export type EssenceId =
   | 'aurora'
   | 'solaris'
   | 'redshift'
+  | 'tsukiyomi'
   | 'mercury'
   | 'eclipse'
   | 'quasar'
   | 'singularity'
+  | 'kotodama'
   | 'celestial';
 
 export type EvolutionTier = 0 | 1 | 2 | 3 | 4 | 5;
@@ -55,9 +57,9 @@ export const PRESTIGE_RANK_GROUPS: PrestigeRankGroup[] = [
     roman: 'II',
     title: 'Energy & Flare Phenomena',
     layerChannel: 'LIGHT & FLARE LAYER',
-    subtitle: 'High-energy plasma waves, solar corona shock rings & cinema lens flares',
+    subtitle: 'High-energy plasma waves, cinema lens flares & lunar Japanese reading resonance',
     accentHex: '#f43f5e',
-    auraIds: ['solaris', 'redshift'],
+    auraIds: ['solaris', 'redshift', 'tsukiyomi'],
   },
   {
     rank: 3,
@@ -73,9 +75,9 @@ export const PRESTIGE_RANK_GROUPS: PrestigeRankGroup[] = [
     roman: 'IV',
     title: 'Cosmic Optical Anomalies',
     layerChannel: 'OPTICAL DISTORTION',
-    subtitle: 'RGB chromatic dispersion glitches & gravitational event-horizon lensing',
+    subtitle: 'RGB chromatic dispersion, event-horizon lensing & zero-English-crutch pearl spirit light',
     accentHex: '#a855f7',
-    auraIds: ['quasar', 'singularity'],
+    auraIds: ['quasar', 'singularity', 'kotodama'],
   },
   {
     rank: 5,
@@ -109,10 +111,12 @@ export const CONDENSED_ESSENCE_ORDER: EssenceId[] = [
   'aurora',
   'solaris',
   'redshift',
+  'tsukiyomi',
   'mercury',
   'eclipse',
   'quasar',
   'singularity',
+  'kotodama',
   'celestial',
 ];
 
@@ -123,10 +127,12 @@ export function createEmptyTierMap(): EssenceTierMap {
     aurora: 0,
     solaris: 0,
     redshift: 0,
+    tsukiyomi: 0,
     mercury: 0,
     eclipse: 0,
     quasar: 0,
     singularity: 0,
+    kotodama: 0,
     celestial: 0,
   };
 }
@@ -253,6 +259,28 @@ const SINGULARITY_MESH = [
   '#14062b', '#230b47', '#3d1478', '#581c87', '#a855f7', '#fbbf24',
 ];
 
+// 5B. Tsukiyomi — Moonlit Indigo-Periwinkle & Silver Lunar Mist (Pure Hiragana Reading Mastery!)
+const TSUKIYOMI_MESH = [
+  '#0b0d26', '#0e1133', '#121642', '#0d1030', '#0a0c24', '#08091c',
+  '#14194d', '#1c2366', '#263085', '#1b2261', '#11153d', '#0b0d26',
+  '#1f2775', '#313da3', '#4f5fd4', '#6366f1', '#2c3691', '#14194a',
+  '#161b52', '#28338a', '#4c5cd4', '#818cf8', '#a5b4fc', '#293385',
+  '#0f133b', '#222b7a', '#4353c9', '#7484f5', '#c7d2fe', '#3a48b5',
+  '#151b4f', '#313ea8', '#5c6ee3', '#93a5fd', '#e0e7ff', '#67e8f9',
+  '#0d1136', '#1e2770', '#3d4cbd', '#6366f1', '#a5f3fc', '#eef2ff',
+];
+
+// 9B. Kotodama — Mother-of-Pearl Opalescent Jade & Ivory Spirit Light (Zero-English-Crutch Immersion!)
+const KOTODAMA_MESH = [
+  '#061c1d', '#092629', '#0d3336', '#0b2b2e', '#072022', '#051718',
+  '#0c3033', '#13474a', '#1b6366', '#165254', '#0e3638', '#082224',
+  '#144d50', '#1f7073', '#2dd4bf', '#5eead4', '#1d696b', '#0d3436',
+  '#103d40', '#1c6366', '#38d9c4', '#99f6e4', '#fef9c3', '#23787a',
+  '#0b2c2e', '#195759', '#2ec4b6', '#7cf2e2', '#fef3c7', '#2b8a85',
+  '#124042', '#247573', '#49decb', '#a7f3d0', '#fffbeb', '#fde68a',
+  '#092426', '#164d4e', '#26948c', '#5eead4', '#fef9c3', '#ffffff',
+];
+
 // 10. Celestial · 極 — Full Spectral Liquid Rainbow Aurora
 const CELESTIAL_MESH = [
   '#0a194a', '#181459', '#381263', '#5c125e', '#4d1440', '#2b124d',
@@ -338,6 +366,20 @@ export const CONDENSED_ESSENCES: Record<EssenceId, EssenceDefinition> = {
     signatureFxDesc: 'Horizontal ruby cinema flare streak, hot starburst & optical ghost ring.',
     studioMesh: REDSHIFT_MESH,
   },
+  tsukiyomi: {
+    id: 'tsukiyomi',
+    rank: 2,
+    name: 'Tsukiyomi',
+    jpName: '月読',
+    colorTag: 'Lunar Indigo',
+    earnConcept: 'Mastering pure Japanese Hiragana readings (Kun & On) without English crutches',
+    primaryHex: '#818cf8',
+    secondaryHex: '#a5f3fc',
+    glowHex: '#6366f1',
+    signatureFxName: 'Lunar Crescent Halo + Sound Ripples',
+    signatureFxDesc: 'Serene moonlit indigo crescent arc with radiating silver-cyan acoustic reading waves.',
+    studioMesh: TSUKIYOMI_MESH,
+  },
 
   // RANK III — PHYSICAL REAL-OBJECT MATERIALS
   mercury: {
@@ -401,6 +443,21 @@ export const CONDENSED_ESSENCES: Record<EssenceId, EssenceDefinition> = {
     signatureFxDesc:
       'Deep event-horizon core surrounded by a tilted luminous accretion disk & orbiting light streaks.',
     studioMesh: SINGULARITY_MESH,
+  },
+  kotodama: {
+    id: 'kotodama',
+    rank: 4,
+    name: 'Kotodama',
+    jpName: '言霊',
+    colorTag: 'Opalescent Pearl',
+    earnConcept: 'Zero-English-crutch immersion: all meanings, all Hiragana readings & real Japanese words proved',
+    primaryHex: '#2dd4bf',
+    secondaryHex: '#fef9c3',
+    glowHex: '#5eead4',
+    signatureFxName: 'Mother-of-Pearl Sheen + Spirit Embers',
+    signatureFxDesc:
+      'Tilt-reactive pearlescent ivory-jade light refraction with ascending spirit motes.',
+    studioMesh: KOTODAMA_MESH,
   },
 
   // RANK V — SOVEREIGN ENDGAME
@@ -531,6 +588,8 @@ export const MULTI_AURA_PRESETS: MultiAuraPreset[] = [
   { id: 'redshift_flare', label: 'Rank II · Redshift Flare (T5)', char: '敬', tiers: { redshift: 5 } },
   { id: 'aurora_jade', label: 'Rank I · Aurora Curtains (T5)', char: '線', tiers: { aurora: 5 } },
   { id: 'quasar_rgb', label: 'Rank IV · Quasar RGB Glitch (T5)', char: '周', tiers: { quasar: 5 } },
+  { id: 'tsukiyomi_lunar', label: 'Rank II · Tsukiyomi Lunar かな (T5)', char: '月', tiers: { tsukiyomi: 5 } },
+  { id: 'kotodama_pearl', label: 'Rank IV · Kotodama Immersion Pearl (T5)', char: '言', tiers: { kotodama: 5 } },
   {
     id: 'metal_crimson',
     label: 'Hybrid: Mercury T4 + Redshift T5',
