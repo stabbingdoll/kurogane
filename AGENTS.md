@@ -1,141 +1,109 @@
 ---
-description: Kurogane Kanji project architecture, design preferences, learning-engine contracts, and workflow guardrails for all AI agents and Studio sessions.
+description: Kurogane Kanji project architecture, Project Ai.ri personality & voice rules, learning-engine contracts, TTS/Gemini backend guardrails, and Git workflow rules for Antigravity, Codex, and all AI agents.
 ---
 
 # Kurogane Kanji — Project Handoff & Agent Rules
 
-**Kurogane Kanji** is a Japanese kanji & vocabulary learning web app with VN / Bishoujo / gacha-grade gaming polish designed for otakus and gamers.
+**Kurogane Kanji** is a Japanese kanji, reading, calligraphy, and living-vocabulary training studio with VN / Bishoujo / gacha-grade gaming polish backed by real cognitive science.
 
-- **Local repo:** `C:\Users\Siyun\.gemini\antigravity\scratch\kurogane`
-- **GitHub repo:** `https://github.com/stabbingdoll/kurogane.git` (`main` branch)
-- **Live site:** `https://stabbingdoll.github.io/kurogane/` (auto-deployed from `main` via `.github/workflows/deploy.yml` using `npm install --legacy-peer-deps && npm run build`)
-- **Sync status:** **Viterbi HMM × Aura 2.0** is now **LIVE across the entire game** and pushed to `origin/main` (persisted `viterbiHistory` logs in `storage.ts`, live evolving `AuraEvolutionCard` in Mode 1, Mode 3, Specialized Rescue, Kanji Codex Atlas & Dossier, Aura 2.0 5-Rank Showcase, Telemetry Command Center, plus the `Viterbi Engine Sim` inside `Dev Only` `1101`).
-- **Stack:** React + TypeScript + Vite + Tailwind CSS + `lucide-react` (zero external animation/audio bloat: WebGL shader, WebGL2 3D Warp Carousel, 2D canvas neon banner, 2D physical-material/holographic Aura card renderer, CSS glow borders, and 50-sound Web Audio synthesizer are all self-contained).
+- **Primary repo (Antigravity / `main`):** `C:\Users\Siyun\.gemini\antigravity\scratch\kurogane`
+- **Experimental copy (Codex Desktop / `codex-exp`):** `C:\Users\Siyun\.gemini\antigravity\scratch\kurogane-codex`
+- **GitHub repo:** `https://github.com/stabbingdoll/kurogane.git`
+- **Live static site:** `https://stabbingdoll.github.io/kurogane/` (auto-deployed from `main` via `.github/workflows/deploy.yml` using `npm install --legacy-peer-deps && npm run build`)
+- **Stack:** React + TypeScript + Vite 8 + Tailwind CSS v4 + `lucide-react` + Express (`server.ts` on Node 26) + `@google/genai` + `@andresaya/edge-tts` + local VOICEVOX/AivisSpeech bridge.
 - **Commands (Windows PowerShell 5.1):**
-  - Prepend `$env:PATH = "C:\Program Files\Git\cmd;C:\Program Files\nodejs;$env:PATH"` if `git`/`npm` aren't in PATH; use `npm.cmd` and `;` (never `&&`/`||` in PowerShell 5.1).
-  - Dev server: `npm.cmd run dev` (`http://localhost:3000/`)
-  - Typecheck: `npm.cmd run lint` (`tsc --noEmit`)
-  - Production build: `npm.cmd run build` (`vite build`)
+  - Prepend `$env:PATH = "C:\Program Files\Git\cmd;C:\Program Files\nodejs;$env:PATH"` if `git`/`npm` aren't in PATH; use `npm.cmd` / `npx.cmd` and `;` (never `&&`/`||` in PowerShell 5.1).
+  - Dev server (main): `npm.cmd run dev` (`http://localhost:3000/`)
+  - Dev server (Codex copy, separate `localStorage`): `$env:PORT=3001; npm.cmd run dev` (`http://localhost:3001/`)
+  - **Mandatory Verification Gate before finishing any task:**
+    1. `npm.cmd run lint` (`tsc --noEmit` — must be 0 errors)
+    2. `npx.cmd tsx --test src/engine/engine.test.ts` (**35/35** tests passing)
+    3. `npm.cmd run build` (`vite build` — clean bundle)
 
 ---
 
-## 1. Core User Preferences & Non-Negotiable Rules
+## 1. Non-Negotiable Rules & Safety Guardrails
 
-1. **Terminology & Vibe:**
-   - Refer to the characters (Kuroha, Hina, Shiori) in **UI copy** as **Bishoujo** (or companions), **never "Heroine"** (internal code identifiers can stay as-is).
-   - Tone: crisp, tactile, gamified cyberpunk-noir / gacha polish backed by **real cognitive science & math** — never fake or arbitrary numbers.
-2. **Git & Push Discipline:**
-   - **Never push to GitHub unless explicitly asked** (keep local experiments on `http://localhost:3000/` first).
-   - **Never force-push** and do not commit untracked `package-lock.json` unless `package.json` dependencies intentionally changed.
-   - Always verify `npm.cmd run lint` and `npm.cmd run build` pass cleanly before committing/pushing.
-3. **Aura 2.0 + Viterbi HMM Production Architecture (LIVE):**
-   - `src/engine/viterbiCognitiveEngine.ts` + `src/engine/aura2Engine.ts` are now the active production Aura & Cognitive Mastery backbone (`storage.ts` records compact `viterbiHistory` across all 8 gameplay outcome recorders, and `evaluateLiveKanjiAura2` seamlessly bridges any legacy saves).
-   - Mode 1, Mode 3, Specialized Rescue, Kanji Codex (`KanjiCodexModal.tsx`), `AuraShowcaseModal.tsx`, and `masteryRanks.ts` all render/compute live **Viterbi × Aura 2.0** cards & prestige scores.
-4. **Preserved UI Checkpoints:**
-   - Keep **`Profile 1 (Classic OG)`** and **`Profile 2 Black Shader #1 (Classic)`** (`profile2_bs1`) untouched inside the Dev Only vault as historical checkpoints.
-   - Keep `Profile 2 (Noir · Default)` (`profile2`) as the default main menu (`kurogane_ui_skin_v3` in `src/engine/uiSkin.ts`).
-5. **External Media / R2 Assets:**
-   - Mode 2 / Starter World scene artwork and character art live on **Cloudflare R2** (external URLs) — keep the git repo lightweight; do not commit large image packs.
-   - Never cover scene artwork with text overlays, badges, or dark scrims (especially in Specialized Rescue).
-6. **No Girl Icons / Chibi Clutter Where Removed:**
-   - Keep girl icons removed from the kanji/learned sections and **skip girls/mascots/banter entirely in Specialized Rescue**.
+1. **Git & Branch Discipline:**
+   - **If working in `kurogane-codex`:** Stay strictly on branch **`codex-exp`**. NEVER checkout `main`, merge into `main`, or push to `main`.
+   - **Never push to GitHub unless explicitly asked** by the user. Never force-push.
+   - **Never read, print, log, or commit `.env`** (contains private `GEMINI_API_KEY`).
+   - Do not commit untracked `package-lock.json` unless `package.json` dependencies intentionally changed.
+2. **Zero Gemini Quota Waste During Automated QA:**
+   - During browser or automated verification, NEVER click **Upgraded Gemini Hint** (`airi-shop-deep_gemini`) or call `/api/airi/respond` / `/api/airi/ask` unless the user explicitly requests a live Gemini test.
+3. **Node 26 Express `server.ts` Critical Rule:**
+   - On Node 26 + Express `express.json()`, **`req.on('close')` fires immediately once the POST body finishes parsing**, aborting any handler at `0 ms`. ALWAYS bind client-disconnect abort listeners to **`res.on('close')`** (and remove them with `res.off('close', ...)` in `finally`), NEVER `req.on('close')`.
+4. **Terminology & Visual Discipline:**
+   - Refer to Kuroha, Hina, and Shiori in **UI copy** as **Bishoujo** (or companions), **never "Heroine"** (internal code identifiers can stay as-is).
+   - Keep **Specialized Situational Rescue** free of girl icons, chibi banter, and overlays over 16:9 scene artwork.
+   - Keep **`Profile 1 (Classic OG)`** and **`Profile 2 Black Shader #1 (Classic)`** (`profile2_bs1`) untouched in the `Dev Only` vault (`1101`). Default skin is `Profile 2 (Noir · Default)` (`profile2`).
+   - Mode 2 / Starter World scene art lives on **Cloudflare R2** — do not commit large image packs into git.
 
 ---
 
-## 2. UI & Visual Architecture
+## 2. Project Ai.ri (`白神 アイリ`) — Personality, Hint Economy & Gemini Architecture
 
-- **Default Main Menu (`src/components/skins/OgProfile2Hub.tsx`, `src/engine/uiSkin.ts`):**
-  - Pitch-black obsidian aesthetic with subtle white-gray gradient box outlines (`8px` crisp box corners on panels; **squircle** rounded-pill choices for interactive answers).
-  - **Top Cyberpunk Neon Banner (`src/components/ui/NeonKatakanaSandbox.tsx`, `NeonKatakanaPreloader.tsx`):**
-    - Seamless rain-persistent canvas that cycles `黒鉄` + the player's actual learned Words & Kanji in-place (no full animation reset on transitions).
-    - Clicking the banner opens **Codex & 6,022 Lexicon** focused on the shown kanji/word.
-    - Top-left: minimal `鉄 KUROGANE` pill (clicking opens Auras / Codex / Dev Profiles popover). **Do not** re-add the `Auras · Codex` sub-badge or bottom `< KANJI X/Y >` pill — the user explicitly removed both.
-    - Top-right: **`?` Quick Guide** (`AppGuideModal.tsx`) · **Sound Toggle** (`SoundToggle.tsx`) · **`[System | Light | Dark]` Theme Toggle** (`ThemeModeToggle.tsx`).
-  - **4-Card Clickable Telemetry Strip (`Profile2TelemetryStrip.tsx` + `TelemetryCommandModal.tsx`):**
-    - Mastery Rank (with evolving SVG crest from `MasteryRankCrest.tsx`), Kanji Seen/Acq, Lexicon & Auras, and Kiwami Seals — all clickable to open a 4-tab Command Center modal.
-  - **Interactive Effects (`profile2EffectsStore.ts`, `GlowingEffect.tsx`, `FlameButton.tsx`, `ShaderAnimation.tsx`):**
-    - Mouse-tracking conic glow borders (`GlowingEffect`), directional hover lights (`FlameHoverCard` / `FlameInteractiveTile`) with fade-out slider so glow never sticks after mouse leave, and one-shot WebGL stage-click cell burst (`ShaderAnimation`, tuned defaults in `profile2EffectsStore.ts` + dedicated bright Light Mode variant with zero dark blotches).
-    - Every effect supports **Dark + Light theme presets**, **per-box lock-in/customization**, and **saved user color presets**.
-  - **Dark / Light / System Theming (`src/engine/colorMode.ts`, `src/index.css`):**
-    - Every surface, modal, lesson arena, banner, hover light, and shader must remain high-contrast and clean in both Dark and Light modes.
-  - **Password-Locked `Dev Only` Vault (`1101`) — 6 Tabs (`src/engine/devAuth.ts`, `DevOnlyPinModal.tsx`, `OgProfile2Hub.tsx`):**
-    1. **`Aura Evolution Card`** (`AuraEvolutionSandbox.tsx`) — Aura 2.0 v4.5 Vertical 5-Rank Prestige & Pokémon Secret-Rare Holo Studio (isolated prototype).
-    2. **`3D Warp Sandbox`** (`WarpCarouselSandbox.tsx` + `WarpCarousel.tsx`) — WebGL2 3D Warp Carousel sandbox.
-    3. **`Sound Lab (50)`** (`SoundLabPanel.tsx`) — Live 50-sound *MiSide × Frutiger Aero* synth audition board + 4 studio sliders (`Master Volume`, `Aero Shimmer Reverb`, `MiSide Tape Nostalgia`, `Glassy Brightness`).
-    4. **`Button Sandbox`** (`ButtonSandboxPack.tsx`) — Metallic, Primitive, Apple Tahoe Liquid Glass, Flame & Shader button prototypes.
-    5. **`Neon Banner`** — Live editor for the top cyberpunk katakana banner.
-    6. **`UI Profiles`** (`SkinSwitcherBar.tsx`) — Preserved UI skin checkpoints + draggable `GlobalEffectsEditor.tsx` & Inspect Box element picker.
+- **Core Persona Contract (Strictly Enforced in Prompts, Offline Engine & Validators):**
+  - Synthesized kuudere core drawn from **Tobiichi Origami**, **Tsukiko Tsutsukakushi**, **Kanade Tachibana**, **Rei Ayanami**, and **Mashiro Shiina**: compressed sincerity, zero performative fluff, observant, deadpan, and **talkative with real substance** (not a robotic 3-word template).
+  - **ZERO em-dashes (`—`) anywhere in Ai.ri's speech** (enforced by `src/engine/airi/airiVoiceValidator.ts`).
+  - **NO cheerleader filler** (*"Great job!"*, *"You've got this!"*, *"Take your time."*, exclamation spam) and **NO upfront smiling** — smiling chibis/lines are gated to rare earned moments only.
+  - **100% Ground-Truth Accuracy:** Every hint, wrong-answer explanation, and skip reveal must tie strictly to the active board's verified kanji meanings/readings (`buildAiriGroundTruthContext` in `src/engine/airiFormula.ts`), distinguishing near-synonyms (`内`: *within/inside*) from genuinely distinct meanings.
+- **Visual Assets (`src/engine/airiFormula.ts`, `src/components/ui/AiriCompanion.tsx`):**
+  - **7 outfits × 19 expressions** (`AIRI_OUTFIT_ORDER`, `AIRI_MOOD_ORDER`), with live mood-matched speaking animations (`airi-anim-speaking-*`) and interactive clickable Japanese kanji/word chips (`renderWithBoostedKanji`).
+  - Masked cloze fragments (`「あん + [ ? ]」`) and partial onsets (`「し…」`) render as plain inline pills without speaker buttons so only complete pronounceable words are tap-to-speak.
+- **Offline-First + Optional Deep Gemini Cascade (`server.ts`, `src/engine/airi/airiModelMeta.ts`, `airiModelRouter.ts`):**
+  - All instant turn reactions, choice feedback, and standard shop hints run **0 ms offline** by default.
+  - **✦ Upgraded Deep Gemini Hint (`6 ◆`)** and **Post-Card Ask-Ai.ri (`AiriPostCardAsk.tsx`)** call `/api/airi/respond` and `/api/airi/ask` with per-model quota/503 circuit-breaker cooldowns (`AiriModelCooldownRouter`) cascading:
+    `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` (`MEDIUM` thinking where supported, `4096` `maxOutputTokens` so thinking never truncates JSON).
+- **Lumen (`◆`) Push-Your-Luck Economy & Escalating Non-Duplicate Hints (`src/engine/airi/airiTacticalEconomy.ts`, `src/engine/kanjiFacetTracker.ts`, `Mode1Arena.tsx`):**
+  - Adaptive starting Lumen pool calibrated to stage, round count, difficulty, choice density, and unseen/weak ratios; hintless Momentum streaks, **3rd-hint auto-clear (2 decoys)** bonus, **Study First & Re-Queue (+4 ◆)**, **Trace-to-Recharge (+4/+5 ◆)**, and **Iron Crucible Survival (5 ♥ · ×1.45 XP · 6 Crucible Badges)**.
+  - All offline shop buttons (**Sense Map / Meaning Hook**, **Scene Clue / Word Bridge**, **Word Link / Sound Shape**) track `focusTarget` and escalate cleanly across Passes 0 → 1 → 2 (`buildMaskedCompoundClue`, `buildPhoneticShapeClue`, `buildBroadHiraganaHook`) with a **universal duplicate guard + automatic Lumen refund** if a button has exhausted every distinct angle.
 
 ---
 
-## 3. Aura 2.0 Prototype Architecture (Dev-Only — Strictly Isolated)
+## 3. Dual VOICEVOX + Neural Seiyuu Japanese TTS (`airiVoiceDirector.ts`, `jpTtsServer.ts`, `japaneseSpeech.ts`)
 
-- **Files:** `src/engine/auraEssencePrototype.ts`, `src/components/ui/AuraEvolutionCard.tsx`, `src/components/ui/AuraEvolutionSandbox.tsx`.
-- **Core Concept:** Every Kanji card begins as an **Empty Vessel (Tier 0)** — minimal contour outline + hollow white Kanji stroke — and physically evolves through **5 Independent Tiers (T1–T5)** across **10 Zero-Overlap Cosmic & Physical-Material Auras** organized into **5 Vertical Prestige Ranks**, each owning a **dedicated visual channel** to eliminate diminishing returns when multiple Auras stack:
-  - **RANK I · Stellar Color Splash** (`BASE COLOR CANVAS`):
-    - **Starlight · 星光** (*Cobalt Blue*) — Cobalt B-spline bloom + drifting starfield.
-    - **Sakura · 桜星** (*Sakura Rose*) — Rose-magenta bloom + drifting sakura petals.
-    - **Aurora · 極翠** (*Northern Teal*) — Swaying vertical Northern Lights curtains + rotating precision cyber-dial ring.
-  - **RANK II · Energy & Flare Phenomena** (`LIGHT & FLARE LAYER`):
-    - **Solaris · 太陽嵐** (*Molten Orange*) — Deep volcanic molten orange + expanding solar corona shockwaves.
-    - **Redshift · 赤方偏移** (*Cosmic Crimson*) — Blood-obsidian crimson + cursor-reactive horizontal anamorphic cinema lens flare & bokeh ring.
-  - **RANK III · Physical Real-Object Materials** (`PHYSICAL SUBSTRATE`):
-    - **Mercury · 水銀鏡** (*Liquid Chrome*) — Brushed titanium anisotropic grain, sweeping cursor-reactive specular chrome reflection band, machined metallic bevel rim, and engraved liquid-chrome Kanji.
-    - **Eclipse · 金環蝕** (*Black & 24K Gold*) — Pitch-black obsidian ceramic core, blazing 24K annular solar eclipse ring, tilt-glinting molten gold kintsugi veins, and rising gold embers.
-  - **RANK IV · Cosmic Optical Anomalies** (`OPTICAL DISTORTION`):
-    - **Quasar · 紫外線** (*Ultraviolet*) — Royal ultraviolet nebula + true RGB chromatic aberration split + telemetry crosshair & ghost echo glyph.
-    - **Singularity · 事象地平** (*Black Hole*) — Gravitational event-horizon void core + tilt-reactive golden-violet accretion halo.
-  - **RANK V · Sovereign Endgame** (`SECRET-RARE HOLO FOIL`):
-    - **Celestial · 極 · 天極** (*Holographic Prism*) — Full Japanese Pokémon Secret-Rare / Tera-ex holographic overhaul: sculpted silver-rainbow prismatic outer border frame with machined inner bezel, pre-baked etched concentric guilloché/topographic foil ridges, multi-band diagonal rainbow diffraction light sweeps, Tera-crystal geometric corner shards, twinkling 4-point `✦` holo starbursts, and stamped iridescent chrome-rainbow Kanji + `極` crest.
-- **Anti-Diminishing-Returns Rule:** In `buildPerTierStudioGrid()`, when Rank I/II color Auras are stacked with Rank III–V Auras, Ranks I–II keep `1.15×` base canvas dominance while Ranks III–V express their full identity through dedicated physical substrate, optical distortion, and holographic foil overlay channels (zero muddy gray soup!).
-- **Physical 3D Mouse Tilt:** `AuraEvolutionCard` applies smooth `perspective(900px) rotateX/rotateY` tilt (`tilt3D` toggle) synced with real specular light vectors (`ptr.curX`, `ptr.curY`), with 12 auto-saved sliders (`kurogane_aura_prototype_v4`).
+- **Playback Cascade (0 Gemini quota):**
+  1. Local **VOICEVOX** (`127.0.0.1:50021`) or **AivisSpeech** (`10101`) — automatic **same-character style switching** across 4 emotions (e.g., `ナースロボ＿タイプＴ`: `normal`→`ノーマル`, `happy`→`楽々`, `alert`→`恐怖`, `whisper`→`内緒話`).
+  2. Server free Neural Seiyuu (`POST /api/tts/ja` via `ja-JP-NanamiNeural` with disk + client `AudioBuffer` cache and Web Audio formant + airy high-shelf sculpting for `Yuki Soft · 歌愛風`).
+  3. Browser Web Speech API fallback (for GitHub Pages static deployment).
+- **Strict Voice Direction Rules (`src/engine/airiVoiceDirector.ts`):**
+  - **Default mood is ALWAYS `normal` (`ノーマル`)** for hints, explanations, and normal misses — **NEVER default to ASMR `whisper` (`内緒話`)** (reserved strictly for `midnight_coffee`, `solemn_vow`, `shared_memory`, and late-night session completions).
+  - **Real Japanese Choice Callouts:** Clicking any English or Hiragana choice resolves its authentic Japanese reading (`五`/`"five"` → `ご`, `先`/`"ahead"` → `さき`, wrong `"sea"` → `海` → `うみ`) via `resolveSpokenJapaneseForChoice` — never awkward English katakana.
+  - **Wired Gameplay Voice Hooks:** Opening line, right/partial/wrong choice callouts, **3×/5×/8+ streaks & comebacks**, shop hint quips, Golden Active Recall Forge entries, Give Up reveals, Study First, Trace completion, 14s hesitation nudge, notable card opens (final card / leech / shared-cast), 19-pose preview drawer, and **End-of-Round Debrief (`RoundSummary.tsx`)** with clickable replay.
+  - **Live Header Tag:** Both `AiriCompanion.tsx` (`airi-active-voice-tag`) and `RoundSummary.tsx` (`summary-airi-voice-tag`) display the persistent mood-colored VOICEVOX voice+style pill (`🔊 猫使ビィ (ノーマル)` / `🔊 ナースロボ＿タイプＴ (楽々)`).
 
 ---
 
-## 4. Learning Engines & Game Modes
+## 4. Kanji Catalog, Living Lexicon & All Game Modes
 
-All training modes use real psychometric math (**FSRS stability/retrievability**, **Beta–Binomial Bayesian recall estimation**, **EWMA error velocity**, **Shannon choice-count scaling**, **Hick–Hyman reaction-time speed par**, and **Pretesting**):
-
-- **Mode 1 · Meaning Challenge (`src/engine/mode1SmartEngine.ts`, `src/components/Mode1Arena.tsx`, `RoundSummary.tsx`):**
-  - Full customizable pre-game setup (Stage `I–V`, `5–20` rounds, `Guided / Adaptive Smart / Hard Crucible +35% XP`, `Stage / 12 / 16` choices, `Smart FSRS / Weak Rescue / New Discovery / Spaced Retention`, Select-All toggle).
-  - Pretesting rule: **`I Don't Know` / Give Up only unlocks after at least 1 real attempt** (never a free skip on turn 1).
-  - Strict attempt caps with real consequences (**0 pts / 0 XP** on loss), failure tracking, and accurate **S–F** session grading.
-  - Answer buttons use clean **squircle hover-light tiles** with **no option numbers** and **no "X options" header text**.
-- **Mode 2.0 · Living Context & Mode 2.5 · Reverse Match (`src/engine/mode2SmartEngine.ts`, `mode2Psychometrics.ts`, `mode2AdaptiveEngine.ts`, `Mode2Workspace.tsx`, `Mode25IntegratedPanel.tsx`):**
-  - Bounded customizable sessions (not infinite), randomized answers, real loss mechanics, S–F grading, Type-Bar Promotion Trials (`Mode2PromotionGateModal.tsx`, `GoldenTypingBar.tsx`), and 152 unique personality-tailored Bishoujo hints in `src/data/hints/`.
-- **Specialized Situational Rescue (`src/engine/specializedSmartEngine.ts`, `src/components/SpecializedLessonArena.tsx`, `src/engine/scoring.ts`):**
-  - Connected to failing kanji flagged across **both Mode 1 & Mode 2**.
-  - **Mnemonics are scrapped.** Failing kanji are tied to real Mode 2 situational sentences & scenes.
-  - **Coverage note:** 720 / 1,410 kanji (51.1%) currently have Mode 2 / Starter World R2 scene artwork; 690 (48.9%) do not yet. Pictured struggling kanji are prioritized first; non-pictured kanji show a clean sentence-only layout.
-  - Scene artwork is displayed **full 16:9 and completely uncovered** (no overlaid badges, titles, or dark gradients).
-  - No girls/mascots/chibi banter in Specialized Rescue.
-- **Mastery Ranks 1–12 (`src/engine/masteryRanks.ts`, `RankUpCelebrationOverlay.tsx`, `storage.ts`):**
-  - Real active gameplay perks (`+4%` → `+50%` XP Resonance multiplier, speed/combo perks) wired into `storage.ts` + automatic live Rank-Up Celebration FX.
-- **Mode 3 · Kiwami Mastery Trial:** Unlocked via Mode 1 (`>=85%`) & Mode 2 (`>=80%`) benchmarks.
+- **Complete Official Jōyō Catalog (`src/data/kanjiCatalog.ts`, `joyoCompleteRaw.ts`, `joyoStagePlacement.ts`):**
+  - **2,136 Official Jōyō kanji** distributed evenly across **6 balanced Stages (356 kanji each, 4 Acts × 89)** + **91 ★ Frontier** bonus kanji = **2,227 total kanji**.
+- **Living Modern Japanese Lexicon (`src/data/lexiconIndex.ts`, `lexiconModernLiving.ts`):**
+  - **13,562 verified Japanese words** (`10,525` daily · `1,440` shinto · `1,597` anime), cross-indexed by kanji and stage.
+  - `lexiconModernLiving.ts` prioritizes living contemporary Japanese (everyday travel/life, X/LINE, Niconico/VTuber/anime/gaming fandom, JP news/economy/work) right behind Heroine Path words, with archaic/obscure JMdict junk purged and regression-tested.
+- **Learning Modes:**
+  - **Mode 1 (`Mode1Arena.tsx`, `mode1SmartEngine.ts`, `kanjiFacetTracker.ts`):** Strict single-choice-at-a-time flow across **English Meanings**, **Hiragana Readings & Words**, and **Dual Immersion Mix** (tracks single-version blindspots where a learner knows English but not readings or vice-versa), plus **Recommended Setup Preset**, **Golden Active Recall Forge (`GoldenTypingBar.tsx`)**, and **Iron Crucible Survival**.
+  - **Mode 2.0 & 2.5 (`Mode2Workspace.tsx`, `Mode25IntegratedPanel.tsx`):** Bounded customizable sessions across Kuroha (600 words), Shiori (500), and Hina (400) = 1,500 curated words & 195 scenes, with Type-Bar Promotion Trials and 152 Bishoujo hints.
+  - **Mode 3 · Kiwami Mastery Trial (`Mode3Arena.tsx`):** High-stakes mastery verification.
+  - **Mode 4 · Fude Calligraphy Dojo (`FudeDojoArena.tsx`, `fudeDojoEngine.ts`, `kanjiStrokeEngine.ts`, `StrokePracticePad.tsx`, `FudePronunciationBar.tsx`):** Real **KanjiVG** stroke verification, progressive practice drill scaffolding with persistent `localStorage` Guide toggle (`Guide Off` remembered), standalone **Pronunciation Typing Bar**, and **Blind Kanken Exam** (meaning/hiragana-only writing that awakens Rank III Sumi calligraphy auras only upon true blind graduation).
+  - **Specialized Situational Rescue (`SpecializedLessonArena.tsx`):** Real Mode 2 situational sentences for failing kanji (no mnemonics, no girls/mascots, uncovered 16:9 scene art).
+- **Viterbi HMM × Aura 2.0 (`viterbiCognitiveEngine.ts`, `aura2Engine.ts`, `auraEssencePrototype.ts`, `AuraEvolutionCard.tsx`):**
+  - Live production cognitive state & 5-rank physical-material/holographic aura evolution across all modes, Kanji Codex, Showcase, and Telemetry Command Center, paired with the 50-sound *MiSide × Frutiger Aero* Web Audio synth (`soundEngine.ts`).
 
 ---
 
-## 5. Audio System (`src/engine/soundEngine.ts` + `SoundLabPanel.tsx`)
-
-- **50-Sound *MiSide × Frutiger Aero* Custom Web Audio Synth Engine** (user strongly preferred our procedural synth over ElevenLabs/Lyria!):
-  - Inspired by Umeerai's *MiSide* nostalgic warm lo-fi synthwave / liminal tape-flutter tones fused with crisp glassy *Frutiger Aero* crystal bells & shimmering reverb.
-  - Includes escalating **Win Streaks (1–5)**, **Loss Streaks (1–3)**, evolving **Bonus Escalation Tiers (1–5)**, **Learning Progression** (`kanjiFirstSeen`, `kanjiAcquainted`, `kanjiMastered`, `specializedRescue`, `kiwamiSeal`), **Aura Triggers & Multi-Aura Harmonics**, **Mastery Rank-Up Fanfare**, **Typing Bar**, and **UI Micro-Interactions**.
-  - Live-tunable in `Dev Only` → **`Sound Lab (50)`** with 4 persisted sliders (`Master Volume`, `Aero Shimmer Reverb`, `MiSide Tape Nostalgia`, `Glassy Brightness`).
-  - Wired globally in `src/App.tsx` (respects `data-sfx="custom"` to avoid double-firing) and across every mode/modal (`Mode1Arena`, `Mode2Workspace`, `Mode25IntegratedPanel`, `SpecializedLessonArena`, `Mode3Arena`, `Mode2PromotionGateModal`, `RankUpCelebrationOverlay`, `RoundSummary`, `ThemeModeToggle`, `OgProfile2Hub`). No TTS yet (by user request).
-
----
-
-## 6. Key File Map
+## 5. Key File Map
 
 | Area | Primary Files |
 | :--- | :--- |
-| App root & global audio/theme | `src/App.tsx`, `src/index.css`, `src/engine/colorMode.ts`, `src/engine/soundEngine.ts` |
-| Skins & default Noir hub | `src/engine/uiSkin.ts`, `src/components/skins/OgProfile2Hub.tsx`, `src/components/SkinSwitcherBar.tsx` |
-| Neon Banner & `?` Guide | `src/components/ui/NeonKatakanaSandbox.tsx`, `NeonKatakanaPreloader.tsx`, `AppGuideModal.tsx` |
-| Visual FX & `1101` Dev Vault | `src/engine/devAuth.ts`, `profile2EffectsStore.ts`, `src/components/ui/GlobalEffectsEditor.tsx`, `GlowingEffect.tsx`, `FlameButton.tsx`, `ShaderAnimation.tsx` |
-| **Aura 2.0 Prototype (Isolated)** | `src/engine/auraEssencePrototype.ts`, `src/components/ui/AuraEvolutionCard.tsx`, `src/components/ui/AuraEvolutionSandbox.tsx` |
-| **3D Warp & 50-Sound Lab (Dev)** | `src/components/ui/WarpCarousel.tsx`, `src/components/ui/WarpCarouselSandbox.tsx`, `src/components/ui/SoundLabPanel.tsx` |
-| Telemetry & Mastery Ranks | `src/engine/masteryRanks.ts`, `src/components/ui/Profile2TelemetryStrip.tsx`, `TelemetryCommandModal.tsx`, `MasteryRankCrest.tsx`, `RankUpCelebrationOverlay.tsx` |
-| Mode 1 / 2 / 2.5 / Rescue | `src/engine/mode1SmartEngine.ts`, `mode2SmartEngine.ts`, `mode2Psychometrics.ts`, `specializedSmartEngine.ts`, `scoring.ts`, `storage.ts` |
-| Bishoujo Hints | `src/data/hints/kurohaSceneHints.ts`, `hinaSceneHints.ts`, `shioriSceneHints.ts`, `mode2BishoujoHints.ts` |
-| Studio Handoff Remarks | `STUDIO_HANDOFF.md`, `AGENTS.md` |
+| Server, Gemini Bridge & TTS API | `server.ts`, `src/server/jpTtsServer.ts`, `src/server/r2Client.ts` |
+| App Root, Audio, Theme & Save | `src/App.tsx`, `src/index.css`, `src/engine/storage.ts`, `soundEngine.ts`, `colorMode.ts` |
+| Project Ai.ri Brain & UI | `src/engine/airiFormula.ts`, `src/engine/airi/airiModelMeta.ts`, `airiModelRouter.ts`, `airiTacticalEconomy.ts`, `airiVoiceValidator.ts`, `src/components/ui/AiriCompanion.tsx`, `AiriPostCardAsk.tsx` |
+| VOICEVOX & Neural TTS | `src/engine/airiVoiceDirector.ts`, `src/engine/jpVoiceCatalog.ts`, `src/utils/japaneseSpeech.ts`, `src/components/ui/VoiceCastToggle.tsx` |
+| Kanji Catalog & Living Lexicon | `src/data/kanjiCatalog.ts`, `joyoCompleteRaw.ts`, `joyoStagePlacement.ts`, `lexiconIndex.ts`, `lexiconModernLiving.ts`, `lexiconJoyoExpansion.ts` |
+| Mode 1 & Hiragana Facets | `src/components/Mode1Arena.tsx`, `RoundSummary.tsx`, `src/engine/mode1SmartEngine.ts`, `kanjiFacetTracker.ts` |
+| Mode 4 Fude Dojo & KanjiVG | `src/components/FudeDojoArena.tsx`, `StrokePracticePad.tsx`, `FudePronunciationBar.tsx`, `src/engine/fudeDojoEngine.ts`, `kanjiStrokeEngine.ts`, `fudePronunciationDrill.ts` |
+| Mode 2 / 2.5 / Rescue / Mode 3 | `src/components/Mode2Workspace.tsx`, `Mode25IntegratedPanel.tsx`, `SpecializedLessonArena.tsx`, `Mode3Arena.tsx`, `src/engine/mode2SmartEngine.ts` |
+| Viterbi × Aura 2.0 & Skins | `src/engine/viterbiCognitiveEngine.ts`, `aura2Engine.ts`, `auraEssencePrototype.ts`, `src/components/ui/AuraEvolutionCard.tsx`, `src/components/skins/OgProfile2Hub.tsx` |
+| Regression Test Suite (35 tests) | `src/engine/engine.test.ts` |

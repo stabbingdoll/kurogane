@@ -406,4 +406,188 @@ export const LEXICON_MODERN_LIVING_RAW = `
 尊敬|そんけい|respect / admiration|d
 嫉妬|しっと|jealousy|d
 充実|じゅうじつ|rich / fulfilling|d
+
+# === 6. JAPANESE SOCIAL MEDIA, FANDOM, STREAMING & NET CULTURE (X / LINE / TikTok / YouTube / Niconico / 5ch) ===
+# === X / 5ch / Niconico reaction slang ===
+草生える|くさはえる|that's hilarious (lol, net slang)|a
+草不可避|くさふかひ|can't stop laughing (net slang)|a
+大草原|だいそうげん|vast prairie / huge lol (net slang)|a
+爆速|ばくそく|blazing fast|d
+秒で|びょうで|instantly / in seconds|d
+悲報|ひほう|sad news (headline tag)|d
+有識者|ゆうしきしゃ|experts / knowledgeable folks (net: "anyone who knows?")|d
+初手|しょて|first move / opening move|a
+意味深|いみしん|meaningful / suggestive|d
+意味不明|いみふめい|makes no sense|d
+情報量|じょうほうりょう|amount of information (net: overwhelming)|d
+情緒不安定|じょうちょふあんてい|emotionally all over the place|d
+涙腺崩壊|るいせんほうかい|tears won't stop|a
+鳥肌|とりはだ|goosebumps|d
+胸熱|むねあつ|heart-stirring / hype|a
+自業自得|じごうじとく|you reap what you sow|d
+三日坊主|みっかぼうず|quitting after three days|d
+一応|いちおう|just in case / technically|d
+確かに|たしかに|true / good point|d
+普通に|ふつうに|normally / honestly (slang: totally)|d
+地味に|じみに|quietly / low-key|d
+逆に|ぎゃくに|conversely / if anything|d
+有能|ゆうのう|competent / capable|d
+無能|むのう|incompetent|d
+修羅場|しゅらば|chaotic scene / deadline crunch|d
+# === Social media mechanics (X, Instagram, TikTok, LINE) ===
+定期|ていき|regular / recurring post|d
+拡散希望|かくさんきぼう|please share / RT|d
+予約投稿|よやくとうこう|scheduled post|d
+下書き|したがき|draft|d
+画面共有|がめんきょうゆう|screen sharing|d
+低浮上|ていふじょう|rarely online|d
+浮上|ふじょう|surfacing / coming back online|d
+生存確認|せいぞんかくにん|proof-of-life post|d
+近況報告|きんきょうほうこく|life update post|d
+無言フォロー|むごんふぉろー|following without saying hi|d
+既読スルー|きどくするー|leaving on read|d
+長文失礼|ちょうぶんしつれい|sorry for the long post|d
+誤爆|ごばく|sending to the wrong chat|d
+誤字脱字|ごじだつじ|typos and missing letters|d
+承知しました|しょうちしました|understood (polite)|d
+映え|ばえ|looking great on camera / Insta-worthy|d
+写真映え|しゃしんばえ|photogenic|d
+盛る|もる|pile on / exaggerate / glam up|d
+縦型動画|たてがたどうが|vertical short video|d
+高画質|こうがしつ|high resolution|d
+機械翻訳|きかいほんやく|machine translation|d
+画像生成|がぞうせいせい|image generation (AI)|d
+話題沸騰|わだいふっとう|hugely trending|d
+若者言葉|わかものことば|youth slang|d
+死語|しご|dead slang / obsolete word|d
+匂わせ|におわせ|hinting post (subtle flex)|d
+陽キャ|ようきゃ|outgoing extrovert|d
+陰キャ|いんきゃ|introvert / shy type|d
+量産型|りょうさんがた|mass-produced style (fashion)|d
+地雷系|じらいけい|jirai-kei fashion|d
+# === Online safety & net culture ===
+荒らし|あらし|troll / trolling|d
+特定|とくてい|identifying / doxxing (net)|d
+乗っ取り|のっとり|account hijacking|d
+中傷|ちゅうしょう|slander / online abuse|d
+民度|みんど|community civility level|d
+閲覧注意|えつらんちゅうい|viewer discretion advised|d
+無断転載|むだんてんさい|unauthorized repost|d
+転載禁止|てんさいきんし|no reposting|d
+著作権|ちょさくけん|copyright|d
+全年齢|ぜんねんれい|all ages|d
+本人確認|ほんにんかくにん|identity verification|d
+二段階認証|にだんかいにんしょう|two-factor authentication|d
+公認|こうにん|officially approved|d
+非公式|ひこうしき|unofficial|d
+通信障害|つうしんしょうがい|network outage|d
+通信制限|つうしんせいげん|data cap throttling|d
+機種変|きしゅへん|switching phone models|d
+# === Oshi-katsu / idol / VTuber fandom ===
+激推し|げきおし|strongly recommend / mega favorite|a
+箱推し|はこおし|supporting the whole group|a
+単推し|たんおし|supporting one member only|a
+自担|じたん|one's own favorite member|a
+同担拒否|どうたんきょひ|refusing fans of the same oshi|a
+推し色|おしいろ|oshi's member color|a
+一生推す|いっしょうおす|will support forever|a
+解釈一致|かいしゃくいっち|exactly my interpretation|a
+解釈違い|かいしゃくちがい|clashes with my interpretation|a
+地雷|じらい|landmine / personal trigger|a
+尊死|とうとし|dying from preciousness|a
+現場|げんば|the scene / live event venue|a
+参戦|さんせん|joining the battle / attending an event|a
+全通|ぜんつう|attending every show|a
+神席|かみせき|amazing seat|a
+認知|にんち|cognition / being recognized by one's oshi|a
+生誕祭|せいたんさい|birthday celebration (for an oshi)|a
+周年|しゅうねん|anniversary|a
+情報解禁|じょうほうかいきん|official info reveal|a
+解禁|かいきん|lifting a ban / unveiling|a
+先行|せんこう|going ahead / presale|a
+舞台挨拶|ぶたいあいさつ|cast stage greeting|a
+痛車|いたしゃ|anime-decorated car|a
+夢女子|ゆめじょし|self-insert romance fan|a
+腐女子|ふじょし|BL fangirl|a
+擬人化|ぎじんか|personification (anthropomorphized character)|a
+本命|ほんめい|true favorite / first choice|a
+神対応|かみたいおう|amazing fan service|a
+塩対応|しおたいおう|cold treatment|a
+# === Streaming / VTuber / YouTube ===
+雑談|ざつだん|chit-chat (stream)|a
+歌枠|うたわく|singing stream|a
+同接|どうせつ|concurrent viewers|a
+投げ銭|なげせん|tipping / super chat|a
+収益化|しゅうえきか|monetization|a
+登録者|とうろくしゃ|subscribers|a
+再生数|さいせいすう|view count|a
+高評価|こうひょうか|like / thumbs up|a
+低評価|ていひょうか|dislike / thumbs down|a
+概要欄|がいようらん|video description box|a
+新衣装|しんいしょう|new outfit reveal|a
+初配信|はつはいしん|debut stream|a
+中の人|なかのひと|person behind the avatar|a
+作業用|さぎょうよう|for working / study BGM|a
+作業通話|さぎょうつうわ|co-working call|a
+実況者|じっきょうしゃ|let's play streamer|a
+歌ってみた|うたってみた|"I tried singing" cover|a
+踊ってみた|おどってみた|"I tried dancing" cover|a
+弾いてみた|ひいてみた|"I tried playing" instrument cover|a
+# === Gaming & gacha ===
+神引き|かみびき|godly gacha pull|a
+爆死|ばくし|gacha bust / total flop|a
+排出率|はいしゅつりつ|drop rate|a
+確定演出|かくていえんしゅつ|guaranteed-rare animation|a
+勝ち確|かちかく|guaranteed win|a
+弱体化|じゃくたいか|nerf|a
+上方修正|じょうほうしゅうせい|upward revision / buff|a
+下方修正|かほうしゅうせい|downward revision / nerf|a
+初心者|しょしんしゃ|beginner|a
+上級者|じょうきゅうしゃ|advanced player|a
+野良|のら|stray / random online teammates|a
+神ゲー|かみげー|god-tier game|a
+神展開|かみてんかい|godly plot turn|a
+鬱展開|うつてんかい|depressing plot turn|a
+# === Doujin & creators ===
+神絵師|かみえし|god-tier illustrator|a
+字書き|じかき|fanfic writer|a
+新刊|しんかん|new release (book)|a
+通販|つうはん|online shopping / mail order|d
+無料配布|むりょうはいふ|free giveaway|a
+# === Shopping & money ===
+転売|てんばい|scalping / reselling|d
+定価|ていか|retail price|d
+爆買い|ばくがい|shopping spree|d
+衝動買い|しょうどうがい|impulse buy|d
+散財|さんざい|splurging|d
+金欠|きんけつ|being broke|d
+給料日|きゅうりょうび|payday|d
+実質無料|じっしつむりょう|basically free (meme)|d
+激安|げきやす|super cheap|d
+品薄|しなうす|low stock|d
+即完|そっかん|sold out instantly|d
+争奪戦|そうだつせん|scramble / ticket war|d
+置き配|おきはい|leave-at-door delivery|d
+再配達|さいはいたつ|redelivery|d
+福袋|ふくぶくろ|lucky bag|d
+# === Work & daily life posts ===
+社畜|しゃちく|corporate drone|d
+定時退社|ていじたいしゃ|leaving work on time|d
+退勤|たいきん|clocking out|d
+華金|はなきん|TGIF (Friday night)|d
+五月病|ごがつびょう|May blues|d
+二度寝|にどね|going back to sleep|d
+飯テロ|めしてろ|food-porn post (late-night food pics)|d
+時短|じたん|time-saving|d
+作り置き|つくりおき|meal prep|d
+筋トレ|きんとれ|strength training|d
+癒し|いやし|healing / soothing comfort|d
+年末年始|ねんまつねんし|year-end holidays|d
+# === Dating & relationships ===
+一目惚れ|ひとめぼれ|love at first sight|d
+両想い|りょうおもい|mutual love|d
+元カレ|もとかれ|ex-boyfriend|d
+元カノ|もとかの|ex-girlfriend|d
+婚活|こんかつ|marriage hunting|d
+独身|どくしん|single / unmarried|d
 `;

@@ -3820,6 +3820,27 @@ test('Living Modern Japanese Lexicon includes real X/LINE/Niconico/News/Anime vo
     '初回限定',
     '特典',
     '虜になる',
+    // Section 6: Japanese social media, fandom, streaming & net culture
+    '草生える',
+    '悲報',
+    '有識者',
+    '拡散希望',
+    '既読スルー',
+    '長文失礼',
+    '誤爆',
+    '解釈一致',
+    '同担拒否',
+    '箱推し',
+    '神引き',
+    '爆死',
+    '同接',
+    '投げ銭',
+    '歌ってみた',
+    '飯テロ',
+    '社畜',
+    '華金',
+    '二段階認証',
+    '無断転載',
   ];
   for (const w of requiredModern) {
     assert.ok(wordSet.has(w), `Missing modern Japanese word: ${w}`);
