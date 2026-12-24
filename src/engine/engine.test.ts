@@ -1,6 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_AIRI_DEEP_FALLBACK_MODELS,
+  DEFAULT_AIRI_FALLBACK_TIMEOUT_MS,
+  DEFAULT_AIRI_GEMINI_MODEL,
+  DEFAULT_AIRI_PRIMARY_TIMEOUT_MS,
+} from './airi/airiModelMeta';
+import {
+  AIRI_MODEL_COOLDOWN_MS,
+  AiriModelCooldownRouter,
+  classifyGeminiError,
+  modelSupportsThinkingConfig,
+  resolveCandidateThinkingLevel,
+  resolveCandidateTimeoutMs,
+} from './airi/airiModelRouter';
+import {
+  computeLumenTraceTarget,
+  resolveInitialGuideVisibility,
+} from './kanjiStrokeEngine';
+import {
+  buildFudePronunciationTargets,
+  evaluateFudePronunciationInput,
+  FUDE_PRONUNCIATION_XP_CAP_PER_KANJI,
+  previewFudePronunciationKana,
+} from './fudePronunciationDrill';
+import {
+  DEFAULT_JP_VOICE_PREFS,
+  JP_NEURAL_PRESET_ORDER,
+  JP_NEURAL_PRESETS,
+  rankVoicevoxSpeakers,
+} from './jpVoiceCatalog';
+import {
   findAtomicBlankCompoundIndices,
   resolveBetaTokenDisplay,
   resolveChibiMood,
@@ -3205,6 +3235,293 @@ test('KanjiVG Stroke Verification, Progressive Fude Dojo Scaffolding, and Rank I
   });
   assert.equal(passCard.isClean, true);
   assert.ok(passCard.xpEarned >= 120);
+});
+
+test('Ai.ri Per-Model Quota Circuit-Breaker skips exhausted Hydrogen in 0ms and routes straight to Flash MEDIUM cascade', () => {
+  const router = new AiriModelCooldownRouter();
+  const t0 = 1_700_000_000_000;
+
+  // 1. Default priority chain: Hydrogen -> Flash 3.8 (MEDIUM) -> Flash 3.5 (MEDIUM) -> Flash-Lite
+  const initialPlan = router.resolvePlan(
+    DEFAULT_AIRI_GEMINI_MODEL,
+    DEFAULT_AIRI_DEEP_FALLBACK_MODELS,
+    t0
+  );
+  assert.equal(initialPlan.effectiveModel, 'gemini-4-hydrogen');
+  assert.equal(initialPlan.primaryBypassed, false);
+  assert.deepEqual(initialPlan.orderedModels, [
+    'gemini-4-hydrogen',
+    'gemini-3.8-flash',
+    'gemini-3.5-flash',
+    'gemini-3.5-flash-lite',
+  ]);
+
+  // 2. Hydrogen hits 429 RESOURCE_EXHAUSTED -> 15 min cooldown; next hint skips Hydrogen in 0ms straight to Flash 3.8 MEDIUM!
+  assert.equal(
+    classifyGeminiError(new Error('429 RESOURCE_EXHAUSTED: Free tier quota exceeded')),
+    'rate_limited_429'
+  );
+  router.markFailure('gemini-4-hydrogen', 'rate_limited_429', t0);
+
+  const afterHydrogenQuota = router.resolvePlan(
+    DEFAULT_AIRI_GEMINI_MODEL,
+    DEFAULT_AIRI_DEEP_FALLBACK_MODELS,
+    t0 + 1000
+  );
+  assert.equal(afterHydrogenQuota.primaryBypassed, true);
+  assert.equal(afterHydrogenQuota.primaryBypassReason, 'rate_limited_429');
+  assert.equal(afterHydrogenQuota.effectiveModel, 'gemini-3.8-flash');
+  assert.deepEqual(afterHydrogenQuota.orderedModels, [
+    'gemini-3.8-flash',
+    'gemini-3.5-flash',
+    'gemini-3.5-flash-lite',
+  ]);
+  assert.equal(
+    resolveCandidateThinkingLevel({
+      candidateModel: 'gemini-3.8-flash',
+      primaryModel: DEFAULT_AIRI_GEMINI_MODEL,
+      configuredLevel: 'MEDIUM',
+      isDeepTurn: true,
+      attemptIndex: 0,
+    }),
+    'MEDIUM'
+  );
+  // Validation retry (attempt 1) drops to LOW thinking and <=8.5s timeout so it never stalls 25s!
+  assert.equal(
+    resolveCandidateThinkingLevel({
+      candidateModel: 'gemini-3.8-flash',
+      primaryModel: DEFAULT_AIRI_GEMINI_MODEL,
+      configuredLevel: 'MEDIUM',
+      isDeepTurn: true,
+      attemptIndex: 1,
+    }),
+    'LOW'
+  );
+  assert.ok(
+    resolveCandidateTimeoutMs({
+      candidateModel: 'gemini-3.8-flash',
+      primaryModel: DEFAULT_AIRI_GEMINI_MODEL,
+      primaryTimeoutMs: DEFAULT_AIRI_PRIMARY_TIMEOUT_MS,
+      fallbackTimeoutMs: DEFAULT_AIRI_FALLBACK_TIMEOUT_MS,
+      attemptIndex: 1,
+    }) <= 8500
+  );
+
+  // 3. If Flash 3.8 hits 503 UNAVAILABLE -> cascades cleanly to Flash 3.5 MEDIUM, then Flash-Lite (NONE)
+  assert.equal(classifyGeminiError(new Error('503 Service UNAVAILABLE')), 'high_demand_503');
+  router.markFailure('gemini-3.8-flash', 'high_demand_503', t0 + 2000);
+  const afterFlash38 = router.resolvePlan(
+    DEFAULT_AIRI_GEMINI_MODEL,
+    DEFAULT_AIRI_DEEP_FALLBACK_MODELS,
+    t0 + 3000
+  );
+  assert.equal(afterFlash38.effectiveModel, 'gemini-3.5-flash');
+  assert.equal(
+    resolveCandidateThinkingLevel({
+      candidateModel: 'gemini-3.5-flash',
+      primaryModel: DEFAULT_AIRI_GEMINI_MODEL,
+      configuredLevel: 'MEDIUM',
+      isDeepTurn: true,
+      attemptIndex: 0,
+    }),
+    'MEDIUM'
+  );
+
+  // 4. If Flash 3.5 times out -> Flash-Lite serves as instant non-thinking live net
+  const timeoutErr = new Error('The operation was aborted due to timeout');
+  timeoutErr.name = 'TimeoutError';
+  assert.equal(classifyGeminiError(timeoutErr), 'timeout');
+  router.markFailure('gemini-3.5-flash', 'timeout', t0 + 4000);
+  const afterFlash35 = router.resolvePlan(
+    DEFAULT_AIRI_GEMINI_MODEL,
+    DEFAULT_AIRI_DEEP_FALLBACK_MODELS,
+    t0 + 5000
+  );
+  assert.equal(afterFlash35.effectiveModel, 'gemini-3.5-flash-lite');
+  assert.equal(modelSupportsThinkingConfig('gemini-3.5-flash-lite'), false);
+  assert.equal(
+    resolveCandidateThinkingLevel({
+      candidateModel: 'gemini-3.5-flash-lite',
+      primaryModel: DEFAULT_AIRI_GEMINI_MODEL,
+      configuredLevel: 'MEDIUM',
+      isDeepTurn: true,
+      attemptIndex: 0,
+    }),
+    'NONE'
+  );
+
+  // 5. If ALL models are cooled down, never deadlock: probes the earliest-expiring non-404 model
+  router.markFailure('gemini-3.5-flash-lite', 'api_error', t0 + 6000);
+  const allBlocked = router.resolvePlan(
+    DEFAULT_AIRI_GEMINI_MODEL,
+    DEFAULT_AIRI_DEEP_FALLBACK_MODELS,
+    t0 + 7000
+  );
+  assert.equal(allBlocked.orderedModels.length, 1);
+  assert.equal(allBlocked.effectiveModel, 'gemini-3.5-flash-lite');
+
+  // 6. After 15 minutes pass, Hydrogen cooldown expires automatically and resumes primary slot!
+  const afterReset = router.resolvePlan(
+    DEFAULT_AIRI_GEMINI_MODEL,
+    DEFAULT_AIRI_DEEP_FALLBACK_MODELS,
+    t0 + AIRI_MODEL_COOLDOWN_MS.rate_limited_429 + 1000
+  );
+  assert.equal(afterReset.effectiveModel, 'gemini-4-hydrogen');
+  assert.equal(afterReset.primaryBypassed, false);
+  assert.equal(afterReset.cooldowns.length, 0);
+});
+
+test('Mode 1 Lumen Trace milestones, Persistent Guide Toggle memory, and Mode 4 Pronunciation Typing Bar work across all 2,227 kanji', () => {
+  // 1. Mode 1 Lumen Trace targets handle 1-stroke kanji cleanly & offer early claim + full bonus on 7+ stroke kanji
+  const oneStroke = computeLumenTraceTarget(1);
+  assert.equal(oneStroke.totalStrokes, 1);
+  assert.equal(oneStroke.earlyClaimStrokes, null);
+  assert.equal(oneStroke.fullRewardLumen, 4);
+
+  const fourStroke = computeLumenTraceTarget(4);
+  assert.equal(fourStroke.totalStrokes, 4);
+  assert.equal(fourStroke.earlyClaimStrokes, null);
+  assert.equal(fourStroke.fullRewardLumen, 4);
+
+  const nineStroke = computeLumenTraceTarget(9);
+  assert.equal(nineStroke.totalStrokes, 9);
+  assert.equal(nineStroke.earlyClaimStrokes, 6);
+  assert.equal(nineStroke.earlyRewardLumen, 4);
+  assert.equal(nineStroke.fullRewardLumen, 5);
+
+  // 2. Persistent Guide Toggle Memory: once toggled OFF (false), stays OFF on guided/ghost pads until toggled back ON!
+  assert.equal(
+    resolveInitialGuideVisibility({ examMode: false, strictness: 'guided', savedPref: null }),
+    true
+  );
+  assert.equal(
+    resolveInitialGuideVisibility({ examMode: false, strictness: 'guided', savedPref: false }),
+    false
+  );
+  assert.equal(
+    resolveInitialGuideVisibility({ examMode: false, strictness: 'ghost', savedPref: false }),
+    false
+  );
+  assert.equal(
+    resolveInitialGuideVisibility({ examMode: false, strictness: 'start_dot', savedPref: true }),
+    true
+  );
+  // Blind Kanken Exam ALWAYS hides guides even if user saved Guide ON for drills!
+  assert.equal(
+    resolveInitialGuideVisibility({ examMode: true, strictness: 'guided', savedPref: true }),
+    false
+  );
+
+  // 3. Mode 4 Pronunciation Typing Bar covers ALL 2,227 kanji with >= 1 valid pronunciation target!
+  for (const k of ALL_KANJI) {
+    const targets = buildFudePronunciationTargets(k);
+    assert.ok(
+      targets.length >= 1,
+      `Kanji ${k.char} must have at least 1 Mode 4 pronunciation target`
+    );
+  }
+
+  // Live romaji preview converts smoothly
+  assert.equal(previewFudePronunciationKana('mizu'), 'みず');
+  assert.equal(previewFudePronunciationKana('みず'), '');
+
+  // Evaluates romaji, hiragana, katakana, repeated reps, and XP cap cleanly
+  const mizuKanji = getKanjiByChar('水')!;
+  const targets = buildFudePronunciationTargets(mizuKanji);
+  assert.ok(targets.some((t) => t.kind === 'kun' && t.kana === 'みず'));
+  assert.ok(targets.some((t) => t.kind === 'on' && t.kana === 'すい'));
+
+  const counts: Record<string, number> = {};
+  let xp = 0;
+
+  // First match via romaji -> +6 XP, ×1
+  const r1 = evaluateFudePronunciationInput({
+    rawInput: 'mizu',
+    kanji: mizuKanji,
+    countsByTargetId: counts,
+    xpEarnedOnKanji: xp,
+  });
+  assert.equal(r1.accepted, true);
+  assert.equal(r1.isFirstForTarget, true);
+  assert.equal(r1.typedCountForTarget, 1);
+  assert.equal(r1.xpAwarded, 6);
+  counts[r1.target!.id] = r1.typedCountForTarget;
+  xp += r1.xpAwarded;
+
+  // Repeated practice of exact same reading in hiragana -> accepted! ×2, +3 XP
+  const r2 = evaluateFudePronunciationInput({
+    rawInput: 'みず',
+    kanji: mizuKanji,
+    countsByTargetId: counts,
+    xpEarnedOnKanji: xp,
+  });
+  assert.equal(r2.accepted, true);
+  assert.equal(r2.isFirstForTarget, false);
+  assert.equal(r2.typedCountForTarget, 2);
+  assert.equal(r2.xpAwarded, 3);
+  counts[r2.target!.id] = r2.typedCountForTarget;
+  xp += r2.xpAwarded;
+
+  // On'yomi typed in katakana -> normalized cleanly to すい, +6 XP
+  const r3 = evaluateFudePronunciationInput({
+    rawInput: 'スイ',
+    kanji: mizuKanji,
+    countsByTargetId: counts,
+    xpEarnedOnKanji: xp,
+  });
+  assert.equal(r3.accepted, true);
+  assert.equal(r3.target?.kana, 'すい');
+  assert.equal(r3.xpAwarded, 6);
+  counts[r3.target!.id] = r3.typedCountForTarget;
+  xp += r3.xpAwarded;
+
+  // Unlimited repeats past XP cap STILL accept & stamp without rejecting practice!
+  const capped = evaluateFudePronunciationInput({
+    rawInput: 'mizu',
+    kanji: mizuKanji,
+    countsByTargetId: counts,
+    xpEarnedOnKanji: FUDE_PRONUNCIATION_XP_CAP_PER_KANJI,
+  });
+  assert.equal(capped.accepted, true);
+  assert.equal(capped.typedCountForTarget, 3);
+  assert.equal(capped.xpAwarded, 0);
+
+  // Wrong reading rejected politely
+  const miss = evaluateFudePronunciationInput({
+    rawInput: 'yama',
+    kanji: mizuKanji,
+    countsByTargetId: counts,
+    xpEarnedOnKanji: xp,
+  });
+  assert.equal(miss.accepted, false);
+});
+
+test('Japanese Anime/Vocaloid Voice Catalog configures Yuki Soft default and ranks VOICEVOX Kaai-Yuki & Ai.ri speakers first', () => {
+  assert.equal(DEFAULT_JP_VOICE_PREFS.engine, 'auto');
+  assert.equal(DEFAULT_JP_VOICE_PREFS.neuralPresetId, 'yuki_soft');
+  assert.equal(JP_NEURAL_PRESET_ORDER.length, 4);
+
+  const yuki = JP_NEURAL_PRESETS.yuki_soft;
+  assert.equal(yuki.edgeVoice, 'ja-JP-NanamiNeural');
+  assert.ok(yuki.formantPlaybackRate > 1.08, 'Yuki Soft should apply youthful formant lift');
+  assert.ok(yuki.airShelfDb > 0, 'Yuki Soft should add gentle airy Vocaloid high-shelf');
+  assert.ok(yuki.synthRatePct < 0, 'Yuki Soft should compensate formant playbackRate with slower synth rate');
+
+  // Verify VOICEVOX speaker ranking floats Nekotsuka Bii -> Amehare Hau -> NurseRobot Type-T -> SAYO to top!
+  const ranked = rankVoicevoxSpeakers([
+    { name: '青山龍星', styles: [{ id: 13, name: 'ノーマル' }] },
+    { name: 'ナースロボ＿タイプＴ', styles: [{ id: 47, name: 'ノーマル' }, { id: 48, name: '楽々' }] },
+    { name: '猫使ビィ', styles: [{ id: 59, name: 'おちつき' }, { id: 58, name: 'ノーマル' }] },
+    { name: '雨晴はう', styles: [{ id: 10, name: 'ノーマル' }] },
+    { name: '小夜/SAYO', styles: [{ id: 46, name: 'ノーマル' }] },
+  ]);
+  assert.equal(ranked[0].characterName, '猫使ビィ');
+  assert.equal(ranked[0].badge, 'Kaai Yuki Vibe');
+  assert.equal(ranked[2].characterName, '雨晴はう');
+  assert.equal(ranked[3].characterName, 'ナースロボ＿タイプＴ');
+  assert.equal(ranked[3].badge, 'Ai.ri Kuudere');
+  assert.equal(ranked[5].characterName, '小夜/SAYO');
+  assert.equal(ranked[ranked.length - 1].characterName, '青山龍星');
 });
 
 

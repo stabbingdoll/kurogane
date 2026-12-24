@@ -99,6 +99,7 @@ interface AiriBoughtHintsTrayProps {
   entries: AiriBoughtHintEntry[];
   deepGeminiLoading?: boolean;
   deepModelLabel?: string;
+  onCancelDeepGemini?: () => void;
   onRecallEntry?: (entry: AiriBoughtHintEntry) => void;
   kanjiChar?: string;
   kanjiMeaning?: string;
@@ -117,6 +118,7 @@ export function AiriBoughtHintsTray({
   entries,
   deepGeminiLoading = false,
   deepModelLabel = 'Gemini Deep',
+  onCancelDeepGemini,
   onRecallEntry,
   kanjiChar,
   kanjiMeaning,
@@ -274,11 +276,24 @@ export function AiriBoughtHintsTray({
                 <Sparkles className="w-2.5 h-2.5 animate-pulse" />
                 Upgraded Gemini Hint · {deepModelLabel}
               </span>
-              <span className="inline-flex items-center gap-1" aria-hidden="true">
-                <span className="airi-think-dot" />
-                <span className="airi-think-dot" />
-                <span className="airi-think-dot" />
-              </span>
+              <div className="flex items-center gap-2">
+                {onCancelDeepGemini && (
+                  <button
+                    type="button"
+                    data-testid="bought-hint-deep-gemini-cancel"
+                    data-sfx="custom"
+                    onClick={onCancelDeepGemini}
+                    className="px-2 py-0.5 rounded-full text-[9.5px] font-mono font-semibold border border-white/[0.15] bg-white/[0.04] hover:bg-white/[0.12] text-[#cbd5e1] hover:text-white transition-colors cursor-pointer"
+                  >
+                    Cancel (+6{LUMEN_CURRENCY_SYMBOL})
+                  </button>
+                )}
+                <span className="inline-flex items-center gap-1" aria-hidden="true">
+                  <span className="airi-think-dot" />
+                  <span className="airi-think-dot" />
+                  <span className="airi-think-dot" />
+                </span>
+              </div>
             </div>
             <p className="text-[11px] text-[#c4b5fd]">
               Deep-thinking module analyzing your board, choices, and history...
@@ -399,7 +414,9 @@ export function AiriCompanion({
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [poseDrawerOpen, setPoseDrawerOpen] = useState(false);
 
-  const isThinking = Boolean(thinking?.active) || deepGeminiLoading;
+  // Drive thinking strictly from `thinking?.active` so an unrelated offline click
+  // can NEVER leave a stale ghost thinking box behind when `thinking` is null.
+  const isThinking = Boolean(thinking?.active);
   const activeMood: AiriMoodId =
     manualMood ?? (isThinking ? 'neural_sync' : speech?.mood ?? 'idle_deadpan');
   const moodMeta = AIRI_MOOD_META[activeMood];
@@ -498,12 +515,16 @@ export function AiriCompanion({
               data-testid="airi-engine-status"
               title={
                 deepGeminiAvailable
-                  ? `Instant Offline replies by default. Upgraded Deep Gemini Hint powered by ${primaryLabel} (${engineMeta?.thinkingLevel ?? 'MEDIUM'} thinking).`
+                  ? engineMeta?.usedFallbackModel
+                    ? `Instant Offline replies by default. ${primaryLabel} is on quota/load cooldown; Upgraded Deep Gemini Hint is routing straight to ${activeLabel} (${engineMeta?.thinkingLevel ?? 'MEDIUM'} thinking) with 0ms wait.`
+                    : `Instant Offline replies by default. Upgraded Deep Gemini Hint powered by ${activeLabel} (${engineMeta?.thinkingLevel ?? 'MEDIUM'} thinking).`
                   : 'Instant Offline compositional engine active.'
               }
               className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-mono uppercase tracking-wider border shrink-0 ${
                 deepGeminiAvailable
-                  ? 'bg-[#a855f7]/12 border-[#c084fc]/35 text-[#e9d5ff]'
+                  ? engineMeta?.usedFallbackModel
+                    ? 'bg-amber-400/12 border-amber-400/38 text-amber-200'
+                    : 'bg-[#a855f7]/12 border-[#c084fc]/35 text-[#e9d5ff]'
                   : 'bg-white/[0.04] border-white/[0.09] text-[#8f99ad]'
               }`}
             >
@@ -512,13 +533,19 @@ export function AiriCompanion({
                   deepGeminiLoading
                     ? 'bg-[#c084fc] animate-pulse'
                     : deepGeminiAvailable
-                      ? 'bg-[#38bdf8]'
+                      ? engineMeta?.usedFallbackModel
+                        ? 'bg-amber-300'
+                        : 'bg-[#38bdf8]'
                       : 'bg-[#64748b]'
                 }`}
               />
               <span>
                 {deepGeminiAvailable
-                  ? `Offline · ${primaryLabel} Deep`
+                  ? `Offline · ${activeLabel}${
+                      engineMeta?.thinkingLevel && engineMeta.thinkingLevel !== 'NONE'
+                        ? ` ${engineMeta.thinkingLevel}`
+                        : ''
+                    }`
                   : 'Offline Instant'}
               </span>
             </span>
@@ -819,7 +846,11 @@ export function AiriCompanion({
                 style={{ color: isThinking ? '#7dd3fc' : archetypeMeta.color }}
               >
                 {isThinking
-                  ? primaryLabel
+                  ? `${activeLabel}${
+                      engineMeta?.thinkingLevel && engineMeta.thinkingLevel !== 'NONE'
+                        ? ` · ${engineMeta.thinkingLevel}`
+                        : ''
+                    }`
                   : hasAttemptedOnce && !resolved && typeof attemptsLeft === 'number'
                     ? `${attemptsLeft} left`
                     : archetypeMeta.name}

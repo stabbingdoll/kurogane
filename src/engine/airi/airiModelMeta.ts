@@ -10,10 +10,11 @@ export const DEFAULT_AIRI_GEMINI_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_AIRI_DEEP_FALLBACK_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
 export const DEFAULT_AIRI_FALLBACK_MODELS = DEFAULT_AIRI_DEEP_FALLBACK_MODELS;
-export const DEFAULT_AIRI_PRIMARY_TIMEOUT_MS = 20000;
-export const DEFAULT_AIRI_FALLBACK_TIMEOUT_MS = 25000;
+export const DEFAULT_AIRI_PRIMARY_TIMEOUT_MS = 10000;
+export const DEFAULT_AIRI_FALLBACK_TIMEOUT_MS = 12000;
 export const AIRI_RESPONSE_MODE_STORAGE_KEY = 'kurogane_airi_response_mode';
 
 export type AiriResponseMode = 'gemini' | 'offline';
@@ -42,6 +43,12 @@ export interface AiriEngineMeta {
   lastLatencyMs?: number;
   /** True if the most recent live reply was served from server cache */
   cached?: boolean;
+  /** Active per-model cooldowns reported by the server circuit-breaker */
+  cooldowns?: Array<{
+    model: string;
+    reason: string;
+    remainingSec: number;
+  }>;
 }
 
 export interface AiriThinkingState {

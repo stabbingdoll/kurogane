@@ -69,6 +69,7 @@ import {
   StrokeEventFeedback,
   StrokePracticePad,
 } from './StrokePracticePad';
+import { FudePronunciationBar } from './FudePronunciationBar';
 import { AiriCompanion } from './ui/AiriCompanion';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 
@@ -713,6 +714,13 @@ export function FudeDojoArena({
     if (!canAdvanceExam && !canAdvanceDrillRep && !canAdvanceDrillNext) return;
 
     const onKey = (e: KeyboardEvent) => {
+      // Never hijack Enter when the user is typing in Mode 4's Pronunciation Typing Bar!
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
       if (e.key === 'Enter') {
         e.preventDefault();
         if (canAdvanceDrillRep) handleNextRepSameKanji();
@@ -1823,6 +1831,30 @@ export function FudeDojoArena({
               resetKey={padResetKey}
             />
           </div>
+
+          {/* Dedicated Mode 4 Pronunciation Typing Practice Bar (Separate from Mode 1/2 Golden Forge; Drill Mode only!) */}
+          {!isBlindExam && (
+            <FudePronunciationBar
+              kanji={currentKanji}
+              currentRepNumber={repStamps.length + 1}
+              totalReps={config.repsPerKanji}
+              onPronunciationMatched={(res) => {
+                if (res.xpAwarded > 0) {
+                  setSessionXp((x) => x + res.xpAwarded);
+                }
+                if (res.target && res.isFirstForTarget) {
+                  pushAiri({
+                    mood: 'quiet_approve',
+                    archetype: 'mashiro',
+                    tag: `Voice Link · ${res.target.kana}`,
+                    contextClass: 'steady_climb',
+                    jpLead: '……音も繋げたね。',
+                    enBody: `Linked 「${currentKanji.char}」 to ${res.target.kana} (${res.target.romaji}). Writing the strokes and typing the sound together locks both sides into memory.`,
+                  });
+                }
+              }}
+            />
+          )}
 
           {/* Instant Offline Ai.ri Calligraphy Coach / Examiner (0 Gemini Quota) */}
           <AiriCompanion

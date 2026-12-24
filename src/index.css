@@ -2167,6 +2167,11 @@
 /* =========================================================================
    GLOWING EFFECT (Cursor-Tracking Conic Border Beam for Profile 2)
    ========================================================================= */
+/* Immune to parent Tailwind v4 space-x-* / space-y-* margins on child overlays */
+.kurogane-glow-wrap {
+  margin: 0 !important;
+}
+
 .kurogane-glow-ring {
   position: relative;
   width: 100%;

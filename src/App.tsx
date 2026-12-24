@@ -73,6 +73,7 @@ import { Profile2BlackShader4Hub } from './components/skins/checkpoints/Profile2
 import { Profile2BlackShader5Hub } from './components/skins/checkpoints/Profile2BlackShader5Hub';
 import { SpecializedLessonArena } from './components/SpecializedLessonArena';
 import { DisplayTweakerToggle } from './components/ui/DisplayTweakerToggle';
+import { VoiceCastToggle } from './components/ui/VoiceCastToggle';
 import { GlobalEffectsEditor } from './components/ui/GlobalEffectsEditor';
 import { LiquidGlassFilterDefs } from './components/ui/LiquidButton';
 import { RankUpCelebrationOverlay } from './components/ui/RankUpCelebrationOverlay';
@@ -1005,12 +1006,13 @@ export default function App() {
         />
       )}
 
-      {/* Universal User Display & Kanji Size Tweaker Pill across all inner screens */}
-      {screen.view !== 'hub' && (
-        <div className="fixed bottom-4 left-4 z-40">
+      {/* Universal User Display & Kanji Size Tweaker Pill + Japanese Voice Cast Pill */}
+      <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
+        {screen.view !== 'hub' && (
           <DisplayTweakerToggle popoverDirection="up" popoverAlign="left" variant="pill" />
-        </div>
-      )}
+        )}
+        <VoiceCastToggle popoverDirection="up" popoverAlign="left" />
+      </div>
 
       {/* Persistent In-Editor Studio across Main Menu AND All Kanji Lessons on Profile 2 & Saved Snapshots #2–#5 */}
       {(uiSkin === 'profile2' ||

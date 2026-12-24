@@ -41,6 +41,88 @@ export interface StrokeEvaluationResult {
 export const KANJIVG_VIEWBOX_SIZE = 109;
 
 // =============================================================================
+// 0. PERSISTENT STROKE GUIDE VISIBILITY PREFERENCE (REMEMBERED ACROSS CARDS/RUNS)
+// =============================================================================
+
+export const STROKE_GUIDE_PREF_STORAGE_KEY = 'kurogane_stroke_guide_visible_v1';
+export const STROKE_GUIDE_CHANGE_EVENT = 'kurogane-stroke-guide-pref-change';
+
+/**
+ * Loads the user's explicit stroke guide preference:
+ * - `false` = user toggled Guide OFF (stays off across kanji, reps, modes & reloads until toggled ON)
+ * - `true`  = user explicitly toggled Guide ON
+ * - `null`  = user has never explicitly toggled it (use default for active strictness)
+ */
+export function loadStrokeGuidePreference(): boolean | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STROKE_GUIDE_PREF_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return null;
+}
+
+export function saveStrokeGuidePreference(visible: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STROKE_GUIDE_PREF_STORAGE_KEY, visible ? '1' : '0');
+    window.dispatchEvent(
+      new CustomEvent<boolean>(STROKE_GUIDE_CHANGE_EVENT, { detail: visible })
+    );
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+/**
+ * Resolves initial guide visibility cleanly:
+ * - Blind Kanken Exam (`examMode: true`) ALWAYS hides guides without overwriting saved drill prefs.
+ * - If the user explicitly toggled Guide OFF or ON (`savedPref !== null`), honor it persistently!
+ * - Otherwise default to visible for `guided` / `ghost`, hidden for `start_dot` / `blind`.
+ */
+export function resolveInitialGuideVisibility(params: {
+  examMode: boolean;
+  strictness: StrokeStrictness;
+  savedPref: boolean | null;
+}): boolean {
+  if (params.examMode) return false;
+  if (params.savedPref !== null) return params.savedPref;
+  return params.strictness === 'guided' || params.strictness === 'ghost';
+}
+
+/**
+ * Computes exact Mode 1 Trace-to-Recharge Lumen milestones from the kanji's real stroke count.
+ * - Kanji with 1..6 strokes: complete all strokes -> +4 Lumen (never asks for 2 strokes on a 1-stroke kanji!).
+ * - Kanji with 7+ strokes: hitting ~60% unlocks an optional manual "+4 ◆ Claim Now" button without yanking the pad,
+ *   while finishing the full kanji automatically awards +5 ◆ Full Trace Bonus!
+ */
+export function computeLumenTraceTarget(totalStrokes: number): {
+  totalStrokes: number;
+  earlyClaimStrokes: number | null;
+  fullRewardLumen: number;
+  earlyRewardLumen: number;
+} {
+  const safeTotal = Math.max(1, Math.round(totalStrokes));
+  if (safeTotal <= 6) {
+    return {
+      totalStrokes: safeTotal,
+      earlyClaimStrokes: null,
+      fullRewardLumen: 4,
+      earlyRewardLumen: 4,
+    };
+  }
+  return {
+    totalStrokes: safeTotal,
+    earlyClaimStrokes: Math.min(safeTotal - 1, Math.max(4, Math.ceil(safeTotal * 0.6))),
+    fullRewardLumen: 5,
+    earlyRewardLumen: 4,
+  };
+}
+
+// =============================================================================
 // 1. LAZY CACHED KANJIVG STROKE DATASET LOADER (0 KB INITIAL BUNDLE OVERHEAD!)
 // =============================================================================
 
@@ -509,9 +591,9 @@ function scoreSingleStrokeFit(
     };
   }
 
-  // Reject tiny accidental clicks on real strokes
-  const minLenRatio = isBlind ? 0.34 : 0.4;
-  if (userLen < Math.max(7, refLen * minLenRatio)) {
+  // Reject tiny accidental clicks on real strokes (slightly gentler on short strokes)
+  const minLenRatio = refLen < 22 ? 0.3 : isBlind ? 0.33 : 0.36;
+  if (userLen < Math.max(6, refLen * minLenRatio)) {
     return {
       passed: false,
       isBackwards: false,
@@ -522,7 +604,7 @@ function scoreSingleStrokeFit(
   }
 
   // Reject giant wild scribbles
-  const maxLenRatio = isBlind ? 2.35 : 2.05;
+  const maxLenRatio = isBlind ? 2.4 : 2.25;
   if (userLen > refLen * maxLenRatio) {
     return {
       passed: false,
@@ -574,12 +656,12 @@ function scoreSingleStrokeFit(
   const blendedDist = isBlind
     ? fwdDist * 0.52 + shapeDist * 0.48
     : isGuided
-      ? fwdDist * 0.72 + shapeDist * 0.28
-      : fwdDist * 0.65 + shapeDist * 0.35;
+      ? fwdDist * 0.64 + shapeDist * 0.36
+      : fwdDist * 0.6 + shapeDist * 0.4;
 
-  const maxBlended = isBlind ? 23.5 : isGuided ? 19.5 : 21.0;
-  const maxAnchor = isBlind ? 34 : isGuided ? 27 : 30;
-  const minQuarterCos = isBlind ? 0.28 : 0.34;
+  const maxBlended = isBlind ? 24.0 : isGuided ? 22.8 : 23.0;
+  const maxAnchor = isBlind ? 35 : isGuided ? 33 : 33;
+  const minQuarterCos = isBlind ? 0.25 : 0.24;
 
   const passed =
     blendedDist <= maxBlended &&

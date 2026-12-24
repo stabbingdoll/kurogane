@@ -175,7 +175,7 @@ export function FlameButton({
             : 'inset 0 1px 0 rgba(255, 255, 255, 0.12)',
           transition: `border-color ${fadeMs}ms ease-out, transform 150ms ease`,
         }}
-        className="flex items-center justify-center relative z-10 overflow-hidden uppercase font-bold text-xs cursor-pointer space-x-2 px-7 focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0 appearance-none active:scale-[0.97]"
+        className="flex w-full items-center justify-center relative z-10 overflow-hidden uppercase font-bold text-xs cursor-pointer gap-2 px-7 focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0 appearance-none active:scale-[0.97]"
       >
         {/* Inner Dual Cursor-Following Light Cores */}
         {targetId && (
@@ -188,7 +188,7 @@ export function FlameButton({
         {tuning.enabled && (
           <div
             aria-hidden="true"
-            className="absolute left-0 top-0 -z-10"
+            className="absolute inset-0 m-0 -z-10"
             style={{
               width: '100%',
               height: '100%',

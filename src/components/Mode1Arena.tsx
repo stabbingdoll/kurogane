@@ -157,6 +157,7 @@ import { FlameButton, FlameInteractiveTile } from './ui/FlameButton';
 import GlowingEffect from './ui/GlowingEffect';
 import { LumenIcon } from './ui/LumenIcon';
 import { StrokePracticePad } from './StrokePracticePad';
+import { computeLumenTraceTarget } from '../engine/kanjiStrokeEngine';
 
 interface Mode1ArenaProps {
   stage: StageNumber;
@@ -321,6 +322,18 @@ export function Mode1Arena({
   const [studiedInSessionChars, setStudiedInSessionChars] = useState<string[]>([]);
   const [traceChargeOpen, setTraceChargeOpen] = useState(false);
   const [traceChargedOnCard, setTraceChargedOnCard] = useState(false);
+  const traceChargedOnCardRef = useRef(false);
+  const traceAutoCloseTimerRef = useRef<number | null>(null);
+  const [traceProgress, setTraceProgress] = useState<{
+    strokeCount: number;
+    totalStrokes: number;
+    avgAccuracy: number;
+    isComplete: boolean;
+  }>({ strokeCount: 0, totalStrokes: 1, avgAccuracy: 0, isComplete: false });
+  const [traceRewardBanner, setTraceRewardBanner] = useState<{
+    amount: number;
+    label: string;
+  } | null>(null);
   const [customOptionsExpanded, setCustomOptionsExpanded] = useState(true);
 
   // Golden Active Recall Forge state
@@ -417,6 +430,9 @@ export function Mode1Arena({
   const sessionFastSlipsRef = useRef<number>(0);
   const lastActivityRef = useRef<number>(Date.now());
   const hesitationFiredRef = useRef<boolean>(false);
+  const hesitationTimerRef = useRef<number | null>(null);
+  const deepGeminiLoadingRef = useRef<boolean>(false);
+  const deepGeminiPendingCostRef = useRef<number>(0);
   const hintAbortRef = useRef<AbortController | null>(null);
   const airiReqSeqRef = useRef<number>(0);
   const airiEngineMetaRef = useRef<AiriEngineMeta>(airiEngineMeta);
@@ -466,6 +482,51 @@ export function Mode1Arena({
     };
   };
 
+  const clearHesitationTimer = () => {
+    if (hesitationTimerRef.current !== null) {
+      window.clearTimeout(hesitationTimerRef.current);
+      hesitationTimerRef.current = null;
+    }
+  };
+
+  const syncAiriEngineMeta = (patch: Partial<AiriEngineMeta>) => {
+    const nextMeta: AiriEngineMeta = {
+      ...airiEngineMetaRef.current,
+      ...patch,
+    };
+    airiEngineMetaRef.current = nextMeta;
+    setAiriEngineMeta(nextMeta);
+    if (typeof window !== 'undefined') {
+      (window as unknown as Record<string, unknown>).__AIRI_ENGINE_STATUS__ = nextMeta;
+    }
+  };
+
+  const cancelInFlightGeminiHint = (opts?: {
+    refundIfPending?: boolean;
+    reasonLabel?: string;
+  }) => {
+    const wasLoading = deepGeminiLoadingRef.current;
+    if (hintAbortRef.current) {
+      hintAbortRef.current.abort();
+      hintAbortRef.current = null;
+    }
+    if (wasLoading) {
+      airiReqSeqRef.current += 1;
+      deepGeminiLoadingRef.current = false;
+      setDeepGeminiLoading(false);
+      setAiriThinking(null);
+      const pendingCost = deepGeminiPendingCostRef.current;
+      deepGeminiPendingCostRef.current = 0;
+      if (opts?.refundIfPending && pendingCost > 0) {
+        spentThisSessionRef.current = Math.max(0, spentThisSessionRef.current - pendingCost);
+        setSpentThisSession(spentThisSessionRef.current);
+        spentOnCardRef.current = Math.max(0, spentOnCardRef.current - pendingCost);
+        setSpentOnCard(spentOnCardRef.current);
+        adjustInsightPoints(pendingCost, opts.reasonLabel ?? 'Cancelled');
+      }
+    }
+  };
+
   // Probe server-side Gemini availability once on mount (for Upgraded Deep Gemini Hints + Ask-Ai.ri!)
   useEffect(() => {
     let active = true;
@@ -476,6 +537,10 @@ export function Mode1Arena({
           data: {
             configured?: boolean;
             model?: string;
+            effectiveModel?: string;
+            effectiveThinkingLevel?: string;
+            primaryBypassed?: boolean;
+            cooldowns?: Array<{ model: string; reason: string; remainingSec: number }>;
             thinkingLevel?: string;
             fallbackModels?: string[];
             reason?: string;
@@ -484,32 +549,33 @@ export function Mode1Arena({
           if (!active) return;
           const configured = Boolean(data?.configured);
           const primaryModel = data?.model || DEFAULT_AIRI_GEMINI_MODEL;
-          const rawLvl = (data?.thinkingLevel || 'MEDIUM').toUpperCase();
+          const activeModel = data?.effectiveModel || primaryModel;
+          const rawLvl = (
+            data?.effectiveThinkingLevel ||
+            data?.thinkingLevel ||
+            'MEDIUM'
+          ).toUpperCase();
           const thinkingLevel: AiriThinkingLevel =
             rawLvl === 'HIGH' || rawLvl === 'MEDIUM' || rawLvl === 'LOW' || rawLvl === 'NONE'
               ? (rawLvl as AiriThinkingLevel)
               : 'MEDIUM';
-          const nextMeta: AiriEngineMeta = {
+          syncAiriEngineMeta({
             serverConfigured: configured,
             serverStatus: configured ? 'ready' : 'unavailable',
             mode: 'offline',
             primaryModel,
-            activeModel: primaryModel,
+            activeModel,
             thinkingLevel,
             fallbackModels: Array.isArray(data?.fallbackModels) ? data.fallbackModels : [],
-            usedFallbackModel: false,
+            usedFallbackModel: Boolean(data?.primaryBypassed) || activeModel !== primaryModel,
+            cooldowns: Array.isArray(data?.cooldowns) ? data.cooldowns : [],
             reason: data?.reason || (configured ? 'configured' : 'missing_api_key'),
-          };
-          airiEngineMetaRef.current = nextMeta;
-          setAiriEngineMeta(nextMeta);
-          if (typeof window !== 'undefined') {
-            (window as unknown as Record<string, unknown>).__AIRI_ENGINE_STATUS__ = nextMeta;
-          }
+          });
         }
       )
       .catch(() => {
         if (!active) return;
-        const nextMeta: AiriEngineMeta = {
+        syncAiriEngineMeta({
           serverConfigured: false,
           serverStatus: 'unavailable',
           mode: 'offline',
@@ -518,13 +584,17 @@ export function Mode1Arena({
           thinkingLevel: 'MEDIUM',
           fallbackModels: [],
           usedFallbackModel: false,
+          cooldowns: [],
           reason: 'server_unreachable',
-        };
-        airiEngineMetaRef.current = nextMeta;
-        setAiriEngineMeta(nextMeta);
+        });
       });
     return () => {
       active = false;
+      clearHesitationTimer();
+      if (traceAutoCloseTimerRef.current !== null) {
+        window.clearTimeout(traceAutoCloseTimerRef.current);
+        traceAutoCloseTimerRef.current = null;
+      }
       hintAbortRef.current?.abort();
     };
   }, []);
@@ -627,6 +697,13 @@ export function Mode1Arena({
     setStudyFirstOpen(false);
     setTraceChargeOpen(false);
     setTraceChargedOnCard(false);
+    traceChargedOnCardRef.current = false;
+    setTraceRewardBanner(null);
+    setTraceProgress({ strokeCount: 0, totalStrokes: 1, avgAccuracy: 0, isComplete: false });
+    if (traceAutoCloseTimerRef.current !== null) {
+      window.clearTimeout(traceAutoCloseTimerRef.current);
+      traceAutoCloseTimerRef.current = null;
+    }
     setSurvivalLives(SURVIVAL_STARTING_LIVES);
     survivalLivesRef.current = SURVIVAL_STARTING_LIVES;
     setSurvivalLivesLostTotal(0);
@@ -727,7 +804,7 @@ export function Mode1Arena({
           ? `Your recall also pushed 「${currentKanji.char}」 into a rare high-tier aura state. That kind of stability lasts.`
           : `「${currentKanji.char}」 settled deeper into your memory curve after that solve.`;
         setAiriSpeech((prev) => {
-          if (!prev) return prev;
+          if (!prev || deepGeminiLoadingRef.current) return prev;
           if (prev.enBody.includes('memory curve') || prev.enBody.includes('high-tier aura')) {
             return prev;
           }
@@ -835,9 +912,12 @@ export function Mode1Arena({
    */
   const commitOfflineSpeech = (
     speech: AiriSpeechPacket,
-    onCommitted?: (finalSpeech: AiriSpeechPacket) => void
+    onCommitted?: (finalSpeech: AiriSpeechPacket) => void,
+    opts?: { preserveDeepThinking?: boolean }
   ) => {
-    setAiriThinking(null);
+    if (!(opts?.preserveDeepThinking && deepGeminiLoadingRef.current)) {
+      setAiriThinking(null);
+    }
     setAiriSpeech(speech);
     setAiriNonce((n) => n + 1);
     onCommitted?.(speech);
@@ -846,6 +926,8 @@ export function Mode1Arena({
   // Fire Ai.ri's Session Start (Card 0) or Card Opening (Card 1+) whenever a card enters — instant offline!
   useEffect(() => {
     if (phase !== 'playing' || !currentKanji || !question) return;
+    clearHesitationTimer();
+    cancelInFlightGeminiHint({ refundIfPending: false });
     const ctx: AiriCardContext = {
       kanji: currentKanji,
       progress: progressMapRef.current[currentKanji.char],
@@ -900,6 +982,8 @@ export function Mode1Arena({
     setBoughtHints([]);
     setActionUseCounts({});
     setAutoDecoyBonusUsed(false);
+    deepGeminiLoadingRef.current = false;
+    deepGeminiPendingCostRef.current = 0;
     setDeepGeminiLoading(false);
     setAiriEliminatedChoices([]);
     lastActivityRef.current = Date.now();
@@ -909,22 +993,41 @@ export function Mode1Arena({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, currentKanji?.char, index, question]);
 
-  // Gentle ONE-TIME hesitation check ONLY when user hasn't bought a hint or clicked yet (instant offline!).
+  // Gentle ONE-TIME hesitation check ONLY when user hasn't bought a hint, clicked, or opened Deep Gemini!
   useEffect(() => {
+    clearHesitationTimer();
     if (
       phase !== 'playing' ||
       resolved ||
       !currentKanji ||
       !question ||
       hintsRevealed > 0 ||
+      boughtHints.length > 0 ||
       wrongAttemptCount > 0 ||
       lockedCorrectMulti.length > 0 ||
+      deepGeminiLoading ||
+      deepGeminiLoadingRef.current ||
+      Boolean(airiThinking?.active) ||
+      studyFirstOpen ||
+      traceChargeOpen ||
+      showIDontKnowPrompt ||
       hesitationFiredRef.current
     ) {
       return;
     }
-    const timer = window.setTimeout(() => {
-      if (hesitationFiredRef.current || deepGeminiLoading) return;
+    const armedCardKey = currentCardKeyRef.current;
+    const armedReqSeq = airiReqSeqRef.current;
+    hesitationTimerRef.current = window.setTimeout(() => {
+      hesitationTimerRef.current = null;
+      if (
+        hesitationFiredRef.current ||
+        deepGeminiLoadingRef.current ||
+        boughtHintsRef.current.length > 0 ||
+        currentCardKeyRef.current !== armedCardKey ||
+        airiReqSeqRef.current !== armedReqSeq
+      ) {
+        return;
+      }
       hesitationFiredRef.current = true;
       const ctx = buildAiriContext();
       if (!ctx) return;
@@ -933,7 +1036,7 @@ export function Mode1Arena({
         onRecordAiriTelemetry?.({ hesitationsDelta: 1, phraseUsed: finalSpeech.jpLead });
       });
     }, 14000);
-    return () => window.clearTimeout(timer);
+    return () => clearHesitationTimer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     phase,
@@ -941,9 +1044,14 @@ export function Mode1Arena({
     currentKanji?.char,
     index,
     hintsRevealed,
+    boughtHints.length,
     wrongAttemptCount,
     lockedCorrectMulti.length,
     deepGeminiLoading,
+    airiThinking?.active,
+    studyFirstOpen,
+    traceChargeOpen,
+    showIDontKnowPrompt,
   ]);
 
   /**
@@ -1010,9 +1118,10 @@ export function Mode1Arena({
         : spec.cost;
     if (insightPointsRef.current < effectiveCost) return;
     if (actionId === 'rule_out' && !canEliminateNoise) return;
-    if (actionId === 'deep_gemini' && deepGeminiLoading) return;
+    if (actionId === 'deep_gemini' && (deepGeminiLoading || deepGeminiLoadingRef.current)) return;
 
     playSound('hint');
+    clearHesitationTimer();
     hesitationFiredRef.current = true;
     lastActivityRef.current = Date.now();
     setShowIDontKnowPrompt(false);
@@ -1446,13 +1555,27 @@ export function Mode1Arena({
       const livePointCtx = buildPointContext();
       const buyDeepRemark = buildAiriPointAwarenessRemark(livePointCtx, 'buy_deep');
 
+      const liveMeta = airiEngineMetaRef.current;
+      const activeModelLabel = formatAiriModelLabel(
+        liveMeta.activeModel || liveMeta.primaryModel || DEFAULT_AIRI_GEMINI_MODEL
+      );
+      const activeLvlSuffix =
+        liveMeta.thinkingLevel && liveMeta.thinkingLevel !== 'NONE'
+          ? ` · ${liveMeta.thinkingLevel}`
+          : '';
+
+      deepGeminiLoadingRef.current = true;
+      deepGeminiPendingCostRef.current = effectiveCost;
       setDeepGeminiLoading(true);
       setAiriThinking({
         active: true,
         event: 'deep_gemini_hint',
         bubbleJp: '……深く解析中',
         leadJp: '……少し待って。',
-        tag: nextUses > 1 ? `Upgraded Gemini #${nextUses}` : 'Upgraded Gemini Thinking',
+        tag:
+          nextUses > 1
+            ? `Upgraded Gemini #${nextUses} · ${activeModelLabel}${activeLvlSuffix}`
+            : `Upgraded Gemini · ${activeModelLabel}${activeLvlSuffix}`,
         cueEn:
           buyDeepRemark ||
           'Composing a clear, unforgettable mental picture in Ai.ri voice.',
@@ -1542,7 +1665,9 @@ export function Mode1Arena({
             missCount: gt.encounter.mode1MissCount,
             readinessTier: gt.readiness.predictedOutcome,
           },
-          skipCache: true,
+          // Allow 0ms server cache on first pass for identical (char, targets, script);
+          // repeat Deep Hints on the same card always bypass cache for a fresh angle!
+          skipCache: prevUses > 0,
           allowSpoilers: false,
           forbidden: isHiraganaPrompt
             ? Array.from(new Set(remainingList))
@@ -1555,8 +1680,14 @@ export function Mode1Arena({
             data: {
               ok?: boolean;
               fallback?: boolean;
+              cached?: boolean;
               model?: string;
+              primaryModel?: string;
+              effectiveNextModel?: string;
+              cooldowns?: Array<{ model: string; reason: string; remainingSec: number }>;
               thinkingLevel?: string;
+              usedFallbackModel?: boolean;
+              fallbackReason?: string;
               latencyMs?: number;
               jpLead?: string;
               enBody?: string;
@@ -1565,8 +1696,36 @@ export function Mode1Arena({
             if (activeSeq !== airiReqSeqRef.current || currentCardKeyRef.current !== cardKeyAtRequest) {
               return;
             }
+            if (hintAbortRef.current === controller) {
+              hintAbortRef.current = null;
+            }
+            deepGeminiLoadingRef.current = false;
+            deepGeminiPendingCostRef.current = 0;
             setDeepGeminiLoading(false);
             setAiriThinking(null);
+
+            if (data) {
+              const nextActive =
+                data.effectiveNextModel || data.model || airiEngineMetaRef.current.activeModel;
+              const rawLvl = (data.thinkingLevel || airiEngineMetaRef.current.thinkingLevel || 'MEDIUM').toUpperCase();
+              const parsedLvl: AiriThinkingLevel =
+                rawLvl === 'HIGH' || rawLvl === 'MEDIUM' || rawLvl === 'LOW' || rawLvl === 'NONE'
+                  ? (rawLvl as AiriThinkingLevel)
+                  : 'MEDIUM';
+              syncAiriEngineMeta({
+                activeModel: nextActive,
+                thinkingLevel: parsedLvl,
+                usedFallbackModel:
+                  Boolean(data.usedFallbackModel) ||
+                  nextActive !== (data.primaryModel || airiEngineMetaRef.current.primaryModel),
+                cooldowns: Array.isArray(data.cooldowns)
+                  ? data.cooldowns
+                  : airiEngineMetaRef.current.cooldowns,
+                lastLatencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
+                cached: Boolean(data.cached),
+                reason: data.fallbackReason || (data.ok ? 'live_ok' : 'fallback_offline'),
+              });
+            }
 
             const nextCount = boughtHintsRef.current.length + 1;
             if (data && data.ok && !data.fallback && data.enBody) {
@@ -1643,6 +1802,11 @@ export function Mode1Arena({
           ) {
             return;
           }
+          if (hintAbortRef.current === controller) {
+            hintAbortRef.current = null;
+          }
+          deepGeminiLoadingRef.current = false;
+          deepGeminiPendingCostRef.current = 0;
           setDeepGeminiLoading(false);
           setAiriThinking(null);
           adjustInsightPoints(3, 'Deep Refund');
@@ -1662,10 +1826,13 @@ export function Mode1Arena({
   };
 
   const resetQuestionState = () => {
-    hintAbortRef.current?.abort();
+    clearHesitationTimer();
+    cancelInFlightGeminiHint({ refundIfPending: false });
     airiReqSeqRef.current += 1;
     setAiriSpeech(null);
     setAiriThinking(null);
+    deepGeminiLoadingRef.current = false;
+    deepGeminiPendingCostRef.current = 0;
     setDeepGeminiLoading(false);
     setWrongChoices([]);
     setLockedCorrectMulti([]);
@@ -1683,6 +1850,13 @@ export function Mode1Arena({
     setStudyFirstOpen(false);
     setTraceChargeOpen(false);
     setTraceChargedOnCard(false);
+    traceChargedOnCardRef.current = false;
+    setTraceRewardBanner(null);
+    setTraceProgress({ strokeCount: 0, totalStrokes: 1, avgAccuracy: 0, isComplete: false });
+    if (traceAutoCloseTimerRef.current !== null) {
+      window.clearTimeout(traceAutoCloseTimerRef.current);
+      traceAutoCloseTimerRef.current = null;
+    }
     setForgeActive(false);
     setForgeSessionXp(0);
     setEvolutionEvent(null);
@@ -1700,6 +1874,9 @@ export function Mode1Arena({
     partialMatchedMeanings?: string[];
   }) => {
     if (!currentKanji || !question) return;
+    clearHesitationTimer();
+    hesitationFiredRef.current = true;
+    cancelInFlightGeminiHint({ refundIfPending: true, reasonLabel: 'Hint Refund' });
 
     const elapsedMs = Math.max(350, Date.now() - questionStartRef.current);
     const prevProgress = progressMap[currentKanji.char];
@@ -2164,6 +2341,11 @@ export function Mode1Arena({
     ) {
       return;
     }
+    clearHesitationTimer();
+    hesitationFiredRef.current = true;
+    // If the user chooses an answer while a Deep Hint is still loading, cancel the stale request
+    // & refund its Lumen so a late Gemini response NEVER superimposes over Ai.ri's answer reaction!
+    cancelInFlightGeminiHint({ refundIfPending: true, reasonLabel: 'Hint Refund' });
     setShowIDontKnowPrompt(false);
 
     // 1. Valid meaning clicked!
@@ -2327,6 +2509,8 @@ export function Mode1Arena({
 
   const handleIDontKnowClick = () => {
     if (resolved || !giveUpUnlocked) return;
+    clearHesitationTimer();
+    hesitationFiredRef.current = true;
     playSound('uiClick');
     setUsedIDontKnow(true);
     setShowIDontKnowPrompt(true);
@@ -2367,6 +2551,9 @@ export function Mode1Arena({
    */
   const handleCompleteStudyFirstAndRequeue = () => {
     if (!currentKanji || resolved) return;
+    clearHesitationTimer();
+    hesitationFiredRef.current = true;
+    cancelInFlightGeminiHint({ refundIfPending: true, reasonLabel: 'Hint Refund' });
     playSound('bonus');
     setStudiedInSessionChars((prev) =>
       prev.includes(currentKanji.char) ? prev : [...prev, currentKanji.char]
@@ -2384,33 +2571,77 @@ export function Mode1Arena({
   };
 
   /**
-   * Kinesthetic Trace-to-Recharge (+4 ◆):
-   * Tracing >= 60% of a kanji's strokes on the inline pad triggers motor memory encoding
-   * and immediately refills +4 ◆ Lumen (once per card) without ever forcing blind guesses!
+   * Kinesthetic Trace-to-Recharge (+4 ◆ / +5 ◆ Full Trace on 7+ stroke kanji):
+   * Uses real KanjiVG stroke counts, NEVER yanks the canvas out mid-stroke, and shows a
+   * smooth completion confirmation banner before collapsing cleanly back to the board!
    */
+  const awardTraceChargeLumen = (amount: number, label: string, fullComplete: boolean) => {
+    if (!currentKanji || traceChargedOnCardRef.current || resolved) return;
+    clearHesitationTimer();
+    hesitationFiredRef.current = true;
+    traceChargedOnCardRef.current = true;
+    setTraceChargedOnCard(true);
+    setTraceRewardBanner({ amount, label });
+    playSound('forgeAccept');
+    adjustInsightPoints(amount, label);
+    commitOfflineSpeech(
+      {
+        mood: 'quiet_approve',
+        archetype: 'mashiro',
+        jpLead: '……手でも覚えたね。',
+        enBody: fullComplete
+          ? `Full stroke trace verified for 「${currentKanji.char}」 (+${amount} ${LUMEN_CURRENCY_NAME}). Your hand holds the exact order now. Put that clarity to work on the board.`
+          : `Verified stroke trace logged for 「${currentKanji.char}」 (+${amount} ${LUMEN_CURRENCY_NAME}). Your hand locked the opening frame. Use that clarity on the board.`,
+        tag: `+${amount} ◆ ${label}`,
+        contextClass: 'steady_climb',
+        earnedSmile: false,
+      },
+      undefined,
+      { preserveDeepThinking: true }
+    );
+    if (traceAutoCloseTimerRef.current !== null) {
+      window.clearTimeout(traceAutoCloseTimerRef.current);
+    }
+    traceAutoCloseTimerRef.current = window.setTimeout(() => {
+      traceAutoCloseTimerRef.current = null;
+      setTraceChargeOpen(false);
+    }, 1500);
+  };
+
   const handleTraceSparkStrokeChange = (stats: {
     strokeCount: number;
+    totalStrokes: number;
     usedGhost: boolean;
     avgAccuracy?: number;
     mistakes?: number;
     isComplete?: boolean;
   }) => {
-    if (!currentKanji || traceChargedOnCard || resolved) return;
-    const needed = Math.max(2, Math.min(currentKanji.strokes, Math.ceil(currentKanji.strokes * 0.6)));
-    if (stats.strokeCount >= needed || stats.isComplete) {
-      setTraceChargedOnCard(true);
-      playSound('forgeAccept');
-      adjustInsightPoints(4, 'Trace Charge');
-      setTraceChargeOpen(false);
-      commitOfflineSpeech({
-        mood: 'quiet_approve',
-        archetype: 'mashiro',
-        jpLead: '……手でも覚えたね。',
-        enBody: `Verified stroke trace logged for 「${currentKanji.char}」 (+4 ${LUMEN_CURRENCY_NAME}). Your hand now remembers its order and balance. Use that clarity on the board.`,
-        tag: '+4 ◆ Verified Trace',
-        contextClass: 'steady_climb',
-        earnedSmile: false,
-      });
+    if (!currentKanji || resolved) return;
+    const total = Math.max(1, stats.totalStrokes || currentKanji.strokes);
+    setTraceProgress((prev) => {
+      if (
+        prev.strokeCount === stats.strokeCount &&
+        prev.totalStrokes === total &&
+        prev.isComplete === Boolean(stats.isComplete) &&
+        prev.avgAccuracy === (stats.avgAccuracy ?? 0)
+      ) {
+        return prev;
+      }
+      return {
+        strokeCount: stats.strokeCount,
+        totalStrokes: total,
+        avgAccuracy: stats.avgAccuracy ?? 0,
+        isComplete: Boolean(stats.isComplete),
+      };
+    });
+
+    if (stats.isComplete && !traceChargedOnCardRef.current) {
+      const target = computeLumenTraceTarget(total);
+      awardTraceChargeLumen(
+        target.fullRewardLumen,
+        target.fullRewardLumen > 4 ? 'Full Trace Bonus' : 'Trace Charge',
+        true
+      );
     }
   };
 
@@ -3884,7 +4115,15 @@ export function Mode1Arena({
           <AiriBoughtHintsTray
             entries={boughtHints}
             deepGeminiLoading={deepGeminiLoading}
-            deepModelLabel={formatAiriModelLabel(airiEngineMeta.primaryModel)}
+            deepModelLabel={`${formatAiriModelLabel(airiEngineMeta.activeModel || airiEngineMeta.primaryModel)}${
+              airiEngineMeta.thinkingLevel && airiEngineMeta.thinkingLevel !== 'NONE'
+                ? ` · ${airiEngineMeta.thinkingLevel}`
+                : ''
+            }`}
+            onCancelDeepGemini={() => {
+              playSound('uiClick');
+              cancelInFlightGeminiHint({ refundIfPending: true, reasonLabel: 'Cancelled' });
+            }}
             kanjiChar={currentKanji.char}
             kanjiMeaning={currentKanji.meaning}
             savedNotes={savedAiriNotes}
@@ -3892,7 +4131,7 @@ export function Mode1Arena({
             onRecallEntry={(entry) => {
               if (!entry.speech) return;
               playSound('uiClick');
-              commitOfflineSpeech(entry.speech);
+              commitOfflineSpeech(entry.speech, undefined, { preserveDeepThinking: true });
             }}
           />
         </div>
@@ -4271,57 +4510,148 @@ export function Mode1Arena({
               </div>
             )}
 
-            {/* INTERACTIVE PEDAGOGY PANEL 2: KINESTHETIC TRACE-TO-RECHARGE (+4 ◆) */}
-            {traceChargeOpen && !resolved && !traceChargedOnCard && (
-              <div
-                data-testid="mode1-trace-charge-panel"
-                className="mt-4 p-4 rounded-[16px] bg-[#120f08] border border-[#f5d076]/45 space-y-2.5 animate-pop"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-bold text-[#fde68a]">
-                    ✎ Trace 「{currentKanji.char}」 ({Math.max(2, Math.min(currentKanji.strokes, Math.ceil(currentKanji.strokes * 0.6)))} strokes) → Earn +4 {LUMEN_CURRENCY_NAME}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setTraceChargeOpen(false)}
-                    className="text-[11px] font-mono text-[#a89a7a] hover:text-white cursor-pointer"
-                  >
-                    Close ✕
-                  </button>
+            {/* INTERACTIVE PEDAGOGY PANEL 2: KINESTHETIC TRACE-TO-RECHARGE (+4 ◆ / +5 ◆ FULL TRACE) */}
+            {traceChargeOpen && !resolved && (() => {
+              const liveTotal = Math.max(1, traceProgress.totalStrokes || currentKanji.strokes);
+              const tracePlan = computeLumenTraceTarget(liveTotal);
+              const pct = Math.min(100, Math.round((traceProgress.strokeCount / tracePlan.totalStrokes) * 100));
+              const earlyClaimReady =
+                !traceChargedOnCard &&
+                tracePlan.earlyClaimStrokes !== null &&
+                traceProgress.strokeCount >= tracePlan.earlyClaimStrokes;
+              return (
+                <div
+                  data-testid="mode1-trace-charge-panel"
+                  className="mt-4 p-4 rounded-[16px] bg-[#120f08] border border-[#f5d076]/45 space-y-3 animate-pop"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        data-testid="mode1-trace-charge-heading"
+                        className="text-xs font-mono font-bold text-[#fde68a]"
+                      >
+                        ✎ Trace 「{currentKanji.char}」 ({traceProgress.strokeCount}/{tracePlan.totalStrokes} strokes) → +{tracePlan.fullRewardLumen} {LUMEN_CURRENCY_NAME}
+                      </span>
+                      {earlyClaimReady && (
+                        <button
+                          type="button"
+                          data-testid="mode1-trace-early-claim"
+                          onClick={() =>
+                            awardTraceChargeLumen(
+                              tracePlan.earlyRewardLumen,
+                              'Trace Charge',
+                              false
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-full text-[10.5px] font-mono font-bold bg-[#f5d076] text-[#1a1304] hover:brightness-110 transition-all cursor-pointer animate-pop"
+                        >
+                          Claim +{tracePlan.earlyRewardLumen} ◆ Now (or finish for +{tracePlan.fullRewardLumen} ◆)
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (traceAutoCloseTimerRef.current !== null) {
+                          window.clearTimeout(traceAutoCloseTimerRef.current);
+                          traceAutoCloseTimerRef.current = null;
+                        }
+                        setTraceChargeOpen(false);
+                      }}
+                      className="text-[11px] font-mono text-[#a89a7a] hover:text-white cursor-pointer"
+                    >
+                      Close ✕
+                    </button>
+                  </div>
+
+                  {/* Live Stroke Progress Bar */}
+                  <div className="space-y-1">
+                    <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                      <div
+                        data-testid="mode1-trace-progress-bar"
+                        className="h-full rounded-full transition-all duration-200"
+                        style={{
+                          width: `${traceChargedOnCard ? 100 : pct}%`,
+                          background: traceChargedOnCard
+                            ? 'linear-gradient(90deg, #34d399, #6ee7b7)'
+                            : 'linear-gradient(90deg, #f59e0b, #fde68a)',
+                        }}
+                      />
+                    </div>
+                    {tracePlan.earlyClaimStrokes !== null && !traceChargedOnCard && !earlyClaimReady && (
+                      <div className="text-[10.5px] font-mono text-[#c4b48e]">
+                        Hit {tracePlan.earlyClaimStrokes} strokes to unlock early +{tracePlan.earlyRewardLumen} ◆ claim, or complete all {tracePlan.totalStrokes} strokes for +{tracePlan.fullRewardLumen} ◆.
+                      </div>
+                    )}
+                  </div>
+
+                  {traceRewardBanner && (
+                    <div
+                      data-testid="mode1-trace-reward-banner"
+                      className="rounded-[12px] px-3.5 py-2.5 bg-[#052e16]/85 border border-[#34d399]/55 flex flex-wrap items-center justify-between gap-2 text-xs animate-pop"
+                    >
+                      <span className="font-bold text-[#6ee7b7]">
+                        ✓ +{traceRewardBanner.amount} {LUMEN_CURRENCY_NAME} Recharged ({traceRewardBanner.label})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (traceAutoCloseTimerRef.current !== null) {
+                            window.clearTimeout(traceAutoCloseTimerRef.current);
+                            traceAutoCloseTimerRef.current = null;
+                          }
+                          setTraceChargeOpen(false);
+                        }}
+                        className="px-2.5 py-1 rounded-[8px] bg-[#34d399]/20 hover:bg-[#34d399]/30 border border-[#34d399]/45 text-[#d1fae5] font-mono text-[11px] font-semibold cursor-pointer"
+                      >
+                        Back to Board
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex justify-center">
+                    <StrokePracticePad
+                      kanjiChar={currentKanji.char}
+                      targetStrokes={currentKanji.strokes}
+                      disabled={traceChargedOnCard}
+                      showAuraHalo={(currentAura2?.tiers.sumi ?? 0) > 0}
+                      auraAccentHex={
+                        currentAura2?.dominantAuraId
+                          ? CONDENSED_ESSENCES[currentAura2.dominantAuraId].primaryHex
+                          : '#f5d076'
+                      }
+                      auraSecondaryHex={
+                        currentAura2?.dominantAuraId
+                          ? CONDENSED_ESSENCES[currentAura2.dominantAuraId].secondaryHex
+                          : '#f5efe6'
+                      }
+                      auraTier={currentAura2 ? getMaxTier(currentAura2.tiers) : 0}
+                      onStrokeStatsChange={handleTraceSparkStrokeChange}
+                      onComplete={(summary) => {
+                        const target = computeLumenTraceTarget(summary.strokeCount);
+                        if (!traceChargedOnCardRef.current) {
+                          awardTraceChargeLumen(
+                            target.fullRewardLumen,
+                            target.fullRewardLumen > 4 ? 'Full Trace Bonus' : 'Trace Charge',
+                            true
+                          );
+                        }
+                        onRecordWritingOutcome?.({
+                          char: summary.kanjiChar,
+                          avgAccuracy: summary.avgAccuracy,
+                          mistakes: summary.mistakes,
+                          strictness: summary.strictness,
+                          xpEarned: 16,
+                          isClean: summary.mistakes === 0 && summary.avgAccuracy >= 76,
+                          sessionKind: 'practice_drill',
+                        });
+                      }}
+                      compact
+                    />
+                  </div>
                 </div>
-                <div className="flex justify-center">
-                  <StrokePracticePad
-                    kanjiChar={currentKanji.char}
-                    targetStrokes={currentKanji.strokes}
-                    showAuraHalo={(currentAura2?.tiers.sumi ?? 0) > 0}
-                    auraAccentHex={
-                      currentAura2?.dominantAuraId
-                        ? CONDENSED_ESSENCES[currentAura2.dominantAuraId].primaryHex
-                        : '#f5d076'
-                    }
-                    auraSecondaryHex={
-                      currentAura2?.dominantAuraId
-                        ? CONDENSED_ESSENCES[currentAura2.dominantAuraId].secondaryHex
-                        : '#f5efe6'
-                    }
-                    auraTier={currentAura2 ? getMaxTier(currentAura2.tiers) : 0}
-                    onStrokeStatsChange={handleTraceSparkStrokeChange}
-                    onComplete={(summary) => {
-                      onRecordWritingOutcome?.({
-                        char: summary.kanjiChar,
-                        avgAccuracy: summary.avgAccuracy,
-                        mistakes: summary.mistakes,
-                        strictness: summary.strictness,
-                        xpEarned: 16,
-                        isClean: summary.mistakes === 0 && summary.avgAccuracy >= 76,
-                        sessionKind: 'practice_drill',
-                      });
-                    }}
-                    compact
-                  />
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* "I Don't Know" / Partial Credit Interactive Confirmation Prompt */}
             {showIDontKnowPrompt && !resolved && (

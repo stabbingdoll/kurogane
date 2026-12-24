@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { StarterCharacterId } from './src/data/characterWorlds/sceneManifest';
 import {
+  type AiriThinkingLevel,
   DEFAULT_AIRI_FALLBACK_MODELS,
   DEFAULT_AIRI_FALLBACK_TIMEOUT_MS,
   DEFAULT_AIRI_GEMINI_MODEL,
@@ -12,11 +13,24 @@ import {
   formatAiriModelLabel,
 } from './src/engine/airi/airiModelMeta';
 import {
+  AiriModelCooldownRouter,
+  classifyGeminiError,
+  modelSupportsThinkingConfig,
+  resolveCandidateThinkingLevel,
+  resolveCandidateTimeoutMs,
+} from './src/engine/airi/airiModelRouter';
+import {
   buildSpoilerFilterFromLists,
   calmExclamations,
   hasBannedCliche,
   stripEmDashes,
 } from './src/engine/airi/airiVoiceValidator';
+import {
+  JP_NEURAL_PRESETS,
+  type JpNeuralPresetId,
+  type JpVoiceEngineMode,
+} from './src/engine/jpVoiceCatalog';
+import { JpTtsServerEngine } from './src/server/jpTtsServer';
 import {
   fetchR2ManifestServer,
   fetchR2SceneObjectServer,
@@ -378,11 +392,14 @@ async function startServer() {
   >();
   const AIRI_CACHE_MAX = 500;
   const AIRI_PRIMARY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-  const AIRI_FALLBACK_CACHE_TTL_MS = 60 * 1000;
+  const AIRI_QUALITY_FALLBACK_CACHE_TTL_MS = 30 * 60 * 1000;
+  const AIRI_LITE_FALLBACK_CACHE_TTL_MS = 60 * 1000;
+  const AIRI_MODEL_ROUTER = new AiriModelCooldownRouter();
 
   const AIRI_METRICS = {
     primaryHits: 0,
     fallbackHits: 0,
+    quotaBypassHits: 0,
     cacheHits: 0,
     offlineFallbacks: 0,
     recentLatenciesMs: [] as number[],
@@ -458,11 +475,11 @@ async function startServer() {
       .filter((s) => Boolean(s) && s !== primaryModel);
     const rawLevel = (process.env.AIRI_GEMINI_THINKING_LEVEL?.trim() || '').toUpperCase();
     const isLiteModel = primaryModel.includes('lite');
-    const defaultLevel = isLiteModel ? 'NONE' : 'MEDIUM';
-    const thinkingLevel = isLiteModel
+    const defaultLevel: AiriThinkingLevel = isLiteModel ? 'NONE' : 'MEDIUM';
+    const thinkingLevel: AiriThinkingLevel = isLiteModel
       ? 'NONE'
       : rawLevel === 'LOW' || rawLevel === 'MEDIUM' || rawLevel === 'HIGH'
-        ? rawLevel
+        ? (rawLevel as AiriThinkingLevel)
         : defaultLevel;
     const parseTimeout = (raw: string | undefined, fallback: number) => {
       const n = Number(raw);
@@ -488,11 +505,25 @@ async function startServer() {
 
   app.get('/api/airi/status', (_req, res) => {
     const cfg = resolveAiriGeminiConfig();
+    const plan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
+    const effectiveThinkingLevel = resolveCandidateThinkingLevel({
+      candidateModel: plan.effectiveModel,
+      primaryModel: cfg.primaryModel,
+      configuredLevel: cfg.thinkingLevel,
+      isDeepTurn: true,
+      attemptIndex: 0,
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       configured: Boolean(cfg.apiKey),
       model: cfg.primaryModel,
       modelLabel: formatAiriModelLabel(cfg.primaryModel),
+      effectiveModel: plan.effectiveModel,
+      effectiveModelLabel: formatAiriModelLabel(plan.effectiveModel),
+      effectiveThinkingLevel,
+      primaryBypassed: plan.primaryBypassed,
+      primaryBypassReason: plan.primaryBypassReason,
+      cooldowns: plan.cooldowns,
       thinkingLevel: cfg.thinkingLevel,
       primaryTimeoutMs: cfg.primaryTimeoutMs,
       fallbackTimeoutMs: cfg.fallbackTimeoutMs,
@@ -501,11 +532,16 @@ async function startServer() {
       metrics: {
         primaryHits: AIRI_METRICS.primaryHits,
         fallbackHits: AIRI_METRICS.fallbackHits,
+        quotaBypassHits: AIRI_METRICS.quotaBypassHits,
         cacheHits: AIRI_METRICS.cacheHits,
         offlineFallbacks: AIRI_METRICS.offlineFallbacks,
         avgLatencyMs: getAvgLatencyMs(),
       },
-      reason: cfg.apiKey ? 'configured' : 'missing_api_key',
+      reason: cfg.apiKey
+        ? plan.primaryBypassed
+          ? `primary_cooldown_${plan.primaryBypassReason ?? 'bypass'}`
+          : 'configured'
+        : 'missing_api_key',
     });
   });
 
@@ -736,23 +772,27 @@ async function startServer() {
       return;
     }
 
-    // Serve cached coaching hints only when explicitly allowed (skip cache if client toggled live refresh!)
+    // Serve cached coaching/deep hints when allowed (first pass per kanji+targets+script; repeat passes pass skipCache: true!)
     const skipCache = Boolean(body.skipCache);
-    const isCacheableEvent = event.startsWith('coaching_step_') && !skipCache;
+    const isCacheableEvent =
+      (event.startsWith('coaching_step_') || event === 'deep_gemini_hint') && !skipCache;
     const sharedHeroineKey = sharedCastDetail?.heroineName || '';
     const trapKey = liveBoardTrap?.twinChar || '';
     const cacheKey = isCacheableEvent
-      ? `${cfg.primaryModel}|v2|${cfg.thinkingLevel}|${event}|${char}|${remainingTargets.join(',')}|${targetRelation}|${sharedHeroineKey}|${trapKey}`
+      ? `v3|${event}|${promptType}|${char}|${remainingTargets.join(',')}|${targetRelation}|${sharedHeroineKey}|${trapKey}`
       : '';
     if (isCacheableEvent && cacheKey) {
       const hit = AIRI_HINT_CACHE.get(cacheKey);
       if (hit && Date.now() - hit.cachedAt < hit.ttlMs) {
         AIRI_METRICS.cacheHits += 1;
+        const nextPlan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
         res.json({
           ok: true,
           cached: true,
           model: hit.model,
           primaryModel: cfg.primaryModel,
+          effectiveNextModel: nextPlan.effectiveModel,
+          cooldowns: nextPlan.cooldowns,
           thinkingLevel: hit.thinkingLevel,
           usedFallbackModel: hit.usedFallbackModel,
           latencyMs: 0,
@@ -818,9 +858,24 @@ async function startServer() {
       forbidden: allowSpoilers ? [] : forbidden,
     });
 
-    const modelChain = Array.from(new Set([cfg.primaryModel, ...cfg.fallbackList]));
+    const routePlan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
+    const modelChain = routePlan.orderedModels;
     let lastFailureReason = 'rate_limited_or_api_error';
-    let primaryFailureReason = '';
+    let primaryFailureReason = routePlan.primaryBypassed
+      ? routePlan.primaryBypassReason || 'rate_limited_429'
+      : '';
+    if (routePlan.primaryBypassed) {
+      AIRI_METRICS.quotaBypassHits += 1;
+    }
+
+    // Track client cancellation so aborted browser requests stop immediately without poisoning cooldowns
+    const clientAbort = new AbortController();
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        clientAbort.abort();
+      }
+    };
+    req.on('close', onClientClose);
 
     try {
       const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
@@ -832,25 +887,27 @@ async function startServer() {
         return ThinkingLevel.MEDIUM;
       };
 
-      const runCandidate = async (candidateModel: string, retryNote?: string) => {
-        const supportsThinkingConfig =
-          candidateModel.startsWith('gemini-3.8') ||
-          candidateModel.startsWith('gemini-3.7') ||
-          candidateModel.startsWith('gemini-3.6') ||
-          candidateModel.startsWith('gemini-3-flash') ||
-          candidateModel.startsWith('gemini-4') ||
-          (candidateModel.startsWith('gemini-3.5-flash') && !candidateModel.includes('lite'));
-        const isPrimary = candidateModel === cfg.primaryModel;
+      const runCandidate = async (
+        candidateModel: string,
+        attemptIndex: number,
+        retryNote?: string
+      ) => {
+        const supportsThinkingConfig = modelSupportsThinkingConfig(candidateModel);
         const isDeepTurn = event === 'deep_gemini_hint' || Boolean(body.deepThinking);
-        const effectiveLevel = supportsThinkingConfig
-          ? isDeepTurn
-            ? cfg.thinkingLevel === 'HIGH'
-              ? 'HIGH'
-              : 'MEDIUM'
-            : !isPrimary
-              ? 'MEDIUM'
-              : cfg.thinkingLevel
-          : 'NONE';
+        const effectiveLevel = resolveCandidateThinkingLevel({
+          candidateModel,
+          primaryModel: cfg.primaryModel,
+          configuredLevel: cfg.thinkingLevel,
+          isDeepTurn,
+          attemptIndex,
+        });
+        const attemptTimeoutMs = resolveCandidateTimeoutMs({
+          candidateModel,
+          primaryModel: cfg.primaryModel,
+          primaryTimeoutMs: cfg.primaryTimeoutMs,
+          fallbackTimeoutMs: cfg.fallbackTimeoutMs,
+          attemptIndex,
+        });
 
         const hiraganaRule =
           promptType === 'hiragana'
@@ -864,19 +921,25 @@ async function startServer() {
             : `Live study context (verified facts only; NEVER repeat JSON key names in your text):\n${turnContext}\n\nAuthor a deeply thoughtful, original response as Ai.ri Shirokami for this exact moment.${hiraganaRule} Keep 100% factual ground truth, zero em-dashes, zero JSON key names, zero unexplained secondary kanji, and zero spoilers when spoilers are disallowed. Remember: jpLead is short Japanese, enBody MUST be clear English prose. Return strict JSON only.`;
 
         const startedAt = Date.now();
+        const combinedSignal = AbortSignal.any([
+          clientAbort.signal,
+          AbortSignal.timeout(attemptTimeoutMs),
+        ]);
         const response = await ai.models.generateContent({
           model: candidateModel,
           contents: promptBody,
           config: {
             systemInstruction: AIRI_LIVE_SYSTEM_INSTRUCTION,
-            abortSignal: AbortSignal.timeout(
-              isPrimary ? cfg.primaryTimeoutMs : cfg.fallbackTimeoutMs
-            ),
+            abortSignal: combinedSignal,
             responseMimeType: 'application/json',
-            temperature: retryNote ? 0.45 : 0.72,
-            // Thinking tokens count toward maxOutputTokens in Gemini 4 / 3.5 Flash!
-            // 4096 guarantees MEDIUM/HIGH thinking NEVER truncates JSON output.
-            maxOutputTokens: supportsThinkingConfig ? 4096 : 1024,
+            temperature: retryNote ? 0.42 : 0.72,
+            // Thinking tokens count toward maxOutputTokens in Gemini 4 / 3.5+ Flash!
+            // 4096 on MEDIUM/HIGH guarantees thinking NEVER truncates JSON output; 2048 on LOW retries keeps them snappy.
+            maxOutputTokens: supportsThinkingConfig
+              ? effectiveLevel === 'LOW'
+                ? 2048
+                : 4096
+              : 1024,
             ...(supportsThinkingConfig
               ? {
                   thinkingConfig: {
@@ -941,8 +1004,8 @@ async function startServer() {
           const compoundMatches = cleanEn.matchAll(/(?:「)?([\u4e00-\u9faf]{2,})(?:」)?/g);
           for (const m of compoundMatches) {
             const afterIdx = (m.index ?? 0) + m[0].length;
-            const trailingSlice = cleanEn.slice(afterIdx, afterIdx + 48);
-            const hasReadingGloss = /^\s*\([^)]*[\u3040-\u30ff][^)]*\)/.test(trailingSlice);
+            const trailingSlice = cleanEn.slice(afterIdx, afterIdx + 56);
+            const hasReadingGloss = /^\s*(?:,|—|:)?\s*\([^)]*[\u3040-\u30ff][^)]*\)/.test(trailingSlice);
             if (!hasReadingGloss) {
               return { ok: false as const, reason: 'unexplained_kanji_rejected' };
             }
@@ -978,16 +1041,19 @@ async function startServer() {
       };
 
       for (const candidateModel of modelChain) {
+        if (clientAbort.signal.aborted) break;
         const isPrimary = candidateModel === cfg.primaryModel;
-        const isDeepThinkingCandidate = !candidateModel.includes('lite');
-        // Prioritize quality on BOTH primary and Flash 3.8 / Flash 3.5 thinking fallbacks!
+        const isDeepThinkingCandidate = modelSupportsThinkingConfig(candidateModel);
+        // Attempt 0 runs at MEDIUM thinking; if a minor guardrail check fails, attempt 1 retries fast at LOW thinking (~2s)
         const maxAttemptsForModel = isPrimary || isDeepThinkingCandidate ? 2 : 1;
         let retryNote: string | undefined;
 
         for (let attempt = 0; attempt < maxAttemptsForModel; attempt++) {
+          if (clientAbort.signal.aborted) break;
           try {
             const { rawText, latencyMs, effectiveLevel } = await runCandidate(
               candidateModel,
+              attempt,
               retryNote
             );
             const checked = validateCandidateJson(rawText);
@@ -1012,6 +1078,7 @@ async function startServer() {
               break;
             }
 
+            AIRI_MODEL_ROUTER.markSuccess(candidateModel);
             recordLatency(latencyMs);
             if (isPrimary) {
               AIRI_METRICS.primaryHits += 1;
@@ -1024,6 +1091,7 @@ async function startServer() {
                 const oldestKey = AIRI_HINT_CACHE.keys().next().value;
                 if (oldestKey) AIRI_HINT_CACHE.delete(oldestKey);
               }
+              const isLite = candidateModel.toLowerCase().includes('lite');
               AIRI_HINT_CACHE.set(cacheKey, {
                 jpLead: checked.jpLead,
                 enBody: checked.enBody,
@@ -1031,15 +1099,22 @@ async function startServer() {
                 thinkingLevel: effectiveLevel,
                 usedFallbackModel: !isPrimary,
                 cachedAt: Date.now(),
-                ttlMs: isPrimary ? AIRI_PRIMARY_CACHE_TTL_MS : AIRI_FALLBACK_CACHE_TTL_MS,
+                ttlMs: isPrimary
+                  ? AIRI_PRIMARY_CACHE_TTL_MS
+                  : isLite
+                    ? AIRI_LITE_FALLBACK_CACHE_TTL_MS
+                    : AIRI_QUALITY_FALLBACK_CACHE_TTL_MS,
               });
             }
 
+            const nextPlan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
             res.json({
               ok: true,
               cached: false,
               model: candidateModel,
               primaryModel: cfg.primaryModel,
+              effectiveNextModel: nextPlan.effectiveModel,
+              cooldowns: nextPlan.cooldowns,
               thinkingLevel: effectiveLevel,
               usedFallbackModel: !isPrimary,
               fallbackReason: !isPrimary ? primaryFailureReason || lastFailureReason : undefined,
@@ -1050,37 +1125,43 @@ async function startServer() {
             });
             return;
           } catch (err) {
-            const msg = err instanceof Error ? err.message : '';
-            const isAbort =
-              err instanceof Error &&
-              (err.name === 'TimeoutError' || err.name === 'AbortError' || msg.includes('aborted'));
-            lastFailureReason = msg.includes('429')
-              ? 'rate_limited_429'
-              : msg.includes('503') || msg.includes('UNAVAILABLE')
-                ? 'high_demand_503'
-                : isAbort
-                  ? 'timeout'
-                  : 'api_error_fallback';
-            if (isPrimary && !primaryFailureReason) {
-              primaryFailureReason = lastFailureReason;
+            if (clientAbort.signal.aborted) {
+              return;
             }
-            // Do not waste another 10s retrying a timeout or 429 on the same model
+            const failureKind = classifyGeminiError(err);
+            lastFailureReason = failureKind;
+            // Immediately place ONLY this failing model on cooldown so subsequent hints skip straight to Flash Medium in 0ms!
+            AIRI_MODEL_ROUTER.markFailure(candidateModel, failureKind);
+            if (isPrimary && !primaryFailureReason) {
+              primaryFailureReason = failureKind;
+            }
+            // Immediately cascade to the next healthy model without wasting another timeout on this model
             break;
           }
         }
       }
 
+      if (clientAbort.signal.aborted || res.writableEnded) {
+        return;
+      }
+
       AIRI_METRICS.offlineFallbacks += 1;
+      const postPlan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
       res.json({
         ok: false,
         fallback: true,
         model: cfg.primaryModel,
         primaryModel: cfg.primaryModel,
+        effectiveNextModel: postPlan.effectiveModel,
+        cooldowns: postPlan.cooldowns,
         thinkingLevel: cfg.thinkingLevel,
         usedFallbackModel: false,
         reason: primaryFailureReason || lastFailureReason,
       });
     } catch {
+      if (clientAbort.signal.aborted || res.writableEnded) {
+        return;
+      }
       AIRI_METRICS.offlineFallbacks += 1;
       res.json({
         ok: false,
@@ -1091,6 +1172,8 @@ async function startServer() {
         usedFallbackModel: false,
         reason: 'sdk_init_error',
       });
+    } finally {
+      req.off('close', onClientClose);
     }
   };
 
@@ -1160,8 +1243,20 @@ async function startServer() {
       '- Return strict JSON: {"jpLead": "short natural JP tag", "answer": "clear English response"}',
     ].join('\n');
 
-    const modelChain = Array.from(new Set([cfg.primaryModel, ...cfg.fallbackList]));
+    const routePlan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
+    const modelChain = routePlan.orderedModels;
     let lastFailureReason = 'api_error_fallback';
+    if (routePlan.primaryBypassed) {
+      AIRI_METRICS.quotaBypassHits += 1;
+    }
+
+    const clientAbort = new AbortController();
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        clientAbort.abort();
+      }
+    };
+    req.on('close', onClientClose);
 
     try {
       const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
@@ -1174,19 +1269,23 @@ async function startServer() {
       };
 
       for (const candidateModel of modelChain) {
+        if (clientAbort.signal.aborted) break;
         const isPrimary = candidateModel === cfg.primaryModel;
-        const supportsThinkingConfig =
-          candidateModel.startsWith('gemini-3.8') ||
-          candidateModel.startsWith('gemini-3.7') ||
-          candidateModel.startsWith('gemini-3.6') ||
-          candidateModel.startsWith('gemini-3-flash') ||
-          candidateModel.startsWith('gemini-4') ||
-          (candidateModel.startsWith('gemini-3.5-flash') && !candidateModel.includes('lite'));
-        const effectiveLevel = supportsThinkingConfig
-          ? cfg.thinkingLevel === 'HIGH'
-            ? 'HIGH'
-            : 'MEDIUM'
-          : 'NONE';
+        const supportsThinkingConfig = modelSupportsThinkingConfig(candidateModel);
+        const effectiveLevel = resolveCandidateThinkingLevel({
+          candidateModel,
+          primaryModel: cfg.primaryModel,
+          configuredLevel: cfg.thinkingLevel,
+          isDeepTurn: true,
+          attemptIndex: 0,
+        });
+        const attemptTimeoutMs = resolveCandidateTimeoutMs({
+          candidateModel,
+          primaryModel: cfg.primaryModel,
+          primaryTimeoutMs: cfg.primaryTimeoutMs,
+          fallbackTimeoutMs: cfg.fallbackTimeoutMs,
+          attemptIndex: 0,
+        });
 
         try {
           const startedAt = Date.now();
@@ -1195,9 +1294,10 @@ async function startServer() {
             contents: `Kanji & live round context:\n${askPayload}\n\nAnswer the player's question directly in Ai.ri's voice. Return strict JSON {"jpLead":"...","answer":"..."}.`,
             config: {
               systemInstruction: askSystemInstruction,
-              abortSignal: AbortSignal.timeout(
-                isPrimary ? cfg.primaryTimeoutMs : cfg.fallbackTimeoutMs
-              ),
+              abortSignal: AbortSignal.any([
+                clientAbort.signal,
+                AbortSignal.timeout(attemptTimeoutMs),
+              ]),
               responseMimeType: 'application/json',
               temperature: 0.65,
               maxOutputTokens: supportsThinkingConfig ? 4096 : 1024,
@@ -1224,14 +1324,18 @@ async function startServer() {
             lastFailureReason = 'banned_cliche_rejected';
             continue;
           }
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
           recordLatency(latencyMs);
           if (isPrimary) AIRI_METRICS.primaryHits += 1;
           else AIRI_METRICS.fallbackHits += 1;
 
+          const nextPlan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
           res.json({
             ok: true,
             model: candidateModel,
             primaryModel: cfg.primaryModel,
+            effectiveNextModel: nextPlan.effectiveModel,
+            cooldowns: nextPlan.cooldowns,
             thinkingLevel: effectiveLevel,
             usedFallbackModel: !isPrimary,
             latencyMs,
@@ -1240,23 +1344,115 @@ async function startServer() {
           });
           return;
         } catch (err) {
-          const msg = err instanceof Error ? err.message : '';
-          lastFailureReason = msg.includes('429')
-            ? 'rate_limited_429'
-            : msg.includes('503') || msg.includes('UNAVAILABLE')
-              ? 'high_demand_503'
-              : 'api_error_fallback';
+          if (clientAbort.signal.aborted) {
+            return;
+          }
+          const failureKind = classifyGeminiError(err);
+          lastFailureReason = failureKind;
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, failureKind);
         }
       }
 
+      if (clientAbort.signal.aborted || res.writableEnded) {
+        return;
+      }
+
+      const postPlan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
       res.json({
         ok: false,
         fallback: true,
         model: cfg.primaryModel,
+        effectiveNextModel: postPlan.effectiveModel,
+        cooldowns: postPlan.cooldowns,
         reason: lastFailureReason,
       });
     } catch {
+      if (clientAbort.signal.aborted || res.writableEnded) {
+        return;
+      }
       res.json({ ok: false, fallback: true, model: cfg.primaryModel, reason: 'sdk_init_error' });
+    } finally {
+      req.off('close', onClientClose);
+    }
+  });
+
+  // 11. Dual Japanese Seiyuu / Vocaloid-Style TTS Engine (VOICEVOX auto-bridge + Free Neural Cache!)
+  const jpTtsEngine = new JpTtsServerEngine(path.resolve(__dirname, '.kurogane-tts-cache'));
+
+  app.get('/api/tts/status', async (req, res) => {
+    try {
+      const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const status = await jpTtsEngine.getStatus(refresh);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, ...status });
+    } catch {
+      res.json({
+        ok: true,
+        neuralAvailable: true,
+        voicevoxAvailable: false,
+        voicevoxSpeakers: [],
+        recommendedVoicevoxId: null,
+        cacheEntries: 0,
+      });
+    }
+  });
+
+  app.post('/api/tts/ja', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 140) : '';
+    if (!rawText) {
+      res.status(400).json({ ok: false, error: 'Missing text.' });
+      return;
+    }
+
+    const rawEngine = typeof body.engine === 'string' ? body.engine.trim() : 'auto';
+    const engineMode: JpVoiceEngineMode =
+      rawEngine === 'auto' ||
+      rawEngine === 'neural' ||
+      rawEngine === 'voicevox' ||
+      rawEngine === 'browser'
+        ? rawEngine
+        : 'auto';
+
+    const rawPreset = typeof body.neuralPresetId === 'string' ? body.neuralPresetId.trim() : 'yuki_soft';
+    const neuralPresetId: JpNeuralPresetId =
+      rawPreset in JP_NEURAL_PRESETS ? (rawPreset as JpNeuralPresetId) : 'yuki_soft';
+
+    const voicevoxSpeakerId =
+      typeof body.voicevoxSpeakerId === 'number' && Number.isFinite(body.voicevoxSpeakerId)
+        ? Math.max(0, Math.round(body.voicevoxSpeakerId))
+        : null;
+    const speedScale =
+      typeof body.speedScale === 'number' && Number.isFinite(body.speedScale)
+        ? Math.max(0.75, Math.min(1.25, body.speedScale))
+        : 1.0;
+    const pitchOffset =
+      typeof body.pitchOffset === 'number' && Number.isFinite(body.pitchOffset)
+        ? Math.max(-4, Math.min(6, Math.round(body.pitchOffset)))
+        : 0;
+
+    try {
+      const { clip, cached } = await jpTtsEngine.synthesize({
+        text: rawText,
+        engineMode,
+        neuralPresetId,
+        voicevoxSpeakerId,
+        speedScale,
+        pitchOffset,
+      });
+      res.setHeader('Content-Type', clip.contentType);
+      res.setHeader('Content-Length', String(clip.buffer.length));
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-Kurogane-TTS-Engine', clip.engine);
+      res.setHeader('X-Kurogane-TTS-Voice', encodeURIComponent(clip.voiceLabel));
+      res.setHeader('X-Kurogane-TTS-Cache', cached ? 'HIT' : 'MISS');
+      res.send(clip.buffer);
+    } catch {
+      res.status(503).json({
+        ok: false,
+        fallback: 'browser',
+        error: 'Neural TTS temporarily unavailable.',
+      });
     }
   });
 

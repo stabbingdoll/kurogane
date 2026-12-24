@@ -5,7 +5,11 @@ import {
   getCachedKanjiStrokes,
   KANJIVG_VIEWBOX_SIZE,
   loadKanjiVgStrokeMap,
+  loadStrokeGuidePreference,
+  resolveInitialGuideVisibility,
   sampleKanjiVgStroke,
+  saveStrokeGuidePreference,
+  STROKE_GUIDE_CHANGE_EVENT,
   StrokeEvaluationResult,
   StrokePoint,
   StrokeStrictness,
@@ -51,6 +55,7 @@ interface StrokePracticePadProps {
   showAuraHalo?: boolean;
   onStrokeStatsChange?: (stats: {
     strokeCount: number;
+    totalStrokes: number;
     usedGhost: boolean;
     avgAccuracy?: number;
     mistakes?: number;
@@ -118,11 +123,29 @@ export function StrokePracticePad({
   // Freehand fallback (only if KanjiVG somehow failed to load offline)
   const [fallbackStrokes, setFallbackStrokes] = useState<StrokePoint[][]>([]);
 
-  // Guide visibility toggle (respects scaffolding strictness initially)
-  const defaultGuideVisible =
-    effectiveStrictness === 'guided' || effectiveStrictness === 'ghost';
-  const [showGuide, setShowGuide] = useState<boolean>(defaultGuideVisible);
-  const [everUsedGhost, setEverUsedGhost] = useState<boolean>(defaultGuideVisible);
+  // Guide visibility toggle — remembers user's manual ON/OFF choice across cards, reps, modes & reloads!
+  const [showGuide, setShowGuide] = useState<boolean>(() =>
+    resolveInitialGuideVisibility({
+      examMode,
+      strictness: effectiveStrictness,
+      savedPref: loadStrokeGuidePreference(),
+    })
+  );
+  const [everUsedGhost, setEverUsedGhost] = useState<boolean>(() =>
+    resolveInitialGuideVisibility({
+      examMode,
+      strictness: effectiveStrictness,
+      savedPref: loadStrokeGuidePreference(),
+    })
+  );
+
+  // Stable callback refs so inline parent handlers never trigger effect re-run loops
+  const onStrokeStatsChangeRef = useRef(onStrokeStatsChange);
+  onStrokeStatsChangeRef.current = onStrokeStatsChange;
+  const onStrokeEvaluatedRef = useRef(onStrokeEvaluated);
+  onStrokeEvaluatedRef.current = onStrokeEvaluated;
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   // Live feedback pill
   const [feedbackBanner, setFeedbackBanner] = useState<{
@@ -177,7 +200,21 @@ export function StrokePracticePad({
     );
   }, [strokeAccuracies]);
 
-  // Reset pad cleanly whenever kanji, strictness, or resetKey changes
+  // Sync manual Guide ON/OFF preference across any simultaneously mounted StrokePracticePad instances
+  useEffect(() => {
+    if (examMode || typeof window === 'undefined') return;
+    const onPrefChange = (ev: Event) => {
+      const next = (ev as CustomEvent<boolean>).detail;
+      if (typeof next === 'boolean') {
+        setShowGuide(next);
+        if (next) setEverUsedGhost(true);
+      }
+    };
+    window.addEventListener(STROKE_GUIDE_CHANGE_EVENT, onPrefChange);
+    return () => window.removeEventListener(STROKE_GUIDE_CHANGE_EVENT, onPrefChange);
+  }, [examMode]);
+
+  // Reset pad cleanly whenever kanji, strictness, or resetKey changes (preserving saved Guide OFF/ON memory!)
   useEffect(() => {
     if (animRafRef.current) {
       cancelAnimationFrame(animRafRef.current);
@@ -201,32 +238,38 @@ export function StrokePracticePad({
     setAnimStrokeIdx(0);
     setAnimProgress(0);
     setFeedbackBanner(null);
-    const showInit =
-      !examMode && (effectiveStrictness === 'guided' || effectiveStrictness === 'ghost');
+    const showInit = resolveInitialGuideVisibility({
+      examMode,
+      strictness: effectiveStrictness,
+      savedPref: loadStrokeGuidePreference(),
+    });
     setShowGuide(showInit);
     setEverUsedGhost(showInit);
   }, [kanjiChar, effectiveStrictness, examMode, resetKey]);
 
-  // Notify parent whenever verified stroke stats change
+  // Notify parent whenever verified stroke stats change (via stable ref — never loops on inline callbacks!)
   useEffect(() => {
     const count =
       kanjiPaths && kanjiPaths.length > 0 ? completedCount : fallbackStrokes.length;
-    onStrokeStatsChange?.({
+    onStrokeStatsChangeRef.current?.({
       strokeCount: count,
+      totalStrokes: effectiveTotalStrokes,
       usedGhost: everUsedGhost,
       avgAccuracy,
       mistakes,
       isComplete,
     });
   }, [
+    kanjiChar,
+    resetKey,
     completedCount,
     fallbackStrokes.length,
+    effectiveTotalStrokes,
     kanjiPaths,
     everUsedGhost,
     avgAccuracy,
     mistakes,
     isComplete,
-    onStrokeStatsChange,
   ]);
 
   // Animated stroke playback loop (Full Order OR Single Stroke Coaching)
@@ -431,10 +474,10 @@ export function StrokePracticePad({
       userPoints: finished,
       kanjiPaths,
       expectedIndex: completedCount,
-      strictness: examMode ? 'blind' : showGuide ? 'guided' : effectiveStrictness,
+      strictness: examMode ? 'blind' : showGuide ? 'guided' : 'blind',
     });
 
-    onStrokeEvaluated?.({
+    onStrokeEvaluatedRef.current?.({
       accepted: evalRes.accepted,
       strokeIndex: completedCount,
       totalStrokes: sampledStrokes.length,
@@ -463,7 +506,7 @@ export function StrokePracticePad({
         });
         if (!completedFired) {
           setCompletedFired(true);
-          onComplete?.({
+          onCompleteRef.current?.({
             kanjiChar,
             strokeCount: sampledStrokes.length,
             avgAccuracy: nextAvg,
@@ -471,7 +514,7 @@ export function StrokePracticePad({
             backwardsCount,
             wrongOrderCount,
             usedGhost: everUsedGhost,
-            strictness: effectiveStrictness,
+            strictness: showGuide ? effectiveStrictness : 'blind',
           });
         }
       } else {
@@ -482,7 +525,7 @@ export function StrokePracticePad({
         });
       }
     } else {
-      // Rejected stroke: flash crimson + helpful order/direction cue + auto-demo after 2 misses!
+      // Rejected stroke: flash crimson + helpful order/direction cue (auto-demo only when Guide is ON!)
       playSound('wrong');
       const nextMissStreak = consecutiveMissesOnStroke + 1;
       setMistakes((m) => m + 1);
@@ -499,12 +542,12 @@ export function StrokePracticePad({
       setFeedbackBanner({
         tone: 'warn',
         text:
-          !examMode && nextMissStreak >= 2
+          !examMode && showGuide && nextMissStreak >= 2
             ? `${evalRes.feedback} Watch stroke #${completedCount + 1} replay.`
             : evalRes.feedback,
       });
 
-      if (!examMode && nextMissStreak >= 2) {
+      if (!examMode && showGuide && nextMissStreak >= 2) {
         startAnimation('single', completedCount);
       }
     }
@@ -537,8 +580,10 @@ export function StrokePracticePad({
   };
 
   const toggleGuide = () => {
+    playSound('uiClick');
     setShowGuide((prev) => {
       const next = !prev;
+      saveStrokeGuidePreference(next);
       if (next) setEverUsedGhost(true);
       return next;
     });
@@ -579,20 +624,23 @@ export function StrokePracticePad({
     ? 0.62
     : Math.min(0.48, 0.14 + auraTier * 0.05 + progressRatio * 0.28);
 
+  const savedGuidePref = loadStrokeGuidePreference();
   const showActiveHighlight =
     !examMode &&
     !isComplete &&
     animMode === 'none' &&
-    (showGuide && effectiveStrictness === 'guided');
+    showGuide &&
+    effectiveStrictness === 'guided';
 
+  // If the user explicitly toggled Guide OFF, keep start-dots hidden too until they toggle Guide back ON!
   const showStartDot =
     !examMode &&
     !isComplete &&
     animMode === 'none' &&
     activeStartPt !== null &&
     (showActiveHighlight ||
-      effectiveStrictness === 'start_dot' ||
-      consecutiveMissesOnStroke >= 1);
+      (savedGuidePref !== false &&
+        (effectiveStrictness === 'start_dot' || consecutiveMissesOnStroke >= 1)));
 
   return (
     <div className="flex flex-col items-center gap-2.5">
@@ -931,11 +979,22 @@ export function StrokePracticePad({
             <button
               type="button"
               data-testid="stroke-toggle-guide"
+              data-guide-visible={showGuide ? 'true' : 'false'}
+              aria-pressed={showGuide}
+              title={
+                showGuide
+                  ? 'Hide stroke guide (remembered across kanji & sessions until turned back on)'
+                  : 'Guide is off (remembered). Click to show stroke guides again.'
+              }
               onClick={toggleGuide}
-              className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[#d5dce8] whitespace-nowrap cursor-pointer"
+              className={`squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 border whitespace-nowrap cursor-pointer transition-colors ${
+                showGuide
+                  ? 'bg-white/[0.06] hover:bg-white/[0.12] border-white/12 text-[#d5dce8]'
+                  : 'bg-[#f59e0b]/12 hover:bg-[#f59e0b]/22 border-[#f59e0b]/40 text-[#fde68a]'
+              }`}
             >
               {showGuide ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              {showGuide ? 'Hide Guide' : 'Guide'}
+              {showGuide ? 'Hide Guide' : 'Guide Off'}
             </button>
             <button
               type="button"
