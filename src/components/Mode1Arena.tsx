@@ -144,7 +144,16 @@ import {
   StageNumber,
 } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
-import { isJapaneseSpeechSupported, speakJapanese } from '../utils/japaneseSpeech';
+import { isJapaneseSpeechSupported, speakAiriVoice, speakJapanese } from '../utils/japaneseSpeech';
+import {
+  buildAiriChoiceSpokenLine,
+  buildAiriForgeSpokenLine,
+  buildAiriGiveUpSpokenLine,
+  buildAiriSpecialCardOpenVoiceLine,
+  getPrimarySpokenJapaneseReading,
+  pickAiriShopBuyVoiceLine,
+  sanitizeJpLeadForSpeech,
+} from '../engine/airiVoiceDirector';
 import { GoldenTypingBar } from './GoldenTypingBar';
 import {
   AiriBoughtHintsTray,
@@ -990,6 +999,34 @@ export function Mode1Arena({
     hesitationFiredRef.current = false;
 
     commitOfflineSpeech(opening);
+    if (index === 0) {
+      const openVoice = sanitizeJpLeadForSpeech(opening.jpLead);
+      if (openVoice) {
+        speakAiriVoice(openVoice, {
+          emotion: isSurvivalMode ? 'alert' : 'normal',
+        });
+      }
+    } else {
+      const progSnap = progressMapRef.current[currentKanji.char];
+      const isLeechCard =
+        Boolean(progSnap) &&
+        (progSnap?.wrongCount ?? 0) >= 2 &&
+        (progSnap?.wrongCount ?? 0) >= (progSnap?.correctCount ?? 0);
+      const hasSharedCastCard = Boolean(
+        mode2WordMemory &&
+          Object.values(mode2WordMemory).some(
+            (m) => (m.targetChar === currentKanji.char || m.word.includes(currentKanji.char)) && m.attempts > 0
+          )
+      );
+      const specialOpen = buildAiriSpecialCardOpenVoiceLine({
+        isFinalCard: index === activeQueue.length - 1 && activeQueue.length >= 3,
+        isLeech: isLeechCard,
+        hasSharedCast: hasSharedCastCard,
+      });
+      if (specialOpen) {
+        speakAiriVoice(specialOpen.text, { emotion: specialOpen.emotion });
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, currentKanji?.char, index, question]);
 
@@ -1035,6 +1072,7 @@ export function Mode1Arena({
       commitOfflineSpeech(nudge, (finalSpeech) => {
         onRecordAiriTelemetry?.({ hesitationsDelta: 1, phraseUsed: finalSpeech.jpLead });
       });
+      speakAiriVoice('焦らなくていいよ。ゆっくり見て。', { emotion: 'normal' });
     }, 14000);
     return () => clearHesitationTimer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1126,6 +1164,10 @@ export function Mode1Arena({
     lastActivityRef.current = Date.now();
     setShowIDontKnowPrompt(false);
 
+    // Quick, living anime-style voice comment when buying any hint (never reads the full English paragraph!)
+    const shopVoice = pickAiriShopBuyVoiceLine(actionId, index + prevUses + 1);
+    speakAiriVoice(shopVoice.text, { emotion: shopVoice.emotion });
+
     const nextUses = prevUses + 1;
     const nextHintsCount = hintsRevealed + 1;
     setHintsRevealed(nextHintsCount);
@@ -1172,29 +1214,106 @@ export function Mode1Arena({
       question?.promptType ?? 'english'
     );
 
+    // Anti-duplicate helpers: track exact hint texts AND per-target pass counts so repeat buys
+    // ALWAYS escalate to a genuinely new angle — or auto-refund with zero duplicate cards!
+    const normalizeHintKey = (txt: string) => txt.replace(/\s+/g, ' ').trim().toLowerCase();
+    const existingHintKeys = new Set(
+      boughtHintsRef.current.map((h) => normalizeHintKey(h.text))
+    );
+    const pickLeastHintedTarget = (forActionId: AiriShopActionId) => {
+      const counts = new Map<string, number>();
+      for (const t of remainingList) counts.set(t, 0);
+      for (const h of boughtHintsRef.current) {
+        if (h.actionId === forActionId && h.focusTarget && counts.has(h.focusTarget)) {
+          counts.set(h.focusTarget, (counts.get(h.focusTarget) ?? 0) + 1);
+        }
+      }
+      let bestIdx = 0;
+      let bestCount = counts.get(remainingList[0]) ?? 0;
+      for (let i = 1; i < remainingList.length; i++) {
+        const c = counts.get(remainingList[i]) ?? 0;
+        if (c < bestCount) {
+          bestIdx = i;
+          bestCount = c;
+        }
+      }
+      return {
+        focusTarget: remainingList[bestIdx],
+        targetIdx: bestIdx,
+        targetPassIndex: bestCount,
+      };
+    };
+
+    const refundExhaustedHint = (suggestion: string) => {
+      // Undo charges cleanly so the player NEVER loses Lumen for an already-exhausted angle!
+      setHintsRevealed(hintsRevealed);
+      totalHintsBoughtSessionRef.current = Math.max(0, totalHintsBoughtSessionRef.current - 1);
+      setActionUseCounts((prev) => ({ ...prev, [actionId]: prevUses }));
+      if (effectiveCost > 0) {
+        spentThisSessionRef.current = Math.max(0, spentThisSessionRef.current - effectiveCost);
+        setSpentThisSession(spentThisSessionRef.current);
+        spentOnCardRef.current = Math.max(0, spentOnCardRef.current - effectiveCost);
+        setSpentOnCard(spentOnCardRef.current);
+        adjustInsightPoints(effectiveCost, 'Refund');
+      }
+      const exhaustedSpeech: AiriSpeechPacket = {
+        mood: 'curious_tilt',
+        archetype: 'origami',
+        tag: effectiveCost > 0 ? 'All Angles Given · Refunded' : 'All Angles Given',
+        contextClass: 'steady_climb',
+        jpLead: '……もう出し切ったよ。',
+        enBody: `I already shared every distinct angle for this clue on the remaining answer.${effectiveCost > 0 ? ` Refunded ${effectiveCost} ${LUMEN_CURRENCY_NAME}.` : ''} Try ${suggestion} instead.`,
+      };
+      commitOfflineSpeech(exhaustedSpeech);
+      speakAiriVoice('もう出し切ったよ。別のヒントを試してみて。', { emotion: 'normal' });
+    };
+
     // 1. Sense Map & Part-of-Speech (or Broad Meaning & Missing-Version Hook on Hiragana boards!)
     if (actionId === 'sense_map') {
       const remCount = remainingList.length;
       if (isHiraganaPrompt) {
         const metaMap = hiraganaChoiceMeta ?? {};
-        const fullText =
-          prevUses === 0 || lockedCorrectMulti.length > 0
-            ? buildBroadHiraganaHook({
-                kanji: currentKanji,
-                facet: gt.facetProfile,
-                lockedTargets: gt.lockedTargets,
-                remainingTargets: remainingList,
-                metaMap,
-                hasLeak: spoiler.hasLeak,
-              })
-            : remainingList
-                .map((t, idx) => {
-                  const m = metaMap[t];
-                  return m
-                    ? `Missing #${idx + 1}: ${buildMaskedCompoundClue(currentKanji, m, spoiler.hasLeak)}`
-                    : `Missing #${idx + 1}: ${t.length} hiragana characters`;
+        let fullText = '';
+        for (let pass = 0; pass <= 2; pass++) {
+          const candidate =
+            pass === 0
+              ? buildBroadHiraganaHook({
+                  kanji: currentKanji,
+                  facet: gt.facetProfile,
+                  lockedTargets: gt.lockedTargets,
+                  remainingTargets: remainingList,
+                  metaMap,
+                  hasLeak: spoiler.hasLeak,
+                  passIndex: 0,
                 })
-                .join(' ');
+              : pass === 1
+                ? buildBroadHiraganaHook({
+                    kanji: currentKanji,
+                    facet: gt.facetProfile,
+                    lockedTargets: gt.lockedTargets,
+                    remainingTargets: remainingList,
+                    metaMap,
+                    hasLeak: spoiler.hasLeak,
+                    passIndex: 1,
+                  })
+                : remainingList
+                    .map((t, idx) => {
+                      const m = metaMap[t];
+                      const clue = m
+                        ? buildMaskedCompoundClue(currentKanji, m, spoiler.hasLeak, 1)
+                        : `${t.length} hiragana characters`;
+                      return remainingList.length > 1 ? `Missing #${idx + 1}: ${clue}` : clue;
+                    })
+                    .join(' ');
+          if (!existingHintKeys.has(normalizeHintKey(candidate))) {
+            fullText = candidate;
+            break;
+          }
+        }
+        if (!fullText) {
+          refundExhaustedHint('Word Bridge, Sound Shape, Cut 2 Decoys, or Upgraded Gemini');
+          return;
+        }
         const speech: AiriSpeechPacket = {
           mood: 'explain_holo',
           archetype: 'mashiro',
@@ -1204,7 +1323,7 @@ export function Mode1Arena({
               ? `Meaning Hook #${nextUses}`
               : `Meaning Hook · ${remCount} Left`,
           contextClass: remCount > 1 ? 'select_all_remaining' : 'steady_climb',
-          jpLead: nextUses > 1 ? '……意味から繋ぐ。' : '……形と意味を繋げて。',
+          jpLead: nextUses > 1 ? '……読みの構造を分解する。' : '……形と意味を繋げて。',
           enBody: fullText,
         };
         const entry: AiriBoughtHintEntry = {
@@ -1231,7 +1350,7 @@ export function Mode1Arena({
       const posInfo = summarizeTargetPosTags(remainingList, currentKanji);
       let fullText = '';
 
-      if (prevUses === 0 || lockedCorrectMulti.length > 0) {
+      const sensePass0 = (() => {
         let relationLine = '';
         if (remCount <= 1) {
           relationLine =
@@ -1248,9 +1367,10 @@ export function Mode1Arena({
         const trapLine = gt.liveBoardTrap
           ? ` Watch out for 「${gt.liveBoardTrap.twinChar}」 bait ("${gt.liveBoardTrap.distractorChoice}") nearby.`
           : '';
-        fullText = `${relationLine} ${posInfo.summaryLine}${trapLine}`;
-      } else {
-        // Deeper Pass #2+: per-slot grammatical map + category/JLPT anchor!
+        return `${relationLine} ${posInfo.summaryLine}${trapLine}`;
+      })();
+
+      const sensePass1 = (() => {
         const perSlot =
           remCount > 1
             ? remainingList
@@ -1260,7 +1380,20 @@ export function Mode1Arena({
         const trapDetail = gt.liveBoardTrap
           ? ` Do not confuse 「${currentKanji.char}」 with its look-alike 「${gt.liveBoardTrap.twinChar}」 ("${gt.liveBoardTrap.distractorChoice}").`
           : ` Core theme: ${currentKanji.category} (${currentKanji.jlpt}).`;
-        fullText = `${perSlot}.${trapDetail}`;
+        return `${perSlot}.${trapDetail}`;
+      })();
+
+      const sensePass2 = `Spoken anchor for 「${currentKanji.char}」: commonly read 「${gt.spokenKana}」 (${gt.spokenRomaji}) across ${currentKanji.category} contexts (${currentKanji.jlpt}).`;
+
+      for (const candidate of [sensePass0, sensePass1, sensePass2]) {
+        if (!existingHintKeys.has(normalizeHintKey(candidate))) {
+          fullText = candidate;
+          break;
+        }
+      }
+      if (!fullText) {
+        refundExhaustedHint('Scene Clue, Word Link, Cut 2 Decoys, or Upgraded Gemini');
+        return;
       }
 
       const speech: AiriSpeechPacket = {
@@ -1296,32 +1429,67 @@ export function Mode1Arena({
       return;
     }
 
-    // 2. Scene Clue (English) OR Masked Compound Word Bridge (Hiragana!) — cycles across each remaining target!
+    // 2. Scene Clue (English) OR Masked Compound Word Bridge (Hiragana!) — targets least-hinted slot & escalates passes!
     if (actionId === 'scene_clue') {
+      const { focusTarget, targetIdx, targetPassIndex } = pickLeastHintedTarget('scene_clue');
+
       if (isHiraganaPrompt) {
-        const targetIdx = prevUses % remainingList.length;
-        const focusTarget = remainingList[targetIdx];
         const targetMeta = hiraganaChoiceMeta?.[focusTarget];
-        const bridgeText = targetMeta
-          ? buildMaskedCompoundClue(currentKanji, targetMeta, spoiler.hasLeak)
-          : synthesizeAiriCoachingStep(ctx, 2).hintText;
+        let bridgeText = '';
+        let resolvedPass = targetPassIndex;
+        if (targetMeta) {
+          for (let pass = targetPassIndex; pass <= 2; pass++) {
+            const candidate = buildMaskedCompoundClue(
+              currentKanji,
+              targetMeta,
+              spoiler.hasLeak,
+              pass
+            );
+            if (!existingHintKeys.has(normalizeHintKey(candidate))) {
+              bridgeText = candidate;
+              resolvedPass = pass;
+              break;
+            }
+          }
+        } else {
+          const fallback = synthesizeAiriCoachingStep(ctx, 2).hintText;
+          if (!existingHintKeys.has(normalizeHintKey(fallback))) {
+            bridgeText = fallback;
+          }
+        }
+        if (!bridgeText) {
+          refundExhaustedHint('Sound Shape, Cut 2 Decoys, or Upgraded Gemini');
+          return;
+        }
         const badgeLabel =
           remainingList.length > 1
-            ? `Word Bridge (${targetIdx + 1}/${remainingList.length})`
-            : nextUses > 1
-              ? `Word Bridge #${nextUses}`
-              : 'Word Bridge';
+            ? resolvedPass > 0
+              ? `Word Bridge (${targetIdx + 1}/${remainingList.length} · Deeper)`
+              : `Word Bridge (${targetIdx + 1}/${remainingList.length})`
+            : resolvedPass >= 2
+              ? 'Word Bridge · Sound Edges'
+              : resolvedPass === 1
+                ? targetMeta?.kind === 'word'
+                  ? 'Word Bridge · Kanji Split'
+                  : 'Word Bridge · 2nd Word'
+                : 'Word Bridge';
         const speech: AiriSpeechPacket = {
           mood: 'explain_holo',
           archetype: 'origami',
           tag: badgeLabel,
           contextClass: remainingList.length > 1 ? 'select_all_remaining' : 'steady_climb',
-          jpLead: targetIdx === 0 ? '……言葉で聴いて。' : '……もう一つの言葉。',
+          jpLead:
+            resolvedPass >= 1
+              ? '……別の角度で分解するね。'
+              : targetIdx === 0
+                ? '……言葉で聴いて。'
+                : '……もう一つの言葉。',
           enBody: bridgeText,
         };
         const entry: AiriBoughtHintEntry = {
           id: `scene_clue_${nextUses}_${Date.now()}`,
           actionId: 'scene_clue',
+          focusTarget,
           badgeLabel,
           text: bridgeText,
           speech,
@@ -1336,16 +1504,14 @@ export function Mode1Arena({
         return;
       }
 
-      const targetIdx = prevUses % remainingList.length;
-      const focusTarget = remainingList[targetIdx];
       const focusPos = [classifyMeaningPos(focusTarget, currentKanji)];
 
       let clueText = '';
-      let speech: AiriSpeechPacket;
+      let speech: AiriSpeechPacket | null = null;
       let badgeLabel = 'Scene Clue';
 
-      if (remainingList.length > 1) {
-        // Multi-meaning board: illuminate a distinct remaining unchosen meaning each click!
+      if (remainingList.length > 1 && targetPassIndex === 0) {
+        // Multi-meaning board: illuminate a distinct unhinted remaining meaning first!
         const desc = describeExactActiveMeaning(
           currentKanji,
           focusTarget,
@@ -1360,40 +1526,51 @@ export function Mode1Arena({
           },
           { allowSpoilers: false, spoilerFilter: spoiler, fallbackEnBody: desc.text }
         );
-        clueText = validated.enBody;
-        badgeLabel = `Scene · Sense ${targetIdx + 1}/${remainingList.length}`;
-        speech = {
-          mood: 'explain_holo',
-          archetype: 'mashiro',
-          tag: badgeLabel,
-          contextClass: 'select_all_remaining',
-          jpLead: validated.jpLead,
-          enBody: validated.enBody,
-        };
-      } else if (prevUses === 0) {
-        const res = synthesizeAiriCoachingStep(ctx, 1);
-        clueText = res.hintText;
-        speech = res.speech;
-      } else if (prevUses === 1) {
-        const res = synthesizeAiriCoachingStep(ctx, 3);
-        clueText = res.hintText;
-        speech = res.speech;
-        badgeLabel = 'Scene · Deeper Contrast';
-      } else {
-        const res = synthesizeAiriCoachingStep(ctx, 4);
-        clueText = res.hintText;
-        speech = res.speech;
-        badgeLabel = `Scene · Pass #${nextUses}`;
+        if (!existingHintKeys.has(normalizeHintKey(validated.enBody))) {
+          clueText = validated.enBody;
+          badgeLabel = `Scene · Sense ${targetIdx + 1}/${remainingList.length}`;
+          speech = {
+            mood: 'explain_holo',
+            archetype: 'mashiro',
+            tag: badgeLabel,
+            contextClass: 'select_all_remaining',
+            jpLead: validated.jpLead,
+            enBody: validated.enBody,
+          };
+        }
+      }
+
+      if (!clueText) {
+        const candidateSteps: Array<{ step: 1 | 3 | 4; label: string }> = [
+          { step: 1, label: 'Scene Clue' },
+          { step: 3, label: 'Scene · Deeper Contrast' },
+          { step: 4, label: 'Scene · Final Focus' },
+        ];
+        for (const item of candidateSteps) {
+          const res = synthesizeAiriCoachingStep(ctx, item.step);
+          if (!existingHintKeys.has(normalizeHintKey(res.hintText))) {
+            clueText = res.hintText;
+            speech = res.speech;
+            badgeLabel = item.label;
+            break;
+          }
+        }
+      }
+
+      if (!clueText || !speech) {
+        refundExhaustedHint('Word Link, Cut 2 Decoys, or Upgraded Gemini');
+        return;
       }
 
       const entry: AiriBoughtHintEntry = {
         id: `scene_clue_${nextUses}_${Date.now()}`,
         actionId: 'scene_clue',
+        focusTarget,
         badgeLabel,
         text: clueText,
         speech,
         posTags: focusPos,
-        costPaid: spec.cost,
+        costPaid: effectiveCost,
         compoundChip: speech.compoundChip,
       };
       const nextCount = boughtHintsRef.current.length + 1;
@@ -1405,32 +1582,60 @@ export function Mode1Arena({
       return;
     }
 
-    // 3. Word Link (English) OR Phonetic Sound Shape (Hiragana: row, first-mora & length/ending!)
+    // 3. Word Link (English) OR Phonetic Sound Shape (Hiragana) — escalates across passes, zero repeats!
     if (actionId === 'word_sound') {
+      const { focusTarget, targetIdx, targetPassIndex } = pickLeastHintedTarget('word_sound');
+
       if (isHiraganaPrompt) {
-        const targetIdx = prevUses % remainingList.length;
-        const focusTarget = remainingList[targetIdx];
         const targetMeta = hiraganaChoiceMeta?.[focusTarget];
-        const shapeText = targetMeta
-          ? buildPhoneticShapeClue(currentKanji, targetMeta, spoiler.hasLeak)
-          : synthesizeAiriCoachingStep(ctx, 3).hintText;
+        let shapeText = '';
+        let resolvedPass = targetPassIndex;
+        if (targetMeta) {
+          for (let pass = targetPassIndex; pass <= 2; pass++) {
+            const candidate = buildPhoneticShapeClue(
+              currentKanji,
+              targetMeta,
+              spoiler.hasLeak,
+              pass
+            );
+            if (!existingHintKeys.has(normalizeHintKey(candidate))) {
+              shapeText = candidate;
+              resolvedPass = pass;
+              break;
+            }
+          }
+        } else {
+          const fallback = synthesizeAiriCoachingStep(ctx, 3).hintText;
+          if (!existingHintKeys.has(normalizeHintKey(fallback))) {
+            shapeText = fallback;
+          }
+        }
+        if (!shapeText) {
+          refundExhaustedHint('Word Bridge, Cut 2 Decoys, or Upgraded Gemini');
+          return;
+        }
         const badgeLabel =
           remainingList.length > 1
-            ? `Sound Shape (${targetIdx + 1}/${remainingList.length})`
-            : nextUses > 1
-              ? `Sound Shape #${nextUses}`
-              : 'Sound Shape';
+            ? resolvedPass > 0
+              ? `Sound Shape (${targetIdx + 1}/${remainingList.length} · Deeper)`
+              : `Sound Shape (${targetIdx + 1}/${remainingList.length})`
+            : resolvedPass >= 2
+              ? 'Sound Shape · Texture'
+              : resolvedPass === 1
+                ? 'Sound Shape · Edges'
+                : 'Sound Shape';
         const speech: AiriSpeechPacket = {
           mood: 'explain_holo',
           archetype: 'mashiro',
           tag: badgeLabel,
           contextClass: remainingList.length > 1 ? 'select_all_remaining' : 'steady_climb',
-          jpLead: '……音の輪郭。',
+          jpLead: resolvedPass >= 1 ? '……もう少し輪郭を絞るね。' : '……音の輪郭。',
           enBody: shapeText,
         };
         const entry: AiriBoughtHintEntry = {
           id: `word_sound_${nextUses}_${Date.now()}`,
           actionId: 'word_sound',
+          focusTarget,
           badgeLabel,
           text: shapeText,
           speech,
@@ -1445,62 +1650,74 @@ export function Mode1Arena({
         return;
       }
 
-      const targetIdx = prevUses % remainingList.length;
-      const focusTarget = remainingList[targetIdx];
       const lastUsedWord = [...boughtHintsRef.current]
         .reverse()
         .find((h) => h.actionId === 'word_sound' && h.compoundChip?.word)
         ?.compoundChip?.word;
 
       let clueText = '';
-      let speech: AiriSpeechPacket;
+      let speech: AiriSpeechPacket | null = null;
       let compoundChip: { word: string; reading: string } | undefined;
 
       if (prevUses === 0) {
         const res = synthesizeAiriCoachingStep(ctx, 2);
-        clueText = res.hintText;
-        speech = res.speech;
-        compoundChip = res.speech.compoundChip;
-      } else {
-        const story = buildPersonalizedWordStory({
-          kanji: currentKanji,
-          mode2WordMemory,
-          seed: index + nextUses * 11,
-          hasLeak: spoiler.hasLeak,
-          spokenKana: gt.spokenKana,
-          spokenRomaji: gt.spokenRomaji,
-          targetMeaning: focusTarget,
-          sharedCast: gt.encounter.topSharedCast,
-          excludeWord: lastUsedWord,
-        });
-        const validated = enforceAiriVoice(
-          {
-            jpLead: story.mentionedHeroine ? '……別の記憶もある。' : '……別の言葉で繋ぐ。',
-            enBody: story.text,
-            tag: `Word Link #${nextUses}`,
-          },
-          { allowSpoilers: false, spoilerFilter: spoiler, fallbackEnBody: story.text }
-        );
-        clueText = validated.enBody;
-        compoundChip = story.compoundChip;
-        speech = {
-          mood: story.mentionedHeroine ? 'shared_memory' : 'explain_holo',
-          archetype: 'kanade',
-          tag: `Word Link #${nextUses}`,
-          contextClass: 'steady_climb',
-          jpLead: validated.jpLead,
-          enBody: validated.enBody,
-          compoundChip,
-        };
+        if (!existingHintKeys.has(normalizeHintKey(res.hintText))) {
+          clueText = res.hintText;
+          speech = res.speech;
+          compoundChip = res.speech.compoundChip;
+        }
+      }
+      if (!clueText) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const story = buildPersonalizedWordStory({
+            kanji: currentKanji,
+            mode2WordMemory,
+            seed: index + (nextUses + attempt) * 11,
+            hasLeak: spoiler.hasLeak,
+            spokenKana: gt.spokenKana,
+            spokenRomaji: gt.spokenRomaji,
+            targetMeaning: focusTarget,
+            sharedCast: gt.encounter.topSharedCast,
+            excludeWord: lastUsedWord,
+          });
+          const validated = enforceAiriVoice(
+            {
+              jpLead: story.mentionedHeroine ? '……別の記憶もある。' : '……別の言葉で繋ぐ。',
+              enBody: story.text,
+              tag: `Word Link #${nextUses}`,
+            },
+            { allowSpoilers: false, spoilerFilter: spoiler, fallbackEnBody: story.text }
+          );
+          if (!existingHintKeys.has(normalizeHintKey(validated.enBody))) {
+            clueText = validated.enBody;
+            compoundChip = story.compoundChip;
+            speech = {
+              mood: story.mentionedHeroine ? 'shared_memory' : 'explain_holo',
+              archetype: 'kanade',
+              tag: `Word Link #${nextUses}`,
+              contextClass: 'steady_climb',
+              jpLead: validated.jpLead,
+              enBody: validated.enBody,
+              compoundChip,
+            };
+            break;
+          }
+        }
+      }
+
+      if (!clueText || !speech) {
+        refundExhaustedHint('Scene Clue, Cut 2 Decoys, or Upgraded Gemini');
+        return;
       }
 
       const entry: AiriBoughtHintEntry = {
         id: `word_sound_${nextUses}_${Date.now()}`,
         actionId: 'word_sound',
+        focusTarget,
         badgeLabel: nextUses > 1 ? `Word Link #${nextUses}` : 'Word & Sound',
         text: clueText,
         speech,
-        costPaid: spec.cost,
+        costPaid: effectiveCost,
         compoundChip,
       };
       const nextCount = boughtHintsRef.current.length + 1;
@@ -1769,6 +1986,10 @@ export function Mode1Arena({
               commitOfflineSpeech(liveSpeech, (s) =>
                 onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
               );
+              const deepLeadVoice = sanitizeJpLeadForSpeech(validated.jpLead);
+              if (deepLeadVoice) {
+                speakAiriVoice(deepLeadVoice, { emotion: 'normal' });
+              }
               maybeApplyThirdHintAutoDecoyBonus(nextCount, 'deep_gemini', airiEliminatedChoices);
             } else {
               adjustInsightPoints(3, 'Deep Refund');
@@ -2306,6 +2527,8 @@ export function Mode1Arena({
     setForgeSessionXp((prev) => prev + entry.xpAwarded);
     const forgeSpeech = synthesizeAiriForgeReaction(currentKanji, entry.displayText);
     commitOfflineSpeech(forgeSpeech);
+    const forgeSpoken = buildAiriForgeSpokenLine(entry.displayText, index + forgeSessionXp);
+    speakAiriVoice(forgeSpoken.text, { emotion: forgeSpoken.emotion });
     setResults((prev) => {
       if (prev.length === 0) return prev;
       const next = [...prev];
@@ -2353,8 +2576,19 @@ export function Mode1Arena({
       const nextLocked = [...lockedCorrectMulti, choice];
       setLockedCorrectMulti(nextLocked);
 
-      // All valid meanings found -> resolve cleanly!
+      // All valid meanings found -> speak REAL Japanese reading + happy approval/streak & resolve cleanly!
       if (nextLocked.length >= targetMeanings.length) {
+        const nextCombo = wrongChoices.length === 0 ? liveCombo + 1 : 0;
+        const isComeback = lossStreakRef.current >= 2;
+        const spoken = buildAiriChoiceSpokenLine({
+          choice,
+          currentKanji,
+          outcome: 'correct',
+          nextCombo,
+          isComeback,
+          seed: index + liveCombo,
+        });
+        speakAiriVoice(spoken.text, { emotion: spoken.emotion });
         finalizeQuestion({
           wrongAttempts: wrongChoices.length,
           hintsUsed: hintsRevealed,
@@ -2366,8 +2600,15 @@ export function Mode1Arena({
         return;
       }
 
-      // Multi-meaning board still has 1+ valid meanings remaining -> lock green, reward Insight pts & react instantly offline!
+      // Multi-meaning board still has 1+ valid meanings remaining -> speak REAL Japanese reading, lock green & react!
       playSound('choiceSelect');
+      const partialSpoken = buildAiriChoiceSpokenLine({
+        choice,
+        currentKanji,
+        outcome: 'partial',
+        seed: index + nextLocked.length,
+      });
+      speakAiriVoice(partialSpoken.text, { emotion: partialSpoken.emotion });
       lastActivityRef.current = Date.now();
       hesitationFiredRef.current = true;
       const partialPts = computePartialLockPointReward(nextLocked.length, targetMeanings.length);
@@ -2432,7 +2673,19 @@ export function Mode1Arena({
       setCardHadFastSlip(true);
     }
 
-    if (heartDepleted || nextWrong.length >= maxAttempts) {
+    // Speak the REAL Japanese reading of the clicked wrong choice (e.g. うみ / ご — never clunky English!)
+    const isFinalLoss = heartDepleted || nextWrong.length >= maxAttempts;
+    const wrongSpoken = buildAiriChoiceSpokenLine({
+      choice,
+      currentKanji,
+      outcome: 'wrong',
+      wasFastSlip,
+      isFinalLoss,
+      seed: index + nextWrong.length,
+    });
+    speakAiriVoice(wrongSpoken.text, { emotion: wrongSpoken.emotion });
+
+    if (isFinalLoss) {
       // Honest Partial Credit if user already locked 1+ valid meanings on a multi-meaning board (unless hearts depleted)!
       finalizeQuestion({
         wrongAttempts: nextWrong.length,
@@ -2532,6 +2785,10 @@ export function Mode1Arena({
 
   const handleGiveUpLoss = () => {
     const hasPartialLocks = isSelectAll && lockedCorrectMulti.length > 0;
+    if (currentKanji) {
+      const giveUpSpoken = buildAiriGiveUpSpokenLine(currentKanji, index);
+      speakAiriVoice(giveUpSpoken.text, { emotion: giveUpSpoken.emotion });
+    }
     finalizeQuestion({
       wrongAttempts: wrongAttemptCount,
       hintsUsed: hintsRevealed,
@@ -2555,6 +2812,10 @@ export function Mode1Arena({
     hesitationFiredRef.current = true;
     cancelInFlightGeminiHint({ refundIfPending: true, reasonLabel: 'Hint Refund' });
     playSound('bonus');
+    const studyReading = getPrimarySpokenJapaneseReading(currentKanji);
+    speakAiriVoice(`${studyReading}。記録したよ。あとでもう一回確認するね。`, {
+      emotion: 'normal',
+    });
     setStudiedInSessionChars((prev) =>
       prev.includes(currentKanji.char) ? prev : [...prev, currentKanji.char]
     );
@@ -2583,6 +2844,7 @@ export function Mode1Arena({
     setTraceChargedOnCard(true);
     setTraceRewardBanner({ amount, label });
     playSound('forgeAccept');
+    speakAiriVoice('手でも覚えたね。よくできたよ。', { emotion: 'happy' });
     adjustInsightPoints(amount, label);
     commitOfflineSpeech(
       {

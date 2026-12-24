@@ -1,15 +1,19 @@
 /**
- * Kurogane Kanji Japanese Anime / Vocaloid-Style Pronunciation Engine.
+ * Kurogane Kanji Japanese Anime / Vocaloid-Style Pronunciation & Ai.ri Voice Engine.
  *
  * Playback Cascade (0 Gemini quota):
  * 1. Local VOICEVOX (127.0.0.1:50021) / AivisSpeech (10101) — authentic Japanese anime voicebanks
- *    (Nekotsuka Bii, Amehare Hau, NurseRobot Type-T, SAYO, Kasukabe Tsumugi, Zundamon, etc.)
+ *    with automatic SAME-CHARACTER emotional style switching (e.g. ナースロボ＿タイプＴ:
+ *    ノーマル / 楽々 / 恐怖 / 内緒話)!
  * 2. Server Free Neural Seiyuu (`POST /api/tts/ja`) — ja-JP-NanamiNeural cached to disk & browser
- *    AudioBuffer, sculpted through a lightweight Web Audio formant + airy high-shelf chain for a
- *    soft, delicate Kaai-Yuki / anime seiyuu vocal timbre out of the box!
+ *    AudioBuffer, sculpted through a lightweight Web Audio formant + airy high-shelf chain.
  * 3. Upgraded Browser Web Speech API fallback (for offline / static GitHub Pages deployments).
  */
 
+import {
+  type AiriVoiceEmotion,
+  loadAiriAutoVoiceEnabled,
+} from '../engine/airiVoiceDirector';
 import {
   JP_NEURAL_PRESETS,
   type JpNeuralPresetId,
@@ -18,19 +22,63 @@ import {
   loadJpVoicePrefs,
 } from '../engine/jpVoiceCatalog';
 
+export interface JapaneseSpeechLiveState {
+  active: boolean;
+  owner: 'airi' | 'kanji';
+  emotion: AiriVoiceEmotion;
+  text: string;
+  voiceLabel?: string;
+  /** Persists the exact VOICEVOX / Neural voicebank + style from the most recent utterance */
+  lastVoiceLabel?: string;
+  lastEngine?: 'voicevox' | 'neural' | 'browser';
+  lastEmotion?: AiriVoiceEmotion;
+}
+
 interface DecodedClientClip {
   buffer: AudioBuffer;
   engine: 'neural' | 'voicevox';
   voiceLabel: string;
 }
 
-const CLIENT_AUDIO_CACHE_MAX = 160;
+const CLIENT_AUDIO_CACHE_MAX = 220;
 const clientAudioCache = new Map<string, DecodedClientClip>();
+const speechStateListeners = new Set<(st: JapaneseSpeechLiveState) => void>();
+
+let liveSpeechState: JapaneseSpeechLiveState = {
+  active: false,
+  owner: 'airi',
+  emotion: 'normal',
+  text: '',
+};
 let sharedAudioCtx: AudioContext | null = null;
 let activeSourceNode: AudioBufferSourceNode | null = null;
 let activeFetchController: AbortController | null = null;
 let speakSeq = 0;
 let serverTtsDisabledUntil = 0;
+
+function emitSpeechState(next: JapaneseSpeechLiveState): void {
+  liveSpeechState = next;
+  speechStateListeners.forEach((fn) => {
+    try {
+      fn(next);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+export function getJapaneseSpeechLiveState(): JapaneseSpeechLiveState {
+  return liveSpeechState;
+}
+
+export function subscribeJapaneseSpeechState(
+  listener: (st: JapaneseSpeechLiveState) => void
+): () => void {
+  speechStateListeners.add(listener);
+  return () => {
+    speechStateListeners.delete(listener);
+  };
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -55,6 +103,7 @@ export function stopJapaneseSpeech(): void {
   }
   if (activeSourceNode) {
     try {
+      activeSourceNode.onended = null;
       activeSourceNode.stop();
       activeSourceNode.disconnect();
     } catch {
@@ -68,6 +117,13 @@ export function stopJapaneseSpeech(): void {
     } catch {
       // Ignore synthesis cancel errors
     }
+  }
+  if (liveSpeechState.active) {
+    emitSpeechState({
+      ...liveSpeechState,
+      active: false,
+      text: '',
+    });
   }
 }
 
@@ -107,13 +163,20 @@ export async function fetchJpVoiceServerStatus(
 function playDecodedClip(
   clip: DecodedClientClip,
   prefs: JpVoicePreferences,
-  rateOverride?: number
+  meta: {
+    seq: number;
+    owner: 'airi' | 'kanji';
+    emotion: AiriVoiceEmotion;
+    text: string;
+    rateOverride?: number;
+  }
 ): boolean {
   const ctx = getAudioContext();
   if (!ctx) return false;
 
   if (activeSourceNode) {
     try {
+      activeSourceNode.onended = null;
       activeSourceNode.stop();
       activeSourceNode.disconnect();
     } catch {
@@ -126,17 +189,17 @@ function playDecodedClip(
   source.buffer = clip.buffer;
   const preset = JP_NEURAL_PRESETS[prefs.neuralPresetId] ?? JP_NEURAL_PRESETS.yuki_soft;
   const extraRate =
-    typeof rateOverride === 'number' && Number.isFinite(rateOverride)
-      ? Math.max(0.75, Math.min(1.25, rateOverride / 0.92))
+    typeof meta.rateOverride === 'number' && Number.isFinite(meta.rateOverride)
+      ? Math.max(0.75, Math.min(1.25, meta.rateOverride / 0.92))
       : 1.0;
 
-  // For built-in Neural clips, apply gentle acoustic formant lift & airy Vocaloid/anime EQ!
-  // For native VOICEVOX clips, preserve the authentic anime voicebank untouched.
   if (clip.engine === 'neural') {
     const pitchLift = 1 + prefs.pitchOffset * 0.012;
+    const emotionLift =
+      meta.emotion === 'happy' ? 1.02 : meta.emotion === 'whisper' ? 0.985 : 1.0;
     source.playbackRate.value = Math.max(
       0.78,
-      Math.min(1.32, preset.formantPlaybackRate * pitchLift * extraRate)
+      Math.min(1.32, preset.formantPlaybackRate * pitchLift * emotionLift * extraRate)
     );
 
     const hp = ctx.createBiquadFilter();
@@ -152,19 +215,25 @@ function playDecodedClip(
     const airShelf = ctx.createBiquadFilter();
     airShelf.type = 'highshelf';
     airShelf.frequency.value = 6500;
-    airShelf.gain.value = preset.airShelfDb;
+    airShelf.gain.value =
+      meta.emotion === 'whisper' ? preset.airShelfDb + 1.5 : preset.airShelfDb;
 
     const outGain = ctx.createGain();
-    outGain.gain.value = 0.96;
+    outGain.gain.value = meta.emotion === 'whisper' ? 0.88 : 0.96;
 
     source.connect(hp);
     hp.connect(chestTrim);
     chestTrim.connect(airShelf);
 
-    if (preset.velvetLowpassHz) {
+    const lowpassHz =
+      meta.emotion === 'whisper'
+        ? Math.min(preset.velvetLowpassHz ?? 8200, 8200)
+        : preset.velvetLowpassHz;
+
+    if (lowpassHz) {
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = preset.velvetLowpassHz;
+      lp.frequency.value = lowpassHz;
       airShelf.connect(lp);
       lp.connect(outGain);
     } else {
@@ -172,14 +241,38 @@ function playDecodedClip(
     }
     outGain.connect(ctx.destination);
   } else {
+    // Native VOICEVOX anime voicebank plays untouched so its genuine character style shines!
     source.playbackRate.value = Math.max(0.8, Math.min(1.25, extraRate));
     source.connect(ctx.destination);
   }
 
   activeSourceNode = source;
+  emitSpeechState({
+    active: true,
+    owner: meta.owner,
+    emotion: meta.emotion,
+    text: meta.text,
+    voiceLabel: clip.voiceLabel,
+    lastVoiceLabel: clip.voiceLabel,
+    lastEngine: clip.engine,
+    lastEmotion: meta.emotion,
+  });
+
   source.onended = () => {
     if (activeSourceNode === source) {
       activeSourceNode = null;
+    }
+    if (meta.seq === speakSeq) {
+      emitSpeechState({
+        active: false,
+        owner: meta.owner,
+        emotion: meta.emotion,
+        text: '',
+        voiceLabel: clip.voiceLabel,
+        lastVoiceLabel: clip.voiceLabel,
+        lastEngine: clip.engine,
+        lastEmotion: meta.emotion,
+      });
     }
   };
   source.start(0);
@@ -189,7 +282,12 @@ function playDecodedClip(
 function speakBrowserFallback(
   text: string,
   prefs: JpVoicePreferences,
-  rateOverride?: number
+  meta: {
+    seq: number;
+    owner: 'airi' | 'kanji';
+    emotion: AiriVoiceEmotion;
+    rateOverride?: number;
+  }
 ): boolean {
   if (
     typeof window === 'undefined' ||
@@ -203,10 +301,13 @@ function speakBrowserFallback(
     synth.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'ja-JP';
-    const baseRate = typeof rateOverride === 'number' ? rateOverride : 0.94 * prefs.speedScale;
-    utter.rate = Math.max(0.68, Math.min(1.25, baseRate));
+    const baseRate =
+      typeof meta.rateOverride === 'number' ? meta.rateOverride : 0.94 * prefs.speedScale;
+    utter.rate = Math.max(
+      0.68,
+      Math.min(1.25, meta.emotion === 'whisper' ? baseRate * 0.94 : baseRate)
+    );
 
-    // Brighter, softer pitch shaping per preset even in static browser fallback
     const presetPitch =
       prefs.neuralPresetId === 'hina_bright'
         ? 1.24
@@ -215,7 +316,12 @@ function speakBrowserFallback(
           : prefs.neuralPresetId === 'airi_kuudere'
             ? 1.06
             : 1.0;
-    utter.pitch = Math.max(0.8, Math.min(1.5, presetPitch + prefs.pitchOffset * 0.04));
+    const emotionPitch =
+      meta.emotion === 'happy' ? 0.06 : meta.emotion === 'whisper' ? -0.05 : 0;
+    utter.pitch = Math.max(
+      0.8,
+      Math.min(1.5, presetPitch + emotionPitch + prefs.pitchOffset * 0.04)
+    );
 
     const voices = synth.getVoices();
     const jpVoice =
@@ -228,6 +334,38 @@ function speakBrowserFallback(
       utter.voice = jpVoice;
     }
 
+    const browserLabel = jpVoice?.name ?? 'Browser TTS';
+    utter.onstart = () => {
+      if (meta.seq === speakSeq) {
+        emitSpeechState({
+          active: true,
+          owner: meta.owner,
+          emotion: meta.emotion,
+          text,
+          voiceLabel: browserLabel,
+          lastVoiceLabel: browserLabel,
+          lastEngine: 'browser',
+          lastEmotion: meta.emotion,
+        });
+      }
+    };
+    const finish = () => {
+      if (meta.seq === speakSeq) {
+        emitSpeechState({
+          active: false,
+          owner: meta.owner,
+          emotion: meta.emotion,
+          text: '',
+          voiceLabel: browserLabel,
+          lastVoiceLabel: browserLabel,
+          lastEngine: 'browser',
+          lastEmotion: meta.emotion,
+        });
+      }
+    };
+    utter.onend = finish;
+    utter.onerror = finish;
+
     synth.speak(utter);
     return true;
   } catch {
@@ -237,13 +375,14 @@ function speakBrowserFallback(
 
 export interface SpeakJapaneseOptions {
   rate?: number;
+  emotion?: AiriVoiceEmotion;
+  owner?: 'airi' | 'kanji';
   prefsOverride?: Partial<JpVoicePreferences>;
 }
 
 /**
- * Speaks Japanese text (kanji readings, words, or preview phrases) using Kurogane's
- * Dual VOICEVOX + Formant-Sculpted Neural Seiyuu engine (default: Yuki Soft · 歌愛風),
- * falling back seamlessly to tuned browser Web Speech if offline or on static GitHub Pages.
+ * Speaks Japanese text (kanji readings, words, choices, or Ai.ri dialogue) using Kurogane's
+ * Dual VOICEVOX + Formant-Sculpted Neural Seiyuu engine, with real-time speaking animation events!
  */
 export function speakJapanese(
   text: string,
@@ -258,19 +397,31 @@ export function speakJapanese(
   const prefs: JpVoicePreferences = opts.prefsOverride
     ? { ...saved, ...opts.prefsOverride }
     : saved;
+  const emotion: AiriVoiceEmotion = opts.emotion ?? 'normal';
+  const owner: 'airi' | 'kanji' = opts.owner ?? 'kanji';
 
   stopJapaneseSpeech();
   const mySeq = ++speakSeq;
 
-  // Browser-only mode OR temporary server backoff (e.g., static GitHub Pages)
   if (prefs.engine === 'browser' || Date.now() < serverTtsDisabledUntil) {
-    return speakBrowserFallback(cleanText, prefs, opts.rate);
+    return speakBrowserFallback(cleanText, prefs, {
+      seq: mySeq,
+      owner,
+      emotion,
+      rateOverride: opts.rate,
+    });
   }
 
-  const cacheKey = `${prefs.engine}|${prefs.neuralPresetId}|${prefs.voicevoxSpeakerId ?? 'auto'}|${prefs.speedScale}|${prefs.pitchOffset}|${cleanText}`;
+  const cacheKey = `${prefs.engine}|${prefs.neuralPresetId}|${prefs.voicevoxSpeakerId ?? 'auto'}|${emotion}|${prefs.speedScale}|${prefs.pitchOffset}|${cleanText}`;
   const cachedClip = clientAudioCache.get(cacheKey);
   if (cachedClip) {
-    return playDecodedClip(cachedClip, prefs, opts.rate);
+    return playDecodedClip(cachedClip, prefs, {
+      seq: mySeq,
+      owner,
+      emotion,
+      text: cleanText,
+      rateOverride: opts.rate,
+    });
   }
 
   // Unlock AudioContext immediately inside the user gesture turn before async fetch!
@@ -289,12 +440,12 @@ export function speakJapanese(
       voicevoxSpeakerId: prefs.voicevoxSpeakerId,
       speedScale: prefs.speedScale,
       pitchOffset: prefs.pitchOffset,
+      emotion,
     }),
   })
     .then(async (res) => {
       if (!res.ok) {
         if (res.status === 404 || res.status === 405) {
-          // Static host without /api/tts/ja -> back off for 5 min cleanly
           serverTtsDisabledUntil = Date.now() + 5 * 60 * 1000;
         }
         throw new Error(`TTS HTTP ${res.status}`);
@@ -306,7 +457,12 @@ export function speakJapanese(
 
       const audioCtx = ctx ?? getAudioContext();
       if (!audioCtx) {
-        speakBrowserFallback(cleanText, prefs, opts.rate);
+        speakBrowserFallback(cleanText, prefs, {
+          seq: mySeq,
+          owner,
+          emotion,
+          rateOverride: opts.rate,
+        });
         return;
       }
 
@@ -323,12 +479,23 @@ export function speakJapanese(
         if (oldest) clientAudioCache.delete(oldest);
       }
       clientAudioCache.set(cacheKey, clip);
-      playDecodedClip(clip, prefs, opts.rate);
+      playDecodedClip(clip, prefs, {
+        seq: mySeq,
+        owner,
+        emotion,
+        text: cleanText,
+        rateOverride: opts.rate,
+      });
     })
     .catch((err: unknown) => {
       if (err instanceof Error && err.name === 'AbortError') return;
       if (mySeq !== speakSeq) return;
-      speakBrowserFallback(cleanText, prefs, opts.rate);
+      speakBrowserFallback(cleanText, prefs, {
+        seq: mySeq,
+        owner,
+        emotion,
+        rateOverride: opts.rate,
+      });
     })
     .finally(() => {
       if (activeFetchController === controller) {
@@ -337,4 +504,26 @@ export function speakJapanese(
     });
 
   return true;
+}
+
+/**
+ * Convenience helper for Ai.ri's living voice reactions, hint comments, choice callouts,
+ * pose samples, and interactive kanji clicks.
+ * Respects Ai.ri's Auto-Voice toggle unless `force: true` (for direct user taps on kanji/poses!).
+ */
+export function speakAiriVoice(
+  text: string,
+  opts?: {
+    emotion?: AiriVoiceEmotion;
+    force?: boolean;
+    rate?: number;
+  }
+): boolean {
+  if (!text?.trim()) return false;
+  if (!opts?.force && !loadAiriAutoVoiceEnabled()) return false;
+  return speakJapanese(text, {
+    emotion: opts?.emotion ?? 'normal',
+    owner: 'airi',
+    rate: opts?.rate,
+  });
 }

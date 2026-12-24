@@ -14,6 +14,11 @@ import {
   resolveSharedCastEncounters,
   type AiriSpeechPacket,
 } from '../engine/airiFormula';
+import {
+  getAiriMoodVoiceEmotion,
+  sanitizeJpLeadForSpeech,
+} from '../engine/airiVoiceDirector';
+import { speakAiriVoice } from '../utils/japaneseSpeech';
 import { summarizeTargetPosTags } from '../engine/airi/airiTacticalEconomy';
 import { buildMode3Trial } from '../engine/scheduler';
 import { evaluateMode3Score, Mode3Evaluation } from '../engine/scoring';
@@ -122,6 +127,12 @@ export function Mode3Arena({
   const pushAiri = useCallback((packet: AiriSpeechPacket) => {
     setAiriSpeech(packet);
     setAiriNonce((n) => n + 1);
+    const cleanLead = sanitizeJpLeadForSpeech(packet.jpLead);
+    if (cleanLead) {
+      speakAiriVoice(cleanLead, {
+        emotion: getAiriMoodVoiceEmotion(packet.mood),
+      });
+    }
   }, []);
 
   const currentKanji = queue[index];

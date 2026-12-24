@@ -411,7 +411,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 多才|たさい|talented
 智利|ちり|Chile
 智日|ちにち|Chile and Japan
-智解|ちかい|being enlightened by virtue of knowledge
+智恵|ちえ|wisdom / insight
 仁智|じんち|benevolence and wisdom
 益智|やくち|bitter seeded cardamon
 慧敏|けいびん|clever
@@ -438,7 +438,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 厄瓜多|えくあどる|Ecuador
 苦厄|くやく|hardship and misfortune
 厄前|やくまえ|the year before the unlucky year
-後厄|あとやく|the year following an inauspicious year
+後厄|あとやく|post-unlucky year
 不幸|ふこう|unhappiness
 幸い|さいわい|happiness
 不幸せ|ふしあわせ|unhappiness
@@ -1737,7 +1737,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 自我|じが|ego
 頓て|やがて|before long
 華盛頓|わしんとん|Washington, D.C.
-頓着|とんちゃく|being concerned about or mindful of
+頓着|とんちゃく|caring about / minding
 頓悟|とんご|sudden enlightenment
 頓才|とんさい|wit
 譲歩|じょうほ|concession
@@ -1995,7 +1995,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 楚蟹|ずわいがに|snow crab
 金楚糕|ちんすこう|chinsuko
 楚漢戦争|そかんせんそう|Chu-Han Contention
-四面楚歌|しめんそか|being surrounded by enemies on all sides
+四面楚歌|しめんそか|surrounded by enemies
 清楚ギャル|せいそぎゃる|polished gyaru
 和洋折衷|わようせっちゅう|blending of Japanese and Western styles
 微衷|びちゅう|one's innermost thoughts
@@ -2012,7 +2012,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 家蝙蝠|いえこうもり|Japanese house bat
 蟹蝙蝠|かにこうもり|Parasenecio adenostyloides
 山蝙蝠|やまこうもり|birdlike noctule
-蝙蝠蛾|こうもりが|swift moth
+蛾|が|moth
 辺り|あたり|neighbourhood
 岸辺|きしべ|shore
 身辺|しんぺん|one's person
@@ -3368,7 +3368,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 利己主義|りこしゅぎ|egoism
 知己|ちき|acquaintance
 自己資本|じこしほん|net worth
-自己管理|じこかんり|taking care of something by oneself
+自己管理|じこかんり|self-management
 荒れる|あれる|to become stormy
 荒らす|あらす|to lay waste
 荒っぽい|あらっぽい|wild
@@ -3776,7 +3776,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 溶接|ようせつ|welding
 鶴科|つるか|Gruidae
 白鶴|はくつる|Hakutsuru
-鸛鶴|こうづる|Oriental stork
+鶴|つる|crane bird
 冠鶴|かんむりづる|black crowned crane
 黒鶴|くろづる|common crane
 無謀|むぼう|reckless
@@ -3986,7 +3986,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 内俵|うちだわら|bales forming the edge of the ring
 角俵|かどだわら|bales forming the outer rim of the ring
 俵物|たわらもの|goods in straw bags
-俵編|たわらあみ|making bags out of this year's straw
+米俵|こめだわら|straw rice bag
 妨げ|さまたげ|obstruction
 妨業|ぼうぎょう|sabotage
 妨害物|ぼうがいぶつ|obstacle
@@ -4162,7 +4162,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 歌謡|かよう|song
 地謡|じうたい|noh chorus
 謡う|うたう|to chant
-母后|ぼこう|empress dowager
+皇后|こうごう|empress
 王后|おうこう|queen
 天后|てんこう|queen of heaven
 后町|きさきまち|women's pavilion
@@ -4345,7 +4345,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 累損|るいそん|accumulated loss
 累乗|るいじょう|exponentiation
 痴呆|ちほう|dementia
-白痴|はくち|idiot
+音痴|おんち|tone-deaf
 方向音痴|ほうこうおんち|no sense of direction
 痴鈍|ちどん|dull-witted
 搬入|はんにゅう|carrying in
@@ -4381,8 +4381,8 @@ export const LEXICON_JOYO_DAILY_RAW = `
 主賓|しゅひん|main guest
 虜囚|りょしゅう|captive
 俘虜|ふりょ|prisoner of war
-胡虜|こりょ|foreigner
-被虜人|ひりょにん|slave
+虜になる|とりこになる|become captivated
+虜にする|とりこにする|captivate
 捕虜交換|ほりょこうかん|prisoner exchange
 陶器|とうき|pottery
 陶磁器|とうじき|ceramics
@@ -4678,7 +4678,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 糾う|あざなう|to twist strands
 糾す|ただす|to ascertain
 古墳|こふん|ancient burial mound
-前方後円墳|ぜんぽうこうえんふん|keyhole-shaped ancient Japanese tumulus
+前方後円墳|ぜんぽうこうえんふん|keyhole-shaped burial mound
 方墳|ほうふん|flat-topped burial mound
 円墳|えんぷん|round burial mound
 土墳|どふん|burial mound
@@ -4865,8 +4865,8 @@ export const LEXICON_JOYO_DAILY_RAW = `
 不斗|ふと|suddenly
 一斗|いっと|1 "to"
 斗枡|とます|18-litre measuring container
-南斗|なんと|Chinese "Dipper" constellation
-斗宿|ひきつぼし|Chinese "Dipper" constellation
+北斗七星|ほくとしちせい|Big Dipper constellation
+泰斗|たいと|leading authority
 肖る|あやかる|to share good luck
 肖像画|しょうぞうが|portrait
 肖像権|しょうぞうけん|rights to usage of one's likeness
@@ -4915,8 +4915,8 @@ export const LEXICON_JOYO_DAILY_RAW = `
 環椎|かんつい|atlas
 陪都|ばいと|secondary capital city
 陪食|ばいしょく|dining with one's superior
-陪臣|ばいしん|rear vassal
-陪侍|ばいじ|retainer
+賠償|ばいしょう|compensation / reparations
+陪審員|ばいしんいん|juror / jury member
 陪乗|ばいじょう|riding in the same carriage
 剖検|ぼうけん|autopsy
 解剖図|かいぼうず|anatomical drawing
@@ -5072,18 +5072,18 @@ export const LEXICON_JOYO_DAILY_RAW = `
 鋳金|ちゅうきん|casting
 大尉|たいい|captain
 中尉|ちゅうい|first lieutenant
-尉鶲|じょうびたき|Daurian redstart
+少尉|しょうい|second lieutenant
 二尉|にい|first lieutenant
 海尉|かいい|lower-grade officer rank
-隷従|れいじゅう|slavery
-蛮隷|ばんれい|slaves of the barbarians
+隷従|れいじゅう|servitude
+隷書|れいしょ|clerical script
 隷下|れいか|subordinates
 隷属|れいぞく|subordination
 惨禍|さんか|calamity
 コロナ禍|ころなか|COVID-19 pandemic
-白禍|はっか|White Peril)
+戦禍|せんか|ravages of war
 禍因|かいん|cause of trouble
-薬禍|やっか|harmful side effects of a medicine or drug
+薬禍|やっか|adverse drug effects
 酪酸|らくさん|butyric acid
 酪素|らくそ|casein
 乾酪|かんらく|cheese
@@ -5183,7 +5183,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 拷責|ごうせき|torture
 拷問台|ごうもんだい|rack
 拷問具|ごうもんぐ|torture device
-渓泉|けいせん|a spring that gushes forth from a valley
+渓流|けいりゅう|mountain stream
 渓間|けいかん|ravine
 渓声|けいせい|sound of a valley stream
 渓水|けいすい|mountain stream
@@ -5341,11 +5341,11 @@ export const LEXICON_JOYO_DAILY_RAW = `
 斑晶|はんしょう|phenocryst
 楼閣|ろうかく|multistoried building
 蜃気楼|しんきろう|mirage
-妓楼|ぎろう|brothel
-娼楼|しょうろう|brothel
+高楼|こうろう|tall tower / multi-story building
+望楼|ぼうろう|watchtower
 殿楼|でんろう|high palace tower
 焦眉|しょうび|emergency
-眉白|まみじろ|Siberian thrush
+眉毛|まゆげ|eyebrow
 美眉|びまゆ|beautiful eyebrows
 眉月|まゆづき|crescent moon
 眉尻|まゆじり|end of an eyebrow
@@ -5362,7 +5362,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 青褐|あおかち|dark indigo tinged with brighter blue
 褐藻|かっそう|brown algae
 褐炭|かったん|brown coal
-追賜|ついし|being granted a court rank after death
+恩賜|おんし|imperial gift / honor
 叙賜|じょし|distributing ranks, rewards and pensions
 賜与|しよ|giving a gift
 賜金|しきん|monetary grant
@@ -5493,11 +5493,11 @@ export const LEXICON_JOYO_DAILY_RAW = `
 壱百萬|ひゃくまん|1,000,000
 小瑠璃|こるり|Siberian blue robin
 吠瑠璃|べいるり|beryl
-大瑠璃|おおるり|blue-and-white flycatcher
+瑠璃色|るりいろ|lapis lazuli deep blue
 瑠璃瓦|るりがわら|blue-glazed roof tile
 瑠璃鶇|るりつぐみ|eastern bluebird
 土侯|どこう|local ruler
-列侯|れっこう|many daimyo
+天候|てんこう|weather conditions
 侯串|ごうぐし|wooden target holder
 侯伯|こうはく|nobles
 麓菫|ふもとすみれ|Viola sieboldii
@@ -5605,7 +5605,7 @@ export const LEXICON_JOYO_DAILY_RAW = `
 伎女|ぎじょ|woman entertainer
 伎能|ぎのう|technical skill
 賂い|まいない|bribe
-遜る|へりくだる|to deprecate oneself and praise the listener
+遜る|へりくだる|be humble / defer
 不遜|ふそん|haughty
 謙遜語|けんそんご|humble language
 傲岸不遜|ごうがんふそん|haughty arrogance
@@ -5963,7 +5963,7 @@ export const LEXICON_JOYO_SHINTO_RAW = `
 侍蟻|さむらいあり|Polyergus samurai
 高麗茶碗|こうらいぢゃわん|Koryo dynasty tea bowl
 焙籠|あぶりこ|basket made of bamboo or wire mesh
-鋤簾|じょれん|bamboo winnow used to sift earth or sand
+農具|のうぐ|farming tools
 御簾|みす|bamboo blind
 秋簾|あきすだれ|bamboo screen still in place in autumn
 聖堂|せいどう|temple
@@ -6004,7 +6004,7 @@ export const LEXICON_JOYO_SHINTO_RAW = `
 披講|ひこう|introduction of poems at a poetry party
 宮廷|きゅうてい|imperial court
 朝廷|ちょうてい|Imperial Court
-上諭|じょうゆ|imperial edict
+諭す|さとす|advise gently / admonish
 勅諭|ちょくゆ|imperial instructions
 収穫祭|しゅうかくさい|harvest festival
 高僧|こうそう|high priest
@@ -6020,7 +6020,7 @@ export const LEXICON_JOYO_SHINTO_RAW = `
 坊さん|ぼうさん|Buddhist priest
 気慨|きがい|strong spirit
 藩主|はんしゅ|feudal lord
-藩儒|はんじゅ|scholar retained by a feudal lord or daimyo
+廃藩置県|はいはんちけん|abolition of domains (history)
 脱藩|だっぱん|becoming a lordless samurai
 禅問答|ぜんもんどう|Zen dialogue
 大菩薩峠|だいぼさつとうげ|The Sword of Doom
@@ -6036,13 +6036,10 @@ export const LEXICON_JOYO_SHINTO_RAW = `
 勅筆|ちょくひつ|imperial autograph
 御薪|みかまぎ|kindling burned in shrines and temples
 詔命|しょうめい|imperial command
-詔令|しょうれい|imperial edict
-大詔|たいしょう|imperial rescript
-詔勅|しょうちょく|imperial edict
-戊申詔書|ぼしんしょうしょ|Imperial Rescript of 1908
+詔書|しょうしょ|imperial proclamation
 皇嗣|こうし|Imperial heir
-蛮刀|ばんとう|barbarian's sword
-藩侯|はんこう|feudal lord
+野蛮人|やばんじん|uncivilized brute
+脱藩|だっぱん|leaving one's domain
 参詣|さんけい|visit to a temple or shrine
 神詣|かみもうで|visiting a shrine
 璽符|じふ|imperial seal

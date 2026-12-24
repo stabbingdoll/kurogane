@@ -1,3 +1,4 @@
+import { getKanjiByChar } from '../data/kanjiCatalog';
 import { getLexiconForKanji } from '../data/lexiconIndex';
 import {
   HiraganaTargetKind,
@@ -877,29 +878,27 @@ export function cleanGlossForHint(gloss: string | undefined, fallback: string): 
 
 /**
  * Builds a spoiler-safe Masked Compound Sound Bridge (Cloze Phonological Retrieval!).
- * Example: for 休 (きゅう) in 休日 (きゅうじつ, "holiday") -> "「[ ? ] + じつ」"
- * Example: for 空 (そら) in 青空 (あおぞら, "blue sky") -> "「あお + [ ? ]」"
- * Never leaks the target hiragana string or any other unchosen target on the board!
+ * Supports escalating `passIndex` (0 -> primary bridge, 1 -> kanji component breakdown or 2nd distinct word,
+ * 2+ -> sharp onset/ending boundary) so repeat buys on the same target NEVER duplicate an earlier hint!
  */
 export function buildMaskedCompoundClue(
   kanji: KanjiEntry,
   target: Mode1HiraganaTarget,
-  hasLeak?: (text: string) => boolean
+  hasLeak?: (text: string) => boolean,
+  passIndex = 0
 ): string {
   const hira = target.hiragana;
   const moraText = `${hira.length}-hiragana`;
   const cleanGloss = cleanGlossForHint(target.meaningGloss, kanji.meaning);
+  const firstCh = hira[0] ?? '';
+  const lastCh = hira[hira.length - 1] ?? '';
+  const rowLabel = classifyKanaRow(firstCh);
+  const vowelEnd = classifyKanaVowel(lastCh);
 
-  if (target.kind === 'word') {
-    const wordNote = target.nativeWord ? ` written 「${target.nativeWord}」` : '';
-    return `Look for the ${moraText} Japanese word${wordNote} meaning "${cleanGloss}", built around 「${kanji.char}」 ("${kanji.meaning}").`;
-  }
-
-  const exWord = target.exampleWord;
-  const exRead = target.exampleReading ? normalizeKanaTile(target.exampleReading) : '';
-  const exEn = target.exampleEnglish;
-
-  if (exWord && exRead && exEn && exRead !== hira) {
+  // Helper to build a cloze-masked compound line from any example word + reading
+  const buildClozeFromExample = (exWord: string, exReadRaw: string, exEn: string): string | null => {
+    const exRead = normalizeKanaTile(exReadRaw);
+    if (!exWord || !exRead || !exEn || exRead === hira) return null;
     const stem = target.annotatedReading ? normalizeKanaTile(readingStem(target.annotatedReading)) : '';
     let masked = '';
     if (exRead.includes(hira)) {
@@ -913,21 +912,93 @@ export function buildMaskedCompoundClue(
       const after = exRead.slice(idx + stem.length);
       masked = `${before ? `${before} + ` : ''}[ ? ]${after ? ` + ${after}` : ''}`;
     }
-
     if (masked) {
       const candidate =
         target.kind === 'on'
           ? `Think of the everyday word 「${exWord}」 ("${exEn}"): it sounds like 「${masked}」. Which ${moraText} compound reading of 「${kanji.char}」 fits the [ ? ] slot?`
           : `Think of 「${exWord}」 ("${exEn}"): 「${masked}」. Which native ${moraText} reading of 「${kanji.char}」 ("${cleanGloss}") belongs in the [ ? ] slot?`;
-      if (!hasLeak || !hasLeak(candidate)) {
-        return candidate;
+      if (!hasLeak || !hasLeak(candidate)) return candidate;
+    }
+    const wordOnly = `Recall the everyday Japanese word 「${exWord}」 ("${exEn}"). Sound out the ${moraText} piece that 「${kanji.char}」 contributes there.`;
+    if (!hasLeak || !hasLeak(wordOnly)) return wordOnly;
+    return null;
+  };
+
+  // Pass 2+: Sharp onset + closing boundary anchor (never prints the full target string!)
+  if (passIndex >= 2) {
+    if (hira.length >= 4) {
+      const onset = hira.slice(0, 2);
+      const candidate = `Narrow it by sound boundaries: this ${moraText} answer for "${cleanGloss}" starts with 「${onset}…」 and closes on 「…${lastCh}」.`;
+      if (!hasLeak || !hasLeak(candidate)) return candidate;
+    }
+    if (hira.length >= 2) {
+      const endCue = vowelEnd ? ` and finishes on a "${vowelEnd}" sound` : '';
+      const candidate = `Focus on its edges: this ${moraText} reading for "${cleanGloss}" opens in the ${rowLabel} with 「${firstCh}…」${endCue}.`;
+      if (!hasLeak || !hasLeak(candidate)) return candidate;
+    }
+    return `Pin it down: a single-mora sound in the ${rowLabel}${vowelEnd ? ` ("${vowelEnd}" vowel)` : ''} used for "${cleanGloss}".`;
+  }
+
+  // Pass 1: Deeper angle — split compound word into individual kanji meanings, OR pull a 2nd distinct example word!
+  if (passIndex === 1) {
+    if (target.kind === 'word' && target.nativeWord) {
+      const kanjiChars = Array.from(target.nativeWord).filter((c) => /[\u4e00-\u9faf]/.test(c));
+      if (kanjiChars.length >= 2) {
+        const pieces = kanjiChars.map((ch) => {
+          const info = ch === kanji.char ? kanji : getKanjiByChar(ch);
+          return info ? `「${ch}」 ("${info.meaning}")` : `「${ch}」`;
+        });
+        const onsetCue =
+          hira.length >= 4 ? ` opening with 「${firstCh}…」 (${rowLabel})` : ` opening in the ${rowLabel}`;
+        const splitLine = `Split 「${target.nativeWord}」 into its kanji pieces: ${pieces.join(' + ')}. Blend their spoken readings into one ${moraText} word${onsetCue}.`;
+        if (!hasLeak || !hasLeak(splitLine)) return splitLine;
       }
+      const endCue = vowelEnd ? ` and closes on a "${vowelEnd}" sound` : '';
+      const wordAnchor = `Sound out 「${target.nativeWord}」 ("${cleanGloss}") aloud: ${moraText}, opening in the ${rowLabel}${endCue}.`;
+      if (!hasLeak || !hasLeak(wordAnchor)) return wordAnchor;
     }
 
-    const wordOnly = `Recall the everyday Japanese word 「${exWord}」 ("${exEn}"). Sound out the ${moraText} piece that 「${kanji.char}」 contributes there.`;
-    if (!hasLeak || !hasLeak(wordOnly)) {
-      return wordOnly;
+    // Try a SECOND distinct example word from kanji.examples or lexicon that wasn't used on Pass 0!
+    const lexEntries = getLexiconForKanji(kanji.char);
+    const altPool: Array<{ word: string; reading: string; english: string }> = [
+      ...kanji.examples.map((e) => ({ word: e.word, reading: e.reading, english: e.english })),
+      ...lexEntries.map((e) => ({ word: e.word, reading: e.reading, english: e.meaning })),
+    ];
+    for (const alt of altPool) {
+      if (alt.word === target.exampleWord) continue;
+      const altRead = normalizeKanaTile(alt.reading);
+      const stem = target.annotatedReading ? normalizeKanaTile(readingStem(target.annotatedReading)) : '';
+      const matchesTarget =
+        altRead.includes(hira) || (stem.length >= 1 && altRead.includes(stem));
+      if (!matchesTarget) continue;
+      const altClue = buildClozeFromExample(alt.word, alt.reading, alt.english);
+      if (altClue) return altClue;
     }
+
+    // Fallback Pass 1 when only 1 example word exists: distinct usage + phonetic anchor
+    const endCue = vowelEnd ? ` and ends on a "${vowelEnd}" sound` : '';
+    const roleDesc =
+      target.kind === 'kun'
+        ? 'standalone native Japanese reading'
+        : target.kind === 'on'
+          ? 'Sino-Japanese compound reading'
+          : 'full vocabulary word';
+    return `Say the ${roleDesc} for "${cleanGloss}" aloud: ${moraText}, starting in the ${rowLabel}${endCue}.`;
+  }
+
+  // Pass 0: Primary Word Bridge
+  if (target.kind === 'word') {
+    const wordNote = target.nativeWord ? ` written 「${target.nativeWord}」` : '';
+    return `Look for the ${moraText} Japanese word${wordNote} meaning "${cleanGloss}", built around 「${kanji.char}」 ("${kanji.meaning}").`;
+  }
+
+  if (target.exampleWord && target.exampleReading && target.exampleEnglish) {
+    const primaryCloze = buildClozeFromExample(
+      target.exampleWord,
+      target.exampleReading,
+      target.exampleEnglish
+    );
+    if (primaryCloze) return primaryCloze;
   }
 
   if (target.kind === 'kun') {
@@ -938,12 +1009,14 @@ export function buildMaskedCompoundClue(
 
 /**
  * Builds a 100% spoiler-safe Phonetic Sound Shape clue (First-Mora / Row + Ending + Length)
- * that instantly jogs spoken Japanese memory without ever printing the answer tile!
+ * with escalating `passIndex` (0 -> row + ending, 1 -> tighter boundary onset/end, 2+ -> phonetic texture)
+ * so repeat buys NEVER duplicate an earlier Sound Shape card!
  */
 export function buildPhoneticShapeClue(
   kanji: KanjiEntry,
   target: Mode1HiraganaTarget,
-  hasLeak?: (text: string) => boolean
+  hasLeak?: (text: string) => boolean,
+  passIndex = 0
 ): string {
   const hira = target.hiragana;
   const len = hira.length;
@@ -959,6 +1032,45 @@ export function buildPhoneticShapeClue(
         ? "compound on'yomi"
         : 'Japanese vocabulary word';
 
+  const hasSmallGlide = /[ゃゅょ]/.test(hira);
+  const hasDoubleConsonant = hira.includes('っ');
+  const hasVoiced = /[がぎぐげござじずぜぞだぢづでどばびぶべぼ]/.test(hira);
+  const hasSemiVoiced = /[ぱぴぷぺぽ]/.test(hira);
+  const hasNasalN = hira.includes('ん');
+
+  // Pass 2+: Phonetic texture profile (glide / dakuten / sokuon / nasal markers)
+  if (passIndex >= 2) {
+    const traits: string[] = [];
+    if (hasSmallGlide) traits.push('contains a blended glide (ゃ/ゅ/ょ)');
+    if (hasDoubleConsonant) traits.push('includes a crisp small pause (っ)');
+    if (hasVoiced) traits.push('uses at least one voiced dakuten sound (゛)');
+    if (hasSemiVoiced) traits.push('uses a p-row handakuten sound (゜)');
+    if (hasNasalN) traits.push('carries a nasal 「ん」');
+    if (traits.length === 0) traits.push('uses clean, unvoiced plain kana with no dakuten or small glides');
+    const candidate = `Sound texture for "${cleanGloss}" (${len} hiragana): ${traits.join(', ')}.`;
+    if (!hasLeak || !hasLeak(candidate)) return candidate;
+  }
+
+  // Pass 1: Tighter boundary anchor (onset + closing mora without revealing middle!)
+  if (passIndex === 1) {
+    if (len >= 4) {
+      const onset = hira.slice(0, 2);
+      const candidate = `Tighter outline for "${cleanGloss}" (${len} hiragana): begins with 「${onset}…」 and lands on 「…${lastCh}」.`;
+      if (!hasLeak || !hasLeak(candidate)) return candidate;
+    } else if (len === 3) {
+      const candidate = `Tighter outline for "${cleanGloss}" (3 hiragana): opens on 「${firstCh}…」 and finishes with 「…${lastCh}」.`;
+      if (!hasLeak || !hasLeak(candidate)) return candidate;
+    } else if (len === 2) {
+      const voiceNote = hasVoiced ? 'with a voiced sound' : 'with unvoiced sounds';
+      const candidate = `Tighter outline for "${cleanGloss}" (2 hiragana): starts with 「${firstCh}…」 ${voiceNote} and ends on a "${vowelEnd || 'clean'}" vowel.`;
+      if (!hasLeak || !hasLeak(candidate)) return candidate;
+    } else {
+      const voiceNote = hasVoiced ? 'voiced (dakuten)' : 'unvoiced';
+      return `Tighter outline for "${cleanGloss}" (1 hiragana): ${voiceNote} character in the ${rowLabel}.`;
+    }
+  }
+
+  // Pass 0: Primary Sound Shape
   let shape = '';
   if (len >= 3) {
     const isVerbEnd =
@@ -999,6 +1111,7 @@ export function buildPhoneticShapeClue(
  * Builds a comprehensive, human-centered Broad Understanding Hook for a Hiragana board:
  * explains what the kanji means overall, acknowledges what version(s) the user already knows/locked,
  * and gives a distinct conceptual hook for EACH remaining missing hiragana target!
+ * Supports `passIndex >= 1` for a distinct length/row/register breakdown so repeat clicks never copy Pass 0!
  */
 export function buildBroadHiraganaHook(params: {
   kanji: KanjiEntry;
@@ -1007,9 +1120,44 @@ export function buildBroadHiraganaHook(params: {
   remainingTargets: string[];
   metaMap: Record<string, Mode1HiraganaTarget>;
   hasLeak?: (text: string) => boolean;
+  passIndex?: number;
 }): string {
-  const { kanji, facet, lockedTargets, remainingTargets, metaMap, hasLeak } = params;
-  const meaningsPreview = kanji.allMeanings.slice(0, 3).join(', ');
+  const { kanji, facet, lockedTargets, remainingTargets, metaMap, hasLeak, passIndex = 0 } = params;
+  // Deduplicate redundant compound glosses like ["heart", "spirit", "heart / spirit"] -> "heart, spirit"
+  const dedupedMeanings: string[] = [];
+  const seenTokens = new Set<string>();
+  for (const raw of kanji.allMeanings) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const parts = clean
+      .toLowerCase()
+      .split(/\s*\/\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length > 0 && parts.every((p) => seenTokens.has(p))) continue;
+    for (const p of parts) seenTokens.add(p);
+    dedupedMeanings.push(clean);
+    if (dedupedMeanings.length >= 3) break;
+  }
+  const meaningsPreview = dedupedMeanings.join(', ') || kanji.meaning;
+
+  if (passIndex >= 1) {
+    const breakdowns = remainingTargets.slice(0, 3).map((t, idx) => {
+      const m = metaMap[t];
+      const kindLabel =
+        m?.kind === 'word'
+          ? 'full vocab word'
+          : m?.kind === 'kun'
+            ? "native kun'yomi"
+            : "compound on'yomi";
+      const rowLabel = classifyKanaRow(t[0] ?? '');
+      const slot = remainingTargets.length > 1 ? `Target #${idx + 1}: ` : '';
+      return `${slot}${t.length} hiragana · ${kindLabel} · opens in ${rowLabel}`;
+    });
+    const combined = `Reading anatomy for 「${kanji.char}」 (${meaningsPreview}): ${breakdowns.join('; ')}.`;
+    if (!hasLeak || !hasLeak(combined)) return combined;
+  }
+
   const parts: string[] = [];
 
   if (lockedTargets.length > 0) {

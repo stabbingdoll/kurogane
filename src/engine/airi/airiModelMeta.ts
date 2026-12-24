@@ -11,10 +11,11 @@ export const DEFAULT_AIRI_DEEP_FALLBACK_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
 ] as const;
 export const DEFAULT_AIRI_FALLBACK_MODELS = DEFAULT_AIRI_DEEP_FALLBACK_MODELS;
-export const DEFAULT_AIRI_PRIMARY_TIMEOUT_MS = 10000;
-export const DEFAULT_AIRI_FALLBACK_TIMEOUT_MS = 12000;
+export const DEFAULT_AIRI_PRIMARY_TIMEOUT_MS = 8500;
+export const DEFAULT_AIRI_FALLBACK_TIMEOUT_MS = 10000;
 export const AIRI_RESPONSE_MODE_STORAGE_KEY = 'kurogane_airi_response_mode';
 
 export type AiriResponseMode = 'gemini' | 'offline';

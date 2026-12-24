@@ -461,7 +461,7 @@ export const JOYO_COMPLETE_RAW = `
 吐|Spit,Vomit,Belch|は.く・つ.く|と|6|1|P|嘔吐|おうと|vomiting|吐き出す|はきだす|to vomit
 宴|Banquet,Feast,Party|うたげ|えん|10|1|S|披露宴|ひろうえん|wedding reception banquet|宴席|えんせき|banquet
 賓|V.i.p.,Guest,VIP|-|ひん|15|1|P|貴賓|きひん|noble visitor|賓客|ひんきゃく|guest of honour
-虜|Captive,Barbarian,Low Epithet For The Enemy|とりこ・とりく|りょ・ろ|13|1|P|捕虜|ほりょ|prisoner|軍虜|ぐんりょ|prisoner
+虜|Captive,Prisoner,Enthralled|とりこ|りょ|13|1|P|捕虜|ほりょ|prisoner of war|虜にする|とりこにする|captivate
 陶|Pottery,Porcelain|すえ|とう|11|1|D|陶芸|とうげい|pottery and ceramic craft|陶工|とうこう|potter
 憾|Remorse,Regret,Be Sorry|うら.む|かん|16|1|E|遺憾|いかん|regrettable|憾む|うらむ|to regret
 畿|Capital,Suburbs Of Capital|みやこ|き|15|1|S|畿内|きない|Kinai|近畿|きんき|Kinki

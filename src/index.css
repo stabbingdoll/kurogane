@@ -2730,6 +2730,128 @@ html[data-crisp-weight="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .fon
   animation: airiShimmerSweep 2.1s linear infinite;
 }
 
+/* Living Anime Chibi Speaking Animations (Mood-Synced with VOICEVOX / Neural Playback!) */
+@keyframes airiSpeakAlive {
+  0%, 100% {
+    transform: translateY(0px) scale(1, 1) rotate(0deg);
+    filter: drop-shadow(0 0 8px rgba(125, 211, 252, 0.42)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72));
+  }
+  25% {
+    transform: translateY(-3.5px) scale(1.015, 1.022) rotate(-0.8deg);
+    filter: drop-shadow(0 0 14px rgba(125, 211, 252, 0.65)) drop-shadow(0 14px 20px rgba(0, 0, 0, 0.72));
+  }
+  55% {
+    transform: translateY(-1px) scale(1.006, 0.994) rotate(0.7deg);
+    filter: drop-shadow(0 0 10px rgba(125, 211, 252, 0.48)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72));
+  }
+  78% {
+    transform: translateY(-2.5px) scale(1.012, 1.016) rotate(-0.4deg);
+    filter: drop-shadow(0 0 13px rgba(125, 211, 252, 0.58)) drop-shadow(0 13px 19px rgba(0, 0, 0, 0.72));
+  }
+}
+
+@keyframes airiSpeakHappy {
+  0%, 100% {
+    transform: translateY(0px) scale(1) rotate(0deg);
+    filter: drop-shadow(0 0 10px rgba(104, 230, 176, 0.45)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72));
+  }
+  30% {
+    transform: translateY(-5px) scale(1.022, 1.028) rotate(1.2deg);
+    filter: drop-shadow(0 0 18px rgba(245, 208, 118, 0.68)) drop-shadow(0 15px 22px rgba(0, 0, 0, 0.72));
+  }
+  65% {
+    transform: translateY(-2px) scale(1.01, 1.005) rotate(-1deg);
+    filter: drop-shadow(0 0 14px rgba(104, 230, 176, 0.58)) drop-shadow(0 13px 19px rgba(0, 0, 0, 0.72));
+  }
+}
+
+@keyframes airiSpeakAlert {
+  0%, 100% {
+    transform: translateX(0px) translateY(0px) scale(1);
+    filter: drop-shadow(0 0 10px rgba(251, 113, 133, 0.48)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72));
+  }
+  20% {
+    transform: translateX(-2px) translateY(-2.5px) scale(1.018);
+    filter: drop-shadow(0 0 16px rgba(251, 191, 36, 0.65)) drop-shadow(0 14px 20px rgba(0, 0, 0, 0.72));
+  }
+  50% {
+    transform: translateX(2px) translateY(-1px) scale(1.008);
+  }
+  75% {
+    transform: translateX(-1px) translateY(-2px) scale(1.014);
+  }
+}
+
+@keyframes airiSpeakWhisper {
+  0%, 100% {
+    transform: translateY(0px) scale(1) rotate(-0.6deg);
+    filter: drop-shadow(0 0 10px rgba(196, 181, 253, 0.42)) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72));
+  }
+  50% {
+    transform: translateY(-2.5px) scale(1.015) rotate(0.9deg);
+    filter: drop-shadow(0 0 16px rgba(167, 139, 250, 0.65)) drop-shadow(0 14px 20px rgba(0, 0, 0, 0.72));
+  }
+}
+
+@keyframes airiVoiceEq {
+  0%, 100% {
+    transform: scaleY(0.32);
+    opacity: 0.65;
+  }
+  45% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  75% {
+    transform: scaleY(0.55);
+    opacity: 0.85;
+  }
+}
+
+.airi-anim-speaking {
+  animation: airiSpeakAlive 0.62s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.airi-anim-speaking-happy {
+  animation: airiSpeakHappy 0.56s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.airi-anim-speaking-alert {
+  animation: airiSpeakAlert 0.48s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.airi-anim-speaking-whisper {
+  animation: airiSpeakWhisper 1.05s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.airi-voice-eq-bar {
+  display: inline-block;
+  width: 2.5px;
+  height: 11px;
+  border-radius: 9999px;
+  transform-origin: center bottom;
+  animation: airiVoiceEq 0.54s ease-in-out infinite;
+}
+
+.airi-voice-eq-bar:nth-child(2) {
+  animation-delay: 0.12s;
+  height: 13px;
+}
+
+.airi-voice-eq-bar:nth-child(3) {
+  animation-delay: 0.24s;
+  height: 9px;
+}
+
+.airi-voice-eq-bar:nth-child(4) {
+  animation-delay: 0.36s;
+  height: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .airi-anim-neural,
   .airi-anim-sketch,
@@ -2741,6 +2863,11 @@ html[data-crisp-weight="true"] :is([lang="ja"], .font-\[var\(--font-jp\)\], .fon
   .airi-thinking-bubble-float,
   .airi-think-dot,
   .airi-shimmer-bar,
+  .airi-anim-speaking,
+  .airi-anim-speaking-happy,
+  .airi-anim-speaking-alert,
+  .airi-anim-speaking-whisper,
+  .airi-voice-eq-bar,
   .airi-anim-idle,
   .airi-anim-scan,
   .airi-anim-explain,

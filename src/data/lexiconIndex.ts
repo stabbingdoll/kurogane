@@ -9,6 +9,7 @@ import {
   LEXICON_JOYO_SHINTO_RAW,
 } from './lexiconJoyoExpansion';
 import { LEXICON_MANUSCRIPT_RAW } from './lexiconManuscript';
+import { LEXICON_MODERN_LIVING_RAW } from './lexiconModernLiving';
 import { LEXICON_SHINTO_RAW } from './lexiconShinto';
 import { KUROHA_WORDS_RAW } from './characterWorlds/kurohaWords';
 import { HINA_WORDS_RAW } from './characterWorlds/hinaWords';
@@ -828,7 +829,15 @@ function buildLexiconIndex() {
     }
   }
 
-  // 3. Merge curated Shinto, Anime, Daily A/B/C, Manuscript, Complete Jōyō Expansion, and Extra packs
+  // 3. Merge Living Modern Japanese pack FIRST after heroine banks so everyday X/LINE/Niconico/News/Anime
+  // vocabulary is prioritized across Kanji Codex, Mode 1 Hiragana Word Track, Forge & Ai.ri word links!
+  const modernLivingWords = new Set<string>();
+  for (const [w, r, m, d] of parseRawLines(LEXICON_MODERN_LIVING_RAW, 'daily')) {
+    modernLivingWords.add(w.trim());
+    upsert(w, r, m, d);
+  }
+
+  // 4. Merge curated Shinto, Anime, Daily A/B/C, Manuscript, Complete Jōyō Expansion, and Extra packs
   for (const [w, r, m, d] of parseRawLines(LEXICON_SHINTO_RAW, 'shinto')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(LEXICON_ANIME_RAW, 'anime')) upsert(w, r, m, d);
   for (const [w, r, m, d] of parseRawLines(LEXICON_DAILY_A_RAW, 'daily')) upsert(w, r, m, d);
@@ -881,12 +890,15 @@ function buildLexiconIndex() {
     }
   }
 
-  // Sort each kanji's compound list so heroine-path words bubble to the top for instant visibility
+  // Sort each kanji's compound list so heroine-path words and living modern Japanese bubble to the top!
   for (const bucket of byKanji.values()) {
     bucket.sort((a, b) => {
       const ah = a.heroines?.length ?? 0;
       const bh = b.heroines?.length ?? 0;
       if (bh !== ah) return bh - ah;
+      const am = modernLivingWords.has(a.word) ? 1 : 0;
+      const bm = modernLivingWords.has(b.word) ? 1 : 0;
+      if (bm !== am) return bm - am;
       return a.word.length - b.word.length;
     });
   }

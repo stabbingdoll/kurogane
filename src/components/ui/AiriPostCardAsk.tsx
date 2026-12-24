@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, MessageSquare, Send, Sparkles } from 'lucide-react';
+import { Bookmark, MessageSquare, Send, Sparkles, Volume2 } from 'lucide-react';
 import { CONFUSABLE_TWIN_CLUSTERS } from '../../data/kanjiStructureGraph';
 import { getUnifiedReadings } from '../../data/sentenceEngine';
 import {
@@ -15,6 +15,7 @@ import { formatAiriModelLabel } from '../../engine/airi/airiModelMeta';
 import { playSound } from '../../engine/soundEngine';
 import { KanjiEntry, KanjiProgress, Mode2WordMemory, SavedAiriNote } from '../../types/kanji';
 import { kanaToRomaji } from '../../utils/japanese';
+import { speakAiriVoice } from '../../utils/japaneseSpeech';
 
 export interface AiriPostCardRoundContext {
   mode: string;
@@ -63,18 +64,38 @@ function renderJpSpans(text: string) {
     if (!isJp) return part;
     const isBracketed = part.startsWith('「') && part.endsWith('」');
     const inner = isBracketed ? part.slice(1, -1) : part;
+    let speakTarget = inner;
+    const nextSeg = parts[i + 1] ?? '';
+    const nextNextSeg = parts[i + 2] ?? '';
+    if (
+      isBracketed &&
+      /^\s*\(\s*$/.test(nextSeg) &&
+      /^[\u3040-\u30ffー・]+$/.test(nextNextSeg.trim())
+    ) {
+      speakTarget = nextNextSeg.trim().split('・')[0] || inner;
+    }
     return (
-      <span
+      <button
         key={i}
+        type="button"
+        data-sfx="custom"
         lang="ja"
-        className={`kurogane-inline-jp inline-block font-[var(--font-jp)] font-semibold text-white align-baseline leading-tight ${
+        title={`Click to hear Ai.ri pronounce 「${inner}」`}
+        onClick={(e) => {
+          e.stopPropagation();
+          speakAiriVoice(speakTarget, { emotion: 'normal', force: true });
+        }}
+        className={`kurogane-inline-jp group inline-flex items-center gap-0.5 font-[var(--font-jp)] font-semibold text-white align-baseline leading-tight transition-colors cursor-pointer ${
           isBracketed
-            ? 'mx-[1px] px-1.5 py-[1px] rounded-[5px] bg-white/[0.08] border border-white/[0.12]'
-            : 'mx-[1px]'
+            ? 'mx-[1px] px-1.5 py-[1px] rounded-[5px] bg-white/[0.08] hover:bg-[#38bdf8]/22 border border-white/[0.12] hover:border-[#38bdf8]/55'
+            : 'mx-[1px] rounded-[4px] px-0.5 hover:bg-[#38bdf8]/18'
         }`}
       >
-        {inner}
-      </span>
+        <span>{inner}</span>
+        {isBracketed && (
+          <Volume2 className="w-2.5 h-2.5 text-[#7dd3fc] opacity-60 group-hover:opacity-100 shrink-0" />
+        )}
+      </button>
     );
   });
 }

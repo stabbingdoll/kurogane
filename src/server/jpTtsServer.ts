@@ -13,6 +13,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  type AiriVoiceEmotion,
+  resolveVoicevoxStyleForEmotion,
+} from '../engine/airiVoiceDirector';
+import {
   JP_NEURAL_PRESETS,
   type JpNeuralPresetId,
   type JpVoiceEngineMode,
@@ -190,6 +194,7 @@ export class JpTtsServerEngine {
     text: string;
     speedScale: number;
     pitchOffset: number;
+    emotion: AiriVoiceEmotion;
   }): Promise<CachedAudioClip> {
     const qUrl = `${params.baseUrl}/audio_query?text=${encodeURIComponent(params.text)}&speaker=${params.speakerId}`;
     const qRes = await fetch(qUrl, {
@@ -200,11 +205,15 @@ export class JpTtsServerEngine {
       throw new Error(`VOICEVOX audio_query HTTP ${qRes.status}`);
     }
     const query = (await qRes.json()) as Record<string, unknown>;
-    query.speedScale = Math.max(0.7, Math.min(1.35, params.speedScale));
+    const emotionSpeedMult =
+      params.emotion === 'alert' ? 1.03 : params.emotion === 'whisper' ? 0.96 : 1.0;
+    query.speedScale = Math.max(0.7, Math.min(1.35, params.speedScale * emotionSpeedMult));
     query.pitchScale = Math.max(-0.12, Math.min(0.15, params.pitchOffset * 0.015));
-    query.intonationScale = 1.05;
-    query.prePhonemeLength = 0.05;
-    query.postPhonemeLength = 0.08;
+    query.intonationScale =
+      params.emotion === 'happy' ? 1.12 : params.emotion === 'whisper' ? 0.96 : 1.05;
+    query.volumeScale = params.emotion === 'whisper' ? 0.95 : 1.0;
+    query.prePhonemeLength = 0.04;
+    query.postPhonemeLength = 0.07;
 
     const sUrl = `${params.baseUrl}/synthesis?speaker=${params.speakerId}`;
     const sRes = await fetch(sUrl, {
@@ -234,11 +243,28 @@ export class JpTtsServerEngine {
     text: string;
     speedScale: number;
     pitchOffset: number;
+    emotion: AiriVoiceEmotion;
   }): Promise<CachedAudioClip> {
     const preset = JP_NEURAL_PRESETS[params.presetId] ?? JP_NEURAL_PRESETS.yuki_soft;
-    const totalPitchHz = Math.max(-20, Math.min(48, preset.synthPitchHz + params.pitchOffset * 4));
+    const emotionPitchDelta =
+      params.emotion === 'happy'
+        ? 6
+        : params.emotion === 'alert'
+          ? 4
+          : params.emotion === 'whisper'
+            ? -5
+            : 0;
+    const emotionRateDelta =
+      params.emotion === 'alert' ? 4 : params.emotion === 'whisper' ? -6 : 0;
+    const totalPitchHz = Math.max(
+      -20,
+      Math.min(48, preset.synthPitchHz + params.pitchOffset * 4 + emotionPitchDelta)
+    );
     const speedDeltaPct = Math.round((params.speedScale - 1.0) * 80);
-    const totalRatePct = Math.max(-30, Math.min(25, preset.synthRatePct + speedDeltaPct));
+    const totalRatePct = Math.max(
+      -30,
+      Math.min(25, preset.synthRatePct + speedDeltaPct + emotionRateDelta)
+    );
 
     const pitchStr = `${totalPitchHz >= 0 ? '+' : ''}${totalPitchHz}Hz`;
     const rateStr = `${totalRatePct >= 0 ? '+' : ''}${totalRatePct}%`;
@@ -268,34 +294,45 @@ export class JpTtsServerEngine {
     voicevoxSpeakerId: number | null;
     speedScale: number;
     pitchOffset: number;
+    emotion?: AiriVoiceEmotion;
   }): Promise<{
     clip: CachedAudioClip;
     cached: boolean;
+    resolvedEmotion: AiriVoiceEmotion;
   }> {
     const cleanText = params.text.trim().slice(0, 140);
     const speed = Math.max(0.75, Math.min(1.25, Number(params.speedScale.toFixed(2))));
     const pitch = Math.max(-4, Math.min(6, Math.round(params.pitchOffset)));
+    const emotion: AiriVoiceEmotion =
+      params.emotion === 'happy' ||
+      params.emotion === 'alert' ||
+      params.emotion === 'whisper'
+        ? params.emotion
+        : 'normal';
 
     // 1. Try local VOICEVOX / AivisSpeech first when enabled ('auto' or 'voicevox')
+    //    Automatically shifts emotional style within the SAME selected character bank!
     if (params.engineMode === 'auto' || params.engineMode === 'voicevox') {
       const vv = await this.probeVoicevox(false);
       if (vv.available && vv.baseUrl) {
-        const chosenSpeaker =
-          (params.voicevoxSpeakerId !== null
-            ? vv.speakers.find((s) => s.id === params.voicevoxSpeakerId)
-            : null) ?? vv.speakers[0];
+        const chosenSpeaker = resolveVoicevoxStyleForEmotion(
+          vv.speakers,
+          params.voicevoxSpeakerId,
+          emotion
+        );
         if (chosenSpeaker) {
           const vvKey = this.buildCacheKey([
-            'vv_v1',
+            'vv_v2',
             vv.engineLabel ?? 'VOICEVOX',
             String(chosenSpeaker.id),
+            emotion,
             String(speed),
             String(pitch),
             cleanText,
           ]);
           const hit = this.readCache(vvKey, 'wav', 'voicevox', chosenSpeaker.displayName);
           if (hit) {
-            return { clip: hit, cached: true };
+            return { clip: hit, cached: true, resolvedEmotion: emotion };
           }
           try {
             const clip = await this.synthesizeVoicevox({
@@ -305,9 +342,10 @@ export class JpTtsServerEngine {
               text: cleanText,
               speedScale: speed,
               pitchOffset: pitch,
+              emotion,
             });
             this.writeCache(vvKey, 'wav', clip);
-            return { clip, cached: false };
+            return { clip, cached: false, resolvedEmotion: emotion };
           } catch {
             // Fall through cleanly to Free Neural Seiyuu if VOICEVOX closed mid-session
             this.probeCache = null;
@@ -321,9 +359,10 @@ export class JpTtsServerEngine {
       params.neuralPresetId in JP_NEURAL_PRESETS ? params.neuralPresetId : 'yuki_soft';
     const preset = JP_NEURAL_PRESETS[presetId];
     const neuralKey = this.buildCacheKey([
-      'neural_v1',
+      'neural_v2',
       preset.id,
       preset.edgeVoice,
+      emotion,
       String(speed),
       String(pitch),
       cleanText,
@@ -335,7 +374,7 @@ export class JpTtsServerEngine {
       `${preset.label} (${preset.jpLabel})`
     );
     if (hit) {
-      return { clip: hit, cached: true };
+      return { clip: hit, cached: true, resolvedEmotion: emotion };
     }
 
     const clip = await this.synthesizeNeural({
@@ -343,8 +382,9 @@ export class JpTtsServerEngine {
       text: cleanText,
       speedScale: speed,
       pitchOffset: pitch,
+      emotion,
     });
     this.writeCache(neuralKey, 'mp3', clip);
-    return { clip, cached: false };
+    return { clip, cached: false, resolvedEmotion: emotion };
   }
 }

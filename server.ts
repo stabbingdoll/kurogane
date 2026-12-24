@@ -30,6 +30,7 @@ import {
   type JpNeuralPresetId,
   type JpVoiceEngineMode,
 } from './src/engine/jpVoiceCatalog';
+import type { AiriVoiceEmotion } from './src/engine/airiVoiceDirector';
 import { JpTtsServerEngine } from './src/server/jpTtsServer';
 import {
   fetchR2ManifestServer,
@@ -869,13 +870,15 @@ async function startServer() {
     }
 
     // Track client cancellation so aborted browser requests stop immediately without poisoning cooldowns
+    // Track actual client disconnect via `res.on('close')` (NEVER `req.on('close')`,
+    // which in Node 18+/26 fires immediately once express.json() finishes reading the body!).
     const clientAbort = new AbortController();
     const onClientClose = () => {
       if (!res.writableEnded) {
         clientAbort.abort();
       }
     };
-    req.on('close', onClientClose);
+    res.on('close', onClientClose);
 
     try {
       const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
@@ -1043,9 +1046,9 @@ async function startServer() {
       for (const candidateModel of modelChain) {
         if (clientAbort.signal.aborted) break;
         const isPrimary = candidateModel === cfg.primaryModel;
-        const isDeepThinkingCandidate = modelSupportsThinkingConfig(candidateModel);
-        // Attempt 0 runs at MEDIUM thinking; if a minor guardrail check fails, attempt 1 retries fast at LOW thinking (~2s)
-        const maxAttemptsForModel = isPrimary || isDeepThinkingCandidate ? 2 : 1;
+        const isLiteCandidate = candidateModel.toLowerCase().includes('lite');
+        // Allow 2 attempts on ALL candidates so a minor guardrail repair succeeds fast (~0.8s on Lite, ~2s on LOW retry!)
+        const maxAttemptsForModel = 2;
         let retryNote: string | undefined;
 
         for (let attempt = 0; attempt < maxAttemptsForModel; attempt++) {
@@ -1130,8 +1133,14 @@ async function startServer() {
             }
             const failureKind = classifyGeminiError(err);
             lastFailureReason = failureKind;
-            // Immediately place ONLY this failing model on cooldown so subsequent hints skip straight to Flash Medium in 0ms!
-            AIRI_MODEL_ROUTER.markFailure(candidateModel, failureKind);
+            // Immediately place ONLY this failing model on cooldown so subsequent hints skip straight to healthy models in 0ms!
+            // Keep Lite emergency-net 503 cooldown brief (30s) so transient hiccups recover rapidly.
+            AIRI_MODEL_ROUTER.markFailure(
+              candidateModel,
+              failureKind,
+              Date.now(),
+              isLiteCandidate && failureKind === 'high_demand_503' ? 30_000 : undefined
+            );
             if (isPrimary && !primaryFailureReason) {
               primaryFailureReason = failureKind;
             }
@@ -1173,7 +1182,7 @@ async function startServer() {
         reason: 'sdk_init_error',
       });
     } finally {
-      req.off('close', onClientClose);
+      res.off('close', onClientClose);
     }
   };
 
@@ -1250,13 +1259,15 @@ async function startServer() {
       AIRI_METRICS.quotaBypassHits += 1;
     }
 
+    // Track actual client disconnect via `res.on('close')` (NEVER `req.on('close')`,
+    // which in Node 18+/26 fires immediately once express.json() finishes reading the body!).
     const clientAbort = new AbortController();
     const onClientClose = () => {
       if (!res.writableEnded) {
         clientAbort.abort();
       }
     };
-    req.on('close', onClientClose);
+    res.on('close', onClientClose);
 
     try {
       const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
@@ -1372,7 +1383,7 @@ async function startServer() {
       }
       res.json({ ok: false, fallback: true, model: cfg.primaryModel, reason: 'sdk_init_error' });
     } finally {
-      req.off('close', onClientClose);
+      res.off('close', onClientClose);
     }
   });
 
@@ -1430,21 +1441,28 @@ async function startServer() {
       typeof body.pitchOffset === 'number' && Number.isFinite(body.pitchOffset)
         ? Math.max(-4, Math.min(6, Math.round(body.pitchOffset)))
         : 0;
+    const rawEmotion = typeof body.emotion === 'string' ? body.emotion.trim() : 'normal';
+    const emotion: AiriVoiceEmotion =
+      rawEmotion === 'happy' || rawEmotion === 'alert' || rawEmotion === 'whisper'
+        ? rawEmotion
+        : 'normal';
 
     try {
-      const { clip, cached } = await jpTtsEngine.synthesize({
+      const { clip, cached, resolvedEmotion } = await jpTtsEngine.synthesize({
         text: rawText,
         engineMode,
         neuralPresetId,
         voicevoxSpeakerId,
         speedScale,
         pitchOffset,
+        emotion,
       });
       res.setHeader('Content-Type', clip.contentType);
       res.setHeader('Content-Length', String(clip.buffer.length));
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.setHeader('X-Kurogane-TTS-Engine', clip.engine);
       res.setHeader('X-Kurogane-TTS-Voice', encodeURIComponent(clip.voiceLabel));
+      res.setHeader('X-Kurogane-TTS-Emotion', resolvedEmotion);
       res.setHeader('X-Kurogane-TTS-Cache', cached ? 'HIT' : 'MISS');
       res.send(clip.buffer);
     } catch {

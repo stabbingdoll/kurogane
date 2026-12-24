@@ -13,6 +13,8 @@ import {
   MessageCircle,
   Shirt,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   AIRI_ARCHETYPE_LABELS,
@@ -25,6 +27,16 @@ import {
   AiriSpeechPacket,
   getAiriSpriteUrl,
 } from '../../engine/airiFormula';
+import {
+  AIRI_AUTO_VOICE_CHANGE_EVENT,
+  AIRI_MOOD_VOICE_MAP,
+  type AiriVoiceEmotion,
+  getAiriMoodVoiceEmotion,
+  loadAiriAutoVoiceEnabled,
+  pickAiriPoseVoiceLine,
+  sanitizeJpLeadForSpeech,
+  saveAiriAutoVoiceEnabled,
+} from '../../engine/airiVoiceDirector';
 import {
   AIRI_SHOP_ACTIONS,
   type AiriShopActionId,
@@ -42,13 +54,20 @@ import {
 import { useColorMode } from '../../engine/colorMode';
 import { playSound } from '../../engine/soundEngine';
 import { AiriMoodId, AiriOutfitId, SavedAiriNote } from '../../types/kanji';
+import {
+  getJapaneseSpeechLiveState,
+  type JapaneseSpeechLiveState,
+  speakAiriVoice,
+  stopJapaneseSpeech,
+  subscribeJapaneseSpeechState,
+} from '../../utils/japaneseSpeech';
 import GlowingEffect from './GlowingEffect';
 import { LumenIcon } from './LumenIcon';
 
 /**
  * Highlights inline Japanese kanji/kana runs cleanly (e.g. 「内」, 「金属」, うわさ)
- * with tight baseline alignment and subtle contrast chips so punctuation never drifts
- * or creates awkward vertical gaps when the Kanji Size Boost slider is active.
+ * AND makes every Japanese kanji/word chip interactive — tap any kanji or word Ai.ri mentions
+ * to hear her pronounce it aloud in her active voicebank!
  */
 export function renderWithBoostedKanji(text: string): ReactNode {
   const parts = text.split(/(「[^」]+」|[\u3040-\u30ff\u4e00-\u9faf\u3400-\u4dbf]+)/g);
@@ -58,18 +77,60 @@ export function renderWithBoostedKanji(text: string): ReactNode {
     if (!isJp) return part;
     const isBracketed = part.startsWith('「') && part.endsWith('」');
     const inner = isBracketed ? part.slice(1, -1) : part;
+
+    // Keep masked cloze slots like 「あん + [ ? ]」 or partial onset hints like 「し…」 styled
+    // cleanly WITHOUT a speaker icon so learners don't click incomplete fragments for audio!
+    const isIncompleteFragment =
+      inner.includes('[ ? ]') || inner.includes('?') || inner.includes('…');
+    if (isIncompleteFragment) {
+      return (
+        <span
+          key={i}
+          lang="ja"
+          className="kurogane-inline-jp inline-flex items-center font-[var(--font-jp)] font-semibold text-white align-baseline leading-tight mx-[1px] px-1.5 py-[1px] rounded-[5px] bg-white/[0.06] border border-white/[0.10]"
+        >
+          {inner}
+        </span>
+      );
+    }
+
+    // Peek ahead for an immediate parenthetical reading like 「案内」 (あんない, ...)
+    // so tapping the kanji word speaks its exact verified reading!
+    let speakTarget = inner;
+    const nextSeg = parts[i + 1] ?? '';
+    const nextNextSeg = parts[i + 2] ?? '';
+    if (
+      isBracketed &&
+      /^\s*\(\s*$/.test(nextSeg) &&
+      /^[\u3040-\u30ffー・]+$/.test(nextNextSeg.trim())
+    ) {
+      speakTarget = nextNextSeg.trim().split('・')[0] || inner;
+    }
+
     return (
-      <span
+      <button
         key={i}
+        type="button"
+        data-testid="airi-speak-jp-chip"
+        data-speak-text={speakTarget}
+        data-sfx="custom"
         lang="ja"
-        className={`kurogane-inline-jp inline-block font-[var(--font-jp)] font-semibold text-white align-baseline leading-tight ${
+        title={`Click to hear Ai.ri pronounce 「${inner}」`}
+        onClick={(e) => {
+          e.stopPropagation();
+          speakAiriVoice(speakTarget, { emotion: 'normal', force: true });
+        }}
+        className={`kurogane-inline-jp group inline-flex items-center gap-0.5 font-[var(--font-jp)] font-semibold text-white align-baseline leading-tight transition-colors cursor-pointer ${
           isBracketed
-            ? 'mx-[1px] px-1.5 py-[1px] rounded-[5px] bg-white/[0.08] border border-white/[0.12]'
-            : 'mx-[1px]'
+            ? 'mx-[1px] px-1.5 py-[1px] rounded-[5px] bg-white/[0.08] hover:bg-[#38bdf8]/22 border border-white/[0.12] hover:border-[#38bdf8]/55 hover:text-[#e0f2fe]'
+            : 'mx-[1px] rounded-[4px] px-0.5 hover:bg-[#38bdf8]/18 hover:text-[#bae6fd]'
         }`}
       >
-        {inner}
-      </span>
+        <span>{inner}</span>
+        {isBracketed && (
+          <Volume2 className="w-2.5 h-2.5 text-[#7dd3fc] opacity-60 group-hover:opacity-100 shrink-0 transition-opacity" />
+        )}
+      </button>
     );
   });
 }
@@ -84,6 +145,8 @@ export interface AiriCoachingNoteItem {
 export interface AiriBoughtHintEntry {
   id: string;
   actionId?: AiriShopActionId;
+  /** Exact remaining target (meaning or hiragana) this hint focused on, preventing duplicate repeats */
+  focusTarget?: string;
   badgeLabel: string;
   text: string;
   speech?: AiriSpeechPacket;
@@ -189,15 +252,27 @@ export function AiriBoughtHintsTray({
 
               <div className="flex items-center gap-1.5">
                 {entry.compoundChip && (
-                  <span
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-white/[0.06] border border-white/[0.10] text-[11px] font-[var(--font-jp)] text-white"
+                  <button
+                    type="button"
+                    data-testid="airi-speak-compound-chip"
+                    data-sfx="custom"
+                    title={`Hear Ai.ri pronounce 「${entry.compoundChip.word}」`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      speakAiriVoice(entry.compoundChip!.reading || entry.compoundChip!.word, {
+                        emotion: 'normal',
+                        force: true,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-white/[0.06] hover:bg-[#38bdf8]/20 border border-white/[0.10] hover:border-[#38bdf8]/50 text-[11px] font-[var(--font-jp)] text-white transition-colors cursor-pointer"
                     lang="ja"
                   >
+                    <Volume2 className="w-2.5 h-2.5 text-[#7dd3fc] shrink-0" />
                     <span className="font-semibold">{entry.compoundChip.word}</span>
                     {entry.compoundChip.reading && (
                       <span className="text-[#7dd3fc] text-[10px]">{entry.compoundChip.reading}</span>
                     )}
-                  </span>
+                  </button>
                 )}
                 {onToggleSaveNote && kanjiChar && (entry.isGeminiDeep || entry.actionId === 'scene_clue' || entry.actionId === 'word_sound') && (() => {
                   const isSaved = savedNotes.some(
@@ -413,10 +488,30 @@ export function AiriCompanion({
   const [manualMood, setManualMood] = useState<AiriMoodId | null>(null);
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [poseDrawerOpen, setPoseDrawerOpen] = useState(false);
+  const [poseClickSeed, setPoseClickSeed] = useState(0);
+  const [autoVoiceOn, setAutoVoiceOn] = useState<boolean>(() => loadAiriAutoVoiceEnabled());
+  const [liveSpeech, setLiveSpeech] = useState<JapaneseSpeechLiveState>(() =>
+    getJapaneseSpeechLiveState()
+  );
+
+  useEffect(() => {
+    const unsub = subscribeJapaneseSpeechState((st) => setLiveSpeech(st));
+    const onVoiceToggle = (ev: Event) => {
+      const next = (ev as CustomEvent<boolean>).detail;
+      if (typeof next === 'boolean') setAutoVoiceOn(next);
+    };
+    window.addEventListener(AIRI_AUTO_VOICE_CHANGE_EVENT, onVoiceToggle);
+    return () => {
+      unsub();
+      window.removeEventListener(AIRI_AUTO_VOICE_CHANGE_EVENT, onVoiceToggle);
+    };
+  }, []);
 
   // Drive thinking strictly from `thinking?.active` so an unrelated offline click
   // can NEVER leave a stale ghost thinking box behind when `thinking` is null.
   const isThinking = Boolean(thinking?.active);
+  const isSpeaking = liveSpeech.active;
+  const speakingEmotion: AiriVoiceEmotion = liveSpeech.emotion;
   const activeMood: AiriMoodId =
     manualMood ?? (isThinking ? 'neural_sync' : speech?.mood ?? 'idle_deadpan');
   const moodMeta = AIRI_MOOD_META[activeMood];
@@ -425,6 +520,7 @@ export function AiriCompanion({
   const spriteUrl = getAiriSpriteUrl(outfit, activeMood);
   const showHoloRing =
     isThinking ||
+    isSpeaking ||
     activeMood === 'neural_sync' ||
     activeMood === 'aura_focus' ||
     activeMood === 'crucible_stance' ||
@@ -433,6 +529,15 @@ export function AiriCompanion({
     activeMood === 'explain_holo' ||
     activeMood === 'sparkle_surge' ||
     activeMood === 'tactical_alert';
+
+  const speakingAnimClass =
+    speakingEmotion === 'happy'
+      ? 'airi-anim-speaking-happy'
+      : speakingEmotion === 'alert'
+        ? 'airi-anim-speaking-alert'
+        : speakingEmotion === 'whisper'
+          ? 'airi-anim-speaking-whisper'
+          : 'airi-anim-speaking';
 
   const primaryLabel = formatAiriModelLabel(engineMeta?.primaryModel);
   const activeLabel = formatAiriModelLabel(engineMeta?.activeModel || engineMeta?.primaryModel);
@@ -615,9 +720,64 @@ export function AiriCompanion({
               </span>
             </span>
           )}
+
+          {/* Live / Most Recent VOICEVOX or Neural Voice Style Tag */}
+          {liveSpeech.lastVoiceLabel && (
+            <span
+              data-testid="airi-active-voice-tag"
+              data-voice-engine={liveSpeech.lastEngine ?? 'neural'}
+              data-voice-emotion={liveSpeech.lastEmotion ?? 'normal'}
+              title={`Last spoken voice (${(liveSpeech.lastEngine ?? 'neural').toUpperCase()} · ${liveSpeech.lastEmotion ?? 'normal'}): ${liveSpeech.lastVoiceLabel}`}
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9.5px] font-[var(--font-jp)] border shrink-0 transition-all ${
+                liveSpeech.lastEmotion === 'happy'
+                  ? 'bg-[#10b981]/14 border-[#34d399]/40 text-[#a7f3d0]'
+                  : liveSpeech.lastEmotion === 'alert'
+                    ? 'bg-[#fb7185]/14 border-[#fb7185]/45 text-[#fecdd3]'
+                    : liveSpeech.lastEmotion === 'whisper'
+                      ? 'bg-[#a855f7]/14 border-[#c4b5fd]/40 text-[#e9d5ff]'
+                      : 'bg-[#f472b6]/12 border-[#f472b6]/38 text-[#fbcfe8]'
+              }`}
+              lang="ja"
+            >
+              <Volume2 className={`w-2.5 h-2.5 shrink-0 ${isSpeaking ? 'animate-pulse' : 'opacity-80'}`} />
+              <span className="max-w-[180px] truncate">{liveSpeech.lastVoiceLabel}</span>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid="airi-voice-toggle"
+            data-sfx="custom"
+            aria-pressed={autoVoiceOn}
+            title={
+              autoVoiceOn
+                ? 'Ai.ri auto-voice is ON (speaks choices, hint quips & mood reactions). Click to mute.'
+                : 'Ai.ri auto-voice is muted (you can still click any kanji or pose to hear her). Click to enable.'
+            }
+            onClick={() => {
+              const next = !autoVoiceOn;
+              setAutoVoiceOn(next);
+              saveAiriAutoVoiceEnabled(next);
+              if (!next) {
+                stopJapaneseSpeech();
+              } else {
+                speakAiriVoice('音声オン。準備できてるよ。', { emotion: 'normal', force: true });
+              }
+            }}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-[7px] border text-[10px] font-mono transition-colors cursor-pointer ${
+              autoVoiceOn
+                ? isSpeaking
+                  ? 'bg-[#38bdf8]/22 border-[#38bdf8]/60 text-[#bae6fd]'
+                  : 'bg-[#38bdf8]/12 hover:bg-[#38bdf8]/20 border-[#38bdf8]/35 text-[#7dd3fc]'
+                : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.10] text-[#7c869b] hover:text-white'
+            }`}
+          >
+            {autoVoiceOn ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
+            <span>{autoVoiceOn ? 'Voice' : 'Muted'}</span>
+          </button>
+
           <button
             type="button"
             data-testid="airi-wardrobe-toggle"
@@ -737,11 +897,17 @@ export function AiriCompanion({
               data-testid="airi-chibi-img"
               data-reaction-nonce={reactionNonce}
               data-airi-thinking={isThinking ? 'true' : 'false'}
+              data-airi-speaking={isSpeaking ? 'true' : 'false'}
+              data-airi-voice-emotion={isSpeaking ? speakingEmotion : 'idle'}
               className={`relative z-10 w-full h-full object-contain pointer-events-none ${
-                isThinking ? 'airi-anim-thinking-live' : moodMeta.animClass
+                isSpeaking
+                  ? speakingAnimClass
+                  : isThinking
+                    ? 'airi-anim-thinking-live'
+                    : moodMeta.animClass
               }`}
               style={
-                isThinking
+                isThinking || isSpeaking
                   ? undefined
                   : {
                       filter:
@@ -750,7 +916,91 @@ export function AiriCompanion({
               }
             />
 
-            {isThinking ? (
+            {isSpeaking ? (
+              <div
+                data-testid="airi-speaking-wave"
+                data-emotion={speakingEmotion}
+                aria-live="polite"
+                className="pointer-events-none absolute z-20 -top-2 -right-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#07111e]/94 border shadow-[0_6px_18px_-6px_rgba(56,189,248,0.65)]"
+                style={{
+                  borderColor:
+                    speakingEmotion === 'happy'
+                      ? 'rgba(104, 230, 176, 0.65)'
+                      : speakingEmotion === 'alert'
+                        ? 'rgba(251, 113, 133, 0.65)'
+                        : speakingEmotion === 'whisper'
+                          ? 'rgba(196, 181, 253, 0.65)'
+                          : 'rgba(56, 189, 248, 0.65)',
+                }}
+              >
+                <span className="inline-flex items-end gap-[2px] h-3.5" aria-hidden="true">
+                  <span
+                    className="airi-voice-eq-bar"
+                    style={{
+                      backgroundColor:
+                        speakingEmotion === 'happy'
+                          ? '#68e6b0'
+                          : speakingEmotion === 'alert'
+                            ? '#fb7185'
+                            : speakingEmotion === 'whisper'
+                              ? '#c4b5fd'
+                              : '#7dd3fc',
+                    }}
+                  />
+                  <span
+                    className="airi-voice-eq-bar"
+                    style={{
+                      backgroundColor:
+                        speakingEmotion === 'happy'
+                          ? '#f5d076'
+                          : speakingEmotion === 'alert'
+                            ? '#fbbf24'
+                            : speakingEmotion === 'whisper'
+                              ? '#a78bfa'
+                              : '#38bdf8',
+                    }}
+                  />
+                  <span
+                    className="airi-voice-eq-bar"
+                    style={{
+                      backgroundColor:
+                        speakingEmotion === 'happy'
+                          ? '#68e6b0'
+                          : speakingEmotion === 'alert'
+                            ? '#fb7185'
+                            : speakingEmotion === 'whisper'
+                              ? '#c4b5fd'
+                              : '#7dd3fc',
+                    }}
+                  />
+                  <span
+                    className="airi-voice-eq-bar"
+                    style={{
+                      backgroundColor:
+                        speakingEmotion === 'happy'
+                          ? '#f5d076'
+                          : speakingEmotion === 'alert'
+                            ? '#fbbf24'
+                            : speakingEmotion === 'whisper'
+                              ? '#a78bfa'
+                              : '#38bdf8',
+                    }}
+                  />
+                </span>
+                <span
+                  className="font-[var(--font-jp)] text-[10px] font-semibold tracking-wide text-white"
+                  lang="ja"
+                >
+                  {speakingEmotion === 'happy'
+                    ? '楽々'
+                    : speakingEmotion === 'alert'
+                      ? '警戒'
+                      : speakingEmotion === 'whisper'
+                        ? '内緒話'
+                        : '発話'}
+                </span>
+              </div>
+            ) : isThinking ? (
               <div
                 data-testid="airi-thinking-bubble"
                 aria-live="polite"
@@ -889,15 +1139,28 @@ export function AiriCompanion({
             ) : speech ? (
               /* Inner Speech Content keyed on reactionNonce -> subtle fade pulse while chibi NEVER flickers! */
               <div key={reactionNonce} className="space-y-2 animate-fade-up">
-                {/* JP Mother-Baseline Line */}
-                <div
+                {/* JP Mother-Baseline Line (clickable to replay in matching mood emotion!) */}
+                <button
+                  type="button"
                   data-testid="airi-jp-lead"
-                  className="font-[var(--font-jp)] text-xs sm:text-[13px] font-semibold leading-snug"
+                  data-sfx="custom"
+                  title="Click to hear Ai.ri speak this line"
+                  onClick={() => {
+                    const clean = sanitizeJpLeadForSpeech(speech.jpLead);
+                    if (clean) {
+                      speakAiriVoice(clean, {
+                        emotion: getAiriMoodVoiceEmotion(speech.mood),
+                        force: true,
+                      });
+                    }
+                  }}
+                  className="group inline-flex items-center gap-1.5 text-left font-[var(--font-jp)] text-xs sm:text-[13px] font-semibold leading-snug hover:brightness-125 transition-all cursor-pointer"
                   style={{ color: moodMeta.accentHex }}
                   lang="ja"
                 >
-                  {speech.jpLead}
-                </div>
+                  <span>{speech.jpLead}</span>
+                  <Volume2 className="w-3 h-3 opacity-55 group-hover:opacity-100 shrink-0 transition-opacity" />
+                </button>
 
                 {/* Scannable EN Dialogue (clean baseline-aligned inline kanji!) */}
                 <p
@@ -927,18 +1190,29 @@ export function AiriCompanion({
                   </div>
                 )}
 
-                {/* Highlighted Compound Word Pill */}
+                {/* Highlighted Compound Word Pill (clickable to hear Ai.ri pronounce!) */}
                 {speech.compoundChip && (
                   <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
-                    <span
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#38bdf8]/10 border border-[#38bdf8]/30 text-xs font-[var(--font-jp)] text-white"
+                    <button
+                      type="button"
+                      data-testid="airi-speak-compound-chip"
+                      data-sfx="custom"
+                      title={`Click to hear Ai.ri pronounce 「${speech.compoundChip.word}」`}
+                      onClick={() =>
+                        speakAiriVoice(speech.compoundChip!.reading || speech.compoundChip!.word, {
+                          emotion: 'normal',
+                          force: true,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#38bdf8]/10 hover:bg-[#38bdf8]/22 border border-[#38bdf8]/30 hover:border-[#38bdf8]/60 text-xs font-[var(--font-jp)] text-white transition-colors cursor-pointer"
                       lang="ja"
                     >
+                      <Volume2 className="w-3 h-3 text-[#7dd3fc] shrink-0" />
                       <span className="font-semibold">{speech.compoundChip.word}</span>
                       {speech.compoundChip.reading && (
                         <span className="text-[11px] text-[#7dd3fc]">{speech.compoundChip.reading}</span>
                       )}
-                    </span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -1343,7 +1617,7 @@ export function AiriCompanion({
           className="pt-2 border-t border-white/[0.08] space-y-1.5 animate-fade-up"
         >
           <div className="flex items-center justify-between text-[10px] font-mono text-[#8994a9]">
-            <span>Expression Preview ({outfitMeta.name})</span>
+            <span>Expression &amp; Voice Preview ({outfitMeta.name}) · Tap any pose to hear mood TTS</span>
             {manualMood && (
               <button
                 type="button"
@@ -1357,18 +1631,24 @@ export function AiriCompanion({
           <div className="flex flex-wrap gap-1">
             {AIRI_MOOD_ORDER.map((m) => {
               const info = AIRI_MOOD_META[m];
+              const voiceProfile = AIRI_MOOD_VOICE_MAP[m];
               const active = activeMood === m;
               return (
                 <button
                   key={m}
                   type="button"
                   data-testid={`airi-pose-${m}`}
+                  data-voice-emotion={voiceProfile.emotion}
                   data-sfx="custom"
+                  title={`${info.jpLabel} · Voice mood: ${voiceProfile.styleLabelJp} (click to pose & speak)`}
                   onClick={() => {
-                    playSound('uiClick');
+                    const nextSeed = poseClickSeed + 1;
+                    setPoseClickSeed(nextSeed);
                     setManualMood(m);
+                    const sample = pickAiriPoseVoiceLine(m, nextSeed);
+                    speakAiriVoice(sample.text, { emotion: sample.emotion, force: true });
                   }}
-                  className={`px-2 py-0.5 rounded-[6px] text-[10px] font-[var(--font-jp)] transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] text-[10px] font-[var(--font-jp)] transition-colors cursor-pointer ${
                     active
                       ? 'bg-white/15 text-white font-semibold'
                       : 'bg-white/[0.04] text-[#8f99ad] hover:text-white hover:bg-white/[0.09]'
@@ -1376,7 +1656,21 @@ export function AiriCompanion({
                   style={active ? { color: info.accentHex } : undefined}
                   lang="ja"
                 >
-                  {info.shortLabel}
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{
+                      backgroundColor:
+                        voiceProfile.emotion === 'happy'
+                          ? '#68e6b0'
+                          : voiceProfile.emotion === 'alert'
+                            ? '#fb7185'
+                            : voiceProfile.emotion === 'whisper'
+                              ? '#c4b5fd'
+                              : '#7dd3fc',
+                    }}
+                  />
+                  <span>{info.shortLabel}</span>
                 </button>
               );
             })}

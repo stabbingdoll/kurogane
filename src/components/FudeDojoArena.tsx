@@ -63,7 +63,11 @@ import {
   RoundResultItem,
   StageNumber,
 } from '../types/kanji';
-import { isJapaneseSpeechSupported, speakJapanese } from '../utils/japaneseSpeech';
+import { isJapaneseSpeechSupported, speakAiriVoice, speakJapanese } from '../utils/japaneseSpeech';
+import {
+  getAiriMoodVoiceEmotion,
+  sanitizeJpLeadForSpeech,
+} from '../engine/airiVoiceDirector';
 import {
   StrokeCompletionSummary,
   StrokeEventFeedback,
@@ -216,10 +220,21 @@ export function FudeDojoArena({
 
   const cardTuning = useMemo(() => loadAura2CardTuning(), []);
 
-  const pushAiri = useCallback((packet: AiriSpeechPacket) => {
-    setAiriSpeech(packet);
-    setAiriNonce((n) => n + 1);
-  }, []);
+  const pushAiri = useCallback(
+    (packet: AiriSpeechPacket, opts?: { skipVoice?: boolean }) => {
+      setAiriSpeech(packet);
+      setAiriNonce((n) => n + 1);
+      if (!opts?.skipVoice) {
+        const cleanLead = sanitizeJpLeadForSpeech(packet.jpLead);
+        if (cleanLead) {
+          speakAiriVoice(cleanLead, {
+            emotion: getAiriMoodVoiceEmotion(packet.mood),
+          });
+        }
+      }
+    },
+    []
+  );
 
   // Pool filtered by stage & optional Sub-Chapter Act
   const stageKanjiAll = KANJI_BY_STAGE[stage];
@@ -1843,14 +1858,17 @@ export function FudeDojoArena({
                   setSessionXp((x) => x + res.xpAwarded);
                 }
                 if (res.target && res.isFirstForTarget) {
-                  pushAiri({
-                    mood: 'quiet_approve',
-                    archetype: 'mashiro',
-                    tag: `Voice Link · ${res.target.kana}`,
-                    contextClass: 'steady_climb',
-                    jpLead: '……音も繋げたね。',
-                    enBody: `Linked 「${currentKanji.char}」 to ${res.target.kana} (${res.target.romaji}). Writing the strokes and typing the sound together locks both sides into memory.`,
-                  });
+                  pushAiri(
+                    {
+                      mood: 'quiet_approve',
+                      archetype: 'mashiro',
+                      tag: `Voice Link · ${res.target.kana}`,
+                      contextClass: 'steady_climb',
+                      jpLead: '……音も繋げたね。',
+                      enBody: `Linked 「${currentKanji.char}」 to ${res.target.kana} (${res.target.romaji}). Writing the strokes and typing the sound together locks both sides into memory.`,
+                    },
+                    { skipVoice: true }
+                  );
                 }
               }}
             />

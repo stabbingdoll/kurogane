@@ -17,6 +17,11 @@ import {
 import { ALL_KANJI } from '../data/kanjiCatalog';
 import { getUnifiedReadings } from '../data/sentenceEngine';
 import { type AiriSpeechPacket } from '../engine/airiFormula';
+import {
+  getAiriMoodVoiceEmotion,
+  sanitizeJpLeadForSpeech,
+} from '../engine/airiVoiceDirector';
+import { speakAiriVoice } from '../utils/japaneseSpeech';
 import { POS_TAG_META, summarizeTargetPosTags } from '../engine/airi/airiTacticalEconomy';
 import { useColorMode } from '../engine/colorMode';
 import {
@@ -145,6 +150,12 @@ export function SpecializedLessonArena({
   const pushAiri = useCallback((packet: AiriSpeechPacket) => {
     setAiriSpeech(packet);
     setAiriNonce((n) => n + 1);
+    const cleanLead = sanitizeJpLeadForSpeech(packet.jpLead);
+    if (cleanLead) {
+      speakAiriVoice(cleanLead, {
+        emotion: getAiriMoodVoiceEmotion(packet.mood),
+      });
+    }
   }, []);
 
   // Sprint state

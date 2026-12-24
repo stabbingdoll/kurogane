@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Sparkles,
   Target,
+  Volume2,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -19,6 +20,15 @@ import {
   AIRI_MOOD_META,
   getAiriSpriteUrl,
 } from '../engine/airiFormula';
+import {
+  buildAiriRoundCompleteSpokenLine,
+  sanitizeJpLeadForSpeech,
+} from '../engine/airiVoiceDirector';
+import {
+  getJapaneseSpeechLiveState,
+  speakAiriVoice,
+  subscribeJapaneseSpeechState,
+} from '../utils/japaneseSpeech';
 import {
   CRUCIBLE_BADGES,
   type CrucibleBadgeId,
@@ -130,10 +140,79 @@ export function RoundSummary({
   const rankInfo = getMasteryRank(totalXp);
   const gradeReport = computeMode1SessionGrade(results);
   const cardTuning = useMemo(() => loadAura2CardTuning(), []);
+  const [liveSpeech, setLiveSpeech] = useState(() => getJapaneseSpeechLiveState());
+  const spokeRoundRef = useRef(false);
+
+  useEffect(() => {
+    return subscribeJapaneseSpeechState(setLiveSpeech);
+  }, []);
 
   useEffect(() => {
     playGradeSound(gradeReport.grade);
   }, [gradeReport.grade]);
+
+  // Speak Ai.ri's end-of-round voice debrief once when the summary screen opens!
+  useEffect(() => {
+    if (spokeRoundRef.current || results.length === 0) return;
+    spokeRoundRef.current = true;
+    const hour = new Date().getHours();
+    const isLateNight = hour >= 23 || hour < 5;
+    const spoken = buildAiriRoundCompleteSpokenLine({
+      grade: gradeReport.grade,
+      lostCount: gradeReport.lostCount,
+      totalCards: results.length,
+      survivalMode: survivalMeta?.survivalMode,
+      survivalCleared: survivalMeta?.survivalCleared,
+      isLateNight,
+    });
+    const timer = window.setTimeout(() => {
+      speakAiriVoice(spoken.text, { emotion: spoken.emotion });
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    gradeReport.grade,
+    gradeReport.lostCount,
+    results.length,
+    survivalMeta?.survivalMode,
+    survivalMeta?.survivalCleared,
+  ]);
+
+  const summarySpeakingAnimClass = liveSpeech.active
+    ? liveSpeech.emotion === 'happy'
+      ? 'airi-anim-speaking-happy'
+      : liveSpeech.emotion === 'alert'
+        ? 'airi-anim-speaking-alert'
+        : liveSpeech.emotion === 'whisper'
+          ? 'airi-anim-speaking-whisper'
+          : 'airi-anim-speaking-normal'
+    : null;
+
+  const renderSummaryVoiceTag = () => {
+    if (!liveSpeech.lastVoiceLabel) return null;
+    return (
+      <span
+        data-testid="summary-airi-voice-tag"
+        data-voice-engine={liveSpeech.lastEngine ?? 'neural'}
+        data-voice-emotion={liveSpeech.lastEmotion ?? 'normal'}
+        title={`Last spoken voice (${(liveSpeech.lastEngine ?? 'neural').toUpperCase()} · ${liveSpeech.lastEmotion ?? 'normal'}): ${liveSpeech.lastVoiceLabel}`}
+        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9.5px] font-[var(--font-jp)] border shrink-0 transition-all ${
+          liveSpeech.lastEmotion === 'happy'
+            ? 'bg-[#10b981]/14 border-[#34d399]/40 text-[#a7f3d0]'
+            : liveSpeech.lastEmotion === 'alert'
+              ? 'bg-[#fb7185]/14 border-[#fb7185]/45 text-[#fecdd3]'
+              : liveSpeech.lastEmotion === 'whisper'
+                ? 'bg-[#a855f7]/14 border-[#c4b5fd]/40 text-[#e9d5ff]'
+                : 'bg-[#f472b6]/12 border-[#f472b6]/38 text-[#fbcfe8]'
+        }`}
+        lang="ja"
+      >
+        <Volume2 className={`w-2.5 h-2.5 shrink-0 ${liveSpeech.active ? 'animate-pulse' : 'opacity-80'}`} />
+        <span className="max-w-[185px] truncate">{liveSpeech.lastVoiceLabel}</span>
+      </span>
+    );
+  };
 
   const acquaintedNow = results.filter((r) => isKanjiAcquainted(progressMap[r.kanji.char])).length;
   const mode3ReadyNow = results.filter((r) => isKanjiMode3Eligible(progressMap[r.kanji.char])).length;
@@ -195,6 +274,7 @@ export function RoundSummary({
                 <span>{isSpecialized ? 'Adaptive Rescue' : stageMeta.title}</span>
                 <span aria-hidden="true">·</span>
                 <span>{MODE_TITLES[mode]}</span>
+                {!airiDebrief && renderSummaryVoiceTag()}
               </div>
               <h1 className="font-[var(--font-display)] text-2xl sm:text-3xl font-semibold text-white">
                 {isSpecialized ? 'Redemption Crucible Complete' : gradeReport.gradeLabel}
@@ -405,7 +485,9 @@ export function RoundSummary({
                 <img
                   src={getAiriSpriteUrl(airiDebrief.outfitId ?? airiOutfit, airiDebrief.mood)}
                   alt="Ai.ri session debrief chibi"
-                  className={`relative z-10 w-full h-full object-contain ${AIRI_MOOD_META[airiDebrief.mood].animClass}`}
+                  className={`relative z-10 w-full h-full object-contain ${
+                    summarySpeakingAnimClass ?? AIRI_MOOD_META[airiDebrief.mood].animClass
+                  }`}
                 />
               </div>
               <div className="min-w-0 flex-1 text-center sm:text-left space-y-1">
@@ -431,14 +513,28 @@ export function RoundSummary({
                   >
                     {AIRI_ARCHETYPE_LABELS[airiDebrief.archetype].name}
                   </span>
+                  {renderSummaryVoiceTag()}
                 </div>
-                <div
-                  className="font-[var(--font-jp)] text-sm font-semibold"
+                <button
+                  type="button"
+                  data-testid="summary-airi-replay-voice"
+                  onClick={() => {
+                    const cleanLead = sanitizeJpLeadForSpeech(airiDebrief.jpLead);
+                    if (cleanLead) {
+                      speakAiriVoice(cleanLead, {
+                        emotion: gradeReport.lostCount === 0 ? 'happy' : 'normal',
+                        force: true,
+                      });
+                    }
+                  }}
+                  title="Tap to hear Ai.ri speak this closing line again"
+                  className="group inline-flex items-center gap-1.5 font-[var(--font-jp)] text-sm font-semibold hover:brightness-115 transition-all cursor-pointer"
                   style={{ color: AIRI_MOOD_META[airiDebrief.mood].accentHex }}
                   lang="ja"
                 >
-                  {airiDebrief.jpLead}
-                </div>
+                  <span>{airiDebrief.jpLead}</span>
+                  <Volume2 className="w-3.5 h-3.5 opacity-65 group-hover:opacity-100 shrink-0" />
+                </button>
                 <p className="text-xs sm:text-sm text-[#d7dfec] leading-relaxed">
                   {airiDebrief.enBody}
                 </p>

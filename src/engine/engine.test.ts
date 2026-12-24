@@ -31,6 +31,18 @@ import {
   rankVoicevoxSpeakers,
 } from './jpVoiceCatalog';
 import {
+  AIRI_MOOD_VOICE_MAP,
+  buildAiriChoiceSpokenLine,
+  buildAiriForgeSpokenLine,
+  buildAiriGiveUpSpokenLine,
+  buildAiriRoundCompleteSpokenLine,
+  buildAiriSpecialCardOpenVoiceLine,
+  pickAiriPoseVoiceLine,
+  pickAiriShopBuyVoiceLine,
+  resolveVoicevoxStyleForEmotion,
+} from './airiVoiceDirector';
+import { AIRI_MOOD_ORDER } from './airiFormula';
+import {
   findAtomicBlankCompoundIndices,
   resolveBetaTokenDisplay,
   resolveChibiMood,
@@ -3254,6 +3266,7 @@ test('Ai.ri Per-Model Quota Circuit-Breaker skips exhausted Hydrogen in 0ms and 
     'gemini-3.8-flash',
     'gemini-3.5-flash',
     'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
   ]);
 
   // 2. Hydrogen hits 429 RESOURCE_EXHAUSTED -> 15 min cooldown; next hint skips Hydrogen in 0ms straight to Flash 3.8 MEDIUM!
@@ -3275,6 +3288,7 @@ test('Ai.ri Per-Model Quota Circuit-Breaker skips exhausted Hydrogen in 0ms and 
     'gemini-3.8-flash',
     'gemini-3.5-flash',
     'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
   ]);
   assert.equal(
     resolveCandidateThinkingLevel({
@@ -3352,6 +3366,7 @@ test('Ai.ri Per-Model Quota Circuit-Breaker skips exhausted Hydrogen in 0ms and 
 
   // 5. If ALL models are cooled down, never deadlock: probes the earliest-expiring non-404 model
   router.markFailure('gemini-3.5-flash-lite', 'api_error', t0 + 6000);
+  router.markFailure('gemini-3.1-flash-lite', 'api_error', t0 + 6500);
   const allBlocked = router.resolvePlan(
     DEFAULT_AIRI_GEMINI_MODEL,
     DEFAULT_AIRI_DEEP_FALLBACK_MODELS,
@@ -3522,6 +3537,335 @@ test('Japanese Anime/Vocaloid Voice Catalog configures Yuki Soft default and ran
   assert.equal(ranked[3].badge, 'Ai.ri Kuudere');
   assert.equal(ranked[5].characterName, '小夜/SAYO');
   assert.equal(ranked[ranked.length - 1].characterName, '青山龍星');
+});
+
+test('Ai.ri Mood-Synced Voice Director routes same-character VOICEVOX styles across all 19 poses, shop hints, and choices', () => {
+  const nurseSpeakers = rankVoicevoxSpeakers([
+    {
+      name: 'ナースロボ＿タイプＴ',
+      styles: [
+        { id: 47, name: 'ノーマル' },
+        { id: 48, name: '楽々' },
+        { id: 49, name: '恐怖' },
+        { id: 50, name: '内緒話' },
+      ],
+    },
+    {
+      name: '猫使ビィ',
+      styles: [
+        { id: 58, name: 'ノーマル' },
+        { id: 59, name: 'おちつき' },
+      ],
+    },
+  ]);
+
+  // Same-character routing strictly stays on ナースロボ＿タイプＴ and picks the exact style!
+  assert.equal(resolveVoicevoxStyleForEmotion(nurseSpeakers, 47, 'normal')?.id, 47);
+  assert.equal(resolveVoicevoxStyleForEmotion(nurseSpeakers, 47, 'happy')?.id, 48);
+  assert.equal(resolveVoicevoxStyleForEmotion(nurseSpeakers, 47, 'alert')?.id, 49);
+  assert.equal(resolveVoicevoxStyleForEmotion(nurseSpeakers, 47, 'whisper')?.id, 50);
+  // Even if user picked 楽々 (48) as base, whisper still routes to 内緒話 (50) on the SAME character!
+  assert.equal(resolveVoicevoxStyleForEmotion(nurseSpeakers, 48, 'whisper')?.id, 50);
+  assert.equal(resolveVoicevoxStyleForEmotion(nurseSpeakers, 48, 'whisper')?.characterName, 'ナースロボ＿タイプＴ');
+
+  // All 19 Ai.ri poses have valid emotion mappings and non-empty JP voice lines
+  assert.equal(AIRI_MOOD_ORDER.length, 19);
+  for (const mood of AIRI_MOOD_ORDER) {
+    assert.ok(AIRI_MOOD_VOICE_MAP[mood], `Missing voice profile for mood ${mood}`);
+    const sample = pickAiriPoseVoiceLine(mood, 0);
+    assert.ok(sample.text.length >= 4, `Pose ${mood} must have a real JP voice line`);
+    assert.ok(!sample.text.includes('—'), `Pose ${mood} voice line must not have em-dash`);
+  }
+
+  // Shop buy lines use crisp NORMAL voice (never ASMR whisper!)
+  const hintQuip = pickAiriShopBuyVoiceLine('scene_clue', 1);
+  assert.equal(hintQuip.emotion, 'normal');
+  assert.ok(hintQuip.text.length > 0 && hintQuip.text.length < 30);
+  assert.equal(AIRI_MOOD_VOICE_MAP.explain_holo.emotion, 'normal');
+  assert.equal(AIRI_MOOD_VOICE_MAP.midnight_coffee.emotion, 'whisper');
+
+  // English & Hiragana choice callouts ALWAYS speak real Japanese readings (ご / さき / うみ — NEVER English "five"!)
+  const goKanji = getKanjiByChar('五')!;
+  const enRightFive = buildAiriChoiceSpokenLine({
+    choice: 'five',
+    currentKanji: goKanji,
+    outcome: 'correct',
+    seed: 0,
+  });
+  assert.equal(enRightFive.emotion, 'happy');
+  assert.ok(enRightFive.text.startsWith('ご。'), `Expected ご。, got ${enRightFive.text}`);
+  assert.equal(/five/i.test(enRightFive.text), false);
+
+  const sakiKanji = getKanjiByChar('先')!;
+  const enRightSaki = buildAiriChoiceSpokenLine({
+    choice: 'ahead',
+    currentKanji: sakiKanji,
+    outcome: 'correct',
+    seed: 1,
+  });
+  assert.equal(enRightSaki.emotion, 'happy');
+  assert.ok(enRightSaki.text.startsWith('さき。'), `Expected さき。, got ${enRightSaki.text}`);
+
+  // Wrong English choice "sea" on 川 -> resolves owner kanji 海 -> speaks うみ？ in normal deadpan!
+  const kawaKanji = getKanjiByChar('川')!;
+  const enWrongSea = buildAiriChoiceSpokenLine({
+    choice: 'sea',
+    currentKanji: kawaKanji,
+    outcome: 'wrong',
+    seed: 0,
+  });
+  assert.equal(enWrongSea.emotion, 'normal');
+  assert.ok(enWrongSea.text.startsWith('うみ？'), `Expected うみ？, got ${enWrongSea.text}`);
+  assert.equal(/sea/i.test(enWrongSea.text), false);
+
+  // Final attempt loss switches cleanly to alert (恐怖)!
+  const jpFinalLoss = buildAiriChoiceSpokenLine({
+    choice: 'うみ',
+    currentKanji: kawaKanji,
+    outcome: 'wrong',
+    isFinalLoss: true,
+    seed: 0,
+  });
+  assert.equal(jpFinalLoss.emotion, 'alert');
+  assert.ok(jpFinalLoss.text.startsWith('うみ？'));
+
+  // Streaks (3x, 5x, 8x) and Comebacks speak dedicated happy (楽々) lines!
+  const streak3 = buildAiriChoiceSpokenLine({
+    choice: 'five',
+    currentKanji: goKanji,
+    outcome: 'correct',
+    nextCombo: 3,
+  });
+  assert.equal(streak3.emotion, 'happy');
+  assert.ok(streak3.text.includes('3連続'), `Expected 3連続 in ${streak3.text}`);
+
+  const streak5 = buildAiriChoiceSpokenLine({
+    choice: 'five',
+    currentKanji: goKanji,
+    outcome: 'correct',
+    nextCombo: 5,
+  });
+  assert.equal(streak5.emotion, 'happy');
+  assert.ok(streak5.text.includes('5連続'), `Expected 5連続 in ${streak5.text}`);
+
+  const streak8 = buildAiriChoiceSpokenLine({
+    choice: 'five',
+    currentKanji: goKanji,
+    outcome: 'correct',
+    nextCombo: 8,
+  });
+  assert.equal(streak8.emotion, 'happy');
+  assert.ok(streak8.text.includes('8連続'), `Expected 8連続 in ${streak8.text}`);
+
+  const comeback = buildAiriChoiceSpokenLine({
+    choice: 'five',
+    currentKanji: goKanji,
+    outcome: 'correct',
+    isComeback: true,
+    nextCombo: 1,
+  });
+  assert.equal(comeback.emotion, 'happy');
+  assert.ok(comeback.text.includes('立て直した'), `Expected comeback line, got ${comeback.text}`);
+
+  // Round Complete spoken debriefs cover Grade S, Grade C, Crucible Cleared/Fallen, and Late Night
+  const roundS = buildAiriRoundCompleteSpokenLine({ grade: 'S', lostCount: 0, totalCards: 5 });
+  assert.equal(roundS.emotion, 'happy');
+  assert.ok(roundS.text.includes('お疲れ様'));
+
+  const roundC = buildAiriRoundCompleteSpokenLine({ grade: 'C', lostCount: 2, totalCards: 5 });
+  assert.equal(roundC.emotion, 'normal');
+
+  const crucibleWin = buildAiriRoundCompleteSpokenLine({
+    grade: 'A',
+    lostCount: 0,
+    totalCards: 8,
+    survivalMode: true,
+    survivalCleared: true,
+  });
+  assert.equal(crucibleWin.emotion, 'happy');
+
+  const crucibleFall = buildAiriRoundCompleteSpokenLine({
+    grade: 'D',
+    lostCount: 3,
+    totalCards: 4,
+    survivalMode: true,
+    survivalCleared: false,
+  });
+  assert.equal(crucibleFall.emotion, 'alert');
+
+  const lateNight = buildAiriRoundCompleteSpokenLine({
+    grade: 'A',
+    lostCount: 0,
+    totalCards: 5,
+    isLateNight: true,
+  });
+  assert.equal(lateNight.emotion, 'whisper');
+
+  // Give Up, Golden Forge, and Special Card Entry voice builders
+  const giveUp = buildAiriGiveUpSpokenLine(goKanji, 0);
+  assert.equal(giveUp.emotion, 'normal');
+  assert.ok(giveUp.text.includes('ご'));
+
+  const forge = buildAiriForgeSpokenLine('かみ', 0);
+  assert.equal(forge.emotion, 'happy');
+  assert.ok(forge.text.startsWith('かみ。'));
+
+  assert.equal(
+    buildAiriSpecialCardOpenVoiceLine({ isFinalCard: false, isLeech: false, hasSharedCast: false }),
+    null
+  );
+  assert.equal(
+    buildAiriSpecialCardOpenVoiceLine({ isFinalCard: true, isLeech: false, hasSharedCast: false })?.emotion,
+    'normal'
+  );
+  assert.equal(
+    buildAiriSpecialCardOpenVoiceLine({ isFinalCard: false, isLeech: true, hasSharedCast: false })?.emotion,
+    'normal'
+  );
+  assert.equal(
+    buildAiriSpecialCardOpenVoiceLine({ isFinalCard: false, isLeech: false, hasSharedCast: true })?.emotion,
+    'normal'
+  );
+});
+
+test('Hiragana Word Bridge, Sound Shape, and Meaning Hook escalate cleanly across Passes 0/1/2 with zero duplicate hints', () => {
+  const shitsu = getKanjiByChar('室')!;
+  const kyoushitsuTarget = {
+    hiragana: 'きょうしつ',
+    canonicalKey: 'きょうしつ',
+    kind: 'word' as const,
+    nativeWord: '教室',
+    meaningGloss: 'classroom',
+    exampleWord: '教室',
+    exampleReading: 'きょうしつ',
+    exampleEnglish: 'classroom',
+  };
+  const hasLeak = (txt: string) => txt.includes('きょうしつ');
+
+  // Word Bridge Pass 0 -> Pass 1 (Kanji Split: 教 + 室!) -> Pass 2 (Sound Edges: きょ… / …つ)
+  const wb0 = buildMaskedCompoundClue(shitsu, kyoushitsuTarget, hasLeak, 0);
+  const wb1 = buildMaskedCompoundClue(shitsu, kyoushitsuTarget, hasLeak, 1);
+  const wb2 = buildMaskedCompoundClue(shitsu, kyoushitsuTarget, hasLeak, 2);
+  assert.notEqual(wb0, wb1, 'Word Bridge Pass 1 must differ from Pass 0');
+  assert.notEqual(wb1, wb2, 'Word Bridge Pass 2 must differ from Pass 1');
+  assert.notEqual(wb0, wb2, 'Word Bridge Pass 2 must differ from Pass 0');
+  assert.ok(wb1.includes('教') && wb1.includes('室'), `Expected kanji split in Pass 1: ${wb1}`);
+  assert.ok(!hasLeak(wb0) && !hasLeak(wb1) && !hasLeak(wb2), 'No Word Bridge pass may leak the answer');
+
+  // Sound Shape Pass 0 -> Pass 1 -> Pass 2 (Texture)
+  const ss0 = buildPhoneticShapeClue(shitsu, kyoushitsuTarget, hasLeak, 0);
+  const ss1 = buildPhoneticShapeClue(shitsu, kyoushitsuTarget, hasLeak, 1);
+  const ss2 = buildPhoneticShapeClue(shitsu, kyoushitsuTarget, hasLeak, 2);
+  assert.notEqual(ss0, ss1, 'Sound Shape Pass 1 must differ from Pass 0');
+  assert.notEqual(ss1, ss2, 'Sound Shape Pass 2 must differ from Pass 1');
+  assert.notEqual(ss0, ss2, 'Sound Shape Pass 2 must differ from Pass 0');
+  assert.ok(ss2.includes('glide'), `Expected blended glide phonetic texture in Pass 2: ${ss2}`);
+  assert.ok(!hasLeak(ss0) && !hasLeak(ss1) && !hasLeak(ss2), 'No Sound Shape pass may leak the answer');
+
+  // Meaning Hook Pass 0 vs Pass 1 (Reading anatomy)
+  const facet = evaluateKanjiFacetProfile(shitsu, undefined);
+  const mh0 = buildBroadHiraganaHook({
+    kanji: shitsu,
+    facet,
+    lockedTargets: [],
+    remainingTargets: ['きょうしつ'],
+    metaMap: { きょうしつ: kyoushitsuTarget },
+    hasLeak,
+    passIndex: 0,
+  });
+  const mh1 = buildBroadHiraganaHook({
+    kanji: shitsu,
+    facet,
+    lockedTargets: [],
+    remainingTargets: ['きょうしつ'],
+    metaMap: { きょうしつ: kyoushitsuTarget },
+    hasLeak,
+    passIndex: 1,
+  });
+  assert.notEqual(mh0, mh1, 'Meaning Hook Pass 1 must differ from Pass 0');
+  assert.notEqual(mh1, wb0, 'Meaning Hook Pass 1 must not duplicate Word Bridge Pass 0');
+});
+
+test('Living Modern Japanese Lexicon includes real X/LINE/Niconico/News/Anime vocabulary and strips archaic dictionary junk', () => {
+  const wordSet = new Set(ALL_LEXICON_ENTRIES.map((e) => e.word));
+
+  const requiredModern = [
+    '外国人',
+    '海外',
+    '外国人観光客',
+    '既読',
+    '既読無視',
+    '炎上',
+    '拡散',
+    '配信',
+    '生配信',
+    '弾幕',
+    '推し活',
+    '神回',
+    '伏線回収',
+    '聖地巡礼',
+    '課金',
+    '語彙力',
+    '速報',
+    '円安',
+    '円高',
+    '物価高',
+    '在宅勤務',
+    '副業',
+    '有給',
+    '存在感',
+    '距離感',
+    '相性',
+    '映画化',
+    '初回限定',
+    '特典',
+    '虜になる',
+  ];
+  for (const w of requiredModern) {
+    assert.ok(wordSet.has(w), `Missing modern Japanese word: ${w}`);
+  }
+
+  // Verify 外国人 is cross-indexed cleanly under 外, 国, and 人!
+  const gaiWords = getLexiconForKanji('外');
+  assert.ok(
+    gaiWords.some((e) => e.word === '外国人' && e.reading === 'がいこくじん'),
+    '外国人 must be indexed under 外'
+  );
+
+  // Verify archaic/offensive/obscure JMdict leftovers are completely gone
+  const bannedArchaic = [
+    '胡虜',
+    '被虜人',
+    '白痴',
+    '妓楼',
+    '娼楼',
+    '蛮刀',
+    '藩儒',
+    '藩侯',
+    '陪臣',
+    '列侯',
+    '白禍',
+    '蛮隷',
+    '戊申詔書',
+    '尉鶲',
+    '眉白',
+    '大瑠璃',
+    '蝙蝠蛾',
+    '鸛鶴',
+    '南斗',
+    '斗宿',
+  ];
+  for (const b of bannedArchaic) {
+    assert.equal(wordSet.has(b), false, `Archaic/obscure term should have been removed: ${b}`);
+  }
+
+  // Zero malformed/unbalanced parentheses across the entire lexicon
+  const unbalanced = ALL_LEXICON_ENTRIES.filter(
+    (e) =>
+      (e.meaning.includes(')') && !e.meaning.includes('(')) ||
+      (e.meaning.includes('(') && !e.meaning.includes(')'))
+  );
+  assert.equal(unbalanced.length, 0, 'Lexicon must have zero unbalanced parentheses');
 });
 
 
