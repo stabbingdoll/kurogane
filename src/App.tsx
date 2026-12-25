@@ -6,7 +6,9 @@ import {
   getMasteryRankProfileByIndex,
   MasteryRankProfile,
 } from './engine/masteryRanks';
-import { getMasteryRank } from './engine/masteryXp';
+import { LivingJapanese, LivingLaunch } from './components/LivingJapanese';
+import { PromotionStudio } from './components/ui/PromotionStudio';
+import type { Milestone } from './engine/masteryCareer';
 import { computeMode1SessionGrade } from './engine/mode1SmartEngine';
 import { playSound } from './engine/soundEngine';
 import {
@@ -31,8 +33,8 @@ import {
   applySpecializedOutcome,
   applyWritingDojoOutcome,
   createEmptySaveData,
-  loadPlayerSave,
-  normalizePlayerSave,
+  readPlayerSave,
+  decodeLocalSave,
   removeSavedAiriNote,
   savePlayerSave,
   setAiriPreferredOutfit,
@@ -81,6 +83,7 @@ import { SessionHistoryModal } from './components/ui/SessionHistoryModal';
 
 type ActiveScreen =
   | { view: 'hub' }
+  | { view: 'living' }
   | { view: 'mode2_workspace'; initialTab: Mode2WorkspaceTab; focusKanjiChar?: string | null }
   | {
       view: 'mode1';
@@ -111,8 +114,10 @@ type ActiveScreen =
     };
 
 export default function App() {
-  const [save, setSave] = useState<PlayerSaveData>(() => loadPlayerSave());
-  const [selectedStage, setSelectedStage] = useState<StageNumber>(() => loadPlayerSave().lastPlayedStage);
+  const [initial] = useState(() => readPlayerSave());
+  const [save, setSave] = useState<PlayerSaveData>(initial.save);
+  const [protectedSave, setProtectedSave] = useState(initial.protectedSave);
+  const [selectedStage, setSelectedStage] = useState<StageNumber>(save.lastPlayedStage);
   const [uiSkin, setUiSkin] = useState<UiSkinId>(() => loadSavedUiSkin());
   const { resolvedTheme } = useColorMode();
   const [screen, setScreen] = useState<ActiveScreen>({ view: 'hub' });
@@ -126,8 +131,10 @@ export default function App() {
     fromProfile: MasteryRankProfile;
     toProfile: MasteryRankProfile;
     isPreview?: boolean;
+    moment?: Milestone;
   } | null>(null);
-  const lastSeenRankRef = useRef<number>(getMasteryRank(save.totalXp).rankIndex);
+  const sessionStart = useRef(save.totalXp);
+  const [storageFull, setStorageFull] = useState(false);
 
   // Global subtle mechanical-glass click SFX for every button/tab that doesn't fire its own custom sound
   useEffect(() => {
@@ -143,18 +150,11 @@ export default function App() {
     return () => document.removeEventListener('click', onGlobalClick, true);
   }, []);
 
-  // Trigger cinematic Cyberpunk Rank Promotion FX automatically whenever player crosses a Mastery Rank
+  // Reconcile every arena's summary against actual credited XP, including
+  // writing, Forge entries, rank specialties and zero-payout outcomes.
   useEffect(() => {
-    const currentIdx = getMasteryRank(save.totalXp).rankIndex;
-    if (currentIdx > lastSeenRankRef.current) {
-      setRankUpBanner({
-        fromProfile: getMasteryRankProfileByIndex(lastSeenRankRef.current),
-        toProfile: getMasteryRankProfileByIndex(currentIdx),
-        isPreview: false,
-      });
-    }
-    lastSeenRankRef.current = currentIdx;
-  }, [save.totalXp]);
+    if (screen.view === 'hub' || screen.view === 'summary') sessionStart.current = save.totalXp;
+  }, [screen.view, save.totalXp]);
 
   const strugglingCount = useMemo(
     () => getStrugglingKanji(ALL_KANJI, save.progress).length,
@@ -163,8 +163,8 @@ export default function App() {
 
   // Persist locally on every save update
   useEffect(() => {
-    savePlayerSave(save);
-  }, [save]);
+    if (!protectedSave && save !== initial.save) setStorageFull(!savePlayerSave(save));
+  }, [save, protectedSave, initial]);
 
   useEffect(() => {
     saveUiSkin(uiSkin);
@@ -257,7 +257,8 @@ export default function App() {
   useEffect(() => {
     if (screen.view !== 'hub' || codexOpen || auraShowcaseOpen || historyOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement ||
+          (e.target instanceof Element && e.target.closest('dialog'))) return;
       if (e.key === 'Enter') {
         e.preventDefault();
         startMode(selectedStage, 'mode1', STAGE_METADATA[selectedStage].defaultRounds);
@@ -515,7 +516,7 @@ export default function App() {
       }
     ) => {
       const totalPoints = results.reduce((s, r) => s + r.score, 0);
-      const totalXpEarned = results.reduce((s, r) => s + (r.xpEarned ?? 0), 0);
+      const startXp = sessionStart.current;
       const averageScore = results.length > 0 ? Math.round(totalPoints / results.length) : 0;
       const perfectThreshold = mode === 'specialized' ? 100 : 95;
       const perfectCount = results.filter((r) => !r.lost && r.score >= perfectThreshold).length;
@@ -565,7 +566,7 @@ export default function App() {
           averageScore,
           perfectCount,
           totalPoints,
-          xpEarned: totalXpEarned,
+          xpEarned: Math.max(0, prev.totalXp - startXp),
           lostCount: gradeReport.lostCount,
           grade: gradeReport.grade,
           avgMisses: gradeReport.avgMisses,
@@ -600,9 +601,8 @@ export default function App() {
 
   const handleImportSave = (jsonText: string): boolean => {
     try {
-      const parsed = JSON.parse(jsonText) as Partial<PlayerSaveData>;
-      if (!parsed || typeof parsed !== 'object' || !parsed.progress) return false;
-      setSave(normalizePlayerSave(parsed));
+      setSave(decodeLocalSave(jsonText, true));
+      setProtectedSave(false);
       return true;
     } catch {
       return false;
@@ -612,11 +612,11 @@ export default function App() {
   const handleResetProgress = () => {
     const empty = createEmptySaveData();
     setSave(empty);
-    savePlayerSave(empty);
+    setProtectedSave(false);
   };
 
   const activeScreenLabel =
-    screen.view === 'mode1'
+    screen.view === 'living' ? 'Living Japanese' : screen.view === 'mode1'
       ? `Kanji Forge · ${STAGE_METADATA[screen.stage].shortCode}`
       : screen.view === 'mode2_workspace'
         ? 'Bishoujo Studio · Story & Reverse'
@@ -629,6 +629,19 @@ export default function App() {
               : screen.view === 'summary'
                 ? 'Session Report'
                 : 'Training Studio';
+  const promotion = (telemetry?: import('./engine/masteryRanks').MasteryTelemetrySnapshot) =>
+    <PromotionStudio save={save} stage={selectedStage} update={setSave} telemetry={telemetry}
+    openAuras={() => setAuraShowcaseOpen(true)}
+    kiwami={k => {
+      sessionStart.current = save.totalXp;
+      setSelectedStage(k.stage);
+      setScreen({ view: 'mode3', stage: k.stage, queue: [k], roundCount: 1 });
+    }}
+    celebrate={moment => setRankUpBanner({
+      fromProfile: getMasteryRankProfileByIndex(moment.rank - 2),
+      toProfile: getMasteryRankProfileByIndex(moment.rank - 1),
+      moment,
+    })} />;
 
   return (
     <div
@@ -637,6 +650,12 @@ export default function App() {
       className="metallic-canvas min-h-screen text-[#e8ecf2]"
     >
       <LiquidGlassFilterDefs />
+      {(storageFull || protectedSave) && <div role="alert" className="fixed bottom-4 left-4 right-4 z-[250] mx-auto max-w-xl rounded-xl border border-amber-400 bg-slate-950 p-4 text-amber-100 shadow-xl">
+        {protectedSave
+          ? 'The saved profile could not be loaded. Autosave is paused to protect the original. Export this session before leaving.'
+          : 'Browser storage is unavailable. Export your progress before closing this page.'}
+        <button className="ml-3 underline" onClick={handleExportSave}>Export save</button>
+      </div>}
       {uiSkin === 'reflect' && (
         <ReflectCosmicBackdrop variant={screen.view === 'hub' ? 'hub' : 'arena'} />
       )}
@@ -709,6 +728,9 @@ export default function App() {
       )}
 
       <main className="relative z-10 min-h-screen">
+        {screen.view === 'hub' && uiSkin !== 'profile2' && uiSkin !== 'profile2_bs1' && uiSkin !== 'profile1' && (
+          <div className="max-w-6xl mx-auto px-4 pt-5">{promotion()}</div>
+        )}
         {screen.view === 'hub' &&
           (() => {
             const hubProps = {
@@ -740,7 +762,10 @@ export default function App() {
               onResetProgress: handleResetProgress,
             };
             if (uiSkin === 'reflect') return <ReflectStageHub {...hubProps} />;
-            if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} />;
+            if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} promotion={snapshot => <>
+              {promotion(snapshot)}
+              <LivingLaunch save={save} open={()=>setScreen({view:'living'})}/>
+            </>} />;
             if (uiSkin === 'profile3') return <OgProfile3Hub {...hubProps} />;
             if (uiSkin === 'profile2_bs1') return <Profile2BlackShader1Hub {...hubProps} />;
             if (uiSkin === 'profile2_bs2') return <Profile2BlackShader2Hub {...hubProps} />;
@@ -750,9 +775,13 @@ export default function App() {
             return <OgProfile1Hub {...hubProps} />;
           })()}
 
+        {screen.view === 'living' && <LivingJapanese save={save} update={setSave}
+          close={()=>{setScreen({view:'hub'});window.scrollTo(0,0)}}
+          openCodex={ch=>{setCodexChar(ch);setCodexTab('kanji');setCodexStageFilter(0);setCodexOpen(true)}}/>}
         {screen.view === 'mode2_workspace' && (
           <Mode2Workspace
             save={save}
+            promotion={promotion()}
             initialTab={screen.initialTab}
             initialFocusKanjiChar={screen.focusKanjiChar ?? null}
             onRecordMode2Outcome={handleMode2WordOutcome}
@@ -893,7 +922,8 @@ export default function App() {
             mode={screen.mode}
             results={screen.results}
             progressMap={save.progress}
-            totalXp={save.totalXp}
+            save={save}
+            promotion={screen.mode === 'specialized' ? null : promotion()}
             dailyStreak={save.dailyStreak}
             strugglingCount={strugglingCount}
             airiDebrief={screen.airiDebrief}
@@ -1002,17 +1032,19 @@ export default function App() {
           fromProfile={rankUpBanner.fromProfile}
           toProfile={rankUpBanner.toProfile}
           isPreview={rankUpBanner.isPreview}
+          moment={rankUpBanner.moment}
+          outfit={save.airiMemory?.preferredOutfit}
           onDismiss={() => setRankUpBanner(null)}
         />
       )}
 
       {/* Universal User Display & Kanji Size Tweaker Pill + Japanese Voice Cast Pill */}
-      <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
+      {screen.view !== 'living' && <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
         {screen.view !== 'hub' && (
           <DisplayTweakerToggle popoverDirection="up" popoverAlign="left" variant="pill" />
         )}
         <VoiceCastToggle popoverDirection="up" popoverAlign="left" />
-      </div>
+      </div>}
 
       {/* Persistent In-Editor Studio across Main Menu AND All Kanji Lessons on Profile 2 & Saved Snapshots #2–#5 */}
       {(uiSkin === 'profile2' ||

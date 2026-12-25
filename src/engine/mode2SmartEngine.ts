@@ -33,6 +33,7 @@ import { CONDENSED_ESSENCES, getMaxTier } from './auraEssencePrototype';
 import { COGNITIVE_STATES } from './viterbiCognitiveEngine';
 import { evaluateKanjiPsychometrics } from './mode2Psychometrics';
 import { isKanjiAcquainted } from './scoring';
+import { reversePromotionCard } from './promotionContext';
 
 export type KanjiKnowledgeTier = 'unseen' | 'acquainted' | 'forged' | 'mastered' | 'evolved';
 
@@ -998,6 +999,11 @@ function resolveCardForMemory(
   memory: Mode2WordMemory,
   r2LiveKeys?: ReadonlySet<string>
 ): BetaMode2Card {
+  if (memory.sourceCardId?.startsWith('lookup-v1:')) {
+    const k = KANJI_BY_CHAR[memory.targetChar];
+    const original = k && reversePromotionCard(k, memory, STARTER_CHARACTER_WORLDS[memory.characterId]);
+    if (original) return original;
+  }
   // Check curated cards first (ensuring the blanked targetChar matches memory.targetChar!)
   const curated = BETA_MODE2_CARDS.find(
     (c) =>

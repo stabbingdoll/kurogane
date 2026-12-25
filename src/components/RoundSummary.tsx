@@ -35,7 +35,8 @@ import {
 } from '../engine/airi/airiTacticalEconomy';
 import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
-import { getMasteryRank } from '../engine/masteryXp';
+import { accountLevel, careerStatus } from '../engine/masteryCareer';
+import type { PlayerSaveData } from '../types/kanji';
 import { computeMode1SessionGrade } from '../engine/mode1SmartEngine';
 import {
   isKanjiAcquainted,
@@ -69,7 +70,8 @@ interface RoundSummaryProps {
   mode: GameMode;
   results: RoundResultItem[];
   progressMap: Record<string, KanjiProgress>;
-  totalXp: number;
+  save: PlayerSaveData;
+  promotion?: React.ReactNode;
   dailyStreak: number;
   strugglingCount?: number;
   airiDebrief?: AiriDebriefSnapshot;
@@ -98,7 +100,8 @@ export function RoundSummary({
   mode,
   results,
   progressMap,
-  totalXp,
+  save,
+  promotion,
   dailyStreak,
   strugglingCount = 0,
   airiDebrief,
@@ -121,7 +124,9 @@ export function RoundSummary({
   const rescuedCount = isSpecialized ? results.filter((r) => !r.lost).length : 0;
 
   // Aggregate Mastery XP ledger
-  const roundXpTotal = results.reduce((sum, r) => sum + (r.xpEarned ?? 0), 0);
+  const [roundXpTotal] = useState(() => save.sessions[0]?.xpEarned ?? 0);
+  const [startLevel] = useState(() => accountLevel(save.totalXp - roundXpTotal));
+  const [endLevel] = useState(() => accountLevel(save.totalXp));
   const recognitionXp = results.reduce((sum, r) => sum + (r.xpBreakdown?.recognitionXp ?? 0), 0);
   const noveltyAndMultiXp = results.reduce(
     (sum, r) => sum + (r.xpBreakdown?.noveltyXp ?? 0) + (r.xpBreakdown?.selectAllXp ?? 0),
@@ -137,7 +142,7 @@ export function RoundSummary({
   );
   const forgeEntriesTotal = results.reduce((sum, r) => sum + (r.forgeEntriesCount ?? 0), 0);
 
-  const rankInfo = getMasteryRank(totalXp);
+  const { rankInfo } = careerStatus(save);
   const gradeReport = computeMode1SessionGrade(results);
   const cardTuning = useMemo(() => loadAura2CardTuning(), []);
   const [liveSpeech, setLiveSpeech] = useState(() => getJapaneseSpeechLiveState());
@@ -561,7 +566,7 @@ export function RoundSummary({
             <GlowingEffect targetId="summary-metric-xp" targetLabel="Session Report · XP Metric" />
             <div className="text-xs text-[#8994a9]">Mastery XP Earned</div>
             <div className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-[#f5d076] mt-1">
-              +{roundXpTotal > 0 ? roundXpTotal : totalPoints}
+              +{roundXpTotal}
             </div>
           </div>
 
@@ -617,7 +622,7 @@ export function RoundSummary({
                 Mastery Rank · {rankInfo.title} ({rankInfo.japaneseTitle})
               </div>
               <div className="text-xs text-[#98a3b8] mt-0.5 font-mono tabular-nums">
-                {rankInfo.currentXp.toLocaleString()} / {rankInfo.nextRankXp.toLocaleString()} XP ·{' '}
+                {endLevel > startLevel ? `Level up · ${startLevel} → ${endLevel}` : `Level ${endLevel}`} · {rankInfo.currentXp.toLocaleString()} XP ·{' '}
                 {Math.max(1, dailyStreak)}-day streak
               </div>
             </div>
@@ -630,12 +635,13 @@ export function RoundSummary({
             <div
               className="h-full rounded-full transition-all duration-300"
               style={{
-                width: `${Math.max(rankInfo.progressPct, rankInfo.currentXp > 0 ? 4 : 0)}%`,
+                width: `${rankInfo.progressPct}%`,
                 background: `linear-gradient(90deg, ${rankInfo.accentHex}, #f5d076)`,
               }}
             />
           </div>
 
+          {promotion}
           {mode === 'mode1' && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-white/[0.06] text-xs">
               <div>
@@ -662,6 +668,7 @@ export function RoundSummary({
                   +{spacedAndStreakXp} XP
                 </div>
               </div>
+              <div className="col-span-full text-xs text-slate-400">Base awards shown above. Total includes multipliers and additional writing rewards.</div>
             </div>
           )}
         </div>
@@ -811,7 +818,7 @@ export function RoundSummary({
                                 : 'text-[#9ad8ff]'
                       }`}
                     >
-                      {typeof item.xpEarned === 'number' ? `+${item.xpEarned} XP` : `+${item.score}`}
+                      {item.score} pts
                     </div>
                     <div className="font-mono text-[10px] text-[#7c869b] tabular-nums">
                       {item.score}/{cardMax} pts

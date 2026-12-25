@@ -29,7 +29,7 @@ import {
 } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
 import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
-import { getMasteryRank } from '../engine/masteryXp';
+import { accountLevel, careerStatus } from '../engine/masteryCareer';
 import {
   computeMode25DifficultyMultiplier,
   computeMode25SentenceParMs,
@@ -146,6 +146,7 @@ function saveMode25Prefs(cfg: Mode25SessionConfig): void {
 
 interface Mode25IntegratedPanelProps {
   save: PlayerSaveData;
+  promotion?: React.ReactNode;
   r2LiveKeys: Set<string>;
   onRecordMode25Outcome: (params: Parameters<typeof applyMode25ReverseOutcome>[1]) => void;
   onCompleteMode25Session?: (params: {
@@ -175,6 +176,7 @@ interface Mode25IntegratedPanelProps {
  */
 export function Mode25IntegratedPanel({
   save,
+  promotion,
   r2LiveKeys,
   onRecordMode25Outcome,
   onCompleteMode25Session,
@@ -183,7 +185,7 @@ export function Mode25IntegratedPanel({
   onExit,
 }: Mode25IntegratedPanelProps) {
   const earnedMemories = useMemo(() => getEligibleMode25Memories(save), [save]);
-  const liveRankInfo = useMemo(() => getMasteryRank(save.totalXp), [save.totalXp]);
+  const { rankInfo: liveRankInfo, level } = useMemo(() => careerStatus(save), [save]);
 
   const [config, setConfig] = useState<Mode25SessionConfig>(() => loadMode25Prefs());
   const [playPhase, setPlayPhase] = useState<Mode25PlayPhase>('setup');
@@ -247,7 +249,7 @@ export function Mode25IntegratedPanel({
     earnedCountByBishoujo[config.bishoujoFilter] > 0 ? config.bishoujoFilter : 'all';
 
   const sessionGrade = useMemo(() => computeMode2SessionGrade(sessionResults), [sessionResults]);
-  const sessionStartRankInfo = useMemo(() => getMasteryRank(sessionStartXp), [sessionStartXp]);
+  const startLevel = accountLevel(sessionStartXp);
   const currentSessionStreak = useMemo(() => {
     let s = 0;
     for (let i = sessionResults.length - 1; i >= 0; i--) {
@@ -463,7 +465,7 @@ export function Mode25IntegratedPanel({
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[10px] bg-[#0c1018] border border-white/[0.08]">
               <Trophy className="w-3.5 h-3.5 text-[#22d3ee]" />
               <span className="text-xs font-semibold" style={{ color: liveRankInfo.accentHex }}>
-                Rank {liveRankInfo.rankIndex + 1}/12 · {liveRankInfo.title}
+                LV {level} · Rank {liveRankInfo.rankIndex + 1}/12 · {liveRankInfo.title}
               </span>
               <span className="font-mono text-xs text-[#f5d076] tabular-nums">
                 {liveRankInfo.currentXp.toLocaleString()} XP
@@ -780,7 +782,7 @@ export function Mode25IntegratedPanel({
 
   // PHASE 3: GRADED MODE 2.5 SESSION SUMMARY (S-F)
   if (playPhase === 'summary') {
-    const rankedUp = liveRankInfo.rankIndex > sessionStartRankInfo.rankIndex;
+    const leveledUp = level > startLevel;
     return (
       <div
         data-testid="mode25-session-summary"
@@ -817,10 +819,10 @@ export function Mode25IntegratedPanel({
             </div>
           </div>
 
-          {rankedUp && (
+          {leveledUp && (
             <div className="px-4 py-2.5 rounded-[14px] bg-[#f5d076]/15 border border-[#f5d076]/55 text-xs space-y-0.5">
               <div className="font-mono font-semibold text-[#f5d076] uppercase tracking-wider">
-                Mastery Rank Up!
+                Level up · {startLevel} → {level}
               </div>
               <div className="text-white font-semibold">
                 Rank {liveRankInfo.rankIndex + 1} · {liveRankInfo.title} ({liveRankInfo.japaneseTitle})
@@ -829,6 +831,7 @@ export function Mode25IntegratedPanel({
           )}
         </div>
 
+        {promotion}
         {/* 4 Stat Cards (Obsidian Noir) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4 space-y-1">

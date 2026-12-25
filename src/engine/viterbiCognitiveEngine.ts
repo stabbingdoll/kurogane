@@ -32,6 +32,7 @@
 //        - Comeback / Kintsugi Redemption detection (Viterbi drop <= S1 -> climb >= S3)
 // =============================================================================
 
+import { boundedStability } from './retrieval';
 import { computeFsrsRetrievability, MODE2_PSYCHOMETRIC_CONFIG } from './mode2Psychometrics';
 
 export type CognitiveStateId = 0 | 1 | 2 | 3 | 4 | 5;
@@ -139,7 +140,33 @@ export type CognitiveEventMode =
   | 'kiwami'
   | 'writing';
 
+/** Forward and Viterbi boundary messages for the compacted observation prefix. */
+interface Checkpoint {
+  version: 1;
+  alpha: number[];
+  delta: number[];
+  timestamp: number;
+  loss: boolean;
+  difficulty: number;
+  stability: number;
+  spaced: number;
+  gap: number;
+  run: number;
+  setbacks: number;
+  count: number;
+  peak: CognitiveStateId;
+  low?: CognitiveStateId;
+}
+
+function readBoundary(c?: Checkpoint) {
+  if (c?.version === 1 && [c.alpha, c.delta].every(row =>
+    Array.isArray(row) && row.length === 6 && row.every(Number.isFinite)) &&
+    [c.timestamp, c.difficulty, c.stability, c.spaced, c.gap, c.run, c.setbacks, c.count, c.peak]
+      .every(n => Number.isFinite(n) && n >= 0) && c.stability > 0) return c;
+}
+
 export interface CognitiveObservation {
+  boundary?: Checkpoint;
   /** Epoch milliseconds of event */
   timestamp: number;
   mode: CognitiveEventMode;
@@ -177,6 +204,7 @@ export interface ViterbiStepTrace {
 }
 
 export interface ViterbiDecodeResult {
+  checkpoint?: Checkpoint;
   /** Most-likely current cognitive state q_T* (MAP Viterbi state at last observation) */
   currentState: CognitiveStateId;
   /** Time-decayed projected state at `nowMs` accounting for FSRS forgetting since last review */
@@ -555,7 +583,7 @@ export function computeEmissionLogLikelihood(
   }
 
   // 4. Active Production / Kiwami Channel (recall from scratch vs passive recognition)
-  if (isOpenProduction && obs.correct && !obs.lost && obs.wrongAttempts === 0) {
+  if (isOpenProduction && !obs.usedHint && obs.correct && !obs.lost && obs.wrongAttempts === 0) {
     const prodByState = [-0.9, -0.55, -0.1, 0.3, 0.55, 0.72];
     logLik += prodByState[stateId];
   }
@@ -596,7 +624,7 @@ function stepCoupledFsrs(
     nextS = Math.min(cfg.maxStabilityDays, prevS * baseGrowth * spacingMultiplier * modeBoost);
     nextD = Math.max(1, prevD - (fast ? 0.38 : 0.16));
   } else if (obs.wrongAttempts === 0 && obs.usedHint) {
-    nextS = Math.min(cfg.maxStabilityDays, prevS * 1.22);
+    nextS = prevS;
     nextD = Math.min(10, prevD + 0.12);
   } else if (obs.wrongAttempts === 1) {
     nextS = Math.max(cfg.minStabilityDays, prevS * 0.86);
@@ -607,7 +635,7 @@ function stepCoupledFsrs(
   }
 
   return {
-    stabilityDays: Number(nextS.toFixed(3)),
+    stabilityDays: Number(boundedStability(prevS, nextS, elapsedDays, !obs.usedHint).toFixed(3)),
     difficulty: Number(nextD.toFixed(2)),
   };
 }
@@ -693,18 +721,17 @@ export function decodeKanjiViterbi(
 
   const T = observations.length;
   const backpointers: CognitiveStateId[][] = new Array(T);
-  let prevDelta = new Array<number>(6);
-  let prevAlpha = new Array<number>(6);
-
-  let curS = initS;
-  let curD = initD;
-  let prevTimestamp = observations[0].timestamp;
-  let prevWasLoss = false;
-
-  let maxCleanSpacedGapDays = 0;
-  let cleanSpacedReviewCount = 0;
-  let trailingCleanRun = 0;
-  let lossOrRescueCount = 0;
+  const start = readBoundary(observations[0].boundary);
+  let prevDelta = start?.delta ?? new Array<number>(6);
+  let prevAlpha = start?.alpha ?? new Array<number>(6);
+  let curS = start?.stability ?? initS;
+  let curD = start?.difficulty ?? initD;
+  let prevTimestamp = start?.timestamp ?? observations[0].timestamp;
+  let prevWasLoss = start?.loss ?? false;
+  let maxCleanSpacedGapDays = start?.gap ?? 0;
+  let cleanSpacedReviewCount = start?.spaced ?? 0;
+  let trailingCleanRun = start?.run ?? 0;
+  let lossOrRescueCount = start?.setbacks ?? 0;
 
   const stepSnapshots: Array<{
     obs: CognitiveObservation;
@@ -722,7 +749,7 @@ export function decodeKanjiViterbi(
     const dtDays =
       typeof obs.elapsedDays === 'number' && Number.isFinite(obs.elapsedDays)
         ? Math.max(0, obs.elapsedDays)
-        : t === 0
+        : t === 0 && !start
           ? 0
           : Math.max(0, (obs.timestamp - prevTimestamp) / MS_PER_DAY);
 
@@ -731,19 +758,23 @@ export function decodeKanjiViterbi(
         ? obs.stabilityDaysSnapshot
         : curS;
 
-    const fsrsR = t === 0 ? 1.0 : computeFsrsRetrievability(dtDays, effectiveS);
+    const fsrsR = t === 0 && !start ? 1.0 : computeFsrsRetrievability(dtDays, effectiveS);
 
+    const isClean = obs.correct && !obs.lost && !obs.gaveUp && !obs.usedHint && obs.wrongAttempts === 0;
+    const spaced = isClean && (t > 0 || !!start) && dtDays >= 0.75;
+    // Consolidation requires spacing. Fluency can emerge in a single sitting.
+    const ceiling = Math.min(5, 3 + cleanSpacedReviewCount + Number(spaced));
     // Pre-compute emission log-likelihoods for all 6 states
     const emitLog = new Array<number>(6);
     for (let j = 0; j < 6; j++) {
-      emitLog[j] = computeEmissionLogLikelihood(j as CognitiveStateId, obs);
+      emitLog[j] = j > ceiling ? -1e6 : computeEmissionLogLikelihood(j as CognitiveStateId, obs);
     }
 
     const currDelta = new Array<number>(6);
     const currAlpha = new Array<number>(6);
     const psiRow = new Array<CognitiveStateId>(6) as CognitiveStateId[];
 
-    if (t === 0) {
+    if (t === 0 && !start) {
       // Transition from initial prior (S0-heavy) into first observed state
       const A0 = buildTransitionMatrix({
         elapsedDays: 0,
@@ -795,7 +826,7 @@ export function decodeKanjiViterbi(
     }
 
     backpointers[t] = psiRow;
-    const prevMargLL = t === 0 ? 0 : logSumExp6(prevAlpha);
+    const prevMargLL = t === 0 && !start ? 0 : logSumExp6(prevAlpha);
     const currMargLL = logSumExp6(currAlpha);
     const stepLL = currMargLL - prevMargLL;
 
@@ -809,10 +840,9 @@ export function decodeKanjiViterbi(
     prevTimestamp = obs.timestamp;
     prevWasLoss = Boolean(obs.lost || obs.gaveUp || !obs.correct);
 
-    const isClean = obs.correct && !obs.lost && !obs.gaveUp && obs.wrongAttempts === 0;
     if (isClean) {
       trailingCleanRun += 1;
-      if (t > 0 && dtDays >= 0.75) {
+      if (spaced) {
         cleanSpacedReviewCount += 1;
         if (dtDays > maxCleanSpacedGapDays) maxCleanSpacedGapDays = dtDays;
       }
@@ -865,10 +895,10 @@ export function decodeKanjiViterbi(
   const projectedCurrentState = argMax6(projectedPosteriorProbs);
 
   // Trajectory diagnostics: peak, slip vs lapse, and Kintsugi comeback!
-  let peakStateReached: CognitiveStateId = 0;
-  let lowestStruggleState: CognitiveStateId = 5;
+  let peakStateReached: CognitiveStateId = start?.peak ?? 0;
+  let lowestStruggleState: CognitiveStateId = start?.low ?? 5;
   let lowestStruggleIndex = -1;
-  let hitLowState = false;
+  let hitLowState = start?.low !== undefined;
 
   for (let t = 0; t < T; t++) {
     const s = viterbiPath[t];
@@ -891,7 +921,7 @@ export function decodeKanjiViterbi(
   // Comeback = experienced genuine struggle/low state earlier AND subsequently climbed to >= S3
   const climbedAfterStruggle =
     hadGenuineStruggle &&
-    lowestStruggleIndex >= 0 &&
+    (lowestStruggleIndex >= 0 || start?.low !== undefined) &&
     lowestStruggleIndex < T - 1 &&
     finalState >= 3;
   const comebackMagnitude = climbedAfterStruggle
@@ -915,6 +945,13 @@ export function decodeKanjiViterbi(
     : undefined;
 
   return {
+    checkpoint: {
+      version: 1, alpha: prevAlpha, delta: prevDelta, timestamp: prevTimestamp,
+      loss: prevWasLoss, difficulty: curD, stability: curS, spaced: cleanSpacedReviewCount,
+      gap: maxCleanSpacedGapDays, run: trailingCleanRun, setbacks: lossOrRescueCount,
+      count: T + (start?.count ?? 0), peak: peakStateReached,
+      low: hitLowState ? lowestStruggleState : undefined,
+    },
     currentState: finalState,
     projectedCurrentState,
     viterbiPath,
@@ -924,7 +961,7 @@ export function decodeKanjiViterbi(
     projectedExpectedMastery,
     stateEntropyBits,
     confidenceScore,
-    viterbiLogProb: Number(Math.max(LOG_EPS * T, prevDelta[finalState]).toFixed(4)),
+    viterbiLogProb: Number(Math.max(LOG_EPS * (T + (start?.count ?? 0)), prevDelta[finalState]).toFixed(4)),
     marginalLogLikelihood: Number(logSumExp6(prevAlpha).toFixed(4)),
     coupledFsrsStabilityDays: curS,
     coupledFsrsDifficulty: curD,
@@ -938,7 +975,7 @@ export function decodeKanjiViterbi(
     maxCleanSpacedGapDays: Number(maxCleanSpacedGapDays.toFixed(2)),
     cleanSpacedReviewCount,
     trailingCleanRun,
-    observationCount: T,
+    observationCount: T + (start?.count ?? 0),
     trace,
   };
 }

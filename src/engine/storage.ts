@@ -29,9 +29,11 @@ import {
   getLocalDateKey,
 } from './masteryXp';
 import { applyRankXpBonus } from './masteryRanks';
+import { newCareer, observe, restoreCareer } from './masteryCareer';
 import {
   computeMode2AdaptiveProfile,
   computeMode2PromotionStatus,
+  validateMode2PromotionSubmission,
 } from './mode2AdaptiveEngine';
 import {
   evaluateMode25RoundPerformance,
@@ -40,7 +42,9 @@ import {
   updateKanjiPsychometrics,
 } from './mode2Psychometrics';
 import { updateMode1KanjiPsychometrics } from './mode1SmartEngine';
-import { type CognitiveObservation } from './viterbiCognitiveEngine';
+import { recordClock } from './retrieval';
+import { restoreLiving } from './livingJapanese';
+import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiveEngine';
 
 export const STORAGE_KEY = 'kurogane_kanji_save_v1';
 const MAX_VITERBI_HISTORY = 32;
@@ -65,7 +69,9 @@ function appendViterbiObs(
       ? { stabilityDaysSnapshot: Number(obs.stabilityDaysSnapshot.toFixed(2)) }
       : {}),
   };
-  return [...existing, compact].slice(-MAX_VITERBI_HISTORY);
+  if (existing.length < MAX_VITERBI_HISTORY) return [...existing, compact];
+  const { checkpoint } = decodeKanjiViterbi([existing[0]], { nowMs: existing[0].timestamp });
+  return [{ ...existing[1], boundary: checkpoint }, ...existing.slice(2), compact];
 }
 
 const VALID_AIRI_OUTFITS: ReadonlySet<string> = new Set([
@@ -161,6 +167,7 @@ export function normalizeAiriMemory(
 export function createEmptySaveData(): PlayerSaveData {
   return {
     version: 5,
+    career: newCareer(),
     progress: {},
     sessions: [],
     totalSessionsCompleted: 0,
@@ -294,6 +301,22 @@ export function createEmptyKanjiProgress(char: string): KanjiProgress {
  * Safely upgrades any older v1 or v2 localStorage KanjiProgress record to v3
  * without losing a single historical stat.
  */
+function sanitizeClocks(raw: Partial<KanjiProgress>): KanjiProgress['retrievalV1'] {
+  const clocks: KanjiProgress['retrievalV1'] = {};
+  for (const key of ['meaning','reading','context','reverse'] as const) {
+    const c = raw.retrievalV1?.[key];
+    if (c && Number.isFinite(c.tested) && Number.isFinite(c.seen) && c.seen >= c.tested &&
+        c.tested >= 0 && Number.isFinite(c.stability) && c.stability > 0 && c.stability <= 365) clocks[key] = c;
+  }
+  if (Object.keys(clocks).length) return clocks;
+  // Freeze the legacy timestamp before any later, unrelated exposure.
+  if (raw.lastSeenAt && raw.seenCount) clocks.meaning = {
+    seen: raw.lastSeenAt, tested: 0, stability: raw.mode1FsrsStabilityDays || 1 };
+  if (raw.lastSeenAt && raw.mode2Attempts) clocks.context = {
+    seen: raw.lastSeenAt, tested: 0, stability: raw.mode2FsrsStabilityDays || 1 };
+  return Object.keys(clocks).length ? clocks : undefined;
+}
+
 export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress>): KanjiProgress {
   const base = createEmptyKanjiProgress(char);
   if (!raw || typeof raw !== 'object') return base;
@@ -307,6 +330,8 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
   return {
     ...base,
     ...raw,
+    mode2CleanReps: Number.isSafeInteger(raw.mode2CleanReps) && raw.mode2CleanReps! > 0 ? raw.mode2CleanReps : 0,
+    retrievalV1: sanitizeClocks(raw),
     char,
     recentScores: Array.isArray(raw.recentScores) ? raw.recentScores : [],
     solvedSentenceIds: Array.isArray(raw.solvedSentenceIds) ? raw.solvedSentenceIds : [],
@@ -515,6 +540,8 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
 
   return {
     version: 5,
+    living: restoreLiving(parsed.living),
+    career: restoreCareer(parsed.career, typeof parsed.totalXp === 'number' ? parsed.totalXp : inferredXp),
     progress: normalizedProgress,
     sessions: Array.isArray(parsed.sessions) ? parsed.sessions.slice(0, 120) : [],
     totalSessionsCompleted:
@@ -563,27 +590,119 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
   };
 }
 
-export function loadPlayerSave(): PlayerSaveData {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return createEmptySaveData();
+// Local saves can contain 2,227 full progress objects and up to 32 observations
+// apiece. Store repeated field names once. Portable JSON exports stay unchanged.
+type PackedRow = unknown[];
+type ObservationPattern = Omit<CognitiveObservation, 'timestamp' | 'paceRatio' | 'stabilityDaysSnapshot' | 'boundary'>;
+interface PackedProgress {
+  fields: string[];
+  rows: Record<string, PackedRow>;
+  // Absent in the original packed saves, which used field/value rows for every observation.
+  patterns?: ObservationPattern[];
+  words?: Record<string, PackedRow>;
+}
+
+export function encodeLocalSave(data: PlayerSaveData): string {
+  if (Object.keys(data.progress).length < 300) return JSON.stringify(data);
+  const fields: string[] = [];
+  const ids = new Map<string, number>();
+  const rows: Record<string, PackedRow> = {};
+  const patterns: ObservationPattern[] = [];
+  const patternIds = new Map<string, number>();
+  // Many cards share a mode, choice count and outcome. Keep all distinct timestamps,
+  // pace, stability and posterior values verbatim and intern only the repeated fields.
+  function packObservation({timestamp,paceRatio,stabilityDaysSnapshot,boundary,...pattern}:CognitiveObservation) {
+    const key = JSON.stringify(pattern);
+    if (!patternIds.has(key)) patternIds.set(key, patterns.push(pattern)-1);
+    const values: PackedRow = [patternIds.get(key), timestamp, paceRatio, stabilityDaysSnapshot ?? null];
+    if (boundary) values.push(boundary);
+    return values;
+  }
+  function pack(item: object, defaults: object = {}): PackedRow {
+    const row: PackedRow = [];
+    for (const [key, value] of Object.entries(item)) {
+      const initial = (defaults as Record<string, unknown>)[key];
+      if (value === undefined || value === initial ||
+        (Array.isArray(value) && !value.length && Array.isArray(initial) && !initial.length)) continue;
+      if (!ids.has(key)) ids.set(key, fields.push(key) - 1);
+      row.push(ids.get(key), key === 'viterbiHistory' ? value.map(packObservation) : value);
     }
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createEmptySaveData();
-    const parsed = JSON.parse(raw) as Partial<PlayerSaveData>;
-    return normalizePlayerSave(parsed);
+    return row;
+  }
+  for (const [char, p] of Object.entries(data.progress)) rows[char] = pack(p, createEmptyKanjiProgress(char));
+  const words = Object.create(null) as Record<string,PackedRow>;
+  for (const [key, memory] of Object.entries(data.mode2WordMemory ?? {})) words[key] = pack(memory,{wordKey:key});
+  return JSON.stringify({ ...data, progress: undefined, mode2WordMemory: undefined, packedProgress: { fields, rows, patterns, words } });
+}
+
+export function decodeLocalSave(raw: string, requireProgress = false): PlayerSaveData {
+  const parsed = JSON.parse(raw) as Partial<PlayerSaveData> & { packedProgress?: PackedProgress };
+  if (requireProgress && (!parsed || typeof parsed !== 'object' || (parsed.version ?? 0) > 5 ||
+      (parsed.living != null && parsed.living.version !== 1) ||
+      (!parsed.packedProgress && (!parsed.progress || typeof parsed.progress !== 'object' || Array.isArray(parsed.progress))))) {
+    throw new Error('Unsupported or damaged save');
+  }
+  if (parsed?.packedProgress) {
+    const { fields, rows, patterns, words } = parsed.packedProgress;
+    if (patterns !== undefined && !Array.isArray(patterns)) throw new Error('Invalid observation table');
+    function unpackObservation(row:PackedRow) {
+      if (!patterns) return unpack(row);
+      if (!Array.isArray(row) || (row.length !== 4 && row.length !== 5)) throw new Error('Incomplete observation');
+      const [id,timestamp,paceRatio,stabilityDaysSnapshot,boundary] = row;
+      if (!Number.isSafeInteger(id) || !patterns[id as number] || !Number.isFinite(timestamp) || !Number.isFinite(paceRatio))
+        throw new Error('Damaged observation');
+      return { ...patterns[id as number], timestamp, paceRatio,
+        ...(stabilityDaysSnapshot == null ? {} : {stabilityDaysSnapshot}),
+        ...(boundary ? {boundary} : {}) };
+    }
+    if (!Array.isArray(fields) || !rows || typeof rows !== 'object' || Array.isArray(rows)) throw new Error('Invalid progress table');
+    function unpack(row: PackedRow): Record<string, unknown> {
+      if (!Array.isArray(row) || row.length % 2) throw new Error('Incomplete progress row');
+      const item: Record<string, unknown> = Object.create(null);
+      for (let i = 0; i < row.length; i += 2) {
+        const key = fields[row[i] as number];
+        if (typeof key !== 'string') throw new Error('Unknown progress field');
+        const value = row[i + 1];
+        item[key] = key === 'viterbiHistory' ? (value as PackedRow[]).map(unpackObservation) : value;
+      }
+      return { ...item };
+    }
+    if (words !== undefined) {
+      if (!words || typeof words !== 'object' || Array.isArray(words)) throw new Error('Invalid word table');
+      parsed.mode2WordMemory = Object.fromEntries(Object.entries(words).map(([key,row]) =>
+        [key, { ...unpack(row), wordKey:key } as Mode2WordMemory]));
+    }
+    parsed.progress = {};
+    for (const [char, row] of Object.entries(rows)) {
+      parsed.progress[char] = { ...createEmptyKanjiProgress(char), ...unpack(row) };
+    }
+  }
+  const save = normalizePlayerSave(parsed);
+  if (requireProgress && parsed.living && !save.living) throw new Error('Invalid practice record');
+  return save;
+}
+
+// A failed load must never autosave a fresh profile over the original bytes.
+export function readPlayerSave(read = () => window.localStorage.getItem(STORAGE_KEY)) {
+  try {
+    const raw = read();
+    return { save: raw === null ? createEmptySaveData() : decodeLocalSave(raw, true), protectedSave: false };
   } catch {
-    return createEmptySaveData();
+    return { save:createEmptySaveData(), protectedSave:true };
   }
 }
 
-export function savePlayerSave(data: PlayerSaveData): void {
+export function loadPlayerSave(): PlayerSaveData {
+  return readPlayerSave().save;
+}
+
+export function savePlayerSave(data: PlayerSaveData): boolean {
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    }
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    window.localStorage.setItem(STORAGE_KEY, encodeLocalSave(data));
+    return true;
   } catch {
-    // Ignore storage quota errors gracefully
+    return false;
   }
 }
 
@@ -607,6 +726,7 @@ export function applyMode1Outcome(
     lockedCorrectTargets?: string[];
     missedTargets?: string[];
     masteredHiraganaWordKeys?: string[];
+    studied?: boolean;
     nowMs?: number;
   }
 ): PlayerSaveData {
@@ -620,7 +740,9 @@ export function applyMode1Outcome(
 
   const isStruggleEvent = isLost || params.wrongAttempts >= 2 || params.score < 55;
   const isCleanSolve = solved && params.wrongAttempts === 0 && params.score >= 80;
-  const isNoAidClean = solved && params.wrongAttempts === 0 && params.hintsUsed === 0;
+  const isNoAidClean = solved && params.wrongAttempts === 0 && params.hintsUsed === 0 &&
+    !params.studied && !params.missedTargets?.length && params.lockedCorrectTargets?.length !== 0 && params.score > 0;
+  const qualified = isNoAidClean && !!(params.lockedCorrectTargets ?? params.testedMeanings)?.length;
   const isFastSnap =
     isNoAidClean &&
     ((typeof params.paceRatio === 'number' && params.paceRatio <= 1.0) ||
@@ -659,10 +781,14 @@ export function applyMode1Outcome(
         ? (params.testedMeanings ?? [])
         : [];
 
+  // Keep the explicit subtargets a learner locked on an unaided partial board.
+  // Help or a corrected full answer must not retire a blindspot.
+  const canLock = isNoAidClean || (solved && !params.studied && params.hintsUsed === 0 &&
+    !!params.missedTargets?.length && !!params.lockedCorrectTargets?.length);
   if (isHiraganaPrompt) {
-    // Credit every cleanly locked hiragana reading/word (even on partial multi-reading cards!)
+    // Credit each cleanly locked hiragana reading/word.
     const existingRead = new Set(masteredReadings.map((r) => r.trim()));
-    if (params.wrongAttempts === 0 || (lockedList.length > 0 && !isLost)) {
+    if (canLock) {
       for (const r of lockedList) {
         const clean = r.trim();
         if (clean && !existingRead.has(clean)) {
@@ -696,7 +822,7 @@ export function applyMode1Outcome(
   } else {
     // English meanings: credit cleanly locked meanings (even on partial multi-meaning rounds!)
     const existingLower = new Set(masteredMeanings.map((m) => m.toLowerCase().trim()));
-    if (params.wrongAttempts === 0 || (lockedList.length > 0 && !isLost)) {
+    if (canLock) {
       for (const m of lockedList) {
         const key = m.toLowerCase().trim();
         if (key && !existingLower.has(key)) {
@@ -726,7 +852,7 @@ export function applyMode1Outcome(
     ? 0
     : applyRankXpBonus(
         Math.max(0, Math.round(params.xpEarned ?? 0)),
-        save.totalXp,
+        save,
         'mode1'
       );
   const { dailyStreak, activeDate } = computeNextDailyStreak(
@@ -735,12 +861,14 @@ export function applyMode1Outcome(
     now
   );
 
+  const facet = isHiraganaPrompt ? 'reading' : 'meaning';
   const psychoNext = updateMode1KanjiPsychometrics({
+    nowMs: now, facet,
     prev,
     wrongAttempts: params.wrongAttempts,
     lost: isLost,
     gaveUp: isGaveUp,
-    hintsUsed: params.hintsUsed,
+    hintsUsed: isNoAidClean ? 0 : Math.max(1, params.hintsUsed),
     paceRatio: params.paceRatio ?? 1.0,
   });
 
@@ -754,7 +882,7 @@ export function applyMode1Outcome(
     totalScore: prev.totalScore + params.score,
     bestScore: Math.max(prev.bestScore, params.score),
     recentScores: nextRecent,
-    streak: solved && params.wrongAttempts === 0 ? prev.streak + 1 : 0,
+    streak: isNoAidClean ? prev.streak + 1 : 0,
     lastSeenAt: now,
     consecutiveFailures: nextConsecutiveFailures,
     historicalStrugglePeak: nextHistoricalPeak,
@@ -775,11 +903,12 @@ export function applyMode1Outcome(
     mode1LossCount: (prev.mode1LossCount ?? 0) + (isLost ? 1 : 0),
     mode1GiveUpCount: (prev.mode1GiveUpCount ?? 0) + (isGaveUp ? 1 : 0),
     mode1ConsecutiveLosses: isLost ? (prev.mode1ConsecutiveLosses ?? 0) + 1 : 0,
-    mode1FirstTryCorrect: (prev.mode1FirstTryCorrect ?? 0) + (solved && params.wrongAttempts === 0 ? 1 : 0),
+    mode1FirstTryCorrect: (prev.mode1FirstTryCorrect ?? 0) + (isNoAidClean ? 1 : 0),
     mode1BetaAlpha: psychoNext.alpha,
     mode1BetaBeta: psychoNext.beta,
     mode1EwmaMisses: psychoNext.ewmaMisses,
     mode1EwmaPaceRatio: psychoNext.ewmaPaceRatio,
+    retrievalV1: recordClock(prev, facet, now, psychoNext.stabilityDays, isNoAidClean),
     mode1FsrsStabilityDays: psychoNext.stabilityDays,
     mode1FsrsDifficulty: psychoNext.difficulty,
     mode1LastLossAt: isLost ? now : prev.mode1LastLossAt ?? 0,
@@ -790,16 +919,21 @@ export function applyMode1Outcome(
       wrongAttempts: params.wrongAttempts,
       lost: isLost,
       gaveUp: isGaveUp,
-      usedHint: params.hintsUsed > 0,
+      usedHint: params.hintsUsed > 0 || (solved && !isNoAidClean && params.wrongAttempts === 0),
       paceRatio: params.paceRatio ?? 1.0,
       choiceCount: params.choiceCount ?? 8,
       isHardCrucible: params.isHardCrucible,
-      stabilityDaysSnapshot: prev.mode1FsrsStabilityDays,
+      stabilityDaysSnapshot: prev.retrievalV1?.[facet]?.stability ?? MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
     }),
   };
 
   return {
     ...save,
+    career: observe(save, params.char, now, {
+      meaning: qualified && !isHiraganaPrompt,
+      reading: qualified && isHiraganaPrompt,
+      miss: isLost || params.wrongAttempts > 0,
+    }),
     totalXp: save.totalXp + xpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
@@ -856,7 +990,7 @@ export function applyForgeEntryOutcome(
 
   const xpDelta = applyRankXpBonus(
     Math.max(0, Math.round(params.xpAwarded)),
-    save.totalXp,
+    save,
     'forge'
   );
   const { dailyStreak, activeDate } = computeNextDailyStreak(
@@ -890,6 +1024,7 @@ export function applyForgeEntryOutcome(
 
   return {
     ...save,
+    career: observe(save, params.char, now, { production: params.isPerfectScript }),
     totalXp: save.totalXp + xpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
@@ -968,7 +1103,7 @@ export function applyMode2Outcome(
       usedRomaji: Boolean(params.usedRomaji),
       dailyStreak,
     }),
-    save.totalXp,
+    save,
     'mode2'
   );
 
@@ -991,7 +1126,7 @@ export function applyMode2Outcome(
       wrongAttempts: wrongs,
       lost: params.skipped,
       gaveUp: params.skipped,
-      usedHint: Boolean(params.usedHint),
+      usedHint: Boolean(params.usedHint || params.usedRomaji),
       paceRatio: 1.0,
       choiceCount: 12,
       stabilityDaysSnapshot: prev.mode2FsrsStabilityDays,
@@ -1000,6 +1135,7 @@ export function applyMode2Outcome(
 
   return {
     ...save,
+    career: observe(save, params.char, now, { context: isNoAidClean && params.score > 0, miss: !solved || wrongs > 0 }),
     totalXp: save.totalXp + xpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
@@ -1046,7 +1182,7 @@ export function applySpecializedOutcome(
           isFastSolve: params.isFastSolve,
           dailyStreak,
         });
-  const xpDelta = isLost ? 0 : applyRankXpBonus(rawXp, save.totalXp, 'specialized');
+  const xpDelta = isLost ? 0 : applyRankXpBonus(rawXp, save, 'specialized');
 
   // Synchronize redemption or lapse back into BOTH Mode 1 and Mode 2 Bayesian/EWMA/FSRS memory!
   const cfg = MODE2_PSYCHOMETRIC_CONFIG;
@@ -1055,7 +1191,6 @@ export function applySpecializedOutcome(
   const prevM2A = prev.mode2BetaAlpha ?? cfg.priorAlpha;
   const prevM2B = prev.mode2BetaBeta ?? cfg.priorBeta;
   const prevM1S = prev.mode1FsrsStabilityDays ?? cfg.initialStabilityDays;
-  const prevM2S = prev.mode2FsrsStabilityDays ?? cfg.initialStabilityDays;
 
   const cleanRescue = redeemed && params.wrongTaps === 0;
   // Decisive rescue recovery: passing a timed Specialized Redemption Crucible
@@ -1105,22 +1240,7 @@ export function applySpecializedOutcome(
         )
       : prev.mode2EwmaMisses ?? 0;
 
-  const m1StabilityNext = Number(
-    (isLost
-      ? Math.max(cfg.minStabilityDays, prevM1S * 0.5)
-      : Math.min(cfg.maxStabilityDays, prevM1S * (cleanRescue ? 1.7 : 1.25))
-    ).toFixed(2)
-  );
-  const m2StabilityNext =
-    prev.mode2Attempts > 0
-      ? Number(
-          (isLost
-            ? Math.max(cfg.minStabilityDays, prevM2S * 0.55)
-            : Math.min(cfg.maxStabilityDays, prevM2S * (cleanRescue ? 1.55 : 1.2))
-          ).toFixed(2)
-        )
-      : prevM2S;
-
+  // Rescue informs diagnostics, without granting spaced credit to unrelated facets.
   const updated: KanjiProgress = {
     ...prev,
     seenCount: Math.max(1, prev.seenCount),
@@ -1143,8 +1263,6 @@ export function applySpecializedOutcome(
     mode2BetaBeta: m2BetaNext,
     mode1EwmaMisses: m1EwmaNext,
     mode2EwmaMisses: m2EwmaNext,
-    mode1FsrsStabilityDays: m1StabilityNext,
-    mode2FsrsStabilityDays: m2StabilityNext,
     viterbiHistory: appendViterbiObs(prev, {
       timestamp: now,
       mode: 'rescue',
@@ -1161,6 +1279,7 @@ export function applySpecializedOutcome(
 
   return {
     ...save,
+    career: observe(save, params.char, now, { miss: isLost }),
     totalXp: save.totalXp + xpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
@@ -1197,7 +1316,7 @@ export function applyMode3Outcome(
       firstTimeMastered,
       dailyStreak,
     }),
-    save.totalXp,
+    save,
     'mode3'
   );
 
@@ -1226,6 +1345,7 @@ export function applyMode3Outcome(
 
   return {
     ...save,
+    career: observe(save, params.char, now, { seal: firstTimeMastered }),
     totalXp: save.totalXp + xpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
@@ -1304,6 +1424,8 @@ export function applySessionCompletion(
 
   return {
     ...save,
+    career: params.rounds > 0 && params.totalPoints > 0
+      ? { ...(save.career ?? newCareer()), session: true } : save.career,
     lastPlayedStage: params.stage,
     totalSessionsCompleted: save.totalSessionsCompleted + 1,
     roundCounter: save.roundCounter + 1,
@@ -1540,8 +1662,8 @@ export function applyMode2WordOutcome(
 
   const isBrandNewWord = !prevMem || prevMem.attempts === 0;
   const isCleanSolve = !isLost && params.wrongAttempts === 0;
-  const isHintlessClean = isCleanSolve && !params.usedHint;
-  const isFastFlow = isCleanSolve && evalPerf.paceRatio <= 1.2;
+  const isHintlessClean = isCleanSolve && !params.usedHint && !params.usedRomaji;
+  const isFastFlow = isHintlessClean && evalPerf.paceRatio <= 1.2;
   const failedAfterHint = params.usedHint && (params.wrongAttempts > 0 || isLost);
   const wasPreviouslyMissed =
     (prevMem?.wrongCount ?? 0) > 0 ||
@@ -1562,7 +1684,7 @@ export function applyMode2WordOutcome(
     nextHintState = 'reenabled_after_miss';
   }
 
-  const nextCleanSolves = (prevMem?.cleanSolves ?? 0) + (isCleanSolve ? 1 : 0);
+  const nextCleanSolves = (prevMem?.cleanSolves ?? 0) + (isHintlessClean ? 1 : 0);
   const nextCorrectCount = (prevMem?.correctCount ?? 0) + (isLost ? 0 : 1);
   const nextAttempts = (prevMem?.attempts ?? 0) + 1;
   const nextWrongCount = (prevMem?.wrongCount ?? 0) + params.wrongAttempts;
@@ -1614,10 +1736,10 @@ export function applyMode2WordOutcome(
     ? addUnique(prevKanji.mode2MasteredWords, params.word)
     : prevKanji.mode2MasteredWords ?? [];
   const nextHeroinesPracticed = addUnique(prevKanji.mode2HeroinesPracticed, params.characterId);
-  const nextHeroinesImproved = isCleanSolve
+  const nextHeroinesImproved = isHintlessClean
     ? addUnique(prevKanji.mode2HeroinesImproved, params.characterId)
     : prevKanji.mode2HeroinesImproved ?? [];
-  const nextKanjiRegisters = isCleanSolve
+  const nextKanjiRegisters = isHintlessClean
     ? addUnique(prevKanji.mode2RegistersSolved, params.register)
     : prevKanji.mode2RegistersSolved ?? [];
   const nextPillarsMastered = isWordMastered
@@ -1676,19 +1798,20 @@ export function applyMode2WordOutcome(
 
   // Psychometric Beta–Binomial + EWMA + FSRS update
   const psychoNext = updateKanjiPsychometrics({
+    facet: 'context', nowMs: now,
     prev: prevKanji,
     wrongAttempts: params.wrongAttempts,
     lost: isLost,
     gaveUp: isGaveUp,
-    usedHint: params.usedHint,
+    usedHint: params.usedHint || params.usedRomaji,
     paceRatio: evalPerf.paceRatio,
   });
 
   // Silent Behavioral Tracking Updates
   const snapshot: Mode2AttemptSnapshot = {
-    clean: isCleanSolve,
+    clean: isHintlessClean,
     wrongCount: params.wrongAttempts,
-    usedHint: params.usedHint,
+    usedHint: params.usedHint || params.usedRomaji,
     elapsedMs: Math.max(400, Math.min(30000, Math.round(params.elapsedMs || 0))),
     timestamp: now,
     mode: 'mode2',
@@ -1702,7 +1825,7 @@ export function applyMode2WordOutcome(
     ? prevKanji.mode2AvgResponseMs ?? null
     : updateRollingResponseMs(prevKanji.mode2AvgResponseMs, params.elapsedMs);
 
-  const nextConsecutiveClean = isCleanSolve ? (prevKanji.mode2ConsecutiveClean ?? 0) + 1 : 0;
+  const nextConsecutiveClean = isHintlessClean ? (prevKanji.mode2ConsecutiveClean ?? 0) + 1 : 0;
   const nextConsecutiveFailures = isCleanSolve
     ? 0
     : (prevKanji.mode2ConsecutiveFailures ?? 0) + (isLost ? 2 : 1);
@@ -1727,6 +1850,8 @@ export function applyMode2WordOutcome(
 
   const draftKanji: KanjiProgress = {
     ...prevKanji,
+    retrievalV1: recordClock(prevKanji, 'context', now, psychoNext.stabilityDays, isHintlessClean),
+    mode2CleanReps: (prevKanji.mode2CleanReps ?? 0) + (isHintlessClean ? 1 : 0),
     mode2Attempts: prevKanji.mode2Attempts + 1,
     mode2Correct: prevKanji.mode2Correct + (isLost ? 0 : 1),
     mode2TotalScore: prevKanji.mode2TotalScore + score,
@@ -1736,7 +1861,7 @@ export function applyMode2WordOutcome(
     consecutiveFailures: nextGlobalConsecutiveFailures,
     historicalStrugglePeak: nextGlobalStrugglePeak,
     noAidCleanCount:
-      prevKanji.noAidCleanCount + (isHintlessClean && !params.usedRomaji ? 1 : 0),
+      prevKanji.noAidCleanCount + (isHintlessClean ? 1 : 0),
     kanjiXp: prevKanji.kanjiXp + appliedXpDelta,
     mode2AcquaintedWords: nextAcquaintedWords,
     mode2MasteredWords: nextMasteredWords,
@@ -1770,7 +1895,7 @@ export function applyMode2WordOutcome(
     mode2LossCount: (prevKanji.mode2LossCount ?? 0) + (isLost ? 1 : 0),
     mode2GiveUpCount: (prevKanji.mode2GiveUpCount ?? 0) + (isGaveUp ? 1 : 0),
     mode2ConsecutiveLosses: nextConsecutiveLosses,
-    mode2FirstTryCorrect: (prevKanji.mode2FirstTryCorrect ?? 0) + (isCleanSolve ? 1 : 0),
+    mode2FirstTryCorrect: (prevKanji.mode2FirstTryCorrect ?? 0) + (isHintlessClean ? 1 : 0),
     mode2BetaAlpha: psychoNext.alpha,
     mode2BetaBeta: psychoNext.beta,
     mode2EwmaMisses: psychoNext.ewmaMisses,
@@ -1785,11 +1910,11 @@ export function applyMode2WordOutcome(
       wrongAttempts: params.wrongAttempts,
       lost: isLost,
       gaveUp: isGaveUp,
-      usedHint: params.usedHint,
+      usedHint: params.usedHint || params.usedRomaji,
       paceRatio: evalPerf.paceRatio,
       choiceCount: optionCount,
       isHardCrucible: optionCount >= 16,
-      stabilityDaysSnapshot: prevKanji.mode2FsrsStabilityDays,
+      stabilityDaysSnapshot: prevKanji.retrievalV1?.context?.stability ?? MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
     }),
   };
 
@@ -1801,10 +1926,11 @@ export function applyMode2WordOutcome(
     mode2DynamicAidActive: adaptiveAfter.isStruggling,
   };
 
-  const rankedGlobalXpDelta = applyRankXpBonus(appliedXpDelta, save.totalXp, 'mode2');
+  const rankedGlobalXpDelta = applyRankXpBonus(appliedXpDelta, save, 'mode2');
 
   return {
     ...save,
+    career: observe(save, params.targetChar, now, { context: isHintlessClean, miss: !isCleanSolve }),
     totalXp: save.totalXp + rankedGlobalXpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
@@ -1866,6 +1992,7 @@ export function applyMode2PromotionGateResult(
   if (!params.passed) {
     return {
       ...save,
+      career: observe(save, params.targetChar, now, { miss: true }),
       progress: {
         ...save.progress,
         [params.targetChar]: {
@@ -1876,6 +2003,13 @@ export function applyMode2PromotionGateResult(
     };
   }
 
+  // A stale modal, an old ready flag or replayed callback cannot bypass the live gate.
+  if (!computeMode2PromotionStatus(prevKanji, getActiveAuraConfig()).promotionReady ||
+      !params.typedReading?.trim() || !params.typedWord?.trim()) return save;
+  const practicedWords = Object.values(save.mode2WordMemory ?? {}).filter(m => m.targetChar === params.targetChar);
+  if (!practicedWords.length || !validateMode2PromotionSubmission({
+    targetChar: params.targetChar, readingInput: params.typedReading, wordInput: params.typedWord, practicedWords,
+  }).passed) return save;
   const nextStage = Math.min(5, (prevKanji.mode2MasteryStage ?? 0) + 1);
   const promotionBurstXp = MODE2_BALANCE_CONFIG.promotionTrialBurstXp;
   const nextTypedReadings = params.typedReading
@@ -1918,6 +2052,7 @@ export function applyMode2PromotionGateResult(
 
   return {
     ...save,
+    career: observe(save, params.targetChar, now, { production: !!(params.typedReading || params.typedWord) }),
     totalXp: save.totalXp + promotionBurstXp,
     progress: {
       ...save.progress,
@@ -1963,7 +2098,7 @@ export function applyMode25ReverseOutcome(
     elapsedMs: params.elapsedMs,
   });
 
-  const isClean = !isLost && params.wrongAttempts === 0;
+  const isClean = !isLost && params.wrongAttempts === 0 && params.hintsUsed === 0;
   const usedHint = params.hintsUsed > 0;
   const failedAfterHint = usedHint && (params.wrongAttempts > 0 || isLost);
 
@@ -2003,6 +2138,7 @@ export function applyMode25ReverseOutcome(
       : Math.max(0, nextStageXp - prevStageXp);
 
   const psychoNext = updateKanjiPsychometrics({
+    facet: 'reverse', nowMs: now,
     prev: prevKanji,
     wrongAttempts: params.wrongAttempts,
     lost: isLost,
@@ -2051,6 +2187,7 @@ export function applyMode25ReverseOutcome(
 
   const draftKanji: KanjiProgress = {
     ...prevKanji,
+    retrievalV1: recordClock(prevKanji, 'reverse', now, psychoNext.stabilityDays, isClean),
     mode25Attempts: (prevKanji.mode25Attempts ?? 0) + 1,
     mode25CleanSolves: (prevKanji.mode25CleanSolves ?? 0) + (isClean ? 1 : 0),
     consecutiveFailures: nextGlobalConsecutiveFailures,
@@ -2097,7 +2234,7 @@ export function applyMode25ReverseOutcome(
       paceRatio: evalPerf.paceRatio,
       choiceCount: sentenceCount,
       isHardCrucible: Boolean(params.enhancedChallenge),
-      stabilityDaysSnapshot: prevKanji.mode2FsrsStabilityDays,
+      stabilityDaysSnapshot: prevKanji.retrievalV1?.reverse?.stability ?? MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
     }),
   };
 
@@ -2130,10 +2267,11 @@ export function applyMode25ReverseOutcome(
     };
   }
 
-  const rankedGlobalXpDelta = applyRankXpBonus(appliedXpDelta, save.totalXp, 'mode25');
+  const rankedGlobalXpDelta = applyRankXpBonus(appliedXpDelta, save, 'mode25');
 
   return {
     ...save,
+    career: observe(save, params.targetChar, now, { context: isClean && !usedHint, miss: isLost || params.wrongAttempts > 0 }),
     totalXp: save.totalXp + rankedGlobalXpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
@@ -2191,7 +2329,7 @@ export function applyWritingDojoOutcome(
 
   const xpDelta = failedBlindExam
     ? 0
-    : applyRankXpBonus(Math.max(0, Math.round(params.xpEarned)), save.totalXp, 'forge');
+    : applyRankXpBonus(Math.max(0, Math.round(params.xpEarned)), save, 'fude');
 
   const updated: KanjiProgress = {
     ...prev,
@@ -2235,6 +2373,7 @@ export function applyWritingDojoOutcome(
 
   return {
     ...save,
+    career: observe(save, params.char, now, { production: isFlawlessBlindExam, miss: failedBlindExam }),
     totalXp: save.totalXp + xpDelta,
     dailyStreak,
     lastActiveDate: activeDate,

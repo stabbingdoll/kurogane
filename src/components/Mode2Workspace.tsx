@@ -75,7 +75,7 @@ import {
   computeMode2AdaptiveProfile,
   computeMode2PromotionStatus,
 } from '../engine/mode2AdaptiveEngine';
-import { getMasteryRank } from '../engine/masteryXp';
+import { accountLevel, careerStatus } from '../engine/masteryCareer';
 import {
   computeChoiceDifficultyMultiplier,
   computeChoiceParMs,
@@ -212,6 +212,7 @@ interface Mode2SolveFeedback {
 
 interface Mode2WorkspaceProps {
   save: PlayerSaveData;
+  promotion?: React.ReactNode;
   initialTab?: Mode2WorkspaceTab;
   initialFocusKanjiChar?: string | null;
   onRecordMode2Outcome: (params: Parameters<typeof applyMode2WordOutcome>[1]) => void;
@@ -251,6 +252,7 @@ interface Mode2WorkspaceProps {
  */
 export function Mode2Workspace({
   save,
+  promotion,
   initialTab = 'worlds',
   initialFocusKanjiChar = null,
   onRecordMode2Outcome,
@@ -346,8 +348,8 @@ export function Mode2Workspace({
 
   const earnedMode25Count = useMemo(() => getEligibleMode25Memories(save).length, [save]);
   const knownKanji = useMemo(() => extractRealKnownKanji(save.progress), [save.progress]);
-  const liveRankInfo = useMemo(() => getMasteryRank(save.totalXp), [save.totalXp]);
-  const sessionStartRankInfo = useMemo(() => getMasteryRank(sessionStartXp), [sessionStartXp]);
+  const { rankInfo: liveRankInfo, level } = useMemo(() => careerStatus(save), [save]);
+  const startLevel = accountLevel(sessionStartXp);
 
   const activeTotalRounds = dynamicQueue ? dynamicQueue.length : curatedOrder.length;
   const activeRoundIndex = dynamicQueue ? dynamicIndex : cardIndex;
@@ -1319,6 +1321,7 @@ export function Mode2Workspace({
         /* TAB 3: INTEGRATED MODE 2.5 REVERSE SYNTHESIS */
         <Mode25IntegratedPanel
           save={save}
+          promotion={promotion}
           r2LiveKeys={r2LiveKeys}
           onRecordMode25Outcome={onRecordMode25Outcome}
           onCompleteMode25Session={onCompleteMode25Session}
@@ -1340,7 +1343,7 @@ export function Mode2Workspace({
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[10px] bg-[#0c1018] border border-white/[0.08]">
                     <Trophy className="w-3.5 h-3.5 text-[#f5d076]" />
                     <span className="text-xs font-semibold" style={{ color: liveRankInfo.accentHex }}>
-                      Rank {liveRankInfo.rankIndex + 1}/12 · {liveRankInfo.title}
+                      LV {level} · Rank {liveRankInfo.rankIndex + 1}/12 · {liveRankInfo.title}
                     </span>
                     <span className="font-mono text-xs text-[#f5d076] tabular-nums">
                       {liveRankInfo.currentXp.toLocaleString()} XP
@@ -1753,7 +1756,7 @@ export function Mode2Workspace({
           ) : playPhase === 'summary' ? (
             /* PHASE 3: GRADED MODE 2.0 SESSION COMPLETE SUMMARY */
             (() => {
-              const rankedUp = liveRankInfo.rankIndex > sessionStartRankInfo.rankIndex;
+              const leveledUp = level > startLevel;
               const sessionPromoReadyChars = Array.from(
                 new Set(
                   sessionResults
@@ -1799,10 +1802,10 @@ export function Mode2Workspace({
                       </div>
                     </div>
 
-                    {rankedUp && (
+                    {leveledUp && (
                       <div className="px-4 py-2.5 rounded-[14px] bg-[#f5d076]/15 border border-[#f5d076]/55 text-xs space-y-0.5">
                         <div className="font-mono font-semibold text-[#f5d076] uppercase tracking-wider">
-                          Mastery Rank Up!
+                          Level up · {startLevel} → {level}
                         </div>
                         <div className="text-white font-semibold">
                           Rank {liveRankInfo.rankIndex + 1} · {liveRankInfo.title} ({liveRankInfo.japaneseTitle})
@@ -1811,6 +1814,7 @@ export function Mode2Workspace({
                     )}
                   </div>
 
+                  {promotion}
                   {/* 4 Key Stat Cards (Obsidian Noir) */}
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     <div className="rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4 space-y-1">

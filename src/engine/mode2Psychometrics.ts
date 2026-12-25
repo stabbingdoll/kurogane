@@ -1,3 +1,4 @@
+import { boundedStability, skillClock, facetRecall } from './retrieval';
 import { KanjiProgress } from '../types/kanji';
 
 /**
@@ -374,6 +375,8 @@ export interface KanjiPsychometricUpdateResult {
  * and FSRS memory stability & difficulty after a Mode 2.0 round.
  */
 export function updateKanjiPsychometrics(params: {
+  facet?: 'context' | 'reverse';
+  nowMs?: number;
   prev?: KanjiProgress;
   wrongAttempts: number;
   lost: boolean;
@@ -438,10 +441,9 @@ export function updateKanjiPsychometrics(params: {
   );
 
   // FSRS-inspired Stability S (days) and Difficulty D (1..10)
-  const prevS =
-    typeof p?.mode2FsrsStabilityDays === 'number' && p.mode2FsrsStabilityDays > 0
-      ? p.mode2FsrsStabilityDays
-      : cfg.initialStabilityDays;
+  const clock = skillClock(p, params.facet ?? 'context');
+  const prevS = clock?.stability ?? (p?.retrievalV1 ? cfg.initialStabilityDays :
+    p?.mode2FsrsStabilityDays || cfg.initialStabilityDays);
   const prevD =
     typeof p?.mode2FsrsDifficulty === 'number' && p.mode2FsrsDifficulty > 0
       ? p.mode2FsrsDifficulty
@@ -465,8 +467,8 @@ export function updateKanjiPsychometrics(params: {
       nextD = Math.max(1, prevD - 0.3);
     }
   } else {
-    // Recovered or hinted solve: modest stability nudge, slight difficulty uptick
-    nextS = Math.min(cfg.maxStabilityDays, prevS * 1.15);
+    // Recovered or hinted practice does not extend stability.
+    nextS = prevS;
     nextD = Math.min(10, prevD + (params.wrongAttempts > 0 ? 0.35 : 0.1));
   }
 
@@ -475,7 +477,9 @@ export function updateKanjiPsychometrics(params: {
     beta,
     ewmaMisses,
     ewmaPaceRatio,
-    stabilityDays: Number(nextS.toFixed(2)),
+    stabilityDays: Number(boundedStability(prevS, nextS,
+      clock?.tested ? ((params.nowMs ?? Date.now()) - clock.seen) / 86_400_000 : 0,
+      params.wrongAttempts === 0 && !params.usedHint).toFixed(2)),
     difficulty: Number(nextD.toFixed(2)),
   };
 }
@@ -564,9 +568,7 @@ export function evaluateKanjiPsychometrics(
     typeof progress.mode2FsrsDifficulty === 'number' && progress.mode2FsrsDifficulty > 0
       ? progress.mode2FsrsDifficulty
       : cfg.initialDifficulty;
-  const elapsedDays =
-    progress.lastSeenAt > 0 ? Math.max(0, (nowMs - progress.lastSeenAt) / 86_400_000) : 0;
-  const retrievability = computeFsrsRetrievability(elapsedDays, stabilityDays);
+  const retrievability = facetRecall(progress, ['context', 'reverse'], nowMs, stabilityDays);
 
   let status: KanjiPsychometricStatus = 'learning';
   let statusLabel = 'Learning';

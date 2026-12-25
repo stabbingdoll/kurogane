@@ -336,6 +336,11 @@ export interface MainframeAuraConfig {
 }
 
 export interface KanjiProgress {
+  /** Versioned skill clocks. General lastSeenAt records exposure only. */
+  retrievalV1?: Partial<Record<'meaning' | 'reading' | 'context' | 'reverse', {
+    seen: number; tested: number; stability: number;
+  }>>;
+  mode2CleanReps?: number;
   char: string;
   /** Mode 1 stats */
   seenCount: number;
@@ -432,19 +437,7 @@ export interface KanjiProgress {
   mode1FsrsDifficulty?: number;
   mode1LastLossAt?: number;
   /** v8 Viterbi HMM × FSRS chronological observation log (compact last 32 events) */
-  viterbiHistory?: Array<{
-    timestamp: number;
-    mode: 'mode1' | 'mode2' | 'mode25' | 'rescue' | 'typebar' | 'kiwami' | 'writing';
-    correct: boolean;
-    wrongAttempts: number;
-    lost: boolean;
-    gaveUp?: boolean;
-    usedHint: boolean;
-    paceRatio: number;
-    choiceCount: number;
-    isHardCrucible?: boolean;
-    stabilityDaysSnapshot?: number;
-  }>;
+  viterbiHistory?: import('../engine/viterbiCognitiveEngine').CognitiveObservation[];
   /** v9 Granular Reading-vs-Meaning Facet & Version Blindspot Tracking */
   missedMeanings?: string[];
   masteredReadings?: string[];
@@ -643,6 +636,9 @@ export interface SavedAiriNote {
 }
 
 export interface PlayerSaveData {
+  living?: import('../engine/livingJapanese').LivingRecord;
+  /** Versioned independently of the existing portable save envelope. */
+  career?: import('../engine/masteryCareer').Career;
   version: number;
   progress: Record<string, KanjiProgress>;
   sessions: SessionRecord[];

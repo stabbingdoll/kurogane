@@ -1,3 +1,7 @@
+import { recordTrial, awardPromotion, careerStatus, REVIEW_GAP, WEEK, MONTH, accountLevel, observe, passMark } from './masteryCareer';
+import { getRankXpMultiplier } from './masteryRanks';
+import { applySessionCompletion, encodeLocalSave, decodeLocalSave, readPlayerSave } from './storage';
+import { makeExercise, planTraining, promotionMemory, scoreExercise } from './promotionTraining';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -2369,6 +2373,10 @@ test('Mainframe Integration Overhaul: Adaptive analytics routing, Tier 1 baselin
   });
   assert.equal(goodSub.passed, true);
 
+  assert.equal(applyMode2PromotionGateResult(promoSave, {
+    targetChar:'日', passed:true, typedReading:'nichi', typedWord:'nonsense',
+  }),promoSave,'A claimed success still needs a valid word at the storage boundary');
+
   // Passing Promotion Gate advances stage to 1 & lifts aura ceiling to Tier II!
   promoSave = applyMode2PromotionGateResult(promoSave, {
     targetChar: '日',
@@ -2378,6 +2386,9 @@ test('Mainframe Integration Overhaul: Adaptive analytics routing, Tier 1 baselin
   });
   assert.equal(promoSave.progress['日'].mode2MasteryStage, 1);
   assert.equal(promoSave.progress['日'].mode2PromotionTestsPassed, 1);
+  assert.equal(applyMode2PromotionGateResult(promoSave, {
+    targetChar:'日', passed:true, typedReading:'nichi', typedWord:'kyou',
+  }),promoSave,'Replaying a passed gate cannot issue a second promotion');
 
   // 5. Centralized Balance Config & Economy Reachability (Zero Soft-Locks for Single-Word Kanji)
   assert.equal(DEFAULT_MAINFRAME_AURA_CONFIG.globalMode2PointModifier, MODE2_BALANCE_CONFIG.globalMode2PointModifier);
@@ -2394,6 +2405,7 @@ test('Mainframe Integration Overhaul: Adaptive analytics routing, Tier 1 baselin
     mode2MasteryStage: 4,
     mode2StageXp: MODE2_BALANCE_CONFIG.promotionXpCaps[4],
     mode2Correct: MODE2_BALANCE_CONFIG.promotionMinCleanReps[4],
+    mode2CleanReps: MODE2_BALANCE_CONFIG.promotionMinCleanReps[4],
     mode2AcquaintedWords: ['single_word'],
   });
   assert.equal(
@@ -3887,6 +3899,673 @@ test('Living Modern Japanese Lexicon includes real X/LINE/Niconico/News/Anime vo
       (e.meaning.includes('(') && !e.meaning.includes(')'))
   );
   assert.equal(unbalanced.length, 0, 'Lexicon must have zero unbalanced parentheses');
+});
+
+test('Career migration archives legacy titles once and never converts new XP to promotions', () => {
+  const old = normalizePlayerSave({ totalXp: 90000 });
+  assert.equal(old.career?.legacy, 12);
+  assert.equal(old.career?.rank, 1);
+  assert.equal(careerStatus(old).counts.verified, 0);
+  assert.equal(getRankXpMultiplier(old, 'mode3'), 1.75);
+  const fresh = normalizePlayerSave({ ...createEmptySaveData(), totalXp: 90000 });
+  assert.equal(fresh.career?.legacy, 1);
+  assert.equal(accountLevel(fresh.totalXp), 46);
+  assert.equal(careerStatus(fresh).ready, false);
+  assert.equal(awardPromotion(fresh, promotionMemory(fresh, 1)), fresh);
+});
+
+test('Promotion requires both facets, a separate unaided review and actual elapsed time', () => {
+  let save = createEmptySaveData();
+  const answer = (t: number, kana = false, hints = 0, studied = false, misses = 0) => {
+    save = applyMode1Outcome(save, { char: '日', hintsUsed: hints, skipped: false,
+      wrongAttempts: misses, studied, score: 100, nowMs: t,
+      promptType: kana ? 'hiragana' : 'english', lockedCorrectTargets: [kana ? 'にち' : 'sun'] });
+  };
+  answer(1);
+  answer(REVIEW_GAP + 1, true);
+  assert.equal(careerStatus(save).counts.verified, 0);
+  answer(REVIEW_GAP * 2 + 1, true, 1);
+  answer(REVIEW_GAP * 3 + 1, false, 0, true);
+  answer(REVIEW_GAP * 4 + 1, true, 0, false, 1);
+  answer(REVIEW_GAP * 5);
+  assert.equal(careerStatus(save).counts.verified, 0);
+  const at = REVIEW_GAP * 6;
+  answer(at);
+  answer(at + WEEK, true);
+  answer(at + MONTH);
+  for (let i = 1; i < 45; i++) answer(at + MONTH + i);
+  const { counts } = careerStatus(normalizePlayerSave(JSON.parse(JSON.stringify(save))));
+  assert.deepEqual([counts.verified, counts.week, counts.month, counts.recovered], [1, 1, 1, 1]);
+});
+
+test('Rank II requires a completed scored session and a deliberate, idempotent claim', () => {
+  const start = createEmptySaveData();
+  const round = { stage: 1 as const, mode: 'mode1' as const, rounds: 6, averageScore: 0, perfectCount: 0, totalPoints: 0 };
+  assert.equal(careerStatus(applySessionCompletion(start, round)).ready, false);
+  const s = applySessionCompletion(start, { ...round, totalPoints: 500 });
+  const moment = promotionMemory(s, 3000, 'Starlight');
+  const next = awardPromotion(s, moment);
+  assert.equal(next.career?.rank, 2);
+  assert.equal(awardPromotion(next, moment), next);
+  assert.deepEqual(normalizePlayerSave(next).career?.history, [moment]);
+});
+
+test('Four promotion trials sample distinct verified kanji and enforce pass marks', () => {
+  let save = createEmptySaveData();
+  const c = save.career!;
+  c.session = true;
+  for (const k of ALL_KANJI.slice(0, 1424)) {
+    c.evidence[k.char] = { meaning: true, reading: true, verified: REVIEW_GAP, production: true,
+      context: true, last: REVIEW_GAP + MONTH, week: true, month: true };
+  }
+  for (const k of ALL_KANJI.slice(0, 100)) save.progress[k.char] = { ...createEmptyKanjiProgress(k.char), mastered: true };
+  for (let rank = 2; rank <= 12; rank++) {
+    const moment = promotionMemory(save, Date.now());
+    const needed = passMark(rank);
+    if ([4, 7, 10, 12].includes(rank)) {
+      const plan = planTraining(save, 1, Date.now());
+      assert.equal(plan.trial, rank);
+      assert.equal(new Set(plan.tasks.map(t => t.k.char)).size, plan.tasks.length);
+      const result = (n: number) => plan.tasks.map(({ k }, i) => ({ char: k.char, correct: i < n }));
+      const failed = recordTrial(save, rank, result(needed - 1));
+      assert.equal(awardPromotion(failed, moment), failed);
+      assert.equal(failed.career?.retry?.length, plan.tasks.length - needed + 1);
+      save = normalizePlayerSave(recordTrial(failed, rank, result(needed)));
+      assert.equal(careerStatus(save).trial, 0, 'Passed exam must survive reload');
+      assert.ok(needed > 0);
+    }
+    save = awardPromotion(save, moment);
+    assert.equal(save.career?.rank, rank);
+    assert.ok(!moment.line.includes('—'));
+  }
+  assert.equal(careerStatus(save).goals.length, 0);
+  assert.equal(careerStatus(save).rankInfo.progressPct, 100);
+  assert.equal(save.career?.history.length, 11);
+});
+
+test('Targeted training prioritizes due retrieval and leaves a cooling pair alone', () => {
+  const save = createEmptySaveData();
+  save.career!.rank = 2;
+  save.career!.evidence['日'] = { meaning: true, reading: true, last: 100 };
+  assert.equal(planTraining(save, 1, REVIEW_GAP).tasks.some(t => t.k.char === '日'), false);
+  const plan = planTraining(save, 1, REVIEW_GAP + 100);
+  assert.equal(plan.tasks[0].k.char, '日');
+  const card = makeExercise(plan.tasks[0], save, 0);
+  const win = scoreExercise(save, card, card.solution, 3000, REVIEW_GAP + 100);
+  assert.ok(win.correct && win.xp > 0);
+  assert.equal(win.learned, 'Verified');
+  assert.equal(careerStatus(win.updated).counts.verified, 1);
+});
+
+test('Context, exact production and Kiwami seals are independent from recognition', () => {
+  let save = createEmptySaveData();
+  const k = ALL_KANJI.find(k => k.char === '日')!;
+  const card = makeExercise({ k, kind: 'context' }, save, 0);
+  assert.ok(card.sentence?.tokens.some(t => t.isBlank));
+  save = scoreExercise(save, card, card.solution, 3000).updated;
+  const typed = makeExercise({ k, kind: 'production' }, save, 1);
+  save = scoreExercise(save, typed, 'にち', 3000).updated;
+  save = applyMode3Outcome(save, { char: k.char, score: 100, masteryEarned: true });
+  const { counts } = careerStatus(save);
+  assert.deepEqual([counts.context, counts.production, counts.seals, counts.verified], [1, 1, 1, 0]);
+  const failed = observe(save, k.char, Date.now(), { miss: true });
+  assert.equal(failed.firstSeal, '日');
+});
+
+test('Perks persist, Mode 2.5 receives its matching bonus and Fude has no Forge multiplier', () => {
+  const save = createEmptySaveData();
+  for (const mode of ['forge', 'mode2', 'mode25', 'mode3', 'specialized', 'mode1'] as const) {
+    let previous = 1;
+    for (let i = 1; i <= 12; i++) {
+      save.career!.rank = i;
+      const next = getRankXpMultiplier(save, mode);
+      assert.ok(next >= previous);
+      previous = next;
+    }
+  }
+  save.career!.rank = 9;
+  assert.equal(getRankXpMultiplier(save, 'mode25'), 1.5);
+  assert.equal(getRankXpMultiplier(save, 'fude'), 1.32);
+});
+
+test('Local save packing preserves evidence, nested observations, scores and legacy exports', () => {
+  const save = createEmptySaveData();
+  for (const k of ALL_KANJI.slice(0, 450)) save.progress[k.char] = createEmptyKanjiProgress(k.char);
+  const played = applyMode1Outcome(save, { char: '日', score: 98, skipped: false,
+    hintsUsed: 0, wrongAttempts: 0, xpEarned: 90, testedMeanings: ['day'] });
+  const compact = encodeLocalSave(played);
+  const exported = JSON.stringify(played);
+  assert.ok(compact.length < exported.length / 2);
+  assert.deepEqual(decodeLocalSave(compact), decodeLocalSave(exported));
+});
+
+import { instructions, routes, senses } from '../data/livingPlans';
+import { evaluateLine, noteAid, interval, modelText, progressFor, prompt, recommend, recordLiving, steps,
+  type Submission } from './livingJapanese';
+import { decodeKanjiViterbi } from './viterbiCognitiveEngine';
+import { evaluateMode1KanjiPsychometrics } from './mode1SmartEngine';
+
+const testTime = 1_700_000_000_000;
+function recognize(save: ReturnType<typeof createEmptySaveData>, nowMs: number, hintsUsed = 0) {
+  return applyMode1Outcome(save, { char:'駅', testedMeanings:['station'], score:100, skipped:false,
+    hintsUsed, wrongAttempts:0, paceRatio:0.75, nowMs });
+}
+
+test('Rapid recognition cannot establish consolidation, independent spaced retrieval can', () => {
+  let fast = createEmptySaveData(), spaced = createEmptySaveData();
+  for (let i=0;i<7;i++) {
+    fast = recognize(fast, testTime+i*5000);
+    spaced = recognize(spaced, testTime+i*86400000);
+  }
+  const p = fast.progress['駅'];
+  assert.equal(p.mode1FsrsStabilityDays,1);
+  assert.ok(decodeKanjiViterbi(p.viterbiHistory!).currentState < 4);
+  assert.ok(spaced.progress['駅'].mode1FsrsStabilityDays! > 1);
+  assert.equal(decodeKanjiViterbi(spaced.progress['駅'].viterbiHistory!).cleanSpacedReviewCount,6);
+});
+
+test('Hinted answers and Study First do not create clean streaks or retention Auras', () => {
+  let s = createEmptySaveData();
+  for(let i=0;i<5;i++) s=recognize(s,testTime+i*86400000,1);
+  s=applyMode1Outcome(s,{char:'駅',score:100,studied:true,hintsUsed:0,wrongAttempts:0,skipped:false,
+    testedMeanings:['station'],nowMs:testTime+6*86400000});
+  const p=s.progress['駅'];
+  const v=decodeKanjiViterbi(p.viterbiHistory!);
+  assert.equal(v.trailingCleanRun,0);
+  assert.equal(v.cleanSpacedReviewCount,0);
+  const {tiers}=evaluateLiveKanjiAura2('駅',p,testTime+6*86400000);
+  assert.equal(tiers.solaris,0);
+  assert.equal(tiers.singularity,0);
+  assert.equal(p.noAidCleanCount,0);
+});
+
+test('Career context uses word memory and canonical XP without refreshing recognition or reading', () => {
+  const s=recognize(createEmptySaveData(),testTime);
+  const k=ALL_KANJI.find(k=>k.char==='駅')!;
+  const later=testTime+30*86400000;
+  const before=evaluateMode1KanjiPsychometrics(s.progress['駅'],later).retrievability;
+  const card=makeExercise({k,kind:'context'},s,0);
+  const {updated,xp}=scoreExercise(s,card,'駅',3200,later);
+  assert.equal(before,0.231);
+  assert.equal(evaluateMode1KanjiPsychometrics(updated.progress['駅'],later).retrievability,before);
+  assert.equal(updated.progress['駅'].retrievalV1?.context?.tested,later);
+  const mem=Object.values(updated.mode2WordMemory!)[0];
+  assert.equal(mem.earnedForMode25,true);
+  const same=applyBetaMode2WordOutcome(s,{...mem,register:'casual',wrongAttempts:0,usedHint:false,
+    usedRomaji:false,elapsedMs:3200,optionCount:card.choices.length,nowMs:later});
+  assert.equal(xp,same.totalXp-s.totalXp);
+  assert.equal(updated.progress['駅'].mode2BetaAlpha,same.progress['駅'].mode2BetaAlpha);
+  const reading=applyMode1Outcome(updated,{char:'駅',promptType:'hiragana',hintsUsed:0,wrongAttempts:0,
+    skipped:false,score:100,testedMeanings:['えき'],nowMs:later});
+  assert.equal(reading.progress['駅'].retrievalV1?.meaning?.tested,testTime);
+  assert.equal(reading.progress['駅'].retrievalV1?.reading?.tested,later);
+  assert.equal(evaluateMode1KanjiPsychometrics(reading.progress['駅'],later).retrievability,before);
+});
+
+test('Promotion contexts avoid incompatible noun slots and preserve the whole reading', () => {
+  const s=createEmptySaveData();
+  for (const ch of ['早','美','列','駅']) {
+    const k=ALL_KANJI.find(k=>k.char===ch)!;
+    const a=makeExercise({k,kind:'context'},s,0).sentence!;
+    s.progress[ch]={...createEmptyKanjiProgress(ch),solvedSentenceIds:[a.id]};
+    const b=makeExercise({k,kind:'context'},s,1).sentence!;
+    for (const sentence of [a,b]) {
+      assert.equal(sentence.tokens.filter(t=>t.isBlank).length,1);
+      assert.ok(sentence.fullHiragana.includes(sentence.hint));
+      assert.doesNotMatch(sentence.fullJapanese,/美しいに|早速を|夕暮れ.*早朝/);
+      assert.doesNotMatch(sentence.english,/queue behind/);
+    }
+  }
+});
+
+test('Kiwami requires a complete independent drawing and essential reading and synthesis', () => {
+  const trial={readingFirstTryCount:2,totalReadingPrompts:2,readingMistakes:0,strokeDelta:0,
+    usedGhostGuide:false,synthesisCorrect:true};
+  for (const change of [{strokeDelta:11},{strokeDelta:1},{usedGhostGuide:true},
+    {totalReadingPrompts:0},{synthesisCorrect:false}])
+    assert.equal(evaluateMode3Score({...trial,...change}).masteryEarned,false);
+});
+
+test('Equal relative pace unlocks the same difficulty and recovered attempts do not earn clean reps', () => {
+  for (const count of [6,18]) {
+    let s=createEmptySaveData();
+    for(let i=0;i<8;i++) s=applyBetaMode2WordOutcome(s,{targetChar:'駅',wordKey:'hina:駅前',
+      word:'駅前',meaning:'station front',reading:'えきまえ',characterId:'hina',register:'casual',
+      pillar:'city',wrongAttempts:0,usedHint:false,usedRomaji:false,optionCount:count,
+      elapsedMs:computeChoiceParMs(count),nowMs:testTime+i*86400000});
+    assert.equal(computeMode2AdaptiveProfile(s.progress['駅']).isEnhancedChallenge,true);
+    for (const extra of [{wrongAttempts:1},{usedRomaji:true},{usedHint:true}]) {
+      const t=applyBetaMode2WordOutcome(s,{targetChar:'駅',wordKey:'hina:駅前',word:'駅前',
+        meaning:'station front',reading:'えきまえ',characterId:'hina',register:'casual',
+        pillar:'city',wrongAttempts:0,usedHint:false,usedRomaji:false,elapsedMs:3100,...extra});
+      assert.equal(computeMode2PromotionStatus(t.progress['駅']).cleanReps,8);
+    }
+  }
+});
+
+test('A rolling posterior and Viterbi boundary agree with full replay through packed saves', () => {
+  let s=createEmptySaveData();
+  for (const k of ALL_KANJI.slice(0,305)) s.progress[k.char]=createEmptyKanjiProgress(k.char);
+  const full=[];
+  for(let i=0;i<42;i++) {
+    s=recognize(s,testTime+i*86400000,i%6===0?1:0);
+    full.push(s.progress['駅'].viterbiHistory!.at(-1)!);
+    if(i===32) s=decodeLocalSave(encodeLocalSave(s));
+  }
+  assert.equal(s.progress['駅'].viterbiHistory!.length,32);
+  const roll=decodeKanjiViterbi(s.progress['駅'].viterbiHistory!);
+  const reference=decodeKanjiViterbi(full);
+  assert.deepEqual(roll.posteriorProbs,reference.posteriorProbs);
+  assert.equal(roll.currentState,reference.currentState);
+  assert.equal(roll.cleanSpacedReviewCount,reference.cleanSpacedReviewCount);
+  assert.equal(roll.observationCount,42);
+});
+
+test('Living Japanese graph is acyclic, exercises accept every authored alternative and kana', () => {
+  const seen=new Set<string>();
+  for(const r of routes) {
+    assert.ok(!seen.has(r.id) && r.requires.every(id=>seen.has(id)));
+    seen.add(r.id);
+    assert.ok(instructions[r.id].every(line => /[ぁ-ん一-龯]/.test(line)));
+    assert.ok(r.model.split(' ').every(id=>senses[id]));
+    assert.equal(evaluateLine(r,'build',modelText(r)).verdict,'match');
+    assert.equal(evaluateLine(r,'listen',r.listen[3]).verdict,'miss');
+    for(const activity of steps.slice(2)) for(const answer of prompt(r,activity).slice(2))
+      assert.equal(evaluateLine(r,activity,answer).verdict,'match');
+  }
+  assert.equal(evaluateLine(routes[0],'change','いま、こうえんにいる。').verdict,'match');
+  assert.equal(evaluateLine(routes[0],'change','公園でいる').verdict,'miss');
+  assert.equal(evaluateLine(routes[2],'change','入り口に待つ').verdict,'miss');
+  assert.equal(evaluateLine(routes[2],'reply','そこでまっているよ').verdict,'match');
+  assert.equal(evaluateLine(routes[3],'change','駅に４時に着く').verdict,'match');
+  assert.match(evaluateLine(routes[4],'reply','三時に会わない？').note,/volitional/);
+  assert.equal(evaluateLine(routes[4],'transfer','五時に会わない？').verdict,'uncertain');
+  assert.equal(evaluateLine(routes[4],'change','土曜日公園に会わない？').verdict,'miss');
+  assert.equal(evaluateLine(routes[8],'reply','着いたら連絡して').verdict,'miss');
+});
+
+test('Living practice is idempotent, keeps separate skill evidence and reserves a delayed variant', () => {
+  let s=createEmptySaveData();
+  const route=recommend(s,testTime);
+  const entry:Submission={route,step:'build',answer:modelText(route),id:1,aids:[],elapsedMs:900,now:testTime};
+  s=recordLiving(s,entry);
+  assert.equal(s.totalXp,4);
+  assert.equal(recordLiving(s,entry),s);
+  assert.equal(s.living?.history[0].outcome,'assisted');
+  for (const step of steps.slice(1,5)) s=recordLiving(s,{...entry,id:s.living!.serial+1,step,
+    answer:step==='listen'?route.listen[2]:prompt(route,step)[2],aids:step==='listen'?['transcript']:[]});
+  assert.equal(s.living!.items['locate/listen'].lastIndependent,0);
+  assert.equal(progressFor(s,route,testTime).ready,false);
+  assert.notEqual(recommend(s,testTime).id,route.id);
+  const ret:Submission={...entry,id:6,step:'return',answer:route.transfer[1][2]};
+  assert.equal(recordLiving(s,{...ret,now:testTime+interval-1}),s);
+  s=recordLiving(s,{...ret,now:testTime+interval});
+  assert.equal(s.living?.history.at(-1)?.outcome,'independent');
+  assert.equal(s.living?.history.at(-1)?.reviewStatus,'practice');
+  assert.equal(s.career!.rank,1);
+  assert.deepEqual(s.progress,{});
+  const replay=recordLiving(s,{...ret,id:7,now:testTime+interval+1});
+  assert.equal(replay.totalXp,s.totalXp);
+  assert.deepEqual(decodeLocalSave(encodeLocalSave(replay)).living,replay.living);
+  assert.equal(decodeLocalSave('{}').living,undefined);
+});
+
+test('Living Japanese treats unknown wording as uncertain and isolates assisted retries', () => {
+  const route=routes[0];
+  const entry:Submission={route,step:'change',answer:'自由な返事',id:1,aids:[],elapsedMs:900,now:testTime};
+  const a=recordLiving(createEmptySaveData(),entry);
+  assert.equal(a.living!.history[0].outcome,'uncertain');
+  assert.ok(!JSON.stringify(a.living).includes('自由な返事'));
+  const b=recordLiving(a,{...entry,answer:'公園にいる',id:2});
+  assert.equal(b.living!.history[1].outcome,'recovered');
+  assert.equal(b.living!.items['locate/change'].lastIndependent,0);
+});
+
+test('Type-Bar ignores stale readiness without independent evidence', () => {
+  const s=createEmptySaveData();
+  s.progress['日']={...createEmptyKanjiProgress('日'),mode2PromotionReady:true,mode2Correct:100,
+    mode2AcquaintedWords:['今日','明日','毎日'],mode2StageXp:999};
+  assert.equal(computeMode2PromotionStatus(s.progress['日']).promotionReady,false);
+  assert.equal(applyMode2PromotionGateResult(s,{targetChar:'日',passed:true,typedReading:'にち',typedWord:'今日'}),s);
+});
+
+test('A Japanese-only task remembers English support across a reload', () => {
+  const r=routes[0];
+  const s=decodeLocalSave(encodeLocalSave(noteAid(createEmptySaveData(),r,'transfer','translation',testTime)));
+  const t=recordLiving(s,{id:1,route:r,step:'transfer',answer:'図書館にいる',now:testTime+1,elapsedMs:1,aids:[]});
+  assert.equal(t.living?.history[0].outcome,'assisted');
+  assert.equal(t.living?.items['locate/transfer'].lastIndependent,0);
+  assert.equal(t.living?.pending,undefined);
+});
+
+test('All ten routes progress through the graph, return with different tasks and preserve rank', () => {
+  let s=createEmptySaveData();
+  for (const returning of [false,true]) {
+    const at=testTime+(returning?interval:0);
+    for (const route of routes) {
+      assert.equal(recommend(s,at),route);
+      for(const step of returning ? steps.slice(-1) : steps.slice(0,-1)) {
+        assert.equal(progressFor(s,route,at).next,step);
+        const answer = step==='build' ? modelText(route) : step==='listen' ? route.listen[2] : prompt(route,step)[2];
+        s=recordLiving(s,{id:(s.living?.serial??0)+1,route,step,answer,aids:[],elapsedMs:100,now:at});
+      }
+      assert.notEqual(route.transfer[0][0],route.transfer[1][0]);
+    }
+    s=decodeLocalSave(encodeLocalSave(s));
+  }
+  assert.equal(s.living!.serial,60);
+  assert.equal(s.career!.rank,1);
+  assert.ok(routes.every(r=>progressFor(s,r,testTime+interval).done===6));
+});
+
+test('Promotion memories survive reload, avoid duplicate scoring and reverse without an arbitrary scene', () => {
+  for (const char of ['早','美','駅','列','犬']) {
+    const k=ALL_KANJI.find(item=>item.char===char)!;
+    let s=createEmptySaveData();
+    for (const i of [0,1]) {
+      const card=makeExercise({k,kind:'context'},s,i);
+      s=decodeLocalSave(encodeLocalSave(scoreExercise(s,card,char,3200,testTime+i).updated));
+      const replay=scoreExercise(s,card,char,3200,testTime+i+1);
+      assert.equal(replay.xp,0);
+      assert.equal(replay.updated,s);
+      const earned=getEligibleMode25Memories(s);
+      assert.equal(earned.length,i+1);
+      const mem=earned.find(m=>m.sourceCardId===card.sentence!.id)!;
+      const round=buildMode25Round(mem,earned,3);
+      const target=round.options.find(o=>o.isTarget)!.card;
+      const line=target.variants.casual;
+      assert.equal(target.id,card.sentence!.id);
+      assert.equal(line.tokens.filter(t=>t.isBlank).length,1);
+      assert.equal(line.tokens.map(t=>t.isBlank?char:t.kanjiForm).join(''),line.fullNative);
+      assert.ok(line.fullHiragana.includes(mem.reading));
+      if (card.sentence!.fullJapanese.startsWith('「')) assert.ok(line.fullNative.includes(mem.reading));
+      else assert.equal(line.fullNative,card.sentence!.fullJapanese);
+    }
+  }
+});
+
+test('Living journal rollover preserves first-solve credit and ignores malformed events and stale submissions', () => {
+  const route=routes[0];
+  const entry:Submission={route,step:'build',answer:modelText(route),id:1,aids:[],elapsedMs:900,now:testTime};
+  let s = createEmptySaveData();
+  for(const k of ALL_KANJI.slice(0,310)) s.progress[k.char]=createEmptyKanjiProgress(k.char);
+  for(let id=1;id<=130;id++) s=recordLiving(s,{...entry,id,now:testTime+id});
+  assert.equal(s.totalXp,4);
+  const packed=encodeLocalSave(s);
+  const restored=readPlayerSave(()=>packed);
+  assert.equal(restored.protectedSave,false);
+  assert.deepEqual(restored.save.living,s.living);
+  assert.equal(restored.save.living!.history.length,120);
+  assert.equal(recordLiving(restored.save,entry),restored.save);
+  assert.equal(recordLiving(restored.save,{...entry,id:131}),restored.save);
+  const raw=JSON.parse(JSON.stringify(s));
+  raw.living.history.push({...raw.living.history.at(-1),activity:'return',draft:'private'});
+  raw.living.items['locate/build'].draft='private';
+  const t=decodeLocalSave(JSON.stringify(raw));
+  assert.ok(!JSON.stringify(t.living).includes('private'));
+  assert.equal(recordLiving(t,{...entry,now:testTime+interval,id:131}).totalXp,4);
+});
+
+test('Unreadable, incomplete and newer profiles pause autosave while empty and legacy profiles load', () => {
+  for(const raw of ['{','null','{}','{"progress":{},"version":99}',
+    '{"packedProgress":{"fields":["seenCount"],"rows":{"駅":[0]}}}']) {
+    assert.equal(readPlayerSave(()=>raw).protectedSave,true);
+  }
+  assert.equal(readPlayerSave(()=>{throw new Error('denied')}).protectedSave,true);
+  assert.equal(readPlayerSave(()=>null).protectedSave,false);
+  const legacy=readPlayerSave(()=>'{"version":2,"progress":{"駅":{"mastered":true}},"totalXp":41}');
+  assert.equal(legacy.protectedSave,false);
+  assert.equal(legacy.save.progress['駅'].mastered,true);
+  assert.equal(legacy.save.totalXp,41);
+});
+
+test('Japanese replies accept colloquial and polite all-kana inflections', () => {
+  assert.equal(evaluateLine(routes[6],'reply','でんしゃがおくれてるんだ。').verdict,'match');
+  assert.equal(evaluateLine(routes[8],'change','えきまえでおあいしませんか？').verdict,'match');
+  assert.equal(evaluateLine(routes[7],'transfer','ごごにじにひがしぐちであおう！').verdict,'match');
+  assert.notEqual(evaluateLine(routes[7],'transfer','午後二時に北口で会おう！').verdict,'match');
+});
+
+test('Full catalog history fits the local save budget without dropping observations or word evidence', () => {
+  let s=createEmptySaveData();
+  for (let i=0;i<64;i++) s=recognize(s,testTime+i*86400000,i%7===0?1:0);
+  const p=s.progress['駅'];
+  for (const [n,k] of ALL_KANJI.entries()) {
+    s.progress[k.char]={...p,char:k.char,
+      viterbiHistory:p.viterbiHistory!.map((obs,i)=>({...obs,timestamp:obs.timestamp+n,paceRatio:0.5+((n+i)%100)/100}))};
+  }
+  const k=ALL_KANJI.find(k=>k.char==='駅')!;
+  s=scoreExercise(s,makeExercise({k,kind:'context'},s,0),'駅',3200,testTime+70*86400000).updated;
+  const encoded=encodeLocalSave(s);
+  assert.ok(encoded.length<5*1024*1024, 'Packed length '+encoded.length);
+  const restored=readPlayerSave(()=>encoded);
+  assert.equal(restored.protectedSave,false);
+  assert.equal(Object.keys(restored.save.progress).length,2227);
+  assert.equal(restored.save.totalXp,s.totalXp);
+  assert.deepEqual(restored.save.mode2WordMemory,decodeLocalSave(JSON.stringify({progress:{},mode2WordMemory:s.mode2WordMemory})).mode2WordMemory);
+  for(const char of ['駅','日',ALL_KANJI.at(-1)!.char]){
+    const history=restored.save.progress[char].viterbiHistory!;
+    assert.deepEqual(history,JSON.parse(JSON.stringify(s.progress[char].viterbiHistory)));
+    assert.deepEqual(decodeKanjiViterbi(history).posteriorProbs,decodeKanjiViterbi(s.progress[char].viterbiHistory!).posteriorProbs);
+  }
+});
+
+test('The first packed observation format still loads and damaged pattern references fail closed', () => {
+  const old={packedProgress:{fields:['viterbiHistory','timestamp','mode','paceRatio','correct','wrongAttempts','lost','usedHint','choiceCount'],
+    rows:{'日':[0,[[1,testTime,2,'mode1',3,0.9,4,true,5,0,6,false,7,false,8,6]]]}}};
+  const restored=readPlayerSave(()=>JSON.stringify(old));
+  assert.equal(restored.protectedSave,false);
+  assert.equal(restored.save.progress['日'].viterbiHistory![0].timestamp,testTime);
+  const damaged={packedProgress:{fields:['viterbiHistory'],patterns:[],rows:{'日':[0,[[0,testTime,1,1]]]}}};
+  assert.equal(readPlayerSave(()=>JSON.stringify(damaged)).protectedSave,true);
+});
+
+test('Help and recovered solves cannot erase reading blindspots or retire untested meanings', () => {
+  for (const extra of [{studied:true},{hintsUsed:1},{wrongAttempts:1},{lockedCorrectTargets:[]}]) {
+    let s=createEmptySaveData();
+    s.progress['駅']={...createEmptyKanjiProgress('駅'),missedReadings:['えき'],missedMeanings:['station']};
+    const base={char:'駅',score:100,hintsUsed:0,wrongAttempts:0,skipped:false,nowMs:testTime,...extra};
+    s=applyMode1Outcome(s,{testedMeanings:['station'],...base});
+    s=applyMode1Outcome(s,{testedMeanings:['えき'],promptType:'hiragana',masteredHiraganaWordKeys:['駅前'],...base});
+    const p=s.progress['駅'];
+    assert.deepEqual(p.masteredReadings,[]);
+    assert.deepEqual(p.masteredHiraganaWords,[]);
+    assert.deepEqual(p.masteredMeanings,[]);
+    assert.deepEqual(p.missedReadings,['えき']);
+    assert.deepEqual(p.missedMeanings,['station']);
+    assert.equal(p.retrievalV1?.reading?.tested,0);
+    assert.equal(decodeKanjiViterbi(p.viterbiHistory!).trailingCleanRun,0);
+  }
+});
+
+test('Live aura decoding uses the checkpoint prior even when both mode stabilities have grown', () => {
+  let s=createEmptySaveData();
+  for(let i=0;i<6;i++) s=recognize(s,testTime+i*86400000);
+  const p={...s.progress['駅'],mode2FsrsStabilityDays:40};
+  const at=testTime+7*86400000;
+  const full=decodeKanjiViterbi(p.viterbiHistory!,{nowMs:at});
+  const live=evaluateLiveKanjiAura2('駅',p,at).viterbi;
+  assert.equal(live.coupledFsrsStabilityDays,full.coupledFsrsStabilityDays);
+  s=applyMode1Outcome(s,{char:'駅',testedMeanings:['えき'],promptType:'hiragana',
+    score:100,wrongAttempts:0,hintsUsed:0,skipped:false,nowMs:at});
+  assert.equal(s.progress['駅'].viterbiHistory!.at(-1)?.stabilityDaysSnapshot,1);
+});
+
+import { episodes, usage } from '../data/livingWorlds';
+import { allRoutes } from '../data/livingPlans';
+import { wordBank, kanjiWords, makeDeck, wordMatches, searchKanji, searchWords, routeKanji } from './livingIndex';
+import { focusKanji, recordWord, noteWordViews } from './livingJapanese';
+import { getSceneAsset as getLivingScene } from '../data/characterWorlds/sceneAssetRegistry';
+
+test('Living conversations attach to the skill graph with grounded prompts, artwork and senses',()=>{
+  const ids=new Set(routes.map(r=>r.id));
+  assert.equal(episodes.length,12);
+  for(const r of episodes) {
+    assert.ok(!ids.has(r.id) && r.requires.every(id=>ids.has(id)));
+    ids.add(r.id);
+    assert.ok(r.world?.focus.every(w=>usage[w]?.frame && usage[w].part));
+    assert.ok(getLivingScene(r.world!.scene)?.image);
+    assert.ok(r.model.split(' ').every(id=>senses[id]),r.model);
+    assert.ok(routeKanji.get(r.id)!.length>=5);
+    assert.equal(evaluateLine(r,'build',modelText(r)).verdict,'match');
+    for (const wrong of r.listen.slice(3)) assert.equal(evaluateLine(r,'listen',wrong).verdict,'miss');
+    assert.equal(new Set(r.listen.slice(2)).size,3);
+    for(const step of steps.slice(2)) for(const answer of prompt(r,step).slice(2))
+      assert.equal(evaluateLine(r,step,answer).verdict,'match',answer);
+  }
+  assert.equal(ids.size,allRoutes.length);
+});
+
+test('Both conversation paths survive reload, reject opposite replies and keep a distinct delayed turn',()=>{
+  for(const route of episodes) for(const branch of [0,1]) {
+    let s=createEmptySaveData();
+    for(const [i,step] of steps.entries()){
+      const task=prompt(route,step,s);
+      const split=route.world!.branchSplit;
+      const answer=step==='build'?modelText(route):step==='listen'?route.listen[2]:task[step==='change'?(branch===1?2+split:3):2];
+      if(step==='reply'){
+        assert.equal(task,branch?route.world!.otherReply:route.turns[1]);
+        for(const ans of task.slice(2)) assert.equal(evaluateLine(route,step,ans,s).verdict,'match');
+        const wrong=(branch?route.turns[1]:route.world!.otherReply)[2];
+        assert.equal(evaluateLine(route,step,wrong,s).verdict,'miss',wrong);
+      }
+      const sub={id:i+1,route,step,now:testTime+(step==='return'?interval:0),answer,aids:[],elapsedMs:800};
+      if(step==='return')assert.equal(recordLiving(s,{...sub,now:testTime+1}),s);
+      s=decodeLocalSave(encodeLocalSave(recordLiving(s,sub)));
+      assert.equal(s.living!.items[route.id+'/'+step].complete,true,route.id+' '+step);
+      if(step==='change')assert.equal(recommend(s,testTime),route);
+      assert.equal(recordLiving(s,sub),s);
+    }
+    assert.equal(s.living!.serial,6);
+    assert.equal(s.career!.rank,1);
+  }
+});
+
+test('All kanji have selectable word practice and compounds are deduplicated by spelling and reading',()=>{
+  const s=focusKanji(createEmptySaveData(),['駅','前','駅','nothing']);
+  assert.deepEqual(decodeLocalSave(encodeLocalSave(s)).living?.focus,['駅','前']);
+  assert.equal(searchKanji(s,'',0,'Selected').length,2);
+  assert.equal(searchKanji(s,'',7,'All').length,91);
+  for(const k of ALL_KANJI) assert.ok(kanjiWords.get(k.char)?.length,k.char);
+  assert.equal(searchKanji(s,'駅前',0,'All').slice(0,2).some(k=>k.char==='駅'),true);
+  for(const q of ['紅茶','こうちゃ','koucha','black tea'])assert.ok(searchWords(q).some(w=>w.word==='紅茶'),q);
+  const deck=makeDeck(s.living!.focus!,s,testTime,30,interval);
+  assert.equal(deck.length,new Set(deck.map(w=>w.id)).size);
+  assert.equal(deck.filter(w=>w.word==='駅前').length,1);
+  assert.ok([...wordBank.values()].filter(w=>w.sourceId).length>=13562);
+});
+
+test('Reverse recall keeps independent, studied and recovered outcomes separate without duplicate XP',()=>{
+  let s=focusKanji(createEmptySaveData(),['紅']);
+  const w=searchWords('紅茶').find(x=>x.word==='紅茶')!;
+  assert.ok(wordMatches(w,'コウチャ'));
+  assert.ok(!wordMatches(w,'抹茶'));
+  const a={id:1,now:testTime,answer:'こうちゃ',aids:[],elapsedMs:500};
+  const ok=recordWord(s,w.id,a);
+  assert.equal(ok.totalXp,12);
+  assert.equal(recordWord(ok,w.id,a),ok);
+  assert.equal(recordWord(s,'invalid',a),s);
+  s=recordWord(s,w.id,{...a,answer:'未登録の回答'});
+  assert.equal(s.living!.history.at(-1)?.outcome,'uncertain');
+  assert.ok(!JSON.stringify(s.living).includes('未登録の回答'));
+  s=recordWord(s,w.id,{...a,id:2});
+  assert.equal(s.living!.history.at(-1)?.outcome,'recovered');
+  s=decodeLocalSave(encodeLocalSave(s));
+  s=recordWord(s,w.id,{...a,id:3,now:testTime+interval});
+  assert.equal(s.living!.history.at(-1)?.outcome,'independent');
+  assert.equal(s.totalXp,4);
+  assert.deepEqual(s.living!.focus,['紅']);
+  assert.equal(s.career!.rank,1);
+});
+
+test('Word previews survive reload as help, expire after a full interval and never record a solve',()=>{
+  const w=searchWords('紅茶').find(x=>x.word==='紅茶')!;
+  const fresh=createEmptySaveData();
+  const s=decodeLocalSave(encodeLocalSave(noteWordViews(fresh,[w.id,'not-a-word'],testTime)));
+  assert.equal(s.living?.serial,0);
+  assert.deepEqual(Object.keys(s.living!.pending!),[w.id]);
+  const a={id:1,answer:'こうちゃ',aids:[],elapsedMs:500,now:testTime+2000};
+  const solved=recordWord(s,w.id,a);
+  assert.equal(solved.totalXp,4);
+  assert.equal(solved.living!.items[w.id].outcome,'assisted');
+  assert.equal(recordWord(s,w.id,{...a,now:testTime+interval}).totalXp,12);
+  assert.ok(!solved.living?.pending);
+});
+
+test('Each conversation accepts all-kana replies on both paths and indexes its usage frames',()=>{
+  const forms=Object.values(senses).sort((a,b)=>b[0].length-a[0].length);
+  const kana=(text:string)=>forms.reduce((s,[word,k])=>s.replaceAll(word,k),text);
+  for(const route of episodes){
+    for(const id of route.world!.focus){
+      const term=usage[id];
+      assert.ok(term.register && term.frame && term.reading && term.part,id);
+      assert.ok(!/[一-龯]/.test(term.reading));
+    }
+    const split=route.world!.branchSplit;
+    for(const choice of [2,2+split]){
+      const submitted=recordLiving(createEmptySaveData(),{
+        route,step:'change',answer:kana(route.turns[0][choice]),id:1,now:testTime,aids:[],elapsedMs:1000,
+      });
+      assert.equal(submitted.living!.items[route.id+'/change'].choice,choice===2?0:1);
+      for(const step of steps.slice(2)) for(const ans of prompt(route,step,submitted).slice(2)){
+        assert.doesNotMatch(kana(ans),/[一-龯]/);
+        assert.equal(evaluateLine(route,step,kana(ans),submitted).verdict,'match',ans);
+      }
+    }
+  }
+});
+
+test('Common written errors trigger the same correction in kanji and kana',()=>{
+  for(const [id,incorrect,kana] of [
+    ['charge','電池が切れるそう','でんちがきれるそう'],
+    ['photos','写真を撮るてもいい','しゃしんをとるてもいい'],
+    ['transferTrain','新宿に乗り換えます','しんじゅくにのりかえます'],
+    ['books','金曜日まで返すね','きんようびまでかえすね'],
+  ]){
+    const lesson=episodes.find(r=>r.id===id)!;
+    for(const input of [incorrect,kana])assert.equal(evaluateLine(lesson,'change',input).note,lesson.contrast[1],input);
+  }
+  const s=createEmptySaveData();
+  assert.deepEqual(searchKanji(s,'紅茶',0,'All').map(k=>k.char).sort(),['紅','茶']);
+  assert.equal(searchWords('頬').filter(w=>w.word==='頬' && wordMatches(w,'頬')).length,0);
+});
+
+test('Phase 2 elevation: branchSplit variants, natural Japanese punctuation, expanded contrasts, and reverse-recall coach aid',()=>{
+  const drinks=episodes.find(r=>r.id==='drinks')!;
+  // Polite branch 0 and branch 1 variants classify cleanly via explicit branchSplit
+  const teaPolite=recordLiving(createEmptySaveData(),{
+    route:drinks,step:'change',answer:'紅茶にします〜',id:1,now:testTime,aids:[],elapsedMs:700,
+  });
+  assert.equal(teaPolite.living!.items['drinks/change'].choice,0);
+  assert.equal(evaluateLine(drinks,'reply','アイスティーにするよ…',teaPolite).verdict,'match');
+
+  const coffeePolite=recordLiving(createEmptySaveData(),{
+    route:drinks,step:'change',answer:'コーヒーにします。',id:1,now:testTime,aids:[],elapsedMs:700,
+  });
+  assert.equal(coffeePolite.living!.items['drinks/change'].choice,1);
+  assert.equal(evaluateLine(drinks,'reply','ミルクを入れてください',coffeePolite).verdict,'match');
+
+  // Expanded train & lost-item contrasts & natural replies
+  const transfer=episodes.find(r=>r.id==='transferTrain')!;
+  const shinjukuRun=recordLiving(createEmptySaveData(),{
+    route:transfer,step:'change',answer:'新宿で乗り換える',id:1,now:testTime,aids:[],elapsedMs:600,
+  });
+  assert.equal(shinjukuRun.living!.items['transferTrain/change'].choice,0);
+  assert.equal(evaluateLine(transfer,'reply','急行に乗り換えます',shinjukuRun).verdict,'match');
+  assert.equal(evaluateLine(transfer,'reply','各駅停車で乗ります',shinjukuRun).verdict,'miss');
+
+  const lost=episodes.find(r=>r.id==='lost')!;
+  assert.equal(evaluateLine(lost,'change','電車で忘れました').note,lost.contrast[1]);
+  assert.equal(evaluateLine(lost,'return','スマホを電車に忘れました').verdict,'match');
+
+  // Reverse recall coach aid ("Ask Ai.ri") marks outcome as assisted (4 XP), never independent (12 XP)
+  const w=searchWords('紅茶').find(x=>x.word==='紅茶')!;
+  const assistedSolve=recordWord(createEmptySaveData(),w.id,{
+    id:1,now:testTime,answer:'こうちゃ',aids:['coach'],elapsedMs:600,
+  });
+  assert.equal(assistedSolve.living!.items[w.id].outcome,'assisted');
+  assert.equal(assistedSolve.living!.items[w.id].lastIndependent,0);
+  assert.equal(assistedSolve.totalXp,4);
 });
 
 

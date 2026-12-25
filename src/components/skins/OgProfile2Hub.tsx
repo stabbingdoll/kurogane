@@ -20,8 +20,6 @@ import {
 } from 'lucide-react';
 import { ALL_STARTER_WORDS } from '../../data/characterWorlds/characterWorlds';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../../data/kanjiCatalog';
-import { evaluateLiveKanjiAura2 } from '../../engine/aura2Engine';
-import { CONDENSED_ESSENCE_ORDER } from '../../engine/auraEssencePrototype';
 import { useColorMode } from '../../engine/colorMode';
 import { lockDevMode, useDevModeUnlocked } from '../../engine/devAuth';
 import {
@@ -65,6 +63,7 @@ import { TelemetryCommandModal } from '../ui/TelemetryCommandModal';
 
 interface OgProfile2HubProps {
   save: PlayerSaveData;
+  promotion?: (snapshot: ReturnType<typeof computeMasteryTelemetrySnapshot>) => React.ReactNode;
   selectedStage: StageNumber;
   onSelectStage: (stage: StageNumber) => void;
   onStartMode: (stage: StageNumber, mode: GameMode, roundCount: number) => void;
@@ -83,6 +82,7 @@ interface OgProfile2HubProps {
 
 export function OgProfile2Hub({
   save,
+  promotion,
   selectedStage,
   onSelectStage,
   onStartMode,
@@ -175,28 +175,10 @@ export function OgProfile2Hub({
 
   const telemetrySnapshot = useMemo(() => computeMasteryTelemetrySnapshot(save), [save]);
 
-  const globalStats = useMemo(() => {
-    let seen = 0;
-    let acquainted = 0;
-    let evolved = 0;
-    let mastered = 0;
-    const unlockedAuraTypes = new Set<string>();
-    for (const k of ALL_KANJI) {
-      const p = save.progress[k.char];
-      if (!p) continue;
-      if (p.seenCount > 0) seen++;
-      if (isKanjiAcquainted(p)) acquainted++;
-      const aura2 = evaluateLiveKanjiAura2(k.char, p);
-      if (aura2.activeAuraCount > 0) {
-        evolved++;
-        for (const id of CONDENSED_ESSENCE_ORDER) {
-          if (aura2.tiers[id] > 0) unlockedAuraTypes.add(id);
-        }
-      }
-      if (p.mastered) mastered++;
-    }
-    return { seen, acquainted, evolved, mastered, unlockedAuraTypes: unlockedAuraTypes.size };
-  }, [save.progress]);
+  const globalStats = {
+    unlockedAuraTypes: telemetrySnapshot.unlockedAuraCount,
+    acquainted: telemetrySnapshot.acquaintedCount,
+  };
 
   const stageStats = useMemo(() => {
     const map = {} as Record<
@@ -281,6 +263,8 @@ export function OgProfile2Hub({
           setTelemetryTab(tab);
         }}
       />
+
+      {promotion?.(telemetrySnapshot)}
 
       {/* REDESIGNED CYBERPUNK TACTICAL RESCUE BANNER (Specialized Lesson Ready) */}
       {specializedUnlocked && (

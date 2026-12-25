@@ -16,7 +16,8 @@ import {
   CONDENSED_ESSENCES,
   type EssenceId,
 } from './auraEssencePrototype';
-import { getMasteryRank, MASTERY_RANKS } from './masteryXp';
+import { LEGACY_RANKS, MASTERY_RANKS } from './masteryXp';
+import { careerStatus } from './masteryCareer';
 import { getEligibleMode25Memories } from './mode2SmartEngine';
 import { evaluateKanjiPsychometrics } from './mode2Psychometrics';
 import {
@@ -34,6 +35,7 @@ export type RankTierBand = 'Raw Steel' | 'Cyber Circuit' | 'Prismatic Overdrive'
 export type RankBonusContext =
   | 'mode1'
   | 'forge'
+  | 'fude'
   | 'mode2'
   | 'mode25'
   | 'specialized'
@@ -60,7 +62,7 @@ export interface MasteryRankProfile {
   loreNote: string;
 }
 
-export const MASTERY_RANK_PROFILES: MasteryRankProfile[] = [
+const baseProfiles: MasteryRankProfile[] = [
   {
     rankIndex: 0,
     rankNumber: 1,
@@ -76,7 +78,7 @@ export const MASTERY_RANK_PROFILES: MasteryRankProfile[] = [
     ringCount: 1,
     xpBonusPct: 0,
     perkTitle: 'Forge Ignition',
-    perkSummary: 'All 5 Kanji Stages, Golden Recall Forge & Bishoujo Story Worlds online.',
+    perkSummary: 'All 6 Jōyō stages and Frontier, Golden Recall Forge & Bishoujo Story Worlds online.',
     loreNote: 'Cold iron enters the furnace. Every first kanji strike sparks the circuit.',
   },
   {
@@ -291,43 +293,40 @@ export const MASTERY_RANK_PROFILES: MasteryRankProfile[] = [
     xpBonusPct: 50,
     perkTitle: '+50% Grand Master Resonance',
     perkSummary: 'Maximum +50% Mastery XP across Kurogane + Celestial Apex Sovereign Crown.',
-    loreNote: 'All 2,136 official Jōyō and Frontier kanji stand forged in living neon, mastery without limits.',
+    loreNote: 'A thousand readings and the patience to return. Your manuscript carries a mark from every discipline.',
   },
 ];
+
+export const MASTERY_RANK_PROFILES = baseProfiles.map((p, i) => ({
+  ...p, crestGlyph: MASTERY_RANKS[i].glyph,
+}));
+
+export const LEGACY_CRESTS = baseProfiles.map((p, i) => ({
+  ...p, title: LEGACY_RANKS[i].title, japaneseTitle: LEGACY_RANKS[i].japaneseTitle,
+}));
 
 export function getMasteryRankProfileByIndex(rankIndex: number): MasteryRankProfile {
   const clamped = Math.max(0, Math.min(MASTERY_RANK_PROFILES.length - 1, Math.floor(rankIndex)));
   return MASTERY_RANK_PROFILES[clamped];
 }
 
-export function getMasteryRankProfile(totalXp: number): MasteryRankProfile {
-  const info = getMasteryRank(totalXp);
-  return getMasteryRankProfileByIndex(info.rankIndex);
+export function getMasteryRankProfile(save: PlayerSaveData): MasteryRankProfile {
+  return getMasteryRankProfileByIndex((save.career?.rank ?? 1) - 1);
 }
 
-/**
- * Active gameplay XP multiplier earned from Mastery Ranks (Ranks 1..12).
- * Scales clean XP gains smoothly while respecting each rank's active specialization perk.
- */
-export function getRankXpMultiplier(
-  totalXp: number,
-  context?: RankBonusContext
-): number {
-  const profile = getMasteryRankProfile(totalXp);
-  let totalPct = profile.xpBonusPct;
-  if (context && profile.specialBonusContext === context && profile.specialBonusExtraPct) {
-    totalPct += profile.specialBonusExtraPct;
-  }
-  return Number((1 + totalPct / 100).toFixed(3));
+// Previously earned specialties persist. Only the strongest matching boost applies.
+export function getRankXpMultiplier(save: PlayerSaveData, context?: RankBonusContext): number {
+  const rank = Math.max(save.career?.legacy ?? 1, save.career?.rank ?? 1);
+  const base = getMasteryRankProfileByIndex(rank - 1).xpBonusPct;
+  const extra = context ? Math.max(0, ...MASTERY_RANK_PROFILES.slice(0, rank)
+    .filter(p => p.specialBonusContext === context || (p.rankNumber === 9 && context === 'mode25'))
+    .map(p => p.specialBonusExtraPct ?? 0)) : 0;
+  return (100 + base + extra) / 100;
 }
 
-export function applyRankXpBonus(
-  baseXp: number,
-  totalXp: number,
-  context?: RankBonusContext
-): number {
+export function applyRankXpBonus(baseXp: number, save: PlayerSaveData, context: RankBonusContext) {
   if (baseXp <= 0) return 0;
-  return Math.max(1, Math.round(baseXp * getRankXpMultiplier(totalXp, context)));
+  return Math.max(1, Math.round(baseXp * getRankXpMultiplier(save, context)));
 }
 
 export interface StageTelemetryRow {
@@ -372,7 +371,7 @@ export interface MasteryTelemetrySnapshot {
   rankInfo: MasteryRankInfo;
   rankProfile: MasteryRankProfile;
   nextRankProfile: MasteryRankProfile | null;
-  xpToNextRank: number;
+  career: ReturnType<typeof careerStatus>;
   rankMultiplier: number;
   streakBonusPct: number;
 
@@ -396,6 +395,9 @@ export interface MasteryTelemetrySnapshot {
   earnedMode25Count: number;
   lexiconByDomain: Record<LexiconDomain, number>;
   mode2ByHeroine: Record<'kuroha' | 'hina' | 'shiori', number>;
+  /** Reuse the existing Aura pass for recall scheduling and the promotion showcase. */
+  recallPriority: Record<string, number>;
+  strongestChar?: string;
   evolvedKanjiCount: number;
   unlockedAuraCount: number;
   totalAuraTypes: number;
@@ -427,14 +429,14 @@ const LEXICON_DOMAIN_LOOKUP: Map<string, LexiconDomain> = new Map(
 );
 
 export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTelemetrySnapshot {
-  const rankInfo = getMasteryRank(save.totalXp);
+  const career = careerStatus(save);
+  const { rankInfo } = career;
   const rankProfile = getMasteryRankProfileByIndex(rankInfo.rankIndex);
   const nextRankProfile =
     rankInfo.rankIndex + 1 < MASTERY_RANK_PROFILES.length
       ? MASTERY_RANK_PROFILES[rankInfo.rankIndex + 1]
       : null;
-  const xpToNextRank = nextRankProfile ? Math.max(0, nextRankProfile.floorXp - rankInfo.currentXp) : 0;
-  const rankMultiplier = getRankXpMultiplier(save.totalXp);
+  const rankMultiplier = getRankXpMultiplier(save);
   const streakBonusPct =
     save.dailyStreak >= 2 ? Math.min(35, (save.dailyStreak - 1) * 5) : 0;
 
@@ -443,6 +445,9 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
   let masteredCount = 0;
   let strugglingCount = 0;
   let evolvedKanjiCount = 0;
+  const recallPriority: Record<string, number> = {};
+  let strongestChar: string | undefined;
+  let bestPrestige = 0;
   let fusionKanjiCount = 0;
   let mode1ScoreSum = 0;
   let mode1SeenUnits = 0;
@@ -497,6 +502,12 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
     }
 
     const aura2 = evaluateLiveKanjiAura2(entry.char, p);
+    const { currentRetrievability, lapseDetected } = aura2.viterbi;
+    recallPriority[entry.char] = (lapseDetected ? 4 : 0) + (1 - currentRetrievability) * 2;
+    if (aura2.prestigeScore > bestPrestige) {
+      strongestChar = entry.char;
+      bestPrestige = aura2.prestigeScore;
+    }
     if (aura2.activeAuraCount > 0) {
       evolvedKanjiCount++;
       if (aura2.activeRankCount >= 2) fusionKanjiCount++;
@@ -642,7 +653,7 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
     rankInfo,
     rankProfile,
     nextRankProfile,
-    xpToNextRank,
+    career,
     rankMultiplier,
     streakBonusPct,
 
@@ -664,6 +675,8 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
     earnedMode25Count,
     lexiconByDomain,
     mode2ByHeroine,
+    recallPriority,
+    strongestChar,
     evolvedKanjiCount,
     unlockedAuraCount: activeAuraRows.length,
     totalAuraTypes: CONDENSED_ESSENCE_ORDER.length,

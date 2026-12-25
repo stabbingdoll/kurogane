@@ -108,7 +108,7 @@ export function Mode3Arena({
   const [readingFirstTryCount, setReadingFirstTryCount] = useState(0);
   const [readingTotalMistakes, setReadingTotalMistakes] = useState(0);
 
-  const [strokeStats, setStrokeStats] = useState<{ strokeCount: number; usedGhost: boolean }>({
+  const [strokeStats, setStrokeStats] = useState<{ strokeCount: number; usedGhost: boolean; totalStrokes?: number; isComplete?: boolean; avgAccuracy?: number }>({
     strokeCount: 0,
     usedGhost: false,
   });
@@ -181,7 +181,7 @@ export function Mode3Arena({
         tag: `Kiwami · Stroke Craft`,
         contextClass: 'steady_climb',
         jpLead: '……形、そのまま描いて。',
-        enBody: `Hold the whole silhouette of 「${currentKanji.char}」 (${currentKanji.meaning}) in your mind, not just isolated lines. Leave the ghost guide off if you want the full mark.`,
+        enBody: `Hold the whole silhouette of 「${currentKanji.char}」 (${currentKanji.meaning}) in your mind, not just isolated lines. Keep the guide off for an independent seal attempt.`,
       });
     } else if (phase === 'synthesis') {
       const pairNote =
@@ -200,7 +200,7 @@ export function Mode3Arena({
   }, [currentKanji, index, phase, mode2WordMemory, pushAiri]);
 
   const handleStrokeStatsChange = useCallback(
-    (stats: { strokeCount: number; usedGhost: boolean }) => {
+    (stats: { strokeCount: number; usedGhost: boolean; totalStrokes?: number; isComplete?: boolean; avgAccuracy?: number }) => {
       setStrokeStats(stats);
     },
     []
@@ -267,7 +267,9 @@ export function Mode3Arena({
     }
   };
 
+  const verifiedDrawing = strokeStats.isComplete && (strokeStats.avgAccuracy ?? 0) > 0;
   const handleConfirmStrokes = () => {
+    if (!strokeStats.isComplete) return;
     clearActiveFocus();
     setPhase('synthesis');
   };
@@ -276,13 +278,13 @@ export function Mode3Arena({
     if (synthesisWrongIdx.includes(choiceIdx)) return;
     if (isCorrect) {
       const synthesisFirstTry = synthesisWrongIdx.length === 0;
-      const strokeDelta = Math.abs(strokeStats.strokeCount - currentKanji.strokes);
+      const strokeDelta = Math.abs(strokeStats.strokeCount - (strokeStats.totalStrokes ?? currentKanji.strokes));
       const evalResult = evaluateMode3Score({
         readingFirstTryCount,
         totalReadingPrompts: trial.readingPrompts.length,
         readingMistakes: readingTotalMistakes,
         strokeDelta,
-        usedGhostGuide: strokeStats.usedGhost,
+        usedGhostGuide: strokeStats.usedGhost || !verifiedDrawing,
         synthesisCorrect: synthesisFirstTry,
       });
 
@@ -298,7 +300,7 @@ export function Mode3Arena({
         jpLead: evalResult.masteryEarned ? '……見事。記録は私が守る。' : '……あと少しだった。',
         enBody: evalResult.masteryEarned
           ? `「${currentKanji.char}」 (${currentKanji.meaning}) cleared Kiwami at ${evalResult.score}/100. Readings ${evalResult.readingPoints}/50, strokes ${evalResult.strokePoints}/20, synthesis ${evalResult.synthesisPoints}/30. Permanently sealed.`
-          : `Scored ${evalResult.score}/100 on 「${currentKanji.char}」. You need 85 to stamp 「極」. Review where points slipped, or ask me below before trying again.`,
+          : `Scored ${evalResult.score}/100 on 「${currentKanji.char}」. The seal needs 85 points, a complete verified drawing without a guide, and first-try synthesis.`,
         reactionOutcome: evalResult.masteryEarned ? 'correct' : 'wrong',
       });
 
@@ -318,7 +320,7 @@ export function Mode3Arena({
           wrongAttempts: readingTotalMistakes + synthesisWrongIdx.length,
           hintsUsed: strokeStats.usedGhost ? 1 : 0,
           skipped: false,
-          detailNote: evalResult.masteryEarned ? 'Kiwami Seal 「極」 Earned' : 'Score ≥85 required for Seal',
+          detailNote: evalResult.masteryEarned ? 'Kiwami Seal 「極」 Earned' : 'Seal requires 85 points, unguided writing and first-try synthesis',
         },
       ]);
     } else {
@@ -482,7 +484,7 @@ export function Mode3Arena({
               </h2>
               <p className="text-xs sm:text-sm text-[#9aa5ba] mt-1">
                 Draw 「<span className="text-white font-[var(--font-jp)]">{currentKanji.char}</span>」 ({currentKanji.meaning}) in{' '}
-                <span className="font-mono text-white">{currentKanji.strokes}</span> strokes. Toggle guide only if needed (-4 pts).
+                <span className="font-mono text-white">{currentKanji.strokes}</span> strokes. Finish every stroke. Using a guide makes this a practice attempt.
               </p>
             </div>
           </div>
@@ -516,10 +518,10 @@ export function Mode3Arena({
             <button
               type="button"
               onClick={handleConfirmStrokes}
-              disabled={strokeStats.strokeCount === 0}
+              disabled={!strokeStats.isComplete}
               className="squircle-btn mt-6 px-8 py-3.5 font-[var(--font-display)] font-semibold text-sm text-[#0c0e14] bg-gradient-to-r from-[#d9a441] to-[#ebc06a] hover:brightness-105 disabled:opacity-35 inline-flex items-center gap-2"
             >
-              Lock Strokes &amp; Continue
+              {!strokeStats.isComplete ? 'Complete the drawing' : strokeStats.usedGhost || !verifiedDrawing ? 'Continue as practice' : 'Lock Strokes & Continue'}
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -595,7 +597,7 @@ export function Mode3Arena({
             <p className="text-sm text-[#9aa5ba] mt-1">
               {evaluation.masteryEarned
                 ? `Kiwami Seal 「極」 permanently stamped for 「${currentKanji.char}」 (${currentKanji.meaning}).`
-                : 'Score 85 or higher across all three phases to earn the Kiwami Seal.'}
+                : 'Earn 85 points with a complete unguided drawing and first-try synthesis for the Kiwami Seal.'}
             </p>
           </div>
 

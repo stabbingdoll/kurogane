@@ -230,6 +230,7 @@ interface Mode1ArenaProps {
     lockedCorrectTargets?: string[];
     missedTargets?: string[];
     masteredHiraganaWordKeys?: string[];
+    studied?: boolean;
   }) => void;
   onForgeTriggered: (char: string) => void;
   onForgeEntry: (params: {
@@ -2321,14 +2322,16 @@ export function Mode1Arena({
       lockedCorrectTargets: lockedTargetsFinal,
       missedTargets: missedTargetsFinal,
       masteredHiraganaWordKeys,
+      studied: studiedInSessionChars.includes(currentKanji.char),
     });
 
     // Golden Active Recall Forge triggers on clean zero-hint first-guess solves
+    const assistedPractice = params.hintsUsed > 0 || studiedInSessionChars.includes(currentKanji.char);
     const forgePrediction = predictGoldenForgeTrigger({
       kanji: currentKanji,
       progress: prevProgress,
       wrongAttempts: recordedWrongAttempts,
-      hintsUsed: params.hintsUsed,
+      hintsUsed: assistedPractice ? Math.max(1, params.hintsUsed) : 0,
       usedIDontKnow: params.idontKnow || isPartialCredit,
       skipped: evaluation.lost || isPartialCredit,
       roundCounter,
@@ -2349,7 +2352,7 @@ export function Mode1Arena({
     const nextHintlessStreak =
       evaluation.lost || isPartialCredit || params.wrongAttempts > 0
         ? 0
-        : params.hintsUsed === 0
+        : !assistedPractice
           ? hintlessStreakRef.current + 1
           : hintlessStreakRef.current;
     hintlessStreakRef.current = nextHintlessStreak;

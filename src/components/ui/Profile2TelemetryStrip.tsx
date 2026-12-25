@@ -127,7 +127,7 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
                 }`}
               >
                 <Zap className="w-2.5 h-2.5" style={{ color: rankAccent }} />
-                {rankProfile.xpBonusPct > 0 ? `+${rankProfile.xpBonusPct}% XP` : 'ACTIVE'}
+                LV {snapshot.career.level}
               </span>
             </div>
 
@@ -192,7 +192,7 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
           <div className="grid grid-cols-12 gap-1 h-2">
             {Array.from({ length: totalSegments }, (_, i) => {
               const segFill = Math.max(0, Math.min(1, exactFilledSegments - i));
-              const showSpark = i === 0 && rankInfo.currentXp > 0 && segFill < 0.25;
+              const showSpark = i === 0 && rankInfo.progressPct > 0 && segFill < 0.25;
               const widthPct = showSpark ? 28 : Math.round(segFill * 100);
               return (
                 <div
@@ -238,7 +238,7 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
             <span className="shrink-0">
               {nextRankProfile ? (
                 <>
-                  {snapshot.xpToNextRank.toLocaleString()} XP left
+                  {snapshot.career.ready ? (snapshot.career.trial ? 'Trial ready' : 'Claim ready') : 'View goals'}
                 </>
               ) : (
                 'Click for Perks'

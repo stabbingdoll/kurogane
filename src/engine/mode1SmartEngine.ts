@@ -1,3 +1,4 @@
+import { boundedStability, skillClock, facetRecall } from './retrieval';
 import { STAGE_METADATA } from '../data/kanjiCatalog';
 import {
   KanjiEntry,
@@ -313,6 +314,8 @@ export function evaluateMode1PsychometricRound(params: {
  * after every Mode 1 round.
  */
 export function updateMode1KanjiPsychometrics(params: {
+  facet?: 'meaning' | 'reading';
+  nowMs?: number;
   prev?: KanjiProgress;
   wrongAttempts: number;
   lost: boolean;
@@ -371,10 +374,9 @@ export function updateMode1KanjiPsychometrics(params: {
     ).toFixed(3)
   );
 
-  const prevS =
-    typeof p?.mode1FsrsStabilityDays === 'number' && p.mode1FsrsStabilityDays > 0
-      ? p.mode1FsrsStabilityDays
-      : cfg.initialStabilityDays;
+  const clock = skillClock(p, params.facet ?? 'meaning');
+  const prevS = clock?.stability ?? (p?.retrievalV1 ? cfg.initialStabilityDays :
+    p?.mode1FsrsStabilityDays || cfg.initialStabilityDays);
   const prevD =
     typeof p?.mode1FsrsDifficulty === 'number' && p.mode1FsrsDifficulty > 0
       ? p.mode1FsrsDifficulty
@@ -395,7 +397,7 @@ export function updateMode1KanjiPsychometrics(params: {
       nextD = Math.max(1, prevD - 0.28);
     }
   } else {
-    nextS = Math.min(cfg.maxStabilityDays, prevS * 1.15);
+    nextS = prevS;
     nextD = Math.min(10, prevD + (params.wrongAttempts > 0 ? 0.35 : 0.1));
   }
 
@@ -404,7 +406,9 @@ export function updateMode1KanjiPsychometrics(params: {
     beta,
     ewmaMisses,
     ewmaPaceRatio,
-    stabilityDays: Number(nextS.toFixed(2)),
+    stabilityDays: Number(boundedStability(prevS, nextS,
+      clock?.tested ? ((params.nowMs ?? Date.now()) - clock.seen) / 86_400_000 : 0,
+      params.wrongAttempts === 0 && params.hintsUsed === 0).toFixed(2)),
     difficulty: Number(nextD.toFixed(2)),
   };
 }
@@ -473,11 +477,7 @@ export function evaluateMode1KanjiPsychometrics(
 
   const stabilityDays = progress.mode1FsrsStabilityDays ?? cfg.initialStabilityDays;
   const difficulty = progress.mode1FsrsDifficulty ?? cfg.initialDifficulty;
-  const elapsedDays =
-    progress.lastSeenAt > 0 ? Math.max(0, (nowMs - progress.lastSeenAt) / 86_400_000) : 0;
-  const retrievability = Number(
-    (1 / (1 + elapsedDays / Math.max(0.1, 9 * stabilityDays))).toFixed(3)
-  );
+  const retrievability = facetRecall(progress, ['meaning', 'reading'], nowMs, stabilityDays);
 
   let status: KanjiPsychometricStatus = 'learning';
   let statusLabel = 'Learning';

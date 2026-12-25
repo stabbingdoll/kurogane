@@ -497,7 +497,9 @@ export function evaluateKanjiAura2(params: {
 
   const viterbi = decodeKanjiViterbi(obsList, {
     nowMs,
-    initialStabilityDays: p
+    // Live replay must start with the same prior used by the rolling checkpoint.
+    // Only the simulated legacy stream needs an estimate from aggregated progress.
+    initialStabilityDays: p && !params.observations?.length
       ? Math.max(
           MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
           Math.min(p.mode1FsrsStabilityDays || 1, p.mode2FsrsStabilityDays || 1)
@@ -527,8 +529,8 @@ export function evaluateKanjiAura2(params: {
   let obsTrailingFailures = 0;
 
   for (const o of obsList) {
-    const isClean = o.correct && !o.lost && !o.gaveUp && o.wrongAttempts === 0;
-    const isHit = o.correct && !o.lost && !o.gaveUp;
+    const isClean = !o.usedHint && o.correct && !o.lost && !o.gaveUp && o.wrongAttempts === 0;
+    const isHit = isClean;
 
     if (o.mode === 'mode1') {
       obsMode1Attempts++;
@@ -764,8 +766,8 @@ export function evaluateKanjiAura2(params: {
   // =========================================================================
   {
     const streak = Math.max(
-      p?.streak ?? 0,
-      p?.mode2ConsecutiveClean ?? 0,
+      params.observations?.length ? 0 : p?.streak ?? 0,
+      params.observations?.length ? 0 : p?.mode2ConsecutiveClean ?? 0,
       viterbi.trailingCleanRun,
       obsBestCleanStreak
     );
@@ -1079,7 +1081,7 @@ export function evaluateKanjiAura2(params: {
     const spacedBonus = maxGap + heroinesImproved * 2.0;
 
     let t: EvolutionTier = 0;
-    if (totalRealCorrect >= 1 && (stabilityMax >= 3.0 || viterbi.cleanSpacedReviewCount >= 1)) t = 1;
+    if (totalRealCorrect >= 1 && viterbi.cleanSpacedReviewCount >= 1) t = 1;
     if (t >= 1 && (stabilityMax >= 7.0 || maxGap >= 3.0) && qStar >= 3) t = 2;
     if (t >= 2 && stabilityMax >= 15.0 && spacedBonus >= 5.0 && qStar >= 3) t = 3;
     if (t >= 3 && stabilityMax >= 35.0 && spacedBonus >= 10.0 && qStar >= 4) t = 4;

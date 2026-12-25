@@ -14,12 +14,8 @@ export interface RankTierDef {
   accentHex: string;
 }
 
-/**
- * 12 enduring Mastery Ranks designed to span hours and multi-session dedication.
- * Grinding repeats crawls; discovering new meanings, typing native Japanese compounds
- * in the Golden Forge, and returning via spaced recall accelerate rank climbs.
- */
-export const MASTERY_RANKS: RankTierDef[] = [
+/** Archived ladder. Used only to preserve titles on old saves. */
+export const LEGACY_RANKS: RankTierDef[] = [
   { title: 'Unforged Initiate', japaneseTitle: '見習い', floorXp: 0, accentHex: '#94a3b8' },
   { title: 'Iron Apprentice', japaneseTitle: '鉄弟子', floorXp: 450, accentHex: '#cbd5e1' },
   { title: 'Kana Wayfarer', japaneseTitle: '仮名旅人', floorXp: 1200, accentHex: '#7dd3fc' },
@@ -33,6 +29,14 @@ export const MASTERY_RANKS: RankTierDef[] = [
   { title: 'Obsidian Sovereign', japaneseTitle: '黒鉄王', floorXp: 43000, accentHex: '#38bdf8' },
   { title: 'Grand Manuscript Master', japaneseTitle: '大典極', floorXp: 60000, accentHex: '#fef08a' },
 ];
+
+// The crest grows from a spark in the forge to the sky over Kurogane.
+export const MASTERY_RANKS = [
+  ['First Spark', '火花', '火'], ['Blue Flame', '青い炎', '炎'], ['Crimson Lotus', '紅蓮', '蓮'],
+  ['Tempered Steel', '鍛鋼', '鋼'], ['Silver Blade', '銀の刃', '刃'], ['Peerless Sword', '天下無双の刀', '刀'],
+  ['Crescent Moon', '三日月', '月'], ['Midnight Sun', '白夜', '夜'], ['Starfall', '流星', '星'],
+  ['Daybreak', '暁', '暁'], ['Solar Crown', '日輪', '輪'], ['Eternal Kurogane', '久遠の黒鉄', '極'],
+].map(([title, japaneseTitle, glyph], i) => ({ ...LEGACY_RANKS[i], title, japaneseTitle, glyph }));
 
 export function getLocalDateKey(nowMs: number = Date.now()): string {
   const d = new Date(nowMs);
@@ -61,19 +65,20 @@ export function computeNextDailyStreak(
   return { dailyStreak: 1, activeDate: today };
 }
 
+/** Legacy XP ladder for archive skins and one-time save migration only. */
 export function getMasteryRank(totalXp: number): MasteryRankInfo {
   const safeXp = Math.max(0, Math.floor(totalXp));
   let idx = 0;
-  for (let i = MASTERY_RANKS.length - 1; i >= 0; i--) {
-    if (safeXp >= MASTERY_RANKS[i].floorXp) {
+  for (let i = LEGACY_RANKS.length - 1; i >= 0; i--) {
+    if (safeXp >= LEGACY_RANKS[i].floorXp) {
       idx = i;
       break;
     }
   }
-  const current = MASTERY_RANKS[idx];
-  const next = MASTERY_RANKS[idx + 1];
+  const current = LEGACY_RANKS[idx];
+  const next = LEGACY_RANKS[idx + 1];
   const rankFloorXp = current.floorXp;
-  const nextRankXp = next ? next.floorXp : current.floorXp + 20000;
+  const nextRankXp = next ? next.floorXp : current.floorXp;
   const span = Math.max(1, nextRankXp - rankFloorXp);
   const progressPct = next
     ? Math.min(100, Math.max(0, Math.round(((safeXp - rankFloorXp) / span) * 100)))

@@ -590,6 +590,7 @@ export function StrokePracticePad({
   };
 
   const handlePlayOrder = () => {
+    setEverUsedGhost(true);
     playSound('uiClick');
     startAnimation('all', 0);
   };

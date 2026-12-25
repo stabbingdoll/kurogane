@@ -1,3 +1,8 @@
+import { AuraEvolutionCard } from './AuraEvolutionCard';
+import { loadAura2CardTuning } from '../../engine/aura2Engine';
+import { getAiriSpriteUrl } from '../../engine/airiFormula';
+import { trialSize, type Milestone } from '../../engine/masteryCareer';
+import type { AiriOutfitId } from '../../types/kanji';
 import React, { useEffect } from 'react';
 import { ArrowRight, Sparkles, X, Zap } from 'lucide-react';
 import { useColorMode } from '../../engine/colorMode';
@@ -9,22 +14,26 @@ interface RankUpCelebrationOverlayProps {
   fromProfile: MasteryRankProfile;
   toProfile: MasteryRankProfile;
   isPreview?: boolean;
+  moment?: Milestone;
+  outfit?: AiriOutfitId;
   onDismiss: () => void;
 }
 
 /**
- * Full-screen Cyberpunk Rank Promotion Celebration triggered automatically whenever
- * the learner crosses into a higher Mastery Rank (and previewable inside the Mastery Modal).
+ * Cinematic promotion record, replayable from the journal after a claim.
  */
 export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> = ({
   fromProfile,
   toProfile,
   isPreview = false,
+  moment, outfit = 'tactical_operator',
   onDismiss,
 }) => {
   const { resolvedTheme } = useColorMode();
   const isLight = resolvedTheme === 'light';
   const accent = isLight ? toProfile.lightAccentHex : toProfile.accentHex;
+  const major = !!trialSize(toProfile.rankNumber);
+  const tuning = React.useMemo(() => loadAura2CardTuning(), []);
 
   useEffect(() => {
     playRankUpSound(toProfile.rankNumber);
@@ -48,13 +57,13 @@ export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> =
       aria-modal="true"
       aria-label={`Rank Promotion: ${toProfile.title}`}
       onClick={onDismiss}
-      className={`fixed inset-0 z-[95] flex items-center justify-center p-4 backdrop-blur-xl animate-fade-up ${
+      className={`fixed inset-0 z-[200] flex items-center justify-center p-4 backdrop-blur-xl animate-fade-up ${
         isLight ? 'bg-slate-950/45' : 'bg-black/84'
       }`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-lg rounded-[14px] border overflow-hidden p-6 sm:p-8 text-center shadow-2xl animate-pop ${
+        className={`relative w-full max-w-lg rounded-[14px] border max-h-[94dvh] overflow-y-auto overflow-x-hidden p-6 sm:p-8 text-center shadow-2xl animate-pop ${
           isLight
             ? 'bg-white border-slate-200 text-slate-900'
             : 'bg-[#07070c] border-white/15 text-white'
@@ -110,7 +119,7 @@ export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> =
           }}
         >
           <Sparkles className="w-3 h-3" />
-          <span>{isPreview ? 'Rank Promotion FX Preview' : 'Mastery Rank Promotion'}</span>
+          <span>{isPreview ? 'Rank Promotion FX Preview' : major ? 'Promotion trial cleared' : 'Mastery rank earned'}</span>
         </div>
 
         {/* Rank Transition Pill */}
@@ -140,8 +149,26 @@ export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> =
               animation: 'kuroganeRankShockwave 2.1s cubic-bezier(0.16, 1, 0.3, 1) 0.7s infinite',
             }}
           />
-          <MasteryRankCrest profile={toProfile} size="xl" animated />
+          <div aria-hidden="true" className="rank-depart">
+            <MasteryRankCrest profile={fromProfile} size="xl" animated={false} />
+          </div>
+          {major && <div aria-hidden="true" className="rank-rays" style={{ color: accent }}>
+            {Array.from({ length: 24 }, (_, i) =>
+              <i key={i} style={{ transform: `rotate(${i * 15}deg) translateY(-96px)`, height: i % 2 ? 12 : 25 }} />)}
+          </div>}
+          <div className={major ? 'rank-ascend major' : 'rank-ascend'}>
+            <MasteryRankCrest profile={toProfile} size="xl" animated />
+          </div>
         </div>
+
+        {moment?.char && moment.tiers && <div className="flex items-center text-left gap-3 justify-center mb-3">
+          <AuraEvolutionCard char={moment.char} tiers={moment.tiers} tuning={tuning}
+            upgradeBurstKey={moment.at} width={52} height={66} compact />
+          <div className="text-xs">
+            <b className="tracking-wide" style={{ color: accent }}>「{moment.char}」 · {moment.aura ?? 'First record'}</b>
+            <div className="mt-1 opacity-75">Aura preserved at promotion</div>
+          </div>
+        </div>}
 
         {/* Promoted Title & Japanese Inscription */}
         <div className="relative z-10 space-y-1">
@@ -160,7 +187,15 @@ export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> =
           </p>
         </div>
 
-        {/* Newly Unlocked Active Perk Box */}
+        {moment && <div className={`rank-memory ${major ? 'major' : ''} relative z-10 flex items-center gap-3 text-left mt-4`}>
+          <img className="w-20 h-24 object-contain shrink-0" alt="Ai.ri"
+            src={getAiriSpriteUrl(outfit, moment.rank === 12 ? 'shared_memory' : major ? 'solemn_vow' : 'quiet_approve')} />
+          <div><div className="text-[11px] tracking-widest uppercase" style={{ color: accent }}>
+            Ai.ri · {new Date(moment.at).toLocaleDateString()} {moment.aura && ' · ' + moment.aura}
+          </div>
+          <p className="text-sm leading-relaxed mt-1">{moment.line}</p>
+          </div>
+        </div>}
         <div
           className={`relative z-10 mt-5 rounded-[10px] border p-3.5 text-left ${
             isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.04] border-white/[0.12]'
@@ -169,7 +204,7 @@ export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> =
         >
           <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: accent }}>
             <Zap className="w-3.5 h-3.5 shrink-0" />
-            <span>Active Rank Perk Unlocked · {toProfile.perkTitle}</span>
+            <span>{isPreview ? 'Crest preview' : 'Crest collected'} · {toProfile.perkTitle}</span>
           </div>
           <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-[#cfd6e3]'}`}>
             {toProfile.perkSummary}

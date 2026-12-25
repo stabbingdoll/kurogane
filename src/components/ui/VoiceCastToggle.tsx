@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Play, RefreshCw, RotateCcw, Sparkles, Volume2, X } from 'lucide-react';
+import { useColorMode } from '../../engine/colorMode';
 import {
   DEFAULT_JP_VOICE_PREFS,
   JP_NEURAL_PRESET_ORDER,
@@ -27,6 +28,8 @@ export function VoiceCastToggle({
   popoverDirection = 'up',
   popoverAlign = 'left',
 }: VoiceCastToggleProps) {
+  const { resolvedTheme } = useColorMode();
+  const isLight = resolvedTheme === 'light';
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState<JpVoicePreferences>(() => loadJpVoicePrefs());
   const [serverStatus, setServerStatus] = useState<JpVoiceServerStatus | null>(null);
@@ -128,22 +131,26 @@ export function VoiceCastToggle({
           setOpen((v) => !v);
         }}
         title="Japanese Pronunciation Voice Cast (Vocaloid Soft / Ai.ri Kuudere / VOICEVOX)"
-        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono border backdrop-blur-md shadow-[0_8px_24px_-10px_rgba(0,0,0,0.85)] transition-all cursor-pointer ${
-          open
-            ? 'bg-[#0c1626]/95 border-[#38bdf8]/65 text-white'
-            : 'bg-[#090c14]/88 hover:bg-[#0f1624]/95 border-white/[0.14] hover:border-[#38bdf8]/45 text-[#cbd5e1] hover:text-white'
+        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono border backdrop-blur-md transition-all cursor-pointer ${
+          isLight
+            ? open
+              ? 'bg-sky-50 border-sky-500 text-sky-950 shadow-sm'
+              : 'bg-white/95 hover:bg-slate-50 border-slate-300 text-slate-800 hover:text-slate-950 shadow-sm'
+            : open
+              ? 'bg-[#0c1626]/95 border-[#38bdf8]/65 text-white shadow-[0_8px_24px_-10px_rgba(0,0,0,0.85)]'
+              : 'bg-[#090c14]/88 hover:bg-[#0f1624]/95 border-white/[0.14] hover:border-[#38bdf8]/45 text-[#cbd5e1] hover:text-white shadow-[0_8px_24px_-10px_rgba(0,0,0,0.85)]'
         }`}
       >
         <span
           className={`w-1.5 h-1.5 rounded-full shrink-0 ${
             voicevoxActiveNow
-              ? 'bg-[#f472b6] shadow-[0_0_8px_#f472b6]'
+              ? 'bg-[#ec4899] shadow-[0_0_8px_#f472b6]'
               : prefs.engine === 'browser'
                 ? 'bg-[#94a3b8]'
-                : 'bg-[#38bdf8] shadow-[0_0_8px_#38bdf8]'
+                : 'bg-[#0284c7] shadow-[0_0_8px_#38bdf8]'
           }`}
         />
-        <Volume2 className="w-3.5 h-3.5 text-[#7dd3fc] shrink-0" />
+        <Volume2 className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-sky-700' : 'text-[#7dd3fc]'}`} />
         <span className="max-w-[140px] truncate">{pillLabel}</span>
       </button>
 

@@ -193,23 +193,29 @@ export function computeMode2AdaptiveProfile(progress?: KanjiProgress): Mode2Adap
         ? Math.round((progress.mode2TotalResponseMs ?? 0) / (progress.mode2TimedSolves ?? 1))
         : null;
 
+  // Compare equivalent tasks at par. Retain the historical cutoff only for uninstrumented saves.
+  const ratios = history.flatMap(h => h.paceRatio && h.paceRatio > 0 ? [h.paceRatio] : []);
+  const normalizedMs = ratios.length
+    ? ADAPTIVE_THRESHOLDS.enhancedMaxAvgMs * ratios.reduce((sum, x) => sum + x, 0) / ratios.length
+    : avgResponseMs;
+
   // Weighted Mastery Score M (0..100)
   const accuracyScore = cleanRate * 45;
   const recentPostHintPenalty = Math.min(25, failedAfterHintCount * 8);
   const independenceScore = Math.max(0, (1 - hintRate) * 25 - recentPostHintPenalty);
 
   let speedScore = 9; // neutral before timer calibration
-  if (avgResponseMs !== null) {
-    if (avgResponseMs <= ADAPTIVE_THRESHOLDS.fastResponseMs) {
+  if (normalizedMs !== null) {
+    if (normalizedMs <= ADAPTIVE_THRESHOLDS.fastResponseMs) {
       speedScore = 15;
-    } else if (avgResponseMs <= ADAPTIVE_THRESHOLDS.moderateResponseMs) {
+    } else if (normalizedMs <= ADAPTIVE_THRESHOLDS.moderateResponseMs) {
       const ratio =
-        (avgResponseMs - ADAPTIVE_THRESHOLDS.fastResponseMs) /
+        (normalizedMs - ADAPTIVE_THRESHOLDS.fastResponseMs) /
         (ADAPTIVE_THRESHOLDS.moderateResponseMs - ADAPTIVE_THRESHOLDS.fastResponseMs);
       speedScore = 15 - ratio * 9; // 15 -> 6
-    } else if (avgResponseMs < ADAPTIVE_THRESHOLDS.verySlowResponseMs) {
+    } else if (normalizedMs < ADAPTIVE_THRESHOLDS.verySlowResponseMs) {
       const ratio =
-        (avgResponseMs - ADAPTIVE_THRESHOLDS.moderateResponseMs) /
+        (normalizedMs - ADAPTIVE_THRESHOLDS.moderateResponseMs) /
         (ADAPTIVE_THRESHOLDS.verySlowResponseMs - ADAPTIVE_THRESHOLDS.moderateResponseMs);
       speedScore = 6 * (1 - ratio); // 6 -> 0
     } else {
@@ -225,11 +231,11 @@ export function computeMode2AdaptiveProfile(progress?: KanjiProgress): Mode2Adap
 
   // Weighted Struggle Index S (0..100)
   const slowFactor =
-    avgResponseMs === null
+    normalizedMs === null
       ? 0
-      : avgResponseMs >= ADAPTIVE_THRESHOLDS.slowResponseMs
+      : normalizedMs >= ADAPTIVE_THRESHOLDS.slowResponseMs
         ? 1.0
-        : avgResponseMs >= 6500
+        : normalizedMs >= 6500
           ? 0.5
           : 0;
   const struggleIndex =
@@ -264,7 +270,7 @@ export function computeMode2AdaptiveProfile(progress?: KanjiProgress): Mode2Adap
       consecutiveFailures >= ADAPTIVE_THRESHOLDS.struggleConsecutiveFails ||
       failedAfterHintCount >= ADAPTIVE_THRESHOLDS.strugglePostHintFails ||
       (totalAttempts >= 2 && failRate >= 0.45) ||
-      (avgResponseMs !== null && avgResponseMs >= 10000 && hintRate >= 0.5));
+      (normalizedMs !== null && normalizedMs >= 10000 && hintRate >= 0.5));
 
   if (isStruggling) {
     if (lossCount >= 1) {
@@ -278,7 +284,7 @@ export function computeMode2AdaptiveProfile(progress?: KanjiProgress): Mode2Adap
     if (consecutiveFailures >= 2) {
       reasons.push(`${consecutiveFailures} recent rough rounds in a row`);
     }
-    if (avgResponseMs !== null && avgResponseMs >= 9000) {
+    if (avgResponseMs !== null && normalizedMs !== null && normalizedMs >= 9000) {
       reasons.push(`Long recall hesitation (${(avgResponseMs / 1000).toFixed(1)}s avg)`);
     }
     if (reasons.length === 0) {
@@ -314,7 +320,7 @@ export function computeMode2AdaptiveProfile(progress?: KanjiProgress): Mode2Adap
     consecutiveClean >= ADAPTIVE_THRESHOLDS.enhancedMinStreak &&
     hintRatePct <= ADAPTIVE_THRESHOLDS.enhancedMaxHintRate &&
     avgResponseMs !== null &&
-    avgResponseMs <= ADAPTIVE_THRESHOLDS.enhancedMaxAvgMs;
+    normalizedMs !== null && normalizedMs <= ADAPTIVE_THRESHOLDS.enhancedMaxAvgMs;
 
   if (isEnhancedChallenge) {
     reasons.push(
@@ -345,12 +351,12 @@ export function computeMode2AdaptiveProfile(progress?: KanjiProgress): Mode2Adap
   const needsSpeedCalibration =
     totalAttempts >= ADAPTIVE_THRESHOLDS.steadyMinAttempts &&
     accuracyPct >= ADAPTIVE_THRESHOLDS.steadyMinAccuracy &&
-    (masteryScore >= 60 || (avgResponseMs !== null && avgResponseMs > ADAPTIVE_THRESHOLDS.enhancedMaxAvgMs));
+    (masteryScore >= 60 || (normalizedMs !== null && normalizedMs > ADAPTIVE_THRESHOLDS.enhancedMaxAvgMs));
 
   if (needsSpeedCalibration) {
-    if (avgResponseMs !== null && avgResponseMs > ADAPTIVE_THRESHOLDS.enhancedMaxAvgMs) {
+    if (avgResponseMs !== null && normalizedMs !== null && normalizedMs > ADAPTIVE_THRESHOLDS.enhancedMaxAvgMs) {
       reasons.push(
-        `Strong accuracy (${accuracyPct}%), pacing down from ${(avgResponseMs / 1000).toFixed(1)}s toward ≤4.2s to unlock Enhanced Difficulty`
+        `Strong accuracy (${accuracyPct}%), pacing down from ${(avgResponseMs / 1000).toFixed(1)}s toward task par to unlock Enhanced Difficulty`
       );
     } else {
       reasons.push(
@@ -423,7 +429,7 @@ export function computeMode2PromotionStatus(
       nextStage: null,
       stageXp: cap,
       stageXpCap: cap,
-      cleanReps: progress?.mode2Correct ?? 0,
+      cleanReps: progress?.mode2CleanReps ?? 0,
       requiredCleanReps: Math.max(1, Math.round(cfg.promotionMinCleanReps[4])),
       distinctWords: progress?.mode2AcquaintedWords?.length ?? 0,
       requiredWords: clampWordReq(cfg.promotionRequiredWords[4]),
@@ -440,12 +446,11 @@ export function computeMode2PromotionStatus(
 
   const rawStageXp = Math.max(0, Math.floor(progress?.mode2StageXp ?? 0));
   const stageXp = Math.min(stageXpCap, rawStageXp);
-  const cleanReps = progress?.mode2Correct ?? 0;
+  const cleanReps = progress?.mode2CleanReps ?? 0;
   const distinctWords = progress?.mode2AcquaintedWords?.length ?? 0;
 
   const xpCapped = stageXp >= stageXpCap;
   const promotionReady =
-    Boolean(progress?.mode2PromotionReady) ||
     (xpCapped && cleanReps >= requiredCleanReps && distinctWords >= requiredWords);
 
   const xpPct = Math.min(100, Math.round((stageXp / Math.max(1, stageXpCap)) * 100));

@@ -226,11 +226,12 @@ export function evaluateMode3Score(input: Mode3ScoreInput): Mode3Evaluation {
   }
 
   const score = Math.max(0, Math.min(100, readingPoints + synthesisPoints + strokePoints));
-  const masteryEarned = score >= 85;
+  const masteryEarned = score >= 85 && input.strokeDelta === 0 && !input.usedGhostGuide &&
+    input.totalReadingPrompts > 0 && readingPoints >= 35 && input.synthesisCorrect;
 
   let label = 'Training Ongoing';
   let tier: ScoreEvaluation['tier'] = 'good';
-  if (score >= 95) {
+  if (masteryEarned && score >= 95) {
     label = 'Kiwami Master';
     tier = 'perfect';
   } else if (masteryEarned) {

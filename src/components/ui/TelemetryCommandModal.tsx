@@ -1,3 +1,4 @@
+import { requirements, trialSize } from '../../engine/masteryCareer';
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -279,7 +280,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                       </div>
                       <div className={`text-xs font-mono tabular-nums ${mutedText}`}>
                         {nextRankProfile
-                          ? `${snapshot.xpToNextRank.toLocaleString()} XP to ${nextRankProfile.title}`
+                          ? `LV ${snapshot.career.level} · ${rankInfo.progressPct}% to ${nextRankProfile.title}`
                           : 'Maximum Rank Achieved'}
                       </div>
                     </div>
@@ -310,7 +311,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                 <div className="relative z-10 mt-4 pt-3 border-t border-white/[0.08] space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
                     <span>
-                      Current Perk Active:{' '}
+                      Persistent perks · strongest per mode · +{Math.round((snapshot.rankMultiplier - 1) * 100)}% global ·{' '}
                       <strong style={{ color: rankAccent }}>{rankProfile.perkSummary}</strong>
                     </span>
                     <span style={{ color: rankAccent }} className="font-bold">
@@ -321,7 +322,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                     <div
                       className="h-full rounded-full transition-all duration-500"
                       style={{
-                        width: `${Math.max(rankInfo.progressPct, rankInfo.currentXp > 0 ? 3 : 0)}%`,
+                        width: `${rankInfo.progressPct}%`,
                         background: `linear-gradient(90deg, ${rankAccent}, ${rankProfile.secondaryHex})`,
                       }}
                     />
@@ -423,7 +424,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                   {MASTERY_RANK_PROFILES.map((tier) => {
                     const isCurrent = tier.rankIndex === rankProfile.rankIndex;
                     const isUnlocked = tier.rankIndex <= rankProfile.rankIndex;
-                    const xpNeeded = Math.max(0, tier.floorXp - rankInfo.currentXp);
+                    const goals = requirements(tier.rankNumber);
                     const tierColor = isLight ? tier.lightAccentHex : tier.accentHex;
 
                     return (
@@ -492,7 +493,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                             ) : (
                               <span className={`inline-flex items-center gap-1 text-[10px] font-mono shrink-0 ${mutedText}`}>
                                 <Lock className="w-2.5 h-2.5" />
-                                +{xpNeeded.toLocaleString()} XP
+                                {goals[0]?.goal} {tier.rankNumber === 2 ? 'session' : 'verified'}
                               </span>
                             )}
                           </div>
@@ -507,6 +508,10 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                             <span className={`text-[9px] font-mono shrink-0 opacity-0 group-hover:opacity-100 transition-opacity ${mutedText}`}>
                               Preview FX ↗
                             </span>
+                          </div>
+                          <div className={`text-[11px] leading-relaxed mt-1 ${mutedText}`}>
+                            {goals.map(g => `${g.label} ${Math.min(g.goal, snapshot.career.counts[g.key])}/${g.goal}`).join(' · ')}
+                            {trialSize(tier.rankNumber) > 0 && ' · Promotion trial'}
                           </div>
                         </div>
                       </button>

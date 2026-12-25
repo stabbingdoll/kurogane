@@ -601,16 +601,20 @@ export function AiriCompanion({
               boxShadow: `0 0 8px ${moodMeta.accentHex}`,
             }}
           />
-          <span className="font-[var(--font-jp)] text-xs font-semibold text-white truncate" lang="ja">
+          <span className={`font-[var(--font-jp)] text-xs font-semibold truncate ${isLight ? 'text-slate-900' : 'text-white'}`} lang="ja">
             白神 アイリ
           </span>
-          <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#7dd3fc] shrink-0">
+          <span className={`text-[10px] font-mono uppercase tracking-[0.14em] shrink-0 ${isLight ? 'text-sky-700' : 'text-[#7dd3fc]'}`}>
             Ai.ri
           </span>
           {knowledgeBadge && (
             <span
               data-testid="airi-knowledge-badge"
-              className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/[0.05] border border-white/[0.10] text-[#b4bfd2] shrink-0"
+              className={`px-2 py-0.5 rounded-full text-[10px] font-mono border shrink-0 ${
+                isLight
+                  ? 'bg-slate-100 border-slate-300 text-slate-700'
+                  : 'bg-white/[0.05] border-white/[0.10] text-[#b4bfd2]'
+              }`}
             >
               {knowledgeBadge}
             </span>
@@ -729,13 +733,21 @@ export function AiriCompanion({
               data-voice-emotion={liveSpeech.lastEmotion ?? 'normal'}
               title={`Last spoken voice (${(liveSpeech.lastEngine ?? 'neural').toUpperCase()} · ${liveSpeech.lastEmotion ?? 'normal'}): ${liveSpeech.lastVoiceLabel}`}
               className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9.5px] font-[var(--font-jp)] border shrink-0 transition-all ${
-                liveSpeech.lastEmotion === 'happy'
-                  ? 'bg-[#10b981]/14 border-[#34d399]/40 text-[#a7f3d0]'
-                  : liveSpeech.lastEmotion === 'alert'
-                    ? 'bg-[#fb7185]/14 border-[#fb7185]/45 text-[#fecdd3]'
-                    : liveSpeech.lastEmotion === 'whisper'
-                      ? 'bg-[#a855f7]/14 border-[#c4b5fd]/40 text-[#e9d5ff]'
-                      : 'bg-[#f472b6]/12 border-[#f472b6]/38 text-[#fbcfe8]'
+                isLight
+                  ? liveSpeech.lastEmotion === 'happy'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    : liveSpeech.lastEmotion === 'alert'
+                      ? 'bg-rose-50 border-rose-300 text-rose-900'
+                      : liveSpeech.lastEmotion === 'whisper'
+                        ? 'bg-purple-50 border-purple-300 text-purple-900'
+                        : 'bg-pink-50 border-pink-300 text-pink-900'
+                  : liveSpeech.lastEmotion === 'happy'
+                    ? 'bg-[#10b981]/14 border-[#34d399]/40 text-[#a7f3d0]'
+                    : liveSpeech.lastEmotion === 'alert'
+                      ? 'bg-[#fb7185]/14 border-[#fb7185]/45 text-[#fecdd3]'
+                      : liveSpeech.lastEmotion === 'whisper'
+                        ? 'bg-[#a855f7]/14 border-[#c4b5fd]/40 text-[#e9d5ff]'
+                        : 'bg-[#f472b6]/12 border-[#f472b6]/38 text-[#fbcfe8]'
               }`}
               lang="ja"
             >
@@ -1021,8 +1033,12 @@ export function AiriCompanion({
             ) : (
               <span
                 aria-hidden="true"
-                className="chibi-emote-drift pointer-events-none absolute z-20 -top-1.5 -right-1 font-[var(--font-jp)] text-[10px] font-bold tracking-wide px-1.5 py-0.5 rounded-full bg-black/75 border border-white/10 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
-                style={{ color: moodMeta.accentHex }}
+                className={`chibi-emote-drift pointer-events-none absolute z-20 -top-1.5 -right-1 font-[var(--font-jp)] text-[10px] font-bold tracking-wide px-1.5 py-0.5 rounded-full border ${
+                  isLight
+                    ? 'bg-slate-900/90 border-slate-700 text-white shadow-sm'
+                    : 'bg-black/75 border-white/10 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]'
+                }`}
+                style={isLight ? undefined : { color: moodMeta.accentHex }}
                 lang="ja"
               >
                 {moodMeta.emoteJp}
@@ -1081,19 +1097,25 @@ export function AiriCompanion({
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span
                 data-testid="airi-context-tag"
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border"
-                style={{
-                  borderColor: `${isThinking ? '#38bdf8' : moodMeta.accentHex}45`,
-                  backgroundColor: `${isThinking ? '#38bdf8' : moodMeta.accentHex}14`,
-                  color: isThinking ? '#7dd3fc' : moodMeta.accentHex,
-                }}
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${
+                  isLight ? 'bg-sky-100 border-sky-300 text-sky-900' : ''
+                }`}
+                style={
+                  isLight
+                    ? undefined
+                    : {
+                        borderColor: `${isThinking ? '#38bdf8' : moodMeta.accentHex}45`,
+                        backgroundColor: `${isThinking ? '#38bdf8' : moodMeta.accentHex}14`,
+                        color: isThinking ? '#7dd3fc' : moodMeta.accentHex,
+                      }
+                }
               >
                 <Sparkles className={`w-2.5 h-2.5 shrink-0 ${isThinking ? 'animate-pulse' : ''}`} />
                 {isThinking ? thinking?.tag || 'Thinking' : speech?.tag || 'Observing'}
               </span>
               <span
-                className="text-[10px] font-mono opacity-80"
-                style={{ color: isThinking ? '#7dd3fc' : archetypeMeta.color }}
+                className={`text-[10px] font-mono ${isLight ? 'text-slate-600' : 'opacity-80'}`}
+                style={isLight ? undefined : { color: isThinking ? '#7dd3fc' : archetypeMeta.color }}
               >
                 {isThinking
                   ? `${activeLabel}${
@@ -1154,8 +1176,10 @@ export function AiriCompanion({
                       });
                     }
                   }}
-                  className="group inline-flex items-center gap-1.5 text-left font-[var(--font-jp)] text-xs sm:text-[13px] font-semibold leading-snug hover:brightness-125 transition-all cursor-pointer"
-                  style={{ color: moodMeta.accentHex }}
+                  className={`group inline-flex items-center gap-1.5 text-left font-[var(--font-jp)] text-xs sm:text-[13px] font-semibold leading-snug hover:brightness-110 transition-all cursor-pointer ${
+                    isLight ? 'text-sky-800' : ''
+                  }`}
+                  style={isLight ? undefined : { color: moodMeta.accentHex }}
                   lang="ja"
                 >
                   <span>{speech.jpLead}</span>
@@ -1165,7 +1189,9 @@ export function AiriCompanion({
                 {/* Scannable EN Dialogue (clean baseline-aligned inline kanji!) */}
                 <p
                   data-testid="airi-en-body"
-                  className="text-xs sm:text-[13px] leading-[1.65] text-[#dce3f0] break-words"
+                  className={`text-xs sm:text-[13px] leading-[1.65] break-words ${
+                    isLight ? 'text-slate-800' : 'text-[#dce3f0]'
+                  }`}
                 >
                   {renderWithBoostedKanji(speech.enBody)}
                 </p>

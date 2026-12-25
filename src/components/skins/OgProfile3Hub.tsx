@@ -18,7 +18,7 @@ import { ALL_STARTER_WORDS } from '../../data/characterWorlds/characterWorlds';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../../data/kanjiCatalog';
 import { LEXICON_TOTAL_COUNT } from '../../data/lexiconIndex';
 import { ALL_AURA_TYPES, evaluateKanjiAuras } from '../../engine/auras';
-import { getMasteryRank } from '../../engine/masteryXp';
+import { careerStatus } from '../../engine/masteryCareer';
 import { getEligibleMode25Memories } from '../../engine/mode2SmartEngine';
 import { getStrugglingKanji } from '../../engine/scheduler';
 import {
@@ -111,7 +111,7 @@ export function OgProfile3Hub({
   );
   const specializedUnlocked = strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD;
 
-  const rankInfo = useMemo(() => getMasteryRank(save.totalXp), [save.totalXp]);
+  const rankInfo = useMemo(() => careerStatus(save).rankInfo, [save]);
 
   const globalStats = useMemo(() => {
     let seen = 0;
@@ -318,7 +318,7 @@ export function OgProfile3Hub({
             </div>
             <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#8994a9]">
               <span>{rankInfo.progressPct}% to next rank</span>
-              <span>Next: {rankInfo.nextRankXp.toLocaleString()} XP</span>
+              <span>Next level · {rankInfo.nextRankXp.toLocaleString()} XP</span>
             </div>
           </div>
         </div>

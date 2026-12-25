@@ -130,14 +130,14 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
           }`}
         >
           {/* Header */}
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+          <div className={`flex items-center justify-between gap-2 pb-2 border-b ${isLight ? 'border-slate-200' : 'border-white/[0.08]'}`}>
             <div className="flex items-center gap-2 min-w-0">
-              <Type className="w-4 h-4 text-[#38bdf8] shrink-0" />
+              <Type className={`w-4 h-4 shrink-0 ${isLight ? 'text-sky-600' : 'text-[#38bdf8]'}`} />
               <div className="min-w-0">
-                <div className="text-[13px] font-bold leading-tight truncate">
+                <div className={`text-[13px] font-bold leading-tight truncate ${isLight ? 'text-slate-900' : 'text-white'}`}>
                   Display &amp; Kanji Sizer
                 </div>
-                <div className="text-[11px] text-[#8f99ad] truncate">
+                <div className={`text-[11px] truncate ${isLight ? 'text-slate-500' : 'text-[#8f99ad]'}`}>
                   Saves automatically for your screen
                 </div>
               </div>
@@ -153,7 +153,11 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                     playSound('uiClick');
                     resetDisplayPrefs();
                   }}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-[7px] text-[10px] font-mono bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-[#9aa5ba] hover:text-white cursor-pointer"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-[7px] text-[10px] font-mono border cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                      : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.10] text-[#9aa5ba] hover:text-white'
+                  }`}
                 >
                   <RotateCcw className="w-3 h-3" />
                   Reset
@@ -163,7 +167,11 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 type="button"
                 aria-label="Close Display Tweaker"
                 onClick={() => setOpen(false)}
-                className="p-1 rounded-[7px] hover:bg-white/10 text-[#9aa5ba] hover:text-white cursor-pointer"
+                className={`p-1 rounded-[7px] cursor-pointer ${
+                  isLight
+                    ? 'hover:bg-slate-100 text-slate-500 hover:text-slate-900'
+                    : 'hover:bg-white/10 text-[#9aa5ba] hover:text-white'
+                }`}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -190,9 +198,13 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                     updateDisplayPrefs(preset.prefs);
                   }}
                   className={`py-1.5 px-1 rounded-[8px] border text-[11px] font-mono font-semibold transition-all cursor-pointer ${
-                    active
-                      ? 'bg-[#38bdf8]/20 border-[#38bdf8]/55 text-[#7dd3fc]'
-                      : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.09] text-[#a7b2c6]'
+                    isLight
+                      ? active
+                        ? 'bg-sky-100 border-sky-500 text-sky-900'
+                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                      : active
+                        ? 'bg-[#38bdf8]/20 border-[#38bdf8]/55 text-[#7dd3fc]'
+                        : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.09] text-[#a7b2c6]'
                   }`}
                 >
                   {preset.label}
@@ -204,10 +216,10 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
           {/* Slider 1: Overall UI Zoom */}
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#dce3f0]">UI Zoom</span>
+              <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>UI Zoom</span>
               <span
                 data-testid="display-ui-scale-val"
-                className="font-mono text-[#7dd3fc]"
+                className={`font-mono ${isLight ? 'text-sky-700' : 'text-[#7dd3fc]'}`}
               >
                 {uiPct}%
               </span>
@@ -217,7 +229,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 type="button"
                 aria-label="Decrease UI zoom"
                 onClick={() => updateDisplayPrefs({ uiScale: prefs.uiScale - 0.05 })}
-                className="p-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.09] cursor-pointer"
+                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -235,7 +247,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 type="button"
                 aria-label="Increase UI zoom"
                 onClick={() => updateDisplayPrefs({ uiScale: prefs.uiScale + 0.05 })}
-                className="p-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.09] cursor-pointer"
+                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -245,10 +257,10 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
           {/* Slider 2: Kanji & Japanese Text Boost */}
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#dce3f0]">Kanji &amp; Japanese Size</span>
+              <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>Kanji &amp; Japanese Size</span>
               <span
                 data-testid="display-kanji-scale-val"
-                className="font-mono text-[#68e6b0]"
+                className={`font-mono ${isLight ? 'text-emerald-700' : 'text-[#68e6b0]'}`}
               >
                 {kanjiPct}%
               </span>
@@ -258,7 +270,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 type="button"
                 aria-label="Decrease Kanji size"
                 onClick={() => updateDisplayPrefs({ kanjiScale: prefs.kanjiScale - 0.05 })}
-                className="p-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.09] cursor-pointer"
+                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -276,7 +288,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 type="button"
                 aria-label="Increase Kanji size"
                 onClick={() => updateDisplayPrefs({ kanjiScale: prefs.kanjiScale + 0.05 })}
-                className="p-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.09] cursor-pointer"
+                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -286,10 +298,10 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
           {/* Slider 3: Hint & Body Copy Size */}
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#dce3f0]">Hints &amp; Body Text</span>
+              <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>Hints &amp; Body Text</span>
               <span
                 data-testid="display-text-scale-val"
-                className="font-mono text-[#f5d076]"
+                className={`font-mono ${isLight ? 'text-amber-700' : 'text-[#f5d076]'}`}
               >
                 {textPct}%
               </span>
@@ -299,7 +311,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 type="button"
                 aria-label="Decrease body text size"
                 onClick={() => updateDisplayPrefs({ textScale: prefs.textScale - 0.05 })}
-                className="p-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.09] cursor-pointer"
+                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -317,7 +329,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 type="button"
                 aria-label="Increase body text size"
                 onClick={() => updateDisplayPrefs({ textScale: prefs.textScale + 0.05 })}
-                className="p-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.09] cursor-pointer"
+                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -327,10 +339,10 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
           {/* Slider 4: Chibi Companion Size (Ai.ri + Mode 2 Bishoujo Chibis) */}
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#dce3f0]">Chibi Companion Size</span>
+              <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>Chibi Companion Size</span>
               <span
                 data-testid="display-chibi-scale-val"
-                className="font-mono text-[#c084fc]"
+                className={`font-mono ${isLight ? 'text-purple-700' : 'text-[#c084fc]'}`}
               >
                 {chibiPct}%
               </span>
@@ -340,7 +352,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 type="button"
                 aria-label="Decrease chibi size"
                 onClick={() => updateDisplayPrefs({ chibiScale: prefs.chibiScale - 0.05 })}
-                className="p-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.09] cursor-pointer"
+                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -358,7 +370,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 type="button"
                 aria-label="Increase chibi size"
                 onClick={() => updateDisplayPrefs({ chibiScale: prefs.chibiScale + 0.05 })}
-                className="p-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.09] cursor-pointer"
+                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -368,8 +380,8 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
           {/* Japanese Kanji Font Family */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#dce3f0]">Kanji Font Style</span>
-              <label className="inline-flex items-center gap-1.5 text-[10px] text-[#9aa5ba] cursor-pointer select-none">
+              <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>Kanji Font Style</span>
+              <label className={`inline-flex items-center gap-1.5 text-[10px] cursor-pointer select-none ${isLight ? 'text-slate-600' : 'text-[#9aa5ba]'}`}>
                 <input
                   type="checkbox"
                   checked={prefs.crispWeight}
@@ -394,9 +406,13 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                       updateDisplayPrefs({ jpFont: fid });
                     }}
                     className={`px-2.5 py-1.5 rounded-[8px] border text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#38bdf8]/16 border-[#38bdf8]/55 text-white'
-                        : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-[#9aa5ba]'
+                      isLight
+                        ? active
+                          ? 'bg-sky-100 border-sky-500 text-sky-950'
+                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                        : active
+                          ? 'bg-[#38bdf8]/16 border-[#38bdf8]/55 text-white'
+                          : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-[#9aa5ba]'
                     }`}
                   >
                     <div
@@ -413,18 +429,18 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
           </div>
 
           {/* Live Readability Preview */}
-          <div className="rounded-[10px] border border-white/[0.09] bg-black/45 px-3 py-2 space-y-1">
-            <div className="text-[9px] font-mono uppercase tracking-[0.14em] text-[#7c869b]">
+          <div className={`rounded-[10px] border px-3 py-2 space-y-1 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-white/[0.09] bg-black/45'}`}>
+            <div className={`text-[9px] font-mono uppercase tracking-[0.14em] ${isLight ? 'text-slate-500' : 'text-[#7c869b]'}`}>
               Live Kanji &amp; Hint Preview
             </div>
             <div
-              className="font-[var(--font-jp)] text-sm text-white leading-snug"
+              className={`font-[var(--font-jp)] text-sm leading-snug ${isLight ? 'text-slate-900' : 'text-white'}`}
               lang="ja"
             >
               電車 (でんしゃ) · 教室で漢字を学ぶ
             </div>
-            <p className="text-xs text-[#b4bfd2] leading-snug">
-              Pairs with 「室」 (room) in 「教室」 — classroom.
+            <p className={`text-xs leading-snug ${isLight ? 'text-slate-600' : 'text-[#b4bfd2]'}`}>
+              Pairs with 「室」 (room) in 「教室」 · classroom.
             </p>
           </div>
         </div>

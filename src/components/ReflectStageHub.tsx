@@ -21,7 +21,7 @@ import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../data/
 import { LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
 import { evaluateLiveKanjiAura2 } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCE_ORDER } from '../engine/auraEssencePrototype';
-import { getMasteryRank } from '../engine/masteryXp';
+import { careerStatus } from '../engine/masteryCareer';
 import { getEligibleMode25Memories } from '../engine/mode2SmartEngine';
 import { getStrugglingKanji } from '../engine/scheduler';
 import {
@@ -129,7 +129,7 @@ export function ReflectStageHub({
   );
   const specializedUnlocked = strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD;
 
-  const rankInfo = useMemo(() => getMasteryRank(save.totalXp), [save.totalXp]);
+  const rankInfo = useMemo(() => careerStatus(save).rankInfo, [save]);
   const earnedMode25Count = useMemo(() => getEligibleMode25Memories(save).length, [save]);
   const mode2SolvedWordCount = useMemo(
     () => Object.values(save.mode2WordMemory ?? {}).filter((m) => m.correctCount > 0).length,
