@@ -18,6 +18,10 @@ import { ALL_KANJI } from '../data/kanjiCatalog';
 import { getUnifiedReadings } from '../data/sentenceEngine';
 import { type AiriSpeechPacket } from '../engine/airiFormula';
 import {
+  AIRI_SPECIALIZED_LINES,
+  type AiriVoiceLine,
+} from '../engine/airiLivingVoices';
+import {
   getAiriMoodVoiceEmotion,
   sanitizeJpLeadForSpeech,
 } from '../engine/airiVoiceDirector';
@@ -139,7 +143,7 @@ export function SpecializedLessonArena({
   const [activeQueue, setActiveQueue] = useState<KanjiEntry[]>(fullFlaggedQueue);
   const [situateIdx, setSituateIdx] = useState(0);
 
-  // Project Ai.ri Redemption Crucible Companion (instant offline leech coaching!)
+  // Project AI.RI Redemption Crucible Companion (instant offline leech coaching!)
   const [localOutfit, setLocalOutfit] = useState<AiriOutfitId>(
     airiMemory?.preferredOutfit ?? 'tactical_operator'
   );
@@ -147,9 +151,16 @@ export function SpecializedLessonArena({
   const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket | null>(null);
   const [airiNonce, setAiriNonce] = useState(0);
 
-  const pushAiri = useCallback((packet: AiriSpeechPacket) => {
+  const pushAiri = useCallback((packet: AiriSpeechPacket, voiceLine?: AiriVoiceLine) => {
     setAiriSpeech(packet);
     setAiriNonce((n) => n + 1);
+    if (voiceLine) {
+      speakAiriVoice(voiceLine.text, {
+        emotion: voiceLine.emotion,
+        voisonaPresetId: voiceLine.voisonaPresetId,
+      });
+      return;
+    }
     const cleanLead = sanitizeJpLeadForSpeech(packet.jpLead);
     if (cleanLead) {
       speakAiriVoice(cleanLead, {
@@ -253,7 +264,7 @@ export function SpecializedLessonArena({
     setEvolutionEvent(null);
   }, [phase, activeSprintKanji, sprintIdx]);
 
-  // Ai.ri Situate & Sprint instant leech-recovery commentary
+  // AI.RI Situate & Sprint instant leech-recovery commentary
   useEffect(() => {
     if (phase === 'situate' && activeSituateKanji && activeSituateAnchor) {
       const posInfo = summarizeTargetPosTags(activeSituateKanji.allMeanings.slice(0, 3), activeSituateKanji);
@@ -282,7 +293,7 @@ export function SpecializedLessonArena({
           word: activeSituateAnchor.featuredWord,
           reading: activeSituateAnchor.featuredReading,
         },
-      });
+      }, castMatch ? AIRI_SPECIALIZED_LINES.rescueMemory : AIRI_SPECIALIZED_LINES.rescueLock);
     } else if (phase === 'sprint' && activeSprintKanji && activeSprintAnchor) {
       pushAiri({
         mood: 'crucible_stance',
@@ -291,7 +302,7 @@ export function SpecializedLessonArena({
         contextClass: 'recurring_leech',
         jpLead: '「照合開始。」',
         enBody: `Locate 「${activeSprintKanji.meaning}」 for 「${activeSprintAnchor.featuredReading}」 before the clock expires. Scan the shape cleanly instead of rushing.`,
-      });
+      }, AIRI_SPECIALIZED_LINES.sprintStart);
     }
   }, [
     phase,
@@ -413,7 +424,7 @@ export function SpecializedLessonArena({
           word: activeSprintAnchor.featuredWord,
           reading: activeSprintAnchor.featuredReading,
         },
-      });
+      }, evaluation.lost ? AIRI_SPECIALIZED_LINES.keptInRescue : params.wrongs === 0 ? AIRI_SPECIALIZED_LINES.repairedClean : AIRI_SPECIALIZED_LINES.repairedSoft);
 
       const nextResultItem: RoundResultItem = {
         kanji: activeSprintKanji,
@@ -521,7 +532,7 @@ export function SpecializedLessonArena({
         jpLead: '焦点修正。',
         enBody: `「${kanji.char}」 means "${kanji.meaning}", not "${activeSprintKanji.meaning}". Match the reading 「${activeSprintAnchor?.featuredReading ?? ''}」 on the board.`,
         reactionOutcome: 'wrong',
-      });
+      }, AIRI_SPECIALIZED_LINES.wrongTile);
     }
   };
 
@@ -1483,7 +1494,7 @@ export function SpecializedLessonArena({
             </div>
           )}
 
-          {/* Post-Card Ask-Ai.ri inside Rescue Sprint Resolution */}
+          {/* Post-Card Ask-AI.RI inside Rescue Sprint Resolution */}
           {resolved && (
             <AiriPostCardAsk
               kanji={activeSprintKanji}
@@ -1502,7 +1513,7 @@ export function SpecializedLessonArena({
         </div>
       )}
 
-      {/* Project Ai.ri Rescue Companion across Situate & Sprint */}
+      {/* Project AI.RI Rescue Companion across Situate & Sprint */}
       {airiSpeech && (
         <div className="mt-5">
           <AiriCompanion

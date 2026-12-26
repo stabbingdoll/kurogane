@@ -1,10 +1,14 @@
 import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
-import { wordBank, wordMatches } from './livingIndex';
+import { IMMERSION_SNIPPETS } from '../data/livingImmersionData';
+import { indexChars, routeKanji, wordBank, wordMatches } from './livingIndex';
 import { allRoutes as routes, senses, contentRevision, reviewStatus, type Route } from '../data/livingPlans';
-import type { PlayerSaveData } from '../types/kanji';
+import type { KanjiProgress, PlayerSaveData } from '../types/kanji';
 import { katakanaToHiragana } from '../utils/japanese';
+import { updateAiriMemoryFromLiving } from './airi/airiMemoryProfile';
 import { computeNextDailyStreak } from './masteryXp';
 import { getRankXpMultiplier } from './masteryRanks';
+import { boundedStability, recordClock, skillClock } from './retrieval';
+import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiveEngine';
 
 export const steps = ['build','listen','change','reply','transfer','return'] as const;
 export type Step = typeof steps[number];
@@ -22,7 +26,7 @@ const knownAids = (list:Aid[]) => [...new Set(list.filter(a => aidTypes.includes
 export interface EvidenceEvent {
   id: number;
   itemId: string;
-  activity: Step|'vocab';
+  activity: Step|'vocab'|'immersion';
   timestamp: number;
   outcome: Outcome;
   aids: Aid[];
@@ -38,10 +42,140 @@ interface Skill {
   attempts: number;
   lastSeen: number;
   lastIndependent: number;
+  independentReturns?: number;
   outcome: Outcome;
   complete: boolean;
   xp: number;
 }
+export interface GrammarWeaknessEntry {
+  tag: string;
+  label: string;
+  misses: number;
+  recoveries: number;
+  lastSeen: number;
+  lastRouteId: string;
+  tip: string;
+}
+
+export interface GrammarTrapMeta {
+  tag: string;
+  label: string;
+  tip: string;
+  pattern: RegExp;
+}
+
+export const GRAMMAR_TRAP_CATALOG: readonly GrammarTrapMeta[] = [
+  {
+    tag: 'ni_vs_de',
+    label: 'に vs. で',
+    tip: 'Use 「に」 for a pin/destination (いる・行く・置く) and 「で」 for the stage where an action happens (待つ・食べる・撮る).',
+    pattern: /use に with いる|save で for|station takes で|new service takes に|mark the meeting place with で|mark its setting with で|payment method takes で|destination of 着く/i,
+  },
+  {
+    tag: 'made_vs_madeni',
+    label: 'まで vs. までに',
+    tip: '「まで」 marks a continuous stretch ("until"), while 「までに」 marks a deadline ("by").',
+    pattern: /までに|use まで \(not までに\)|add に after まで/i,
+  },
+  {
+    tag: 'azukeru_vs_azukaru',
+    label: '預ける vs. 預かる',
+    tip: '「預ける」 means you hand an item over to be kept; 「預かる」 means you receive and hold someone else’s item.',
+    pattern: /預け|預か|あずけ|あずか/i,
+  },
+  {
+    tag: 'kasu_vs_kariru',
+    label: '貸す vs. 借りる',
+    tip: '「貸す」 sends the item out (lend); 「借りる」 brings it toward you (borrow).',
+    pattern: /借りてもいい|貸して|who borrows the umbrella/i,
+  },
+  {
+    tag: 'te_form_request',
+    label: '〜て vs. 〜する',
+    tip: 'Use 「〜て」 to ask the other person to act; finish with 「〜する」 to make your own promise.',
+    pattern: /use the て form|sender has changed|promises a message|asks the other person to send/i,
+  },
+  {
+    tag: 'volitional_invite',
+    label: '〜おう vs. 〜ない？',
+    tip: 'Use volitional 「〜おう」 for a direct "let’s..." proposal and 「〜ない？」 for a softer question.',
+    pattern: /volitional|会おう|あおう|negative of 会う/i,
+  },
+  {
+    tag: 'kara_vs_made',
+    label: 'から vs. まで',
+    tip: '「から」 marks the starting point or original spot; read after 「から」 to see what changed.',
+    pattern: /comes before から|変更になった|にしよう/i,
+  },
+  {
+    tag: 'particle_wa_ga',
+    label: 'は vs. が',
+    tip: '「は」 sets the topic/contrast; 「が」 spotlights new information or what is directly in focus.',
+    pattern: /mark the item with は|mark the body part with が|use が before 欲しい|use は or が before いりません|without putting が before it/i,
+  },
+  {
+    tag: 'desu_register',
+    label: 'Polite vs. Casual',
+    tip: 'Match the ending to your partner: 「です・ます」 for staff or new contacts, plain form for close friends.',
+    pattern: /add ですか|よろしいでしょうか|never stack です|ご利用|ご連絡します|keep ですか polite/i,
+  },
+  {
+    tag: 'adj_conjugation',
+    label: 'Adjective Forms',
+    tip: 'Drop い before adding かった (past) or の (noun): 楽しい → 楽しかったです, 辛いの.',
+    pattern: /い-adjective|楽しかった|drop する to し|stem 切れ/i,
+  },
+  {
+    tag: 'counters',
+    label: 'Counters (枚 vs. 人)',
+    tip: 'Count flat objects like tickets with 枚 (いちまい・にまい) and people with 人 (ひとり・ふたり).',
+    pattern: /count the tickets with 枚|two people is 二人/i,
+  },
+];
+
+// Explicit per-route grammar trap map grounded in each route's actual contrast rule.
+// Prevents broad substring matching from misclassifying unrelated routes as `ni_vs_de`.
+const ROUTE_GRAMMAR_TRAP: Record<string, string> = {
+  locate: 'ni_vs_de',
+  ask: 'desu_register',
+  wait: 'ni_vs_de',
+  time: 'ni_vs_de',
+  invite: 'volitional_invite',
+  arrive: 'te_form_request',
+  delay: 'ni_vs_de',
+  notice: 'kara_vs_made',
+  courtesy: 'desu_register',
+  negotiate: 'adj_conjugation',
+  drinks: 'ni_vs_de',
+  share: 'volitional_invite',
+  photos: 'te_form_request',
+  rain: 'kasu_vs_kariru',
+  books: 'made_vs_madeni',
+  pens: 'particle_wa_ga',
+  charge: 'adj_conjugation',
+  laundry: 'te_form_request',
+  tickets: 'counters',
+  transferTrain: 'ni_vs_de',
+  lost: 'ni_vs_de',
+  pickup: 'desu_register',
+  greet_name: 'desu_register',
+  price_ask: 'particle_wa_ga',
+  menu_point: 'desu_register',
+  konbini_bag: 'particle_wa_ga',
+  time_now: 'made_vs_madeni',
+  restaurant_seat: 'counters',
+  allergy_food: 'adj_conjugation',
+  pay_method: 'ni_vs_de',
+  shop_size: 'desu_register',
+  clinic_symptom: 'particle_wa_ga',
+  wifi_seat: 'desu_register',
+  small_talk: 'adj_conjugation',
+  hotel_checkin: 'azukeru_vs_azukaru',
+  phone_reserve: 'adj_conjugation',
+  work_confirm: 'desu_register',
+  soft_request: 'desu_register',
+};
+
 export interface LivingRecord {
   version: 1;
   serial: number;
@@ -50,6 +184,9 @@ export interface LivingRecord {
   current?: string;
   history: EvidenceEvent[];
   pending?: Record<string, { at: number; aids: Aid[] }>;
+  grammarWeaknesses?: Record<string, GrammarWeaknessEntry>;
+  /** Exact Japanese tiles/words/particles the learner has already studied & locked in Living drills */
+  learnedWords?: Record<string, number>;
 }
 const blank = (): LivingRecord => ({ version: 1, serial: 0, items: {}, history: [] });
 const itemKey = (route: Route, step: Step) => route.id + '/' + step;
@@ -63,9 +200,10 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
   restored.serial = raw.serial;
   if (Array.isArray(raw.focus)) restored.focus=cleanFocus(raw.focus);
   if (routes.some(r=>r.id===raw.current)) restored.current=raw.current;
+  const immersionIds = new Set(IMMERSION_SNIPPETS.map((s) => `${s.id}/immersion`));
   const keys = routes.flatMap(route=>steps.map(step=>itemKey(route,step)));
   for(const id of new Set([...Object.keys(raw.items??{}),...Object.keys(raw.pending??{})])) {
-    if(wordBank.has(id)) keys.push(id);
+    if(wordBank.has(id) || immersionIds.has(id)) keys.push(id);
   }
   for (const key of keys) {
     const aid = raw.pending?.[key];
@@ -78,13 +216,23 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
         !validTime(s.lastSeen) || ![s.lastIndependent,s.attempts,s.xp].every(validCount) ||
         !s.attempts || s.lastIndependent > s.lastSeen) continue;
     const { attempts,lastSeen,lastIndependent,outcome,complete,xp } = s;
-    restored.items[key] = { attempts,lastSeen,lastIndependent,outcome,complete,xp };
+    restored.items[key] = {
+      attempts,
+      lastSeen,
+      lastIndependent,
+      ...(validCount(s.independentReturns as number) && (s.independentReturns ?? 0) > 0
+        ? { independentReturns: s.independentReturns }
+        : {}),
+      outcome,
+      complete,
+      xp,
+    };
     if (key.endsWith('/change') && (s.choice===0 || s.choice===1)) restored.items[key].choice=s.choice;
   }
   // Keep the compact per-item record authoritative when the bounded journal rolls over.
   let lastId = 0;
   if (Array.isArray(raw.history)) for (const e of raw.history.slice(-120)) {
-    if (!e || (e.activity!=='vocab' && !steps.includes(e.activity)) || typeof e.itemId !== 'string' ||
+    if (!e || (e.activity!=='vocab' && e.activity!=='immersion' && !steps.includes(e.activity)) || typeof e.itemId !== 'string' ||
         !Object.hasOwn(restored.items,e.itemId) || !e.itemId.endsWith('/'+e.activity) ||
         !validCount(e.id) || e.id <= lastId || e.id > raw.serial || !outcomes.includes(e.outcome) ||
         !validTime(e.timestamp) || !validCount(e.elapsedMs) || !validCount(e.xp) ||
@@ -95,12 +243,75 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
       attemptCount,elapsedMs,contentRevision,rubricRevision:1,reviewStatus,xp });
     lastId = id;
   }
+  if (raw.grammarWeaknesses && typeof raw.grammarWeaknesses === 'object') {
+    const cleanMap: Record<string, GrammarWeaknessEntry> = {};
+    for (const [tag, entry] of Object.entries(raw.grammarWeaknesses)) {
+      if (
+        !entry ||
+        typeof entry !== 'object' ||
+        typeof entry.label !== 'string' ||
+        !validCount(entry.misses) ||
+        !validCount(entry.recoveries) ||
+        !validTime(entry.lastSeen) ||
+        typeof entry.lastRouteId !== 'string'
+      ) continue;
+      cleanMap[tag] = {
+        tag,
+        label: entry.label,
+        misses: entry.misses,
+        recoveries: entry.recoveries,
+        lastSeen: entry.lastSeen,
+        lastRouteId: entry.lastRouteId,
+        tip: typeof entry.tip === 'string' ? entry.tip : '',
+      };
+    }
+    if (Object.keys(cleanMap).length) restored.grammarWeaknesses = cleanMap;
+  }
+  if (raw.learnedWords && typeof raw.learnedWords === 'object') {
+    const cleanWords: Record<string, number> = {};
+    for (const [w, ts] of Object.entries(raw.learnedWords)) {
+      const cleanW = w.trim();
+      if (cleanW && cleanW.length <= 24 && validTime(ts)) {
+        cleanWords[cleanW] = ts;
+      }
+    }
+    if (Object.keys(cleanWords).length) restored.learnedWords = cleanWords;
+  }
   return restored;
+}
+
+/**
+ * Persists words/particles the learner just practiced & locked in Sentence Forge
+ * so AI.RI tracks what the learner genuinely knows vs. what is brand new in later drills.
+ */
+export function recordLivingLearnedWords(
+  save: PlayerSaveData,
+  words: string[],
+  now = Date.now()
+): PlayerSaveData {
+  const clean = [...new Set(words.map((w) => w.trim()).filter((w) => w.length > 0 && w.length <= 24))];
+  if (!clean.length) return save;
+  const living: LivingRecord = {
+    ...(save.living ?? blank()),
+    learnedWords: { ...(save.living?.learnedWords ?? {}) },
+  };
+  let changed = false;
+  for (const w of clean) {
+    if (!living.learnedWords![w]) {
+      living.learnedWords![w] = now;
+      changed = true;
+    }
+  }
+  if (!changed) return save;
+  return { ...save, living };
 }
 
 export const modelParts = (r: Route) => r.model.split(' ').map(id => senses[id]);
 export function modelText(r:Route) {
-  const breaks: Record<string,number> = {locate:1,invite:1,delay:1,arrive:3,courtesy:3,negotiate:4};
+  const breaks: Record<string,number> = {
+    locate:1, invite:1, delay:1, arrive:3, courtesy:3, negotiate:4,
+    greet_name:1, work_confirm:1,
+  };
   return modelParts(r).map(([word],i) => (breaks[r.id] === i ? '、' : '') + word).join('') +
     (['invite','photos','rain'].includes(r.id) ? '？' : '。');
 }
@@ -145,9 +356,9 @@ export function evaluateLine(r: Route, step: Step, input: string, save?:PlayerSa
     ? value === normalize(example) : alternatives.some(a => spellings(a).has(value));
   if (value && match) {
     return { verdict: 'match' as const, example, note:
-      step === 'listen' ? 'The key detail is 「' + example + '」.' :
-      step === 'build' ? 'The phrases are in order. Listen to the complete sentence, then change the situation.' : value === normalize(example) ? 'The wording fits this situation.' :
-        'That works here. Another way to put it is 「' + example + '」.' };
+      step === 'listen' ? 'The key detail you caught is 「' + example + '」.' :
+      step === 'build' ? 'Every phrase snapped into place. Listen to the full sentence, then try changing the situation.' : value === normalize(example) ? 'Correct. Just the result I expected. That comes across naturally and clearly.' :
+        'That comes across cleanly too. Another common phrasing is 「' + example + '」.' };
   }
   const miss = (note: string) => ({ verdict: 'miss' as const, note, example });
   if (step === 'listen') return miss('Listen again for the detail that changes the answer. You can also open the transcript.');
@@ -183,24 +394,164 @@ export function evaluateLine(r: Route, step: Step, input: string, save?:PlayerSa
     'I can’t verify this wording offline. It may be valid. Compare the example or try a different phrasing.' };
 }
 
+const DAY_MS = 86_400_000;
+const MAX_VITERBI_HISTORY = 32;
+
+function getRouteKanjiList(route: Route): string[] {
+  return routeKanji.get(route.id) ?? [];
+}
+
+/**
+ * Identifies the primary recurring grammar/particle contrast tag touched by a route or miss note.
+ */
+export function detectGrammarTrapForRoute(route: Route, noteText?: string): GrammarTrapMeta | null {
+  if (noteText) {
+    for (const trap of GRAMMAR_TRAP_CATALOG) {
+      if (trap.pattern.test(noteText)) return trap;
+    }
+  }
+  const mappedTag = ROUTE_GRAMMAR_TRAP[route.id];
+  if (mappedTag) {
+    return GRAMMAR_TRAP_CATALOG.find((t) => t.tag === mappedTag) ?? null;
+  }
+  const contrastText = route.contrast[1] ?? '';
+  for (const trap of GRAMMAR_TRAP_CATALOG) {
+    if (trap.pattern.test(contrastText)) return trap;
+  }
+  return null;
+}
+
+/**
+ * Recency-weighted Bayesian pressure for a grammar weakness (10-day half-life, 1.35× recovery credit).
+ * Ensures genuine mastery cools and retires traps instead of penalizing early slips forever.
+ */
+export function getGrammarTrapPressure(
+  entry: GrammarWeaknessEntry,
+  now: number = Date.now()
+): number {
+  const daysElapsed = Math.max(0, (now - entry.lastSeen) / DAY_MS);
+  const recencyDecay = Math.pow(0.5, daysElapsed / 10);
+  const weightedMisses = entry.misses * Math.max(0.35, recencyDecay);
+  const net = weightedMisses - entry.recoveries * 1.35;
+  return Math.max(0, Number(net.toFixed(2)));
+}
+
+export function getTopGrammarWeaknesses(
+  save: PlayerSaveData,
+  limit = 4,
+  now: number = Date.now()
+): GrammarWeaknessEntry[] {
+  const map = save.living?.grammarWeaknesses;
+  if (!map) return [];
+  return Object.values(map)
+    .map((entry) => ({ entry, pressure: getGrammarTrapPressure(entry, now) }))
+    .filter(({ pressure }) => pressure > 0.25)
+    .sort((a, b) => b.pressure - a.pressure || b.entry.lastSeen - a.entry.lastSeen)
+    .slice(0, limit)
+    .map((x) => x.entry);
+}
+
+export function getGrammarCoachingCue(
+  save: PlayerSaveData,
+  route: Route,
+  now: number = Date.now()
+): GrammarWeaknessEntry | null {
+  const trap = detectGrammarTrapForRoute(route);
+  if (!trap) return null;
+  const entry = save.living?.grammarWeaknesses?.[trap.tag];
+  if (!entry || getGrammarTrapPressure(entry, now) <= 0.25) return null;
+  return entry;
+}
+
+/**
+ * Computes an FSRS-informed recall interval for a route's delayed `return` step.
+ * Preserves the exact 18-hour baseline (`interval`) for a route's first delayed return
+ * when no prior return cycles or existing kanji FSRS stability exist, then scales up
+ * smoothly (18h -> 36h -> 3d -> 7d -> 14d -> 30d) as stability & independent returns grow.
+ */
+export function computeReturnIntervalMs(save: PlayerSaveData, r: Route): number {
+  const retRecord = skill(save, r, 'return');
+  const activeTrap = getGrammarCoachingCue(save, r);
+  if (retRecord?.outcome === 'failed' || retRecord?.outcome === 'uncertain' || activeTrap) {
+    return interval;
+  }
+
+  const historyReturnCount = (save.living?.history ?? []).filter(
+    (e) => e.itemId === itemKey(r, 'return') && e.outcome === 'independent'
+  ).length;
+  // Persistent per-item counter prevents history rollover past 120 events from collapsing the interval.
+  const returnIndependentCount = Math.max(
+    retRecord?.independentReturns ?? 0,
+    historyReturnCount
+  );
+  const priorSteps = steps.slice(1, 5).map((st) => skill(save, r, st));
+  const independentSteps = priorSteps.filter((s) => s?.lastIndependent).length;
+
+  // Gather FSRS stability from existing kanji already tracked in save.progress.
+  const chars = getRouteKanjiList(r);
+  const stabilities: number[] = [];
+  for (const ch of chars) {
+    const p = save.progress[ch];
+    if (!p) continue;
+    const s = Math.max(p.mode2FsrsStabilityDays ?? 0, p.mode1FsrsStabilityDays ?? 0);
+    if (s > 0) stabilities.push(s);
+  }
+  const avgStabilityDays = stabilities.length
+    ? stabilities.reduce((a, b) => a + b, 0) / stabilities.length
+    : 0;
+
+  // First delayed check without prior FSRS maturity stays strictly at 18h (`interval`).
+  if (returnIndependentCount === 0 && avgStabilityDays < 3.0) {
+    return interval;
+  }
+
+  let targetHours = 18;
+  if (returnIndependentCount >= 3) targetHours = 14 * 24;
+  else if (returnIndependentCount === 2) targetHours = 7 * 24;
+  else if (returnIndependentCount === 1) targetHours = 72;
+  else if (independentSteps >= 3 && avgStabilityDays >= 7) targetHours = 72;
+  else if (independentSteps >= 2 && avgStabilityDays >= 3) targetHours = 36;
+
+  // Gentle FSRS stability scaling capped at 30 days.
+  if (avgStabilityDays >= 10 && returnIndependentCount >= 1) {
+    targetHours = Math.max(targetHours, Math.min(30 * 24, Math.round(avgStabilityDays * 16)));
+  }
+  return Math.max(interval, targetHours * 3_600_000);
+}
+
+export function formatRecallInterval(ms: number): string {
+  const hours = Math.max(1, Math.round(ms / 3_600_000));
+  if (hours < 48) return `${hours}h`;
+  return `${Math.round(hours / 24)}d`;
+}
+
 export function progressFor(save: PlayerSaveData, r: Route, now: number) {
   const records = steps.map(step => skill(save,r,step));
   const done = records.filter(s => s?.complete).length;
   const started = records.some(s => !!s);
   const next = steps.find(step => !skill(save,r,step)?.complete);
   const lastPractice = Math.max(...records.map(s => s?.lastSeen ?? 0));
-  const due = next === 'return' && !records.at(-1) ? lastPractice + interval : 0;
+  const scheduledInterval = computeReturnIntervalMs(save, r);
+  const due = next === 'return' && !records.at(-1) ? lastPractice + scheduledInterval : 0;
   const missing = r.requires.filter(id => !save.living?.items[id + '/transfer']?.complete);
   const independent = records.filter(s => s?.lastIndependent).length;
-  return { started, done, next, due, ready: due <= now, missing, independent, lastPractice };
+  return { started, done, next, due, ready: due <= now, missing, independent, lastPractice, scheduledInterval };
 }
 
 export function recommend(save: PlayerSaveData, now: number) {
   const paths = routes.map(r => ({ r, ...progressFor(save,r,now) }));
   const available = paths.filter(p => p.next && p.ready && !p.missing.length);
   const resume=paths.find(p=>p.r.id===save.living?.current && p.next && p.ready && p.next!=='return');
+  const activeWeakTags = new Set(getTopGrammarWeaknesses(save, 3).map((w) => w.tag));
+  const weaknessMatch = activeWeakTags.size
+    ? available.find((p) => {
+        if (p.next === 'return') return false;
+        const trap = detectGrammarTrapForRoute(p.r);
+        return Boolean(trap && activeWeakTags.has(trap.tag));
+      })
+    : undefined;
   return (available.find(p => p.next === 'return') ?? resume ?? available.find(p => p.started)
-    ?? available[0] ?? paths.filter(p => p.due).sort((a,b) => a.due - b.due)[0]
+    ?? weaknessMatch ?? available[0] ?? paths.filter(p => p.due).sort((a,b) => a.due - b.due)[0]
     ?? paths.sort((a,b) => a.independent - b.independent)[0]).r;
 }
 
@@ -213,6 +564,12 @@ export interface Submission {
   studied?: boolean;
   now: number;
   elapsedMs: number;
+  /** Optional 2-Tier Smart Grader override (accepts valid creative Japanese & branch detection) */
+  semanticOverride?: {
+    verdict: 'match' | 'miss' | 'uncertain';
+    choice?: 0 | 1;
+    note?: string;
+  };
 }
 
 // Help remains associated with the prompt across a reload, without storing the draft.
@@ -255,21 +612,156 @@ export function recordWord(save:PlayerSaveData,wordKey:string,sub:Attempt) {
   return applyEvidence(save,sub,wordKey,'vocab',wordMatches(w,sub.answer)?'match':'uncertain');
 }
 
+export function recordImmersion(
+  save: PlayerSaveData,
+  snippetId: string,
+  sub: { id: number; now: number; correct: boolean; usedTranslation?: boolean; usedFurigana?: boolean; elapsedMs: number }
+): PlayerSaveData {
+  if (!IMMERSION_SNIPPETS.some((s) => s.id === snippetId)) return save;
+  const aids: Aid[] = [];
+  if (sub.usedTranslation) aids.push('translation');
+  if (sub.usedFurigana) aids.push('coach');
+  return applyEvidence(
+    save,
+    { id: sub.id, now: sub.now, answer: sub.correct ? 'ok' : 'miss', aids, elapsedMs: sub.elapsedMs },
+    `${snippetId}/immersion`,
+    'immersion',
+    sub.correct ? 'match' : 'miss'
+  );
+}
+
 export function recordLiving(save: PlayerSaveData, sub: Submission): PlayerSaveData {
   const {route,step,now}=sub;
   if(!routes.includes(route) || !steps.includes(step) || typeof sub.answer!=='string') return save;
   const state=progressFor(save,route,now);
   if(step==='return' && !skill(save,route,step)?.complete && (state.next!==step || !state.ready)) return save;
-  const {verdict,example}=evaluateLine(route,step,sub.answer,save);
+  const baseEval = evaluateLine(route,step,sub.answer,save);
+  const verdict = sub.semanticOverride?.verdict ?? baseEval.verdict;
   const split = route.world?.branchSplit ?? 2;
-  const choice=route.world && step==='change' && (verdict==='match'||sub.studied)
-    ? example===route.turns[0][2+split] ? 1 : 0 : undefined;
-  return applyEvidence(save,sub,itemKey(route,step),step,verdict,choice,route.id,state.lastPractice);
+  const choice = route.world && step === 'change' && (verdict === 'match' || sub.studied)
+    ? (sub.semanticOverride?.choice !== undefined
+        ? sub.semanticOverride.choice
+        : baseEval.example === route.turns[0][2 + split] ? 1 : 0)
+    : undefined;
+  return applyEvidence(
+    save,
+    sub,
+    itemKey(route,step),
+    step,
+    verdict,
+    choice,
+    route.id,
+    state.lastPractice,
+    { route, note: sub.semanticOverride?.note ?? baseEval.note }
+  );
+}
+
+function appendLivingViterbiObs(
+  prev: KanjiProgress,
+  obs: CognitiveObservation
+): NonNullable<KanjiProgress['viterbiHistory']> {
+  const existing = Array.isArray(prev.viterbiHistory) ? prev.viterbiHistory : [];
+  if (existing.length < MAX_VITERBI_HISTORY) return [...existing, obs];
+  const { checkpoint } = decodeKanjiViterbi([existing[0]], { nowMs: existing[0].timestamp });
+  return [{ ...existing[1], boundary: checkpoint }, ...existing.slice(2), obs];
+}
+
+/**
+ * Two-way sync: reinforces FSRS clocks, Viterbi history (with real Hick-Hyman production pace),
+ * and Living production counters ONLY for kanji already introduced in `save.progress`.
+ * Also logs honest forgetting signals on delayed `return` recall misses. Never creates phantom
+ * Mode 1 records, never inflates seenCount/correctCount/mastered, and never duplicates XP.
+ */
+function syncLivingToExistingProgress(
+  save: PlayerSaveData,
+  opts: {
+    chars: string[];
+    activity: EvidenceEvent['activity'];
+    now: number;
+    elapsedMs: number;
+    correct: boolean;
+    compoundReading?: string;
+  }
+): Record<string, KanjiProgress> {
+  const targets = opts.chars.filter((ch) => Object.hasOwn(save.progress, ch));
+  if (!targets.length) return save.progress;
+  const nextProgress = { ...save.progress };
+  const facet = opts.activity === 'vocab' ? 'reading' : 'context';
+  const parMs = opts.activity === 'vocab' ? 5200 : opts.activity === 'immersion' ? 14000 : 9500;
+  const rawPace = Number.isFinite(opts.elapsedMs) && opts.elapsedMs > 0 ? opts.elapsedMs / parMs : 1.0;
+  const paceRatio = Number(Math.max(0.35, Math.min(3.0, rawPace)).toFixed(2));
+
+  for (const ch of targets) {
+    const prev = nextProgress[ch];
+    if (!prev) continue;
+    const clock = skillClock(prev, facet);
+    const baseStability =
+      clock?.stability ??
+      (facet === 'context' ? prev.mode2FsrsStabilityDays : prev.mode1FsrsStabilityDays) ??
+      1.0;
+    const elapsedDays = clock?.tested
+      ? Math.max(0, (opts.now - clock.tested) / DAY_MS)
+      : prev.lastSeenAt
+        ? Math.max(0, (opts.now - prev.lastSeenAt) / DAY_MS)
+        : 0;
+    const proposed = opts.correct
+      ? Math.min(365, baseStability * (paceRatio <= 0.95 ? 1.55 : 1.4) + 0.5)
+      : Math.max(0.5, baseStability * 0.62);
+    const nextStability = Number(
+      boundedStability(baseStability, proposed, elapsedDays, opts.correct).toFixed(2)
+    );
+    const nextClocks = recordClock(prev, facet, opts.now, nextStability, opts.correct);
+
+    const obs: CognitiveObservation = {
+      timestamp: opts.now,
+      mode: 'living',
+      correct: opts.correct,
+      wrongAttempts: opts.correct ? 0 : 1,
+      lost: false,
+      usedHint: false,
+      paceRatio,
+      choiceCount: 0,
+      stabilityDaysSnapshot: nextStability,
+    };
+
+    const nextMasteredWords = [...(prev.masteredHiraganaWords ?? [])];
+    if (
+      opts.correct &&
+      opts.activity === 'vocab' &&
+      opts.compoundReading &&
+      !nextMasteredWords.includes(opts.compoundReading)
+    ) {
+      nextMasteredWords.push(opts.compoundReading);
+    }
+
+    nextProgress[ch] = {
+      ...prev,
+      retrievalV1: nextClocks,
+      ...(opts.correct && facet === 'context' && nextStability > (prev.mode2FsrsStabilityDays ?? 0)
+        ? { mode2FsrsStabilityDays: nextStability }
+        : {}),
+      viterbiHistory: appendLivingViterbiObs(prev, obs),
+      ...(opts.correct && (opts.activity === 'transfer' || opts.activity === 'return')
+        ? { livingRoutesCompleted: (prev.livingRoutesCompleted ?? 0) + 1 }
+        : {}),
+      ...(opts.correct && opts.activity === 'immersion'
+        ? { livingImmersionReads: (prev.livingImmersionReads ?? 0) + 1 }
+        : {}),
+      ...(opts.correct && opts.activity === 'vocab'
+        ? { livingVocabIndependent: (prev.livingVocabIndependent ?? 0) + 1 }
+        : {}),
+      ...(opts.correct && opts.activity === 'vocab' && opts.compoundReading
+        ? { masteredHiraganaWords: nextMasteredWords }
+        : {}),
+    };
+  }
+  return nextProgress;
 }
 
 // Both activities use one serial, one award per stable ID and the same bounded journal.
 function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:EvidenceEvent['activity'],
-  verdict:ReturnType<typeof evaluateLine>['verdict'],choice?:0|1,current?:string,lastPractice=0):PlayerSaveData {
+  verdict:ReturnType<typeof evaluateLine>['verdict'],choice?:0|1,current?:string,lastPractice=0,
+  meta?:{ route?: Route; note?: string }):PlayerSaveData {
   const record=save.living??blank();
   const {id,now}=sub;
   const old=record.items[itemId];
@@ -282,27 +774,146 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
   delete pending[itemId];
   const solved = verdict === 'match' && !sub.studied;
   // Rehearsing the same route just before a delayed retry makes it practice.
-  const repeat = old && now - (step === 'return' ? lastPractice : old.lastSeen) < interval;
+  const repeatWindow =
+    step === 'return' && meta?.route
+      ? computeReturnIntervalMs(save, meta.route)
+      : interval;
+  const repeat = old && now - (step === 'return' ? lastPractice : old.lastSeen) < repeatWindow;
   const outcome: Outcome = sub.studied ? 'studied' :
     !solved ? (verdict === 'uncertain' ? 'uncertain' : 'failed') :
     aids.length || step === 'build' ? 'assisted' :
     repeat && !old.complete ? 'recovered' : repeat ? 'assisted' : 'independent';
+  const baseXp = step === 'immersion' ? (outcome === 'independent' ? 8 : 4) : (outcome === 'independent' ? 12 : 4);
   const xp = solved && !old?.xp
-    ? Math.round((outcome === 'independent' ? 12 : 4) * getRankXpMultiplier(save)) : 0;
+    ? Math.round(baseXp * getRankXpMultiplier(save)) : 0;
   const event: EvidenceEvent = {
     id, itemId, activity: step, timestamp: now, outcome, aids,
     attemptCount: (old?.attempts ?? 0) + 1, elapsedMs: Math.max(0,Math.round(sub.elapsedMs)),
     xp, contentRevision, rubricRevision: 1, reviewStatus,
   };
+  const nextIndependentReturns =
+    step === 'return'
+      ? (old?.independentReturns ?? 0) + (outcome === 'independent' ? 1 : 0)
+      : old?.independentReturns;
   const item: Skill = {
     ...(choice!==undefined?{choice}:old?.choice!==undefined?{choice:old.choice}:{}),
     attempts: event.attemptCount, lastSeen: now, outcome, xp: (old?.xp ?? 0) + xp,
     lastIndependent: outcome === 'independent' ? now : old?.lastIndependent ?? 0,
+    ...(nextIndependentReturns ? { independentReturns: nextIndependentReturns } : {}),
     complete: !!old?.complete || solved || !!sub.studied,
   };
+
+  // Update cross-lesson grammar & particle weakness tracker
+  let grammarWeaknesses = record.grammarWeaknesses ? { ...record.grammarWeaknesses } : undefined;
+  const trap = meta?.route ? detectGrammarTrapForRoute(meta.route, meta.note) : null;
+  if (trap && meta?.route) {
+    if (outcome === 'failed') {
+      const prevEntry = grammarWeaknesses?.[trap.tag];
+      grammarWeaknesses = {
+        ...grammarWeaknesses,
+        [trap.tag]: {
+          tag: trap.tag,
+          label: trap.label,
+          misses: (prevEntry?.misses ?? 0) + 1,
+          recoveries: prevEntry?.recoveries ?? 0,
+          lastSeen: now,
+          lastRouteId: meta.route.id,
+          tip: trap.tip,
+        },
+      };
+    } else if (outcome === 'independent' && grammarWeaknesses?.[trap.tag]) {
+      const prevEntry = grammarWeaknesses[trap.tag];
+      grammarWeaknesses = {
+        ...grammarWeaknesses,
+        [trap.tag]: {
+          ...prevEntry,
+          recoveries: prevEntry.recoveries + 1,
+          lastSeen: now,
+        },
+      };
+    }
+  }
+
+  // Two-way sync on independent solves (and honest forgetting signal on delayed `return` misses)
+  let nextProgress = save.progress;
+  if (outcome === 'independent') {
+    if (meta?.route) {
+      nextProgress = syncLivingToExistingProgress(save, {
+        chars: getRouteKanjiList(meta.route),
+        activity: step,
+        now,
+        elapsedMs: sub.elapsedMs,
+        correct: true,
+      });
+    } else if (step === 'vocab') {
+      const w = wordBank.get(itemId);
+      if (w) {
+        nextProgress = syncLivingToExistingProgress(save, {
+          chars: w.kanji,
+          activity: 'vocab',
+          now,
+          elapsedMs: sub.elapsedMs,
+          correct: true,
+          compoundReading: w.word.length >= 2 ? w.reading : undefined,
+        });
+      }
+    } else if (step === 'immersion') {
+      const snId = itemId.replace(/\/immersion$/, '');
+      const snippet = IMMERSION_SNIPPETS.find((s) => s.id === snId);
+      if (snippet) {
+        const chars = indexChars(snippet.lines.map((l) => l.jp).join(''));
+        nextProgress = syncLivingToExistingProgress(save, {
+          chars,
+          activity: 'immersion',
+          now,
+          elapsedMs: sub.elapsedMs,
+          correct: true,
+        });
+      }
+    }
+  } else if (step === 'return' && outcome === 'failed' && meta?.route) {
+    nextProgress = syncLivingToExistingProgress(save, {
+      chars: getRouteKanjiList(meta.route),
+      activity: 'return',
+      now,
+      elapsedMs: sub.elapsedMs,
+      correct: false,
+    });
+  }
+
+  // Update continuous AI.RI memory when meaningful milestones finish.
+  // Count `routesCompleted` once per route on `transfer`, and count `return` as a recall session milestone.
+  let nextAiriMemory = save.airiMemory;
+  const completedRoute = Boolean(meta?.route && !old?.complete && solved && step === 'transfer');
+  const completedReturnSession = Boolean(meta?.route && !old?.complete && solved && step === 'return');
+  const completedImmersion = Boolean(step === 'immersion' && !old?.complete && solved);
+  if (meta?.route || completedImmersion) {
+    const tempSave = grammarWeaknesses ? { ...save, living: { ...record, grammarWeaknesses } } : save;
+    const topWeak = getTopGrammarWeaknesses(tempSave, 1, now)[0]?.label ?? null;
+    const title = meta?.route
+      ? meta.route.title
+      : IMMERSION_SNIPPETS.find((s) => itemId === `${s.id}/immersion`)?.title ?? 'Immersion';
+    nextAiriMemory = updateAiriMemoryFromLiving(save.airiMemory, {
+      routeId: meta?.route?.id ?? itemId.replace(/\/immersion$/, ''),
+      title,
+      step,
+      outcome,
+      at: now,
+      completedRoute,
+      completedReturnSession,
+      completedImmersion,
+      topWeaknessTag: topWeak,
+    });
+  }
+
   const {dailyStreak,activeDate} = computeNextDailyStreak(save.lastActiveDate,save.dailyStreak,now);
-  return { ...save, totalXp: save.totalXp + xp,
+  return { ...save, progress: nextProgress, totalXp: save.totalXp + xp,
+    ...(nextAiriMemory !== save.airiMemory ? { airiMemory: nextAiriMemory } : {}),
     ...(solved ? { dailyStreak, lastActiveDate: activeDate } : {}),
-    living: { version: 1, serial: id, ...(current || record.current ? {current:current??record.current}:{}), ...(record.focus?{focus:record.focus}:{}), ...(Object.keys(pending).length ? {pending} : {}), items: { ...record.items, [itemId]: item },
+    living: { version: 1, serial: id, ...(current || record.current ? {current:current??record.current}:{}),
+      ...(record.focus?{focus:record.focus}:{}),
+      ...(Object.keys(pending).length ? {pending} : {}),
+      ...(grammarWeaknesses && Object.keys(grammarWeaknesses).length ? {grammarWeaknesses} : {}),
+      items: { ...record.items, [itemId]: item },
       history: [...record.history,event].slice(-120) } };
 }

@@ -10,7 +10,7 @@ import { KanjiEntry, Mode2WordMemory } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 
 export interface AiriCuratedKanjiCoaching {
-  /** Vivid human/everyday scene in Ai.ri's deadpan-caring kuudere voice (zero spoilers, zero stroke jargon) */
+  /** Vivid human/everyday scene in AI.RI's deadpan-caring kuudere voice (zero spoilers, zero stroke jargon) */
   scene: string;
   /** Natural conversational word/sound intuition (never robotic "Pairs with X in Y") */
   wordStory: string;
@@ -19,8 +19,8 @@ export interface AiriCuratedKanjiCoaching {
 }
 
 /**
- * Ai.ri Shirokami's bespoke personalized kanji coaching library.
- * Written in the same vivid, scene-grounded, human spirit as Mode 2's Bishoujo hints, * tailored to Ai.ri's 5-archetype kuudere voice (Origami · Tsukiko · Kanade · Rei · Mashiro).
+ * AI.RI Shirokami's bespoke personalized kanji coaching library.
+ * Written in the same vivid, scene-grounded, human spirit as Mode 2's Bishoujo hints, * tailored to AI.RI's 5-archetype kuudere voice (Origami · Tsukiko · Kanade · Rei · Mashiro).
  * Zero stroke counts. Zero textbook radical jargon. Zero answer spoilers.
  */
 export const AIRI_CURATED_KANJI_COACHING: Record<string, AiriCuratedKanjiCoaching> = {
@@ -1011,7 +1011,7 @@ export function describeExactActiveMeaning(
 }
 
 /**
- * Engraves a newly locked correct meaning on a multi-meaning board in Ai.ri's calm voice,
+ * Engraves a newly locked correct meaning on a multi-meaning board in AI.RI's calm voice,
  * pairing the exact meaning with a concrete nuance or real Japanese compound.
  */
 export function describeLockedMeaningEngraving(
@@ -1128,7 +1128,7 @@ export function buildPersonalizedWordStory(params: {
     }
   }
 
-  // 2. Check curated Ai.ri wordStory (only when safe & non-leaking!)
+  // 2. Check curated AI.RI wordStory (only when safe & non-leaking!)
   if (curated && !hasLeak(curated.wordStory)) {
     const firstLink = allLinks[0];
     return {

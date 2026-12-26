@@ -467,7 +467,7 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
                   }`}
                 >
                   <History className="w-3.5 h-3.5 text-[#38bdf8]" />
-                  <span>Session History &amp; Ai.ri Archive ({save?.sessions.length ?? 0})</span>
+                  <span>Session History &amp; AI.RI Archive ({save?.sessions.length ?? 0})</span>
                 </button>
               )}
             </div>

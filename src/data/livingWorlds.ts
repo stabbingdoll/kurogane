@@ -1,18 +1,16 @@
-import type { BetaSceneKey } from './betaMode2Mock';
 import type { Line, Route, Sense } from './livingPlans';
 
-// Original Kurogane practice dialogue. Expressions are scoped to one sense and
-// register. Keep these IDs independent of the order of the global lexicon.
+// Original Kurogane Living Japanese everyday practice material.
+// 100% standalone from Mode 2 (zero bishoujo heroine or scene-asset dependencies).
 export const arcs = [
-  { name:'Making plans', who:'All', title:'待ち合わせ', description:'From simple locations to polite counterproposals.', scene:'hina_shibuya_meetup' },
-  { name:'Out with Hina', who:'Hina', title:'街歩き', description:'Order, share a snack, ask permission and adapt to rain.', scene:'hina_cafe' },
-  { name:'After class', who:'Shiori', title:'放課後', description:'Borrow things, run errands and solve everyday problems.', scene:'shiori_library_stack' },
-  { name:'Across town', who:'Kuroha', title:'街の移動', description:'Navigate a station, report a loss and arrange a pickup.', scene:'kuroha_train_poise' },
+  { name:'Core Plans', who:'Friend', title:'待ち合わせ', description:'Start here: say where you are, ask for landmarks, shop, and set times.' },
+  { name:'Café & Errands', who:'Friend', title:'街歩き', description:'Order drinks & food, mention allergies, pay smoothly, and handle daily errands.' },
+  { name:'Everyday Life', who:'Classmate', title:'日常会話', description:'Borrow items, explain symptoms, ask about Wi-Fi, and chat about your weekend.' },
+  { name:'Transit & Polite', who:'Staff', title:'移動と敬語', description:'Navigate trains, check into hotels, make bookings, and master polite Japanese.' },
 ] as const;
 
 export interface World {
   arc: 1|2|3;
-  scene: BetaSceneKey;
   focus: string[];
   otherReply: Line;
   goals: [string,string];
@@ -261,10 +259,11 @@ interface Chapter {
   id:string;
   title:string;
   arc:World['arc'];
-  scene:BetaSceneKey;
   after:string;
   model:string;
   gloss:string;
+  literalGloss?:string;
+  grammarTopic?:'order'|'particles'|'blocks'|'conjugation';
   focus:string;
   tip:string;
   contrast:Route['contrast'];
@@ -284,34 +283,37 @@ function chapter(c:Chapter):Route {
   return {
     id:c.id, title:c.title, who:arcs[c.arc].who, requires:[c.after],
     register:c.arc===3?'Polite':'Friends', band:['','Daily life','Social fluency','Register'][c.arc],
-    model:c.model, gloss:c.gloss, tip:c.tip, contrast:c.contrast, listen:c.listen,
+    model:c.model, gloss:c.gloss, literalGloss:c.literalGloss, grammarTopic:c.grammarTopic,
+    tip:c.tip, contrast:c.contrast, listen:c.listen,
     turns:[chooseLine,c.follow], transfer:[c.sceneTurn,c.recall],
-    world:{arc:c.arc, scene:c.scene, focus:c.focus.split(' '), otherReply:c.other, goals:c.goals, branchSplit:c.branch0.length},
+    world:{arc:c.arc, focus:c.focus.split(' '), otherReply:c.other, goals:c.goals, branchSplit:c.branch0.length},
   };
 }
 
 export const episodes:Route[] = [
   chapter({
-    id:'drinks', title:'Choose a drink', arc:1, scene:'hina_cafe', after:'locate',
-    model:'冷たい 紅茶 にする', gloss:'I’ll have cold tea.', focus:'飲み物 紅茶 珈琲 冷たい 温かい 氷 抜き 砂糖 牛乳 入れて にする 喫茶店 注文する 決めた 店員 氷抜き 会計',
+    id:'drinks', title:'Choose a drink', arc:1, after:'locate',
+    model:'冷たい 紅茶 にする', gloss:'I’ll have cold tea.', literalGloss:'Cold · tea · decide-on.', grammarTopic:'particles',
+    focus:'飲み物 紅茶 珈琲 冷たい 温かい 氷 抜き 砂糖 牛乳 入れて にする 喫茶店 注文する 決めた 店員 氷抜き 会計',
     tip:'「紅茶にする」 settles your choice. Use the adjective directly before the drink. 「氷抜きで」 is a short way to ask for no ice.',
     contrast:[/をにする|をする$/, 'For your choice, put に between the drink and する. Use を with an action such as 注文する.'],
-    listen:['温かい紅茶にするね。','Which drink is Hina choosing?','温かい紅茶','冷たい紅茶','コーヒー'],
+    listen:['温かい紅茶にするね。','Which drink is your friend choosing?','温かい紅茶','冷たい紅茶','コーヒー'],
     choosePrompt:['私、もう決めた！そっちは？','Choose tea or coffee with にする.'],
     branch0:['紅茶にする','紅茶にするよ','紅茶にするね','紅茶にします'],
     branch1:['コーヒーにする','コーヒーにするよ','コーヒーにするね','コーヒーにします'],
     follow:['紅茶ね。温かいのと冷たいの、どっち？','Choose cold tea.','冷たい紅茶にする','冷たいのにする','冷たい紅茶にするよ','冷たい紅茶にするね','冷たい紅茶にします','冷たいの','冷たいのがいい','アイスティーにする','アイスティーにするよ'],
-    other:['コーヒーね。ミルクはどうする？','Ask her to add milk.','牛乳を入れて','牛乳入れて','牛乳を入れてね','牛乳を入れてください','ミルクを入れて','ミルク入れて','ミルクを入れてね','ミルク入れてね','ミルクを入れてください'],
+    other:['コーヒーね。ミルクはどうする？','Ask them to add milk.','牛乳を入れて','牛乳入れて','牛乳を入れてね','牛乳を入れてください','ミルクを入れて','ミルク入れて','ミルクを入れてね','ミルク入れてね','ミルクを入れてください'],
     sceneTurn:['氷は入れる？','Ask for no ice using 抜き.','氷抜きで','氷抜きにして','氷抜きでお願い','氷抜きでお願いします','氷抜きでいい'],
     recall:['寒くなってきたね。何にする？','Choose hot coffee.','温かいコーヒーにする','温かいコーヒーにするよ','温かいコーヒーにするね','温かいコーヒーにします','ホットコーヒーにする','ホットコーヒーにするよ'],
     goals:['「抜き」を使って、氷はいらないと伝えてください。','温かいコーヒーを選んだと伝えてください。'],
   }),
   chapter({
-    id:'share', title:'Split a dessert', arc:1, scene:'hina_crepe_walk', after:'drinks',
-    model:'半分 to 分けよう', gloss:'Let’s split it in half.', focus:'半分 分けよう 一緒に 食べよう 食べたい 苺 抹茶 味 買おう 一つ 二つ 一口 甘い 菓子 種類 二人 多い',
+    id:'share', title:'Split a dessert', arc:1, after:'drinks',
+    model:'半分 to 分けよう', gloss:'Let’s split it in half.', literalGloss:'Half-[into] · let’s-divide.', grammarTopic:'conjugation',
+    focus:'半分 分けよう 一緒に 食べよう 食べたい 苺 抹茶 味 買おう 一つ 二つ 一口 甘い 菓子 種類 二人 多い',
     tip:'「半分に」 describes the result of dividing something. 分ける becomes 分けよう. The ending よう includes the other person in your suggestion.',
     contrast:[/はんぶんでわけ|わけろう/, 'Use 半分に for the result. Drop る from 分ける and add よう for a joint suggestion.'],
-    listen:['抹茶のクレープ、一つ買おうよ。','Which flavor does Hina suggest?','抹茶','苺','チョコ'],
+    listen:['抹茶のクレープ、一つ買おうよ。','Which flavor does your friend suggest?','抹茶','苺','チョコ'],
     choosePrompt:['何味がいい？','Choose strawberry or matcha.'],
     branch0:['苺にする','苺にするね','苺にするよ','苺がいい','苺にします'],
     branch1:['抹茶にする','抹茶にするね','抹茶にするよ','抹茶がいい','抹茶にします'],
@@ -322,23 +324,25 @@ export const episodes:Route[] = [
     goals:['二人で食べることを提案してください。','一つだけ買って二人で分けることを提案してください。'],
   }),
   chapter({
-    id:'photos', title:'Ask before posting', arc:1, scene:'hina_harajuku_selfie', after:'share',
-    model:'写真 object 撮ってもいい', gloss:'Can I take a photo?', focus:'写真 撮ってもいい 撮って 送って 送る 載せてもいい 載せないで 動画 顔 景色 撮影 許可 投稿 公開 映さないで 背景',
+    id:'photos', title:'Ask before posting', arc:1, after:'share',
+    model:'写真 object 撮ってもいい', gloss:'Can I take a photo?', literalGloss:'Photo-[object] · take-even-if-ok?.', grammarTopic:'conjugation',
+    focus:'写真 撮ってもいい 撮って 送って 送る 載せてもいい 載せないで 動画 顔 景色 撮影 許可 投稿 公開 映さないで 背景',
     tip:'撮る means capturing an image. 「撮ってもいい？」 asks permission. 「撮って」 asks someone else to take it. Permission to post it is a separate question.',
     contrast:[/とるても|とりても|のせるても/, 'Use the て form before もいい. 撮る becomes 撮って and 載せる becomes 載せて.'],
-    listen:['写真はいいけど、動画はちょっと…。','Which is Hina comfortable with?','写真','動画','どちらも'],
+    listen:['写真はいいけど、動画はちょっと…。','Which is your friend comfortable with?','写真','動画','どちらも'],
     choosePrompt:['ここ、いい感じだね。','Ask permission to take a photo or a video.'],
     branch0:['写真を撮ってもいい','写真撮ってもいい','写真を撮っていい','写真撮っていい','写真を撮ってもいいですか'],
     branch1:['動画を撮ってもいい','動画撮ってもいい','動画を撮っていい','動画撮っていい','動画を撮ってもいいですか'],
     follow:['いいよ！あとでその写真、もらえる？','Promise to send the photo.','写真を送るね','送るね','写真送るよ','写真を送るよ','あとで送るね','あとで写真を送るね'],
     other:['うん、でも顔は映さないでね。','Say you’ll film only the scenery.','景色だけ撮るね','景色だけ撮るよ','景色だけ撮る','景色だけ撮ります'],
     sceneTurn:['その写真、よく撮れてるね。','Ask permission to post the photo.','写真を載せてもいい','この写真を載せてもいい','載せてもいい','写真載せてもいい','写真を載せていい','載せてもいいですか'],
-    recall:['この動画、ネットに載せていい？','Ask her not to post the video.','載せないで','動画を載せないで','ネットに載せないで','載せないでね','載せないでください','動画は載せないで'],
+    recall:['この動画、ネットに載せていい？','Ask them not to post the video.','載せないで','動画を載せないで','ネットに載せないで','載せないでね','載せないでください','動画は載せないで'],
     goals:['その写真をネットに出してもよいか聞いてください。','動画を公開しないように頼んでください。'],
   }),
   chapter({
-    id:'rain', title:'Handle a sudden shower', arc:1, scene:'hina_folding_umbrella', after:'photos',
-    model:'傘 object 借りてもいい', gloss:'Can I borrow an umbrella?', focus:'傘 借りてもいい 貸して 返す 持ってる 雨宿り 止む 予備 天気予報 大雨 濡れた 走る',
+    id:'rain', title:'Handle a sudden shower', arc:1, after:'photos',
+    model:'傘 object 借りてもいい', gloss:'Can I borrow an umbrella?', literalGloss:'Umbrella-[object] · borrow-even-if-ok?.', grammarTopic:'conjugation',
+    focus:'傘 借りてもいい 貸して 返す 持ってる 雨宿り 止む 予備 天気予報 大雨 濡れた 走る',
     tip:'借りる describes receiving the loan. 貸す describes giving it. 「傘を借りてもいい？」 and 「傘を貸して」 can ask for the same help from different perspectives.',
     contrast:[/かしてもいい|かりてね$/, 'That changes who borrows the umbrella. Ask to borrow it with 借りてもいい or ask the owner to lend it with 貸して.'],
     listen:['雨が止むまで駅で待とう。','Where will you wait out the rain?','駅','学校','公園'],
@@ -352,8 +356,9 @@ export const episodes:Route[] = [
     goals:['カフェで雨を避けようと提案してください。','自分の傘があることを伝えてください。'],
   }),
   chapter({
-    id:'books', title:'Borrow a book', arc:2, scene:'shiori_library_stack', after:'ask',
-    model:'金曜日 までに 返す soft', gloss:'I’ll return it by Friday.', focus:'本 小説 漫画 雑誌 辞書 来週 金曜日 水曜日 までに 返す 借りてもいい 週末 続き 授業 木曜日 図書館 返却期限',
+    id:'books', title:'Borrow a book', arc:2, after:'ask',
+    model:'金曜日 までに 返す soft', gloss:'I’ll return it by Friday.', literalGloss:'Friday · by-deadline · return · [warm].', grammarTopic:'particles',
+    focus:'本 小説 漫画 雑誌 辞書 来週 金曜日 水曜日 までに 返す 借りてもいい 週末 続き 授業 木曜日 図書館 返却期限',
     tip:'までに sets a deadline for a single action like returning a book. まで sets an endpoint for an ongoing action like waiting.',
     contrast:[/までかえす/, 'The action happens once by a deadline. Add に after まで before 返す.'],
     listen:['雑誌は水曜日までに返して。','What is the return deadline?','水曜日','金曜日','月曜日'],
@@ -367,8 +372,9 @@ export const episodes:Route[] = [
     goals:['辞書を借りてよいか聞いてください。','水曜日を期限にして、本を返すと約束してください。'],
   }),
   chapter({
-    id:'pens', title:'Pick up supplies', arc:2, scene:'shiori_stationery', after:'books',
-    model:'赤い ペン focus 欲しい', gloss:'I want a red pen.', focus:'鉛筆 消しゴム 付箋 必要 欲しい 赤い 青い 黒い 白い 紙 買って 文房具 文房具屋 定規 封筒 以外',
+    id:'pens', title:'Pick up supplies', arc:2, after:'books',
+    model:'赤い ペン focus 欲しい', gloss:'I want a red pen.', literalGloss:'Red · pen-[subject] · want.', grammarTopic:'particles',
+    focus:'鉛筆 消しゴム 付箋 必要 欲しい 赤い 青い 黒い 白い 紙 買って 文房具 文房具屋 定規 封筒 以外',
     tip:'Use が with 欲しい for an object you want. When asking someone to buy that object, mark it with を before 買って.',
     contrast:[/をほしい|をひつよう/, 'This sentence describes a want or need. Use が before 欲しい or 必要.'],
     listen:['青いペンなら、まだ一本ある。','Which color is still available?','青','赤','黒'],
@@ -376,14 +382,15 @@ export const episodes:Route[] = [
     branch0:['鉛筆が必要','鉛筆が欲しい','鉛筆がいる','鉛筆が欲しいな','鉛筆が必要だよ'],
     branch1:['消しゴムが必要','消しゴムが欲しい','消しゴムがいる','消しゴムが欲しいな','消しゴムが必要だよ'],
     follow:['鉛筆ね。ほかには？','Say you want a black pen.','黒いペンが欲しい','黒いペンが欲しいな','黒いペンも欲しい','黒いペンが欲しいよ'],
-    other:['消しゴムね。紙は？','Ask her to buy white paper.','白い紙を買って','白い紙を買ってね','白い紙も買って','白い紙を買ってきて'],
+    other:['消しゴムね。紙は？','Ask them to buy white paper.','白い紙を買って','白い紙を買ってね','白い紙も買って','白い紙を買ってきて'],
     sceneTurn:['付箋、何色にする？','Say you want blue sticky notes.','青い付箋が欲しい','青い付箋が欲しいな','青いのが欲しい','青い付箋がいい'],
     recall:['ノート以外に何がいる？','Ask for a red pen using 買って.','赤いペンを買って','赤いペンも買って','赤いペンを買ってね','赤いペンを買ってきて'],
     goals:['青い付箋が必要だと、欲しいを使って伝えてください。','「買って」を使って、赤いペンを頼んでください。'],
   }),
   chapter({
-    id:'charge', title:'Find a charger', arc:2, scene:'shiori_cables', after:'pens',
-    model:'電池 focus 切れそう', gloss:'My battery is about to die.', focus:'電池 切れそう 充電器 充電 使ってもいい 長い 短い 終わったら 探してる 残量 電源 急ぎ 接続',
+    id:'charge', title:'Find a charger', arc:2, after:'pens',
+    model:'電池 focus 切れそう', gloss:'My battery is about to die.', literalGloss:'Battery-[subject] · about-to-run-out.', grammarTopic:'conjugation',
+    focus:'電池 切れそう 充電器 充電 使ってもいい 長い 短い 終わったら 探してる 残量 電源 急ぎ 接続',
     tip:'Remove る from 切れる and add そう to describe what looks imminent. 「切れそう」 gives you a reason to ask for a charger.',
     contrast:[/きれるそう|きれたそう/, 'A complete verb before そう can report hearsay. For an imminent event use the stem 切れ and add そう.'],
     listen:['充電器は机の上。ケーブルは鞄の中。','Where is the cable?','鞄の中','机の上','机の下'],
@@ -397,8 +404,9 @@ export const episodes:Route[] = [
     goals:['充電が済んだら返すと約束してください。','コンセントを使う許可を求めてください。'],
   }),
   chapter({
-    id:'laundry', title:'At the laundromat', arc:2, scene:'shiori_laundromat', after:'charge',
-    model:'洗濯機 focus 空いてる', gloss:'A washing machine is free.', focus:'洗濯 洗濯機 乾燥機 空いてる 空いたら 教えて 右 左 入れて 洗剤 両替 小銭 乾いた 全部',
+    id:'laundry', title:'At the laundromat', arc:2, after:'charge',
+    model:'洗濯機 focus 空いてる', gloss:'A washing machine is free.', literalGloss:'Washer-[subject] · is-open.', grammarTopic:'conjugation',
+    focus:'洗濯 洗濯機 乾燥機 空いてる 空いたら 教えて 右 左 入れて 洗剤 両替 小銭 乾いた 全部',
     tip:'空いてる describes the current state. 空いたら points to the moment a machine becomes available. Use 「教えて」 to ask for an update.',
     contrast:[/あくたら|あいてたらおしえた/, 'For the moment a machine becomes free, use 空いた and add ら. Follow with 教えて to request an update.'],
     listen:['左の乾燥機はまだ動いてる。右のは空いてるよ。','Which dryer is available?','右','左','両方'],
@@ -407,17 +415,18 @@ export const episodes:Route[] = [
     branch1:['乾燥機を待ってる','乾燥機を待ってるよ','乾燥機を待ってるんだ','乾燥機が空くのを待ってる'],
     follow:['洗濯機なら右が空いたよ。','Ask to use the machine on the right.','右の洗濯機を使ってもいい','右のを使ってもいい','右の洗濯機を使っていい','右の使っていい'],
     other:['乾燥機なら左が空いたよ。','Ask to use the dryer on the left.','左の乾燥機を使ってもいい','左のを使ってもいい','左の乾燥機を使っていい','左の使っていい'],
-    sceneTurn:['洗濯機、まだ全部使ってるよ。','Ask her to tell you when one is free.','空いたら教えて','洗濯機が空いたら教えて','空いたら教えてね','空いたら教えてくれる'],
+    sceneTurn:['洗濯機、まだ全部使ってるよ。','Ask them to tell you when one is free.','空いたら教えて','洗濯機が空いたら教えて','空いたら教えてね','空いたら教えてくれる'],
     recall:['どの乾燥機が使える？','Say the dryer on the right is free.','右の乾燥機が空いてる','右の乾燥機が空いてるよ','右のが空いてる','右が空いてるよ'],
     goals:['空きが出たときに知らせてもらってください。','右の乾燥機が使える状態だと伝えてください。'],
   }),
   chapter({
-    id:'tickets', title:'Buy a rail ticket', arc:3, scene:'kuroha_ticket_kiosk', after:'time',
-    model:'東京 まで 一枚 お願いします', gloss:'One ticket to Tokyo, please.', focus:'切符 片道 往復 東京 横浜 京都 大阪 一枚 二枚 お願いします ください まで 券売機 乗車券 運賃 指定席 自由席',
+    id:'tickets', title:'Buy a rail ticket', arc:3, after:'time',
+    model:'東京 まで 一枚 お願いします', gloss:'One ticket to Tokyo, please.', literalGloss:'Tokyo · up-to · 1-sheet · please.', grammarTopic:'particles',
+    focus:'切符 片道 往復 東京 横浜 京都 大阪 一枚 二枚 お願いします ください まで 券売機 乗車券 運賃 指定席 自由席',
     tip:'まで marks how far you want to go. Tickets are flat objects, so count them with 枚. At a counter, 「一枚お願いします」 is enough when the destination is clear.',
     contrast:[/ひとりまい|ひとつまい|にんください|にんおねがい/, 'Count the tickets with 枚. One is 一枚, two are 二枚. 人 counts the passengers.'],
-    listen:['横浜まで往復で二枚お願いします。','How many round-trip tickets does Kuroha request?','二枚','一枚','三枚'],
-    choosePrompt:['窓口の練習をしましょう。どちらまでですか。','Ask politely for a ticket to Tokyo or Kyoto.'],
+    listen:['横浜まで往復で二枚お願いします。','How many round-trip tickets are requested?','二枚','一枚','三枚'],
+    choosePrompt:['窓口です。どちらまでですか。','Ask politely for a ticket to Tokyo or Kyoto.'],
     branch0:['東京までお願いします','東京まで一枚お願いします','東京まで切符を一枚お願いします','東京まで一枚ください'],
     branch1:['京都までお願いします','京都まで一枚お願いします','京都まで切符を一枚お願いします','京都まで一枚ください'],
     follow:['東京ですね。片道ですか、往復ですか。','Ask for a round trip.','往復でお願いします','往復お願いします','往復で一枚お願いします','往復ください'],
@@ -427,11 +436,12 @@ export const episodes:Route[] = [
     goals:['大阪までの切符を二枚、丁寧に頼んでください。','横浜までの切符を一枚、丁寧に頼んでください。'],
   }),
   chapter({
-    id:'transferTrain', title:'Change trains', arc:3, scene:'kuroha_timetable', after:'tickets',
-    model:'新宿 at 乗り換えます', gloss:'I’ll change trains at Shinjuku.', focus:'乗り換え 乗り換えます 乗ります 降ります 急行 各駅停車 次 新宿 渋谷 乗り場 番線 方面 快速 終点',
+    id:'transferTrain', title:'Change trains', arc:3, after:'tickets',
+    model:'新宿 at 乗り換えます', gloss:'I’ll change trains at Shinjuku.', literalGloss:'Shinjuku-[at action] · transfer(polite).', grammarTopic:'particles',
+    focus:'乗り換え 乗り換えます 乗ります 降ります 急行 各駅停車 次 新宿 渋谷 乗り場 番線 方面 快速 終点',
     tip:'Use で for the station where you change trains. Use に for the service you board. 「新宿で急行に乗り換えます」 carries both pieces of information.',
     contrast:[/(しんじゅく|しぶや|えき)にのりかえ|きゅうこうでのります|かくえきていしゃでのります/, 'Separate the location of the transfer from the train you board. The station takes で, the new service takes に.'],
-    listen:['次の駅で各駅停車に乗り換えます。','Which service does Kuroha change to?','各駅停車','急行','特急'],
+    listen:['次の駅で各駅停車に乗り換えます。','Which service is the speaker changing to?','各駅停車','急行','特急'],
     choosePrompt:['どちらで乗り換えますか。','Say you’ll transfer at Shinjuku or Shibuya.'],
     branch0:['新宿で乗り換えます','新宿駅で乗り換えます','新宿で乗り換える','新宿駅で乗り換える'],
     branch1:['渋谷で乗り換えます','渋谷駅で乗り換えます','渋谷で乗り換える','渋谷駅で乗り換える'],
@@ -442,12 +452,13 @@ export const episodes:Route[] = [
     goals:['次の駅で電車を降りる予定だと答えてください。','渋谷で急行に乗り換える予定を丁寧に伝えてください。'],
   }),
   chapter({
-    id:'lost', title:'Report a lost item', arc:3, scene:'kuroha_station_desk', after:'transferTrain',
-    model:'電車 to 傘 object 忘れました', gloss:'I left my umbrella on the train.', focus:'忘れ物 電車 忘れました 財布 鞄 茶色い 座席 網棚 置きました 携帯電話 駅員 係員 特徴 中身 現金',
+    id:'lost', title:'Report a lost item', arc:3, after:'transferTrain',
+    model:'電車 to 傘 object 忘れました', gloss:'I left my umbrella on the train.', literalGloss:'Train-[at] · umbrella-[object] · forgot(polite).', grammarTopic:'particles',
+    focus:'忘れ物 電車 忘れました 財布 鞄 茶色い 座席 網棚 置きました 携帯電話 駅員 係員 特徴 中身 現金',
     tip:'「電車に傘を忘れました」 gives the place where the item remains. To say where you put it, use the same に with 置きました.',
     contrast:[/でおきました|でんしゃでわすれました|をわすれます$/, 'Mark the spot where you put or left it with に. To report a past loss use 忘れました.'],
-    listen:['黒い鞄を網棚に置きました。','Where did Kuroha put her bag?','網棚','座席','窓口'],
-    choosePrompt:['忘れ物の説明を練習しましょう。何をお忘れですか。','Report leaving a wallet or bag behind.'],
+    listen:['黒い鞄を網棚に置きました。','Where was the bag placed?','網棚','座席','窓口'],
+    choosePrompt:['忘れ物窓口です。何をお忘れですか。','Report leaving a wallet or bag behind.'],
     branch0:['財布を忘れました','電車に財布を忘れました','財布を電車に忘れました','電車の中に財布を忘れました'],
     branch1:['鞄を忘れました','電車に鞄を忘れました','鞄を電車に忘れました','電車の中に鞄を忘れました'],
     follow:['どんなお財布ですか。','Describe a brown wallet.','茶色い財布です','茶色です','茶色の財布です','茶色いお財布です'],
@@ -457,11 +468,12 @@ export const episodes:Route[] = [
     goals:['座席に置いたことを丁寧に説明してください。','電車に携帯電話を忘れたと伝えてください。'],
   }),
   chapter({
-    id:'pickup', title:'Arrange a pickup', arc:3, scene:'kuroha_grand_station', after:'lost',
-    model:'tomorrow 受け取り to 伺います', gloss:'I’ll come and pick it up tomorrow.', focus:'受け取り 伺います 窓口 午前 十時 十一時 身分証明書 学生証 持って行きます でもいいですか 受付 本人確認 営業時間 受け取ります 持参します',
+    id:'pickup', title:'Arrange a pickup', arc:3, after:'lost',
+    model:'tomorrow 受け取り to 伺います', gloss:'I’ll come and pick it up tomorrow.', literalGloss:'Tomorrow · pickup-[purpose] · visit(humble).', grammarTopic:'conjugation',
+    focus:'受け取り 伺います 窓口 午前 十時 十一時 身分証明書 学生証 持って行きます でもいいですか 受付 本人確認 営業時間 受け取ります 持参します',
     tip:'伺います humbly describes your own visit. 受け取りに gives its purpose. 「学生証でもいいですか」 asks whether a student ID is acceptable too.',
     contrast:[/うかがってください|いらっしゃいます$/, 'That refers to the other person’s visit. For your own visit to the counter use 伺います.'],
-    listen:['明日の午前十一時に窓口に伺います。','When is Kuroha going to the counter?','午前十一時','午前十時','午後十一時'],
+    listen:['明日の午前十一時に窓口に伺います。','When will the caller visit the counter?','午前十一時','午前十時','午後十一時'],
     choosePrompt:['見つかったそうです。今日と明日、どちらに行きますか。','Say you’ll visit today or tomorrow, using 伺います.'],
     branch0:['今日伺います','今日受け取りに伺います','本日伺います','今日窓口に伺います'],
     branch1:['明日伺います','明日受け取りに伺います','明日窓口に伺います'],

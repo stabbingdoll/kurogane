@@ -12,6 +12,12 @@ import {
   stripEmDashes,
 } from '../../engine/airi/airiVoiceValidator';
 import { formatAiriModelLabel } from '../../engine/airi/airiModelMeta';
+import {
+  AIRI_ASK_READY_LINES,
+  AIRI_ASK_THINKING_LINES,
+  AIRI_CODEX_BOOKMARK_LINES,
+  pickFreshAiriVoiceLine,
+} from '../../engine/airiLivingVoices';
 import { playSound } from '../../engine/soundEngine';
 import { KanjiEntry, KanjiProgress, Mode2WordMemory, SavedAiriNote } from '../../types/kanji';
 import { kanaToRomaji } from '../../utils/japanese';
@@ -80,10 +86,15 @@ function renderJpSpans(text: string) {
         type="button"
         data-sfx="custom"
         lang="ja"
-        title={`Click to hear Ai.ri pronounce 「${inner}」`}
+        title={`Click to hear AI.RI pronounce 「${inner}」`}
         onClick={(e) => {
           e.stopPropagation();
-          speakAiriVoice(speakTarget, { emotion: 'normal', force: true });
+          speakAiriVoice(speakTarget, {
+            emotion: 'normal',
+            voisonaPresetId: 'dictionary_crisp',
+            speechKind: 'isolated_vocab',
+            force: true,
+          });
         }}
         className={`kurogane-inline-jp group inline-flex items-center gap-0.5 font-[var(--font-jp)] font-semibold text-white align-baseline leading-tight transition-colors cursor-pointer ${
           isBracketed
@@ -150,7 +161,7 @@ function buildOfflineAskFallback(
 }
 
 /**
- * Interactive Post-Card & Codex "Ask Ai.ri" Q&A Module.
+ * Interactive Post-Card & Codex "Ask AI.RI" Q&A Module.
  * Uses the upgraded deep-thinking POST /api/airi/ask endpoint with full live round context,
  * calm deadpan thinking shimmer, and an accurate instant offline fallback if Gemini is offline.
  */
@@ -252,6 +263,11 @@ export function AiriPostCardAsk({
     const q = rawQuestion.trim();
     if (!q || loading) return;
     playSound('uiClick');
+    const thinkLine = pickFreshAiriVoiceLine('ask_think', AIRI_ASK_THINKING_LINES);
+    speakAiriVoice(thinkLine.text, {
+      emotion: thinkLine.emotion,
+      voisonaPresetId: thinkLine.voisonaPresetId,
+    });
     setExpanded(true);
     setLoading(true);
     abortRef.current?.abort();
@@ -337,6 +353,11 @@ export function AiriPostCardAsk({
           isLiveGemini: true,
           questionAsked: q,
         });
+        const readyLine = pickFreshAiriVoiceLine('ask_ready', AIRI_ASK_READY_LINES);
+        speakAiriVoice(readyLine.text, {
+          emotion: readyLine.emotion,
+          voisonaPresetId: readyLine.voisonaPresetId,
+        });
       } else {
         setReply({
           jpLead: fallback.jpLead,
@@ -344,6 +365,11 @@ export function AiriPostCardAsk({
           modelLabel: 'Offline Briefing',
           isLiveGemini: false,
           questionAsked: q,
+        });
+        const readyLine = pickFreshAiriVoiceLine('ask_ready', AIRI_ASK_READY_LINES);
+        speakAiriVoice(readyLine.text, {
+          emotion: readyLine.emotion,
+          voisonaPresetId: readyLine.voisonaPresetId,
         });
       }
       setCustomInput('');
@@ -376,7 +402,7 @@ export function AiriPostCardAsk({
         <div className="flex items-center gap-2 min-w-0">
           <Sparkles className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
           <span className="text-xs font-semibold text-white truncate">
-            Ask Ai.ri about 「<span className="font-[var(--font-jp)]" lang="ja">{kanji.char}</span>」
+            Ask AI.RI about 「<span className="font-[var(--font-jp)]" lang="ja">{kanji.char}</span>」
           </span>
           <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono uppercase tracking-wider bg-[#38bdf8]/12 border border-[#38bdf8]/30 text-[#7dd3fc] shrink-0">
             Gemini Deep Q&amp;A
@@ -442,7 +468,7 @@ export function AiriPostCardAsk({
             onChange={(e) => setCustomInput(e.target.value)}
             disabled={loading}
             maxLength={220}
-            placeholder={`Ask Ai.ri anything about 「${kanji.char}」 (${kanji.meaning})...`}
+            placeholder={`Ask AI.RI anything about 「${kanji.char}」 (${kanji.meaning})...`}
             className="flex-1 min-w-0 px-3 py-2 rounded-[10px] bg-black/55 border border-white/[0.12] focus:border-[#38bdf8]/55 focus:outline-none text-xs text-white placeholder:text-[#6d7688]"
           />
           <button
@@ -477,7 +503,7 @@ export function AiriPostCardAsk({
             </span>
           </div>
           <p className="text-[11px] text-[#94a3b8]">
-            Ai.ri is composing a deep breakdown with your round context.
+            AI.RI is composing a deep breakdown with your round context.
           </p>
           <div className="space-y-1.5" aria-hidden="true">
             <div className="h-2 w-[88%] rounded-full airi-shimmer-bar" />
@@ -502,12 +528,23 @@ export function AiriPostCardAsk({
             className="rounded-[10px] border border-[#38bdf8]/28 bg-[#0b111d]/92 p-3 space-y-1.5 animate-fade-up"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span
-                className="font-[var(--font-jp)] text-xs font-semibold text-[#7dd3fc]"
+              <button
+                type="button"
+                data-sfx="custom"
+                title="Replay AI.RI's Japanese line"
+                onClick={() =>
+                  speakAiriVoice(reply.jpLead, {
+                    emotion: 'normal',
+                    voisonaPresetId: 'default_deadpan',
+                    force: true,
+                  })
+                }
+                className="inline-flex items-center gap-1 font-[var(--font-jp)] text-xs font-semibold text-[#7dd3fc] hover:text-[#bae6fd] cursor-pointer"
                 lang="ja"
               >
-                {reply.jpLead}
-              </span>
+                <Volume2 className="w-3 h-3 shrink-0 opacity-80" />
+                <span>{reply.jpLead}</span>
+              </button>
               <div className="flex items-center gap-1.5">
                 <span
                   className={`px-2 py-0.5 rounded-full text-[9px] font-mono uppercase tracking-wider border ${
@@ -531,6 +568,16 @@ export function AiriPostCardAsk({
                     }
                     onClick={() => {
                       playSound(isSaved ? 'uiClick' : 'choiceSelect');
+                      if (!isSaved) {
+                        const savedLine = pickFreshAiriVoiceLine(
+                          'codex_bookmark',
+                          AIRI_CODEX_BOOKMARK_LINES
+                        );
+                        speakAiriVoice(savedLine.text, {
+                          emotion: savedLine.emotion,
+                          voisonaPresetId: savedLine.voisonaPresetId,
+                        });
+                      }
                       onToggleSaveNote({
                         char: kanji.char,
                         meaning: kanji.meaning,

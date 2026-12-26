@@ -514,6 +514,8 @@ export function evaluateKanjiAura2(params: {
   let obsMode2Clean = 0;
   let obsMode2Attempts = 0;
   let obsMode25Clean = 0;
+  let obsLivingClean = 0;
+  let obsLivingAttempts = 0;
   let obsFastClean = 0;
   let obsPaceSum = 0;
   let obsPaceCount = 0;
@@ -549,6 +551,9 @@ export function evaluateKanjiAura2(params: {
       obsRescueClean++;
     } else if (o.mode === 'kiwami' && isHit) {
       obsKiwamiClean++;
+    } else if (o.mode === 'living') {
+      obsLivingAttempts++;
+      if (isClean) obsLivingClean++;
     }
 
     if (o.lost || o.gaveUp || !o.correct) {
@@ -651,10 +656,14 @@ export function evaluateKanjiAura2(params: {
       (p?.specializedCompletions ?? 0) +
       (p?.forgePerfectEntries ?? 0) +
       (p?.mode2PromotionTestsPassed ?? 0) +
-      (p?.writingCleanSolves ?? 0),
+      (p?.writingCleanSolves ?? 0) +
+      (p?.livingRoutesCompleted ?? 0) +
+      (p?.livingImmersionReads ?? 0) +
+      (p?.livingVocabIndependent ?? 0),
     obsMode1Clean +
       obsMode2Clean +
       obsMode25Clean +
+      obsLivingClean +
       obsTypebarClean +
       obsWritingClean +
       obsRescueClean +
@@ -702,21 +711,31 @@ export function evaluateKanjiAura2(params: {
   }
 
   // =========================================================================
-  // 2. RANK I · SAKURA (Mode 2.0 + 2.5 Context Fluency Index × Posterior)
+  // 2. RANK I · SAKURA (Mode 2.0 + 2.5 + Living Production Context Fluency Index)
   // =========================================================================
   {
     const acquainted = Math.max(p?.mode2AcquaintedWords?.length ?? 0, obsMode2Clean);
     const masteredWords = p?.mode2MasteredWords?.length ?? 0;
     const m25Clean = Math.max(p?.mode25CleanSolves ?? 0, obsMode25Clean);
     const sentences = p?.solvedSentenceIds?.length ?? 0;
-    const cfi = acquainted * 1.1 + masteredWords * 2.2 + m25Clean * 1.5 + sentences * 0.8;
+    const livingRoutes = p?.livingRoutesCompleted ?? 0;
+    const livingImmersion = p?.livingImmersionReads ?? 0;
+    const livingCleanTotal = Math.max(livingRoutes + livingImmersion, obsLivingClean);
+    const livingMisses = Math.max(0, obsLivingAttempts - obsLivingClean);
+    const livingCfi = livingRoutes * 1.35 + livingImmersion * 0.9;
+    const cfi = acquainted * 1.1 + masteredWords * 2.2 + m25Clean * 1.5 + sentences * 0.8 + livingCfi;
+
+    // Unified contextual posterior blending Mode 2 Beta-Binomial with independent Living production
+    const contextAlpha = betaAlpha2 + livingCleanTotal * 1.25;
+    const contextBeta = betaBeta2 + livingMisses * 1.15;
+    const pHatContext = Math.max(pHat2, contextAlpha / Math.max(1e-6, contextAlpha + contextBeta));
 
     let t: EvolutionTier = 0;
     if (cfi >= 1.0) t = 1;
-    if (t >= 1 && cfi >= 3.5 && pHat2 >= 0.55) t = 2;
-    if (t >= 2 && cfi >= 7.5 && pHat2 >= 0.68) t = 3;
-    if (t >= 3 && cfi >= 13.0 && pHat2 >= 0.78) t = 4;
-    if (t >= 4 && cfi >= 20.0 && pHat2 >= 0.86 && qStar >= 4) t = 5;
+    if (t >= 1 && cfi >= 3.5 && (pHatContext >= 0.55 || livingRoutes >= 2 || livingImmersion >= 2)) t = 2;
+    if (t >= 2 && cfi >= 7.5 && (pHatContext >= 0.68 || livingRoutes >= 4)) t = 3;
+    if (t >= 3 && cfi >= 13.0 && pHatContext >= 0.78) t = 4;
+    if (t >= 4 && cfi >= 20.0 && pHatContext >= 0.86 && qStar >= 4) t = 5;
 
     const targets = [1.0, 3.5, 7.5, 13.0, 20.0];
     const nextPct =
@@ -729,7 +748,7 @@ export function evaluateKanjiAura2(params: {
       tier: t,
       overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
       nextTierProgressPct: nextPct,
-      formulaSummary: `CFI=${cfi.toFixed(1)} · Mode 2 Recall ${Math.round(pHat2 * 100)}% · 2.5 Clean=${m25Clean}`,
+      formulaSummary: `CFI=${cfi.toFixed(1)} · Context Recall ${Math.round(pHatContext * 100)}% · 2.5 Clean=${m25Clean}${livingRoutes + livingImmersion > 0 ? ` · Living=${livingRoutes}r/${livingImmersion}i` : ''}`,
       nextRequirement: nextMilestoneText('sakura', t, 'Sovereign Sakura Apex Reached'),
     };
   }
@@ -1112,15 +1131,21 @@ export function evaluateKanjiAura2(params: {
     const allMeaningsProved = knownMeaningsCount >= totalMeanings;
     const allReadingsProved = canonicalProved >= canonicalTotal && knownKanaSet.size > 0;
     const hasUnresolvedReadingMiss = (p?.missedReadings?.length ?? 0) > 0;
-    const hasMode2Context = (p?.mode2Correct ?? 0) >= 1 || (p?.mode2AcquaintedWords?.length ?? 0) >= 1;
+    const livingContextSolves = (p?.livingRoutesCompleted ?? 0) + (p?.livingImmersionReads ?? 0);
+    const hasMode2Context =
+      (p?.mode2Correct ?? 0) >= 1 ||
+      (p?.mode2AcquaintedWords?.length ?? 0) >= 1 ||
+      livingContextSolves >= 1;
     const balancedCore = allMeaningsProved && allReadingsProved;
+    const livingWordBonus = p?.livingVocabIndependent ?? 0;
+    const totalWordsWithLiving = totalJapaneseWords + livingWordBonus;
 
     let t: EvolutionTier = 0;
-    if (balancedCore && (readingSolves >= 1 || (p?.typedReadings?.length ?? 0) >= 1)) t = 1;
-    if (t >= 1 && totalJapaneseWords >= 1 && (readingSolves >= 2 || masteredKanaWords >= 1)) t = 2;
-    if (t >= 2 && totalJapaneseWords >= 2 && !hasUnresolvedReadingMiss && qStar >= 3) t = 3;
-    if (t >= 3 && totalJapaneseWords >= 3 && !hasUnresolvedReadingMiss && qStar >= 4) t = 4;
-    if (t >= 4 && totalJapaneseWords >= 4 && hasMode2Context && !hasUnresolvedReadingMiss && qStar >= 5) t = 5;
+    if (balancedCore && (readingSolves >= 1 || (p?.typedReadings?.length ?? 0) >= 1 || livingContextSolves >= 1)) t = 1;
+    if (t >= 1 && totalWordsWithLiving >= 1 && (readingSolves >= 2 || masteredKanaWords >= 1 || livingContextSolves >= 1)) t = 2;
+    if (t >= 2 && totalWordsWithLiving >= 2 && !hasUnresolvedReadingMiss && qStar >= 3) t = 3;
+    if (t >= 3 && totalWordsWithLiving >= 3 && !hasUnresolvedReadingMiss && qStar >= 4) t = 4;
+    if (t >= 4 && totalWordsWithLiving >= 4 && hasMode2Context && !hasUnresolvedReadingMiss && qStar >= 5) t = 5;
 
     const coverageBlend =
       (Math.min(1, knownMeaningsCount / totalMeanings) * 0.45 +
@@ -1131,7 +1156,7 @@ export function evaluateKanjiAura2(params: {
         ? 100
         : t === 0
           ? Math.round(coverageBlend * 0.92)
-          : Math.min(95, Math.round((totalJapaneseWords / (t + 1)) * 70 + ratioPct(eMastery, t, t + 1) * 0.3));
+          : Math.min(95, Math.round((totalWordsWithLiving / (t + 1)) * 70 + ratioPct(eMastery, t, t + 1) * 0.3));
 
     tiers.kotodama = t;
     details.kotodama = {
@@ -1140,7 +1165,7 @@ export function evaluateKanjiAura2(params: {
       tier: t,
       overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
       nextTierProgressPct: nextPct,
-      formulaSummary: `Balanced=${balancedCore ? 'YES' : 'NO'} · かな ${canonicalProved}/${canonicalTotal} · JP Words=${totalJapaneseWords}`,
+      formulaSummary: `Balanced=${balancedCore ? 'YES' : 'NO'} · かな ${canonicalProved}/${canonicalTotal} · JP Words=${totalWordsWithLiving}${livingContextSolves > 0 ? ` · Living=${livingContextSolves}` : ''}`,
       nextRequirement: nextMilestoneText('kotodama', t, 'Sovereign Kotodama 「言霊」 Native Immersion Reached'),
     };
   }

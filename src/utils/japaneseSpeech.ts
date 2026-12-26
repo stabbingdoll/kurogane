@@ -1,13 +1,16 @@
 /**
- * Kurogane Kanji Japanese Anime / Vocaloid-Style Pronunciation & Ai.ri Voice Engine.
+ * Kurogane Kanji Japanese Anime / VoiSona Talk (Ui) / VOICEVOX / Neural Pronunciation & AI.RI Voice Engine.
  *
  * Playback Cascade (0 Gemini quota):
- * 1. Local VOICEVOX (127.0.0.1:50021) / AivisSpeech (10101) — authentic Japanese anime voicebanks
- *    with automatic SAME-CHARACTER emotional style switching (e.g. ナースロボ＿タイプＴ:
- *    ノーマル / 楽々 / 恐怖 / 内緒話)!
- * 2. Server Free Neural Seiyuu (`POST /api/tts/ja`) — ja-JP-NanamiNeural cached to disk & browser
+ * 1. Local VoiSona Talk REST API (127.0.0.1:32766, e.g. personal licensed `Ui` / 雨衣):
+ *    - Lossless raw `.wav` playback backed by permanent `.kurogane-tts-cache/voisona-ui/` disk cache.
+ *    - 9+ user-editable Mood Presets (`dictionary_crisp`, `default_deadpan`, `calm_correct`,
+ *      `rare_praise`, `deadpan_tease`, `calm_miss`, `crucible_alert`, `gentle_care`, `late_night_whisper`).
+ * 2. Local VOICEVOX (127.0.0.1:50021) / AivisSpeech (10101) — authentic Japanese anime voicebanks
+ *    with automatic SAME-CHARACTER emotional style switching.
+ * 3. Server Free Neural Seiyuu (`POST /api/tts/ja`) — ja-JP-NanamiNeural cached to disk & browser
  *    AudioBuffer, sculpted through a lightweight Web Audio formant + airy high-shelf chain.
- * 3. Upgraded Browser Web Speech API fallback (for offline / static GitHub Pages deployments).
+ * 4. Upgraded Browser Web Speech API fallback (for offline / static GitHub Pages deployments).
  */
 
 import {
@@ -21,6 +24,13 @@ import {
   type JpVoiceServerStatus,
   loadJpVoicePrefs,
 } from '../engine/jpVoiceCatalog';
+import {
+  createDefaultVoiSonaPresetStore,
+  normalizeVoiSonaPresetStore,
+  type VoiSonaPresetDefinition,
+  type VoiSonaPresetStoreData,
+  type VoiSonaSpeechKind,
+} from '../engine/voisonaPresets';
 
 export interface JapaneseSpeechLiveState {
   active: boolean;
@@ -28,19 +38,21 @@ export interface JapaneseSpeechLiveState {
   emotion: AiriVoiceEmotion;
   text: string;
   voiceLabel?: string;
-  /** Persists the exact VOICEVOX / Neural voicebank + style from the most recent utterance */
+  /** Persists the exact VoiSona / VOICEVOX / Neural voicebank + style from the most recent utterance */
   lastVoiceLabel?: string;
-  lastEngine?: 'voicevox' | 'neural' | 'browser';
+  lastEngine?: 'voisona' | 'voicevox' | 'neural' | 'browser';
   lastEmotion?: AiriVoiceEmotion;
+  lastPresetId?: string;
 }
 
 interface DecodedClientClip {
   buffer: AudioBuffer;
-  engine: 'neural' | 'voicevox';
+  engine: 'voisona' | 'neural' | 'voicevox';
   voiceLabel: string;
+  presetId?: string;
 }
 
-const CLIENT_AUDIO_CACHE_MAX = 220;
+const CLIENT_AUDIO_CACHE_MAX = 260;
 const clientAudioCache = new Map<string, DecodedClientClip>();
 const speechStateListeners = new Set<(st: JapaneseSpeechLiveState) => void>();
 
@@ -55,6 +67,10 @@ let activeSourceNode: AudioBufferSourceNode | null = null;
 let activeFetchController: AbortController | null = null;
 let speakSeq = 0;
 let serverTtsDisabledUntil = 0;
+
+export function clearClientAudioCache(): void {
+  clientAudioCache.clear();
+}
 
 function emitSpeechState(next: JapaneseSpeechLiveState): void {
   liveSpeechState = next;
@@ -144,8 +160,19 @@ export async function fetchJpVoiceServerStatus(
       cache: 'no-store',
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as JpVoiceServerStatus & { ok?: boolean };
+    const data = (await res.json()) as Partial<JpVoiceServerStatus> & { ok?: boolean };
     return {
+      voisonaConfigured: Boolean(data.voisonaConfigured),
+      voisonaAvailable: Boolean(data.voisonaAvailable),
+      voisonaBaseUrl: data.voisonaBaseUrl,
+      voisonaVoiceName: data.voisonaVoiceName,
+      voisonaVoiceVersion: data.voisonaVoiceVersion,
+      voisonaDisplayName: data.voisonaDisplayName,
+      voisonaStyleNames: Array.isArray(data.voisonaStyleNames)
+        ? data.voisonaStyleNames
+        : ['Normal', 'Happy', 'Angry', 'Sad', 'Sweet'],
+      voisonaPresetCount: typeof data.voisonaPresetCount === 'number' ? data.voisonaPresetCount : 9,
+      voisonaCacheCount: typeof data.voisonaCacheCount === 'number' ? data.voisonaCacheCount : 0,
       neuralAvailable: Boolean(data.neuralAvailable),
       voicevoxAvailable: Boolean(data.voicevoxAvailable),
       voicevoxEngineLabel: data.voicevoxEngineLabel,
@@ -155,6 +182,49 @@ export async function fetchJpVoiceServerStatus(
         typeof data.recommendedVoicevoxId === 'number' ? data.recommendedVoicevoxId : null,
       cacheEntries: typeof data.cacheEntries === 'number' ? data.cacheEntries : 0,
     };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchVoiSonaPresetStore(): Promise<VoiSonaPresetStoreData> {
+  try {
+    const res = await fetch('/api/tts/voisona/presets', { cache: 'no-store' });
+    if (!res.ok) return createDefaultVoiSonaPresetStore();
+    const json = (await res.json()) as { store?: Partial<VoiSonaPresetStoreData> };
+    return normalizeVoiSonaPresetStore(json.store);
+  } catch {
+    return createDefaultVoiSonaPresetStore();
+  }
+}
+
+export async function saveVoiSonaPresetStore(
+  store: VoiSonaPresetStoreData
+): Promise<VoiSonaPresetStoreData | null> {
+  try {
+    const res = await fetch('/api/tts/voisona/presets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ store }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { store?: Partial<VoiSonaPresetStoreData> };
+    clearClientAudioCache();
+    return normalizeVoiSonaPresetStore(json.store);
+  } catch {
+    return null;
+  }
+}
+
+export async function resetVoiSonaPresetStore(): Promise<VoiSonaPresetStoreData | null> {
+  try {
+    const res = await fetch('/api/tts/voisona/presets/reset', {
+      method: 'POST',
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { store?: Partial<VoiSonaPresetStoreData> };
+    clearClientAudioCache();
+    return normalizeVoiSonaPresetStore(json.store);
   } catch {
     return null;
   }
@@ -241,8 +311,9 @@ function playDecodedClip(
     }
     outGain.connect(ctx.destination);
   } else {
-    // Native VOICEVOX anime voicebank plays untouched so its genuine character style shines!
-    source.playbackRate.value = Math.max(0.8, Math.min(1.25, extraRate));
+    // Native lossless VoiSona Talk (Ui) & VOICEVOX already synthesized at the requested speed!
+    // NEVER touch Web Audio playbackRate here, or formants & pitch shift off-character.
+    source.playbackRate.value = 1.0;
     source.connect(ctx.destination);
   }
 
@@ -256,6 +327,7 @@ function playDecodedClip(
     lastVoiceLabel: clip.voiceLabel,
     lastEngine: clip.engine,
     lastEmotion: meta.emotion,
+    lastPresetId: clip.presetId,
   });
 
   source.onended = () => {
@@ -272,6 +344,7 @@ function playDecodedClip(
         lastVoiceLabel: clip.voiceLabel,
         lastEngine: clip.engine,
         lastEmotion: meta.emotion,
+        lastPresetId: clip.presetId,
       });
     }
   };
@@ -377,12 +450,15 @@ export interface SpeakJapaneseOptions {
   rate?: number;
   emotion?: AiriVoiceEmotion;
   owner?: 'airi' | 'kanji';
+  voisonaPresetId?: string;
+  voisonaPresetOverride?: Partial<VoiSonaPresetDefinition>;
+  speechKind?: VoiSonaSpeechKind;
   prefsOverride?: Partial<JpVoicePreferences>;
 }
 
 /**
- * Speaks Japanese text (kanji readings, words, choices, or Ai.ri dialogue) using Kurogane's
- * Dual VOICEVOX + Formant-Sculpted Neural Seiyuu engine, with real-time speaking animation events!
+ * Speaks Japanese text (kanji readings, words, choices, or AI.RI dialogue) using Kurogane's
+ * Triple VoiSona Talk (Ui) + VOICEVOX + Formant-Sculpted Neural Seiyuu engine!
  */
 export function speakJapanese(
   text: string,
@@ -399,6 +475,8 @@ export function speakJapanese(
     : saved;
   const emotion: AiriVoiceEmotion = opts.emotion ?? 'normal';
   const owner: 'airi' | 'kanji' = opts.owner ?? 'kanji';
+  const voisonaPresetId =
+    opts.voisonaPresetId ?? (owner === 'kanji' ? 'dictionary_crisp' : undefined);
 
   stopJapaneseSpeech();
   const mySeq = ++speakSeq;
@@ -412,16 +490,18 @@ export function speakJapanese(
     });
   }
 
-  const cacheKey = `${prefs.engine}|${prefs.neuralPresetId}|${prefs.voicevoxSpeakerId ?? 'auto'}|${emotion}|${prefs.speedScale}|${prefs.pitchOffset}|${cleanText}`;
-  const cachedClip = clientAudioCache.get(cacheKey);
-  if (cachedClip) {
-    return playDecodedClip(cachedClip, prefs, {
-      seq: mySeq,
-      owner,
-      emotion,
-      text: cleanText,
-      rateOverride: opts.rate,
-    });
+  const bypassClientCache = Boolean(opts.voisonaPresetOverride);
+  const cacheKey = `${prefs.engine}|${prefs.neuralPresetId}|${prefs.voicevoxSpeakerId ?? 'auto'}|${voisonaPresetId ?? 'auto'}|${owner}|${opts.speechKind ?? 'auto'}|${emotion}|${prefs.speedScale}|${prefs.pitchOffset}|${cleanText}`;
+  if (!bypassClientCache) {
+    const cachedClip = clientAudioCache.get(cacheKey);
+    if (cachedClip) {
+      return playDecodedClip(cachedClip, prefs, {
+        seq: mySeq,
+        owner,
+        emotion,
+        text: cleanText,
+      });
+    }
   }
 
   // Unlock AudioContext immediately inside the user gesture turn before async fetch!
@@ -441,6 +521,10 @@ export function speakJapanese(
       speedScale: prefs.speedScale,
       pitchOffset: prefs.pitchOffset,
       emotion,
+      owner,
+      voisonaPresetId,
+      speechKind: opts.speechKind,
+      voisonaPresetOverride: opts.voisonaPresetOverride,
     }),
   })
     .then(async (res) => {
@@ -452,6 +536,7 @@ export function speakJapanese(
       }
       const engineHeader = res.headers.get('X-Kurogane-TTS-Engine');
       const voiceHeader = res.headers.get('X-Kurogane-TTS-Voice') || '';
+      const presetHeader = res.headers.get('X-Kurogane-TTS-Preset') || '';
       const arrBuf = await res.arrayBuffer();
       if (mySeq !== speakSeq || controller.signal.aborted) return;
 
@@ -469,16 +554,26 @@ export function speakJapanese(
       const decoded = await audioCtx.decodeAudioData(arrBuf.slice(0));
       if (mySeq !== speakSeq || controller.signal.aborted) return;
 
+      const resolvedEngine: 'voisona' | 'voicevox' | 'neural' =
+        engineHeader === 'voisona'
+          ? 'voisona'
+          : engineHeader === 'voicevox'
+            ? 'voicevox'
+            : 'neural';
+
       const clip: DecodedClientClip = {
         buffer: decoded,
-        engine: engineHeader === 'voicevox' ? 'voicevox' : 'neural',
+        engine: resolvedEngine,
         voiceLabel: voiceHeader ? decodeURIComponent(voiceHeader) : prefs.neuralPresetId,
+        presetId: presetHeader ? decodeURIComponent(presetHeader) : voisonaPresetId,
       };
-      if (clientAudioCache.size >= CLIENT_AUDIO_CACHE_MAX) {
-        const oldest = clientAudioCache.keys().next().value;
-        if (oldest) clientAudioCache.delete(oldest);
+      if (!bypassClientCache) {
+        if (clientAudioCache.size >= CLIENT_AUDIO_CACHE_MAX) {
+          const oldest = clientAudioCache.keys().next().value;
+          if (oldest) clientAudioCache.delete(oldest);
+        }
+        clientAudioCache.set(cacheKey, clip);
       }
-      clientAudioCache.set(cacheKey, clip);
       playDecodedClip(clip, prefs, {
         seq: mySeq,
         owner,
@@ -507,14 +602,16 @@ export function speakJapanese(
 }
 
 /**
- * Convenience helper for Ai.ri's living voice reactions, hint comments, choice callouts,
+ * Convenience helper for AI.RI's living voice reactions, hint comments, choice callouts,
  * pose samples, and interactive kanji clicks.
- * Respects Ai.ri's Auto-Voice toggle unless `force: true` (for direct user taps on kanji/poses!).
+ * Respects AI.RI's Auto-Voice toggle unless `force: true` (for direct user taps on kanji/poses!).
  */
 export function speakAiriVoice(
   text: string,
   opts?: {
     emotion?: AiriVoiceEmotion;
+    voisonaPresetId?: string;
+    speechKind?: VoiSonaSpeechKind;
     force?: boolean;
     rate?: number;
   }
@@ -523,6 +620,8 @@ export function speakAiriVoice(
   if (!opts?.force && !loadAiriAutoVoiceEnabled()) return false;
   return speakJapanese(text, {
     emotion: opts?.emotion ?? 'normal',
+    voisonaPresetId: opts?.voisonaPresetId,
+    speechKind: opts?.speechKind,
     owner: 'airi',
     rate: opts?.rate,
   });

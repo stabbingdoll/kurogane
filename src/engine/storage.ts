@@ -16,6 +16,7 @@ import {
 import {
   createDefaultBehaviorProfile,
   normalizeBehaviorProfile,
+  normalizeLivingMemorySummary,
   updateBehaviorProfileFromCard,
 } from './airi/airiMemoryProfile';
 import { getActiveAuraConfig } from './auraConfig';
@@ -43,6 +44,7 @@ import {
 } from './mode2Psychometrics';
 import { updateMode1KanjiPsychometrics } from './mode1SmartEngine';
 import { recordClock } from './retrieval';
+import { restoreFieldArchive } from './fieldArchiveEngine';
 import { restoreLiving } from './livingJapanese';
 import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiveEngine';
 
@@ -147,6 +149,8 @@ export function normalizeAiriMemory(
     }
   }
 
+  const livingSummary = normalizeLivingMemorySummary(raw.livingSummary);
+
   return {
     preferredOutfit,
     totalHintsGiven: typeof raw.totalHintsGiven === 'number' ? Math.max(0, raw.totalHintsGiven) : 0,
@@ -161,6 +165,7 @@ export function normalizeAiriMemory(
     lastGreetingAt: typeof raw.lastGreetingAt === 'number' ? raw.lastGreetingAt : 0,
     behaviorProfile: normalizeBehaviorProfile(raw.behaviorProfile),
     kanjiEncounters,
+    ...(livingSummary ? { livingSummary } : {}),
   };
 }
 
@@ -294,6 +299,9 @@ export function createEmptyKanjiProgress(char: string): KanjiProgress {
     writingBestAccuracy: 0,
     writingMistakeCount: 0,
     writingLastAt: 0,
+    livingRoutesCompleted: 0,
+    livingImmersionReads: 0,
+    livingVocabIndependent: 0,
   };
 }
 
@@ -485,6 +493,12 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
     writingMistakeCount:
       typeof raw.writingMistakeCount === 'number' ? Math.max(0, raw.writingMistakeCount) : 0,
     writingLastAt: typeof raw.writingLastAt === 'number' ? Math.max(0, raw.writingLastAt) : 0,
+    livingRoutesCompleted:
+      typeof raw.livingRoutesCompleted === 'number' ? Math.max(0, raw.livingRoutesCompleted) : 0,
+    livingImmersionReads:
+      typeof raw.livingImmersionReads === 'number' ? Math.max(0, raw.livingImmersionReads) : 0,
+    livingVocabIndependent:
+      typeof raw.livingVocabIndependent === 'number' ? Math.max(0, raw.livingVocabIndependent) : 0,
   };
 }
 
@@ -541,6 +555,7 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
   return {
     version: 5,
     living: restoreLiving(parsed.living),
+    fieldArchive: restoreFieldArchive(parsed.fieldArchive),
     career: restoreCareer(parsed.career, typeof parsed.totalXp === 'number' ? parsed.totalXp : inferredXp),
     progress: normalizedProgress,
     sessions: Array.isArray(parsed.sessions) ? parsed.sessions.slice(0, 120) : [],
@@ -1457,7 +1472,7 @@ export function setAiriPreferredOutfit(
 }
 
 /**
- * Toggles a favorite Ai.ri Deep Hint or Ask-Ai.ri reply inside PlayerSaveData.savedAiriNotes
+ * Toggles a favorite AI.RI Deep Hint or Ask-AI.RI reply inside PlayerSaveData.savedAiriNotes
  * so learners can revisit standout explanations directly in the Kanji Codex & Lexicon.
  */
 export function toggleSavedAiriNote(
@@ -1486,6 +1501,8 @@ export function toggleSavedAiriNote(
     text: normText,
     ...(note.questionAsked ? { questionAsked: note.questionAsked } : {}),
     ...(note.modelLabel ? { modelLabel: note.modelLabel } : {}),
+    ...(note.routeId ? { routeId: note.routeId } : {}),
+    ...(note.sourceLabel ? { sourceLabel: note.sourceLabel } : {}),
     savedAt: note.savedAt ?? Date.now(),
   };
   return {

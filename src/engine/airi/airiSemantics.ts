@@ -1,5 +1,5 @@
 /**
- * Authoritative Word-Boundary Semantic Concept & Synonym Engine for Ai.ri.
+ * Authoritative Word-Boundary Semantic Concept & Synonym Engine for AI.RI.
  *
  * Root-Cause Guarantees:
  * 1. EVERY single keyword uses strict `\b...\b` word boundaries so substring
@@ -11,7 +11,7 @@
  *      - 'close_nuances'     (synonyms / overlapping shades, e.g. 内: inside/within, 友: friend/ally)
  *      - 'related_meanings'  (connected senses without sharp opposition; never falsely called "distinct")
  *      - 'distinct_meanings' (ONLY verified genuinely different domains, e.g. 門: gate vs clan/sect)
- * 3. Generates incisive, deductive, conversational hints in Ai.ri's deadpan kuudere voice
+ * 3. Generates incisive, deductive, conversational hints in AI.RI's deadpan kuudere voice
  *    (zero dictionary labels, zero em-dashes, zero hype).
  */
 
@@ -20,7 +20,7 @@ export interface SemanticConceptFamily {
   label: string;
   /** Strict \b-bounded regex tested ONLY against exact target meaning phrases */
   pattern: RegExp;
-  /** Deductive, conversational prompts in Ai.ri's deadpan kuudere voice (zero em-dashes!) */
+  /** Deductive, conversational prompts in AI.RI's deadpan kuudere voice (zero em-dashes!) */
   deductivePrompts: string[];
 }
 

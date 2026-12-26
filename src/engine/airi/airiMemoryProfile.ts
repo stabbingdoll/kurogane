@@ -4,6 +4,7 @@ import { getVisualTwins } from '../../data/kanjiStructureGraph';
 import {
   AiriKanjiEncounterRecord,
   AiriLearnerStyle,
+  AiriLivingMemorySummary,
   AiriMemoryProfile,
   AiriUserBehaviorProfile,
   GameMode,
@@ -62,6 +63,14 @@ export interface SharedCastEncounter {
   overallClean: boolean;
 }
 
+export interface LivingKanjiEncounter {
+  routesCompleted: number;
+  immersionReads: number;
+  vocabIndependent: number;
+  recentRouteTitles: string[];
+  topWeaknessTag?: string;
+}
+
 export interface KanjiEncounterMemory {
   hasAnyHistory: boolean;
   mode1SeenCount: number;
@@ -74,6 +83,7 @@ export interface KanjiEncounterMemory {
   lastMode: GameMode | null;
   sharedCastEncounters: SharedCastEncounter[];
   topSharedCast: SharedCastEncounter | null;
+  livingEncounter: LivingKanjiEncounter | null;
   pastConfusions: Array<{ confusedWith: string; count: number }>;
   appearedInRecentSession: boolean;
 }
@@ -97,6 +107,114 @@ export interface KanjiReadinessPrediction {
     | 'multi_meaning_map'
     | 'shared_cast_link';
   summaryReason: string;
+}
+
+export function createDefaultLivingMemorySummary(): AiriLivingMemorySummary {
+  return {
+    sessionsCompleted: 0,
+    routesCompleted: 0,
+    immersionReads: 0,
+    lastPracticedAt: 0,
+    recentRoutes: [],
+  };
+}
+
+export function normalizeLivingMemorySummary(
+  raw?: Partial<AiriLivingMemorySummary> | null
+): AiriLivingMemorySummary | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const nonNeg = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
+  const recentRoutes = Array.isArray(raw.recentRoutes)
+    ? raw.recentRoutes
+        .filter(
+          (r) =>
+            r &&
+            typeof r === 'object' &&
+            typeof r.routeId === 'string' &&
+            typeof r.title === 'string' &&
+            typeof r.step === 'string' &&
+            typeof r.outcome === 'string'
+        )
+        .map((r) => ({
+          routeId: r.routeId,
+          title: r.title,
+          step: r.step,
+          outcome: r.outcome,
+          at: nonNeg(r.at),
+        }))
+        .slice(0, 8)
+    : [];
+  return {
+    sessionsCompleted: nonNeg(raw.sessionsCompleted),
+    routesCompleted: nonNeg(raw.routesCompleted),
+    immersionReads: nonNeg(raw.immersionReads),
+    lastPracticedAt: nonNeg(raw.lastPracticedAt),
+    recentRoutes,
+    ...(typeof raw.topWeaknessTag === 'string' && raw.topWeaknessTag.trim()
+      ? { topWeaknessTag: raw.topWeaknessTag.trim() }
+      : {}),
+  };
+}
+
+export function updateAiriMemoryFromLiving(
+  prev: AiriMemoryProfile | undefined,
+  event: {
+    routeId: string;
+    title: string;
+    step: string;
+    outcome: string;
+    at: number;
+    completedRoute?: boolean;
+    completedReturnSession?: boolean;
+    completedImmersion?: boolean;
+    topWeaknessTag?: string | null;
+  }
+): AiriMemoryProfile {
+  const base: AiriMemoryProfile = prev ?? {
+    preferredOutfit: 'tactical_operator',
+    totalHintsGiven: 0,
+    totalFastSlips: 0,
+    totalHesitations: 0,
+    lateNightSessions: 0,
+    bestCleanStreak: 0,
+    recentPhrases: [],
+    recurringConfusions: [],
+    lastGreetingAt: 0,
+    behaviorProfile: createDefaultBehaviorProfile(),
+    kanjiEncounters: {},
+  };
+  const current = normalizeLivingMemorySummary(base.livingSummary) ?? createDefaultLivingMemorySummary();
+  const nextRecent = [
+    {
+      routeId: event.routeId,
+      title: event.title,
+      step: event.step,
+      outcome: event.outcome,
+      at: event.at,
+    },
+    ...current.recentRoutes.filter(
+      (r) => !(r.routeId === event.routeId && r.step === event.step)
+    ),
+  ].slice(0, 6);
+
+  const isSessionMilestone = Boolean(
+    event.completedRoute || event.completedReturnSession || event.completedImmersion
+  );
+  // Clear stale topWeaknessTag when Living reports no active weakness on a fresh update.
+  const hasExplicitWeakness = Object.hasOwn(event, 'topWeaknessTag');
+  const nextWeaknessTag = hasExplicitWeakness ? event.topWeaknessTag : current.topWeaknessTag;
+  return {
+    ...base,
+    livingSummary: {
+      sessionsCompleted: current.sessionsCompleted + (isSessionMilestone ? 1 : 0),
+      routesCompleted: current.routesCompleted + (event.completedRoute ? 1 : 0),
+      immersionReads: current.immersionReads + (event.completedImmersion ? 1 : 0),
+      lastPracticedAt: Math.max(current.lastPracticedAt, event.at),
+      recentRoutes: nextRecent,
+      ...(nextWeaknessTag ? { topWeaknessTag: nextWeaknessTag } : {}),
+    },
+  };
 }
 
 export function createDefaultBehaviorProfile(): AiriUserBehaviorProfile {
@@ -390,10 +508,31 @@ export function resolveKanjiEncounterMemory(
     recentSessions?.slice(0, 3).some((s) => s.kanjiHighlights?.some((h) => h.char === kanji.char))
   );
 
+  const livingRoutesCompleted = progress?.livingRoutesCompleted ?? 0;
+  const livingImmersionReads = progress?.livingImmersionReads ?? 0;
+  const livingVocabIndependent = progress?.livingVocabIndependent ?? 0;
+  const livingSummary = airiMemory?.livingSummary;
+  const recentLivingTitles = (livingSummary?.recentRoutes ?? [])
+    .map((r) => r.title)
+    .filter(Boolean)
+    .slice(0, 2);
+  const hasLivingHistory =
+    livingRoutesCompleted > 0 || livingImmersionReads > 0 || livingVocabIndependent > 0;
+  const livingEncounter: LivingKanjiEncounter | null = hasLivingHistory
+    ? {
+        routesCompleted: livingRoutesCompleted,
+        immersionReads: livingImmersionReads,
+        vocabIndependent: livingVocabIndependent,
+        recentRouteTitles: recentLivingTitles,
+        ...(livingSummary?.topWeaknessTag ? { topWeaknessTag: livingSummary.topWeaknessTag } : {}),
+      }
+    : null;
+
   const hasAnyHistory =
     mode1SeenCount > 0 ||
     (progress?.mode2Attempts ?? 0) > 0 ||
     sharedCastEncounters.length > 0 ||
+    hasLivingHistory ||
     Boolean(storedRecord);
 
   return {
@@ -408,6 +547,7 @@ export function resolveKanjiEncounterMemory(
     lastMode: storedRecord?.lastMode ?? null,
     sharedCastEncounters,
     topSharedCast: sharedCastEncounters[0] ?? null,
+    livingEncounter,
     pastConfusions,
     appearedInRecentSession,
   };

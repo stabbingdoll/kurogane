@@ -2,8 +2,8 @@ import { KanjiEntry, Mode1QuestionPromptType } from '../../types/kanji';
 import { kanaToRomaji, katakanaToHiragana } from '../../utils/japanese';
 
 /**
- * Strict voice, formatting, and ground-truth safety validator for Ai.ri Shirokami.
- * Every text emitted by Ai.ri (offline compositional engine OR server-side Gemini)
+ * Strict voice, formatting, and ground-truth safety validator for AI.RI Shirokami.
+ * Every text emitted by AI.RI (offline compositional engine OR server-side Gemini)
  * MUST pass through this validator before rendering.
  *
  * Non-negotiable rules enforced here:
@@ -55,7 +55,7 @@ export const BANNED_CLICHE_PATTERNS: ReadonlyArray<RegExp> = [
   /\btake your time\.?$/i,
   /\bno rush\.?$/i,
   /\bthink carefully\.?$/i,
-  // Hard block internal code/payload identifiers from EVER leaking into Ai.ri's spoken dialogue!
+  // Hard block internal code/payload identifiers from EVER leaking into AI.RI's spoken dialogue!
   /\bactiveWrongPool\b/i,
   /\btargetRelation\b/i,
   /\bclose_nuances\b/i,

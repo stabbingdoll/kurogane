@@ -20,6 +20,7 @@ import {
 } from '../../types/kanji';
 import {
   buildBroadHiraganaHook,
+  buildEnglishRemainingUsageNote,
   buildMaskedCompoundClue,
   buildPhoneticShapeClue,
   cleanGlossForHint,
@@ -76,7 +77,7 @@ export interface AiriSpeechPacket {
   nextTileCue?: AiriNextTileCue;
   /** Semantic outcome accent so right/wrong/partial reactions visibly pulse in the UI */
   reactionOutcome?: 'correct' | 'partial' | 'wrong' | 'hint' | 'neutral';
-  /** True when the turn reached final attempt and Ai.ri deployed her standout Last Attempt push */
+  /** True when the turn reached final attempt and AI.RI deployed her standout Last Attempt push */
   isLastAttemptStandout?: boolean;
   /** True when this speech carries a rare earned smile rather than default deadpan */
   earnedSmile?: boolean;
@@ -445,6 +446,26 @@ export function composeSessionStartSpeech(params: {
     parts.push(behaviorNote);
   }
 
+  // Cross-mode continuous memory: acknowledge recent Living Japanese Studio progress
+  const living = airiMemory?.livingSummary;
+  if (living && (living.routesCompleted > 0 || living.immersionReads > 0 || living.recentRoutes.length > 0)) {
+    const lastLiving = living.recentRoutes[0];
+    const progressBits: string[] = [];
+    if (living.routesCompleted > 0) {
+      progressBits.push(`${living.routesCompleted} Living route${living.routesCompleted === 1 ? '' : 's'}`);
+    }
+    if (living.immersionReads > 0) {
+      progressBits.push(`${living.immersionReads} i+1 read${living.immersionReads === 1 ? '' : 's'}`);
+    }
+    const lastCue = lastLiving ? ` (last: ${lastLiving.title})` : '';
+    const trapCue = living.topWeaknessTag ? ` Keep an eye on ${living.topWeaknessTag}.` : '';
+    if (progressBits.length > 0) {
+      parts.push(`From Living Studio: ${progressBits.join(' and ')} logged${lastCue}.${trapCue}`);
+    } else if (lastLiving) {
+      parts.push(`From Living Studio: picked up ${lastLiving.title} recently.${trapCue}`);
+    }
+  }
+
   // Ground directly into Card 1's actual state!
   if (ctx.encounter.topSharedCast) {
     const shared = composeSharedCastRemark(
@@ -704,6 +725,33 @@ export function composeCardOpeningSpeech(
         tag: 'Late Night',
         contextClass: 'late_night_ops',
         earnedSmile: true,
+      },
+      { ctx }
+    );
+  }
+
+  // 8.5. Living Japanese Studio cross-mode continuity!
+  if (ctx.encounter.livingEncounter) {
+    const lv = ctx.encounter.livingEncounter;
+    const contextDesc =
+      lv.routesCompleted > 0
+        ? `spoke 「${ctx.kanji.char}」 inside Living Studio (${lv.routesCompleted} ${lv.routesCompleted === 1 ? 'route' : 'routes'})`
+        : lv.immersionReads > 0
+          ? `read 「${ctx.kanji.char}」 in an i+1 immersion feed`
+          : `recalled 「${ctx.kanji.char}」 in Living word practice`;
+    const recentHint =
+      lv.recentRouteTitles.length > 0
+        ? ` Recently practiced: ${lv.recentRouteTitles[0]}.`
+        : '';
+    return finalizePacket(
+      {
+        mood: expr.mood,
+        archetype: 'origami',
+        jpLead: pickFresh(JP_REGISTERS.origami.wordStep, seed, recent),
+        enBody: `You already ${contextDesc}.${recentHint} Pull that real-world Japanese context forward and confirm the kanji cleanly.`,
+        tag: 'Living Sync',
+        contextClass: 'steady_climb',
+        earnedSmile: expr.earnedSmile,
       },
       { ctx }
     );
@@ -1270,12 +1318,18 @@ export function composeAiriCoachingStep(
       );
       parts.push(`Start here: ${desc.text}`);
     } else if (ctx.lockedTargets.length > 0) {
+      const usageNote = buildEnglishRemainingUsageNote({
+        kanji: ctx.kanji,
+        focusMeaning: focusTarget,
+        lockedMeanings: ctx.lockedTargets,
+        hasLeak: ctx.spoilerFilter.hasLeak,
+      });
       parts.push(
         ctx.targetRelation === 'close_nuances'
-          ? `With "${ctx.lockedTargets[0]}" locked, the remaining tile is a near-synonym in the same vein: ${desc.text}`
+          ? `With "${ctx.lockedTargets[0]}" locked, the remaining tile is a near-synonym in the same vein: ${desc.text} ${usageNote.summarySentence}`
           : ctx.targetRelation === 'related_meanings'
-            ? `With "${ctx.lockedTargets[0]}" locked, the remaining tile stays tied to that core idea: ${desc.text}`
-            : `With "${ctx.lockedTargets[0]}" locked, the remaining tile shifts to a different side of 「${ctx.kanji.char}」: ${desc.text}`
+            ? `With "${ctx.lockedTargets[0]}" locked, the remaining tile stays tied to that core idea: ${desc.text} ${usageNote.summarySentence}`
+            : `With "${ctx.lockedTargets[0]}" locked, the remaining tile shifts to a different side of 「${ctx.kanji.char}」: ${desc.text} ${usageNote.summarySentence}`
       );
     } else {
       parts.push(desc.text);

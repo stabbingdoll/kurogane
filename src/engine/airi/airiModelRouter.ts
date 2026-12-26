@@ -1,5 +1,5 @@
 /**
- * Smart Per-Model Quota Circuit-Breaker & Fallback Router for Ai.ri's Live Gemini Calls.
+ * Smart Per-Model Quota Circuit-Breaker & Fallback Router for AI.RI's Live Gemini Calls.
  *
  * When a model (e.g., `gemini-4-hydrogen`) hits quota exhaustion (`429 RESOURCE_EXHAUSTED`),
  * high demand (`503 UNAVAILABLE`), timeout, or `404 NOT_FOUND`, this router immediately

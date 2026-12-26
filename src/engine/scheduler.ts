@@ -89,24 +89,36 @@ export function selectMode1RoundQueue(
   progressMap: Record<string, KanjiProgress>,
   roundCount: number,
   nowMs: number = Date.now(),
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  livingFocusChars?: Iterable<string>
 ): KanjiEntry[] {
   const count = Math.min(roundCount, stageKanji.length);
+  const focusSet = livingFocusChars ? new Set(livingFocusChars) : null;
   const seenList: Array<{ kanji: KanjiEntry; priority: number }> = [];
-  const unseenList: KanjiEntry[] = [];
+  const unseenFocusList: KanjiEntry[] = [];
+  const unseenOtherList: KanjiEntry[] = [];
 
   for (const k of stageKanji) {
     const p = progressMap[k.char];
+    const inFocus = Boolean(focusSet?.has(k.char));
     if (p && p.seenCount > 0) {
       const jitter = (rng() - 0.5) * 4;
-      seenList.push({ kanji: k, priority: computeAdaptivePriority(p, nowMs) + jitter });
+      const focusBoost = inFocus ? 22 : 0;
+      seenList.push({
+        kanji: k,
+        priority: computeAdaptivePriority(p, nowMs) + focusBoost + jitter,
+      });
+    } else if (inFocus) {
+      unseenFocusList.push(k);
     } else {
-      unseenList.push(k);
+      unseenOtherList.push(k);
     }
   }
 
+  const unseenList = [...shuffleArray(unseenFocusList, rng), ...shuffleArray(unseenOtherList, rng)];
+
   if (seenList.length === 0) {
-    return shuffleArray(unseenList, rng).slice(0, count);
+    return unseenList.slice(0, count);
   }
 
   seenList.sort((a, b) => b.priority - a.priority);
@@ -117,8 +129,7 @@ export function selectMode1RoundQueue(
   const remainingFill = count - actualNew - actualReview;
 
   const pickedReviews = seenList.slice(0, actualReview).map((x) => x.kanji);
-  const shuffledUnseen = shuffleArray(unseenList, rng);
-  const pickedNew = shuffledUnseen.slice(0, actualNew + remainingFill);
+  const pickedNew = unseenList.slice(0, actualNew + remainingFill);
 
   return shuffleArray([...pickedReviews, ...pickedNew], rng);
 }

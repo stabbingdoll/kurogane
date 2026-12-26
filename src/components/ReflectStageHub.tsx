@@ -21,6 +21,7 @@ import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../data/
 import { LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
 import { evaluateLiveKanjiAura2 } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCE_ORDER } from '../engine/auraEssencePrototype';
+import { getLivingOverviewStats } from '../engine/livingBridge';
 import { careerStatus } from '../engine/masteryCareer';
 import { getEligibleMode25Memories } from '../engine/mode2SmartEngine';
 import { getStrugglingKanji } from '../engine/scheduler';
@@ -42,6 +43,8 @@ export interface ReflectStageHubProps {
   onSelectStage: (stage: StageNumber) => void;
   onStartMode: (stage: StageNumber, mode: GameMode, roundCount: number) => void;
   onOpenMode2Workspace: (initialTab: Mode2WorkspaceTab) => void;
+  onOpenFieldArchive?: () => void;
+  onOpenLiving?: () => void;
   onStartSpecialized: () => void;
   onOpenCodex: (focusChar?: string | null, initialTab?: 'kanji' | 'lexicon', stageFilter?: StageNumber | 0) => void;
   onOpenAuraShowcase: () => void;
@@ -79,6 +82,8 @@ export function ReflectStageHub({
   onSelectStage,
   onStartMode,
   onOpenMode2Workspace,
+  onOpenFieldArchive,
+  onOpenLiving,
   onStartSpecialized,
   onOpenCodex,
   onOpenAuraShowcase,
@@ -135,6 +140,7 @@ export function ReflectStageHub({
     () => Object.values(save.mode2WordMemory ?? {}).filter((m) => m.correctCount > 0).length,
     [save.mode2WordMemory]
   );
+  const livingStats = useMemo(() => getLivingOverviewStats(save), [save]);
 
   const globalStats = useMemo(() => {
     let seen = 0;
@@ -223,7 +229,7 @@ export function ReflectStageHub({
   return (
     <div
       data-testid="reflect-stage-hub"
-      className="relative min-h-screen text-[#f4f0ff] pb-14 selection:bg-[#9465ff]/35"
+      className="relative min-h-screen text-[#f4f0ff] pb-24 selection:bg-[#9465ff]/35"
     >
       {/* Floating Reflect Glass Header */}
       <header className="sticky top-0 z-30 bg-[#030014]/60 backdrop-blur-xl">
@@ -352,6 +358,28 @@ export function ReflectStageHub({
               <Layers className="w-3.5 h-3.5 text-[#ba9cff]" />
               <span>Play Story Context</span>
             </button>
+            {onOpenFieldArchive && (
+              <button
+                type="button"
+                data-testid="reflect-hero-field-archive-btn"
+                onClick={onOpenFieldArchive}
+                className="reflect-btn-secondary px-5 py-2.5 text-sm font-medium inline-flex items-center gap-2 cursor-pointer border-[#f59e0b]/40 text-[#fef3c7] hover:bg-[#f59e0b]/16"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#f59e0b]" />
+                <span>Field Archive 採</span>
+              </button>
+            )}
+            {onOpenLiving && (
+              <button
+                type="button"
+                data-testid="reflect-hero-living-btn"
+                onClick={onOpenLiving}
+                className="reflect-btn-secondary px-5 py-2.5 text-sm font-medium inline-flex items-center gap-2 cursor-pointer border-[#34d399]/40 text-[#d1fae5] hover:bg-[#34d399]/16"
+              >
+                <Compass className="w-3.5 h-3.5 text-[#34d399]" />
+                <span>Living Japanese</span>
+              </button>
+            )}
           </div>
 
           <p className="text-xs text-[#efedfd]/50">
@@ -785,6 +813,56 @@ export function ReflectStageHub({
                       <span>Enter Fude Dojo</span>
                     </button>
                   </div>
+
+                  {/* Card 6: Living Japanese Studio 「生きた日本語」 */}
+                  {onOpenFieldArchive && (
+              <button
+                type="button"
+                data-testid="reflect-hero-field-archive-btn"
+                onClick={onOpenFieldArchive}
+                className="reflect-btn-secondary px-5 py-2.5 text-sm font-medium inline-flex items-center gap-2 cursor-pointer border-[#f59e0b]/40 text-[#fef3c7] hover:bg-[#f59e0b]/16"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#f59e0b]" />
+                <span>Field Archive 採</span>
+              </button>
+            )}
+            {onOpenLiving && (
+                    <div
+                      data-testid="reflect-living-card"
+                      className="reflect-card p-4 border-[#34d399]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold text-[#a7f3d0] inline-flex items-center gap-1.5">
+                            <Compass className="w-3.5 h-3.5 text-[#34d399]" /> Living Japanese 「生きた日本語」
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#34d399]/15 border border-[#34d399]/35 text-[9.5px] font-mono text-[#6ee7b7] tabular-nums">
+                            {livingStats.routesCompleted}/{livingStats.totalRoutes} routes
+                          </span>
+                          {livingStats.dueReturns > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#f59e0b]/15 border border-[#f59e0b]/35 text-[9.5px] font-mono text-[#fde68a] tabular-nums">
+                              {livingStats.dueReturns} recall due
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#efedfd]/70 mt-1 leading-relaxed">
+                          Real-world conversation routes, Grammar Studio, and i+1 immersion feed synced with your kanji stability.{' '}
+                          <span className="font-mono text-[#a7f3d0] tabular-nums">
+                            {livingStats.immersionRead}/{livingStats.immersionTotal} i+1 read · {livingStats.independentSteps} unaided
+                          </span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="enter-living-card-btn"
+                        onClick={onOpenLiving}
+                        className="reflect-btn-secondary shrink-0 py-2.5 px-4 text-xs font-semibold text-[#a7f3d0] border-[#34d399]/45 hover:bg-[#34d399]/18 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Compass className="w-3.5 h-3.5" />
+                        <span>Open Living Studio</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* RIGHT RAIL: Mastery Rank + Interactive Stage I–V Matrix + Counters */}

@@ -19,7 +19,7 @@ export interface KanjiStructuralProfile {
 
 /**
  * Curated visual-twin & phonetic-series clusters.
- * Used by Ai.ri to spot live-board visual traps (視覚的トラップ) and distinguish
+ * Used by AI.RI to spot live-board visual traps (視覚的トラップ) and distinguish
  * look-alike kanji by radical/silhouette without ever spoiling the answer.
  */
 export const CONFUSABLE_TWIN_CLUSTERS: ReadonlyArray<readonly string[]> = [

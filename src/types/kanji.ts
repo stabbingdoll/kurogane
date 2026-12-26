@@ -142,7 +142,7 @@ export interface Mode1HiraganaTarget {
   hiragana: string;
   /** Canonical normalized key used for mastery tracking */
   canonicalKey: string;
-  /** Classification for post-lock reveals, Ai.ri coaching & optional Kun/On badge toggle */
+  /** Classification for post-lock reveals, AI.RI coaching & optional Kun/On badge toggle */
   kind: HiraganaTargetKind;
   /** For kun'yomi with okurigana (e.g. "あ.がる"), keeps dot notation for breakdown display */
   annotatedReading?: string;
@@ -460,6 +460,10 @@ export interface KanjiProgress {
   writingBestAccuracy?: number;
   writingMistakeCount?: number;
   writingLastAt?: number;
+  /** v11 Living Japanese conversational production & aid-free immersion sync */
+  livingRoutesCompleted?: number;
+  livingImmersionReads?: number;
+  livingVocabIndependent?: number;
 }
 
 export type Mode2HintLockState = 'unlocked_free' | 'graduated_locked' | 'reenabled_after_miss';
@@ -581,6 +585,21 @@ export interface AiriKanjiEncounterRecord {
   skipCount: number;
 }
 
+export interface AiriLivingMemorySummary {
+  sessionsCompleted: number;
+  routesCompleted: number;
+  immersionReads: number;
+  lastPracticedAt: number;
+  recentRoutes: Array<{
+    routeId: string;
+    title: string;
+    step: string;
+    outcome: string;
+    at: number;
+  }>;
+  topWeaknessTag?: string;
+}
+
 export interface AiriMemoryProfile {
   preferredOutfit: AiriOutfitId;
   totalHintsGiven: number;
@@ -593,6 +612,7 @@ export interface AiriMemoryProfile {
   lastGreetingAt: number;
   behaviorProfile?: AiriUserBehaviorProfile;
   kanjiEncounters?: Record<string, AiriKanjiEncounterRecord>;
+  livingSummary?: AiriLivingMemorySummary;
 }
 
 export interface SessionRecord {
@@ -608,7 +628,7 @@ export interface SessionRecord {
   lostCount?: number;
   grade?: string;
   avgMisses?: number;
-  /** v5 Project Ai.ri rich session telemetry & saved debrief */
+  /** v5 Project AI.RI rich session telemetry & saved debrief */
   durationSec?: number;
   hintsUsed?: number;
   fastSlips?: number;
@@ -627,16 +647,20 @@ export interface SavedAiriNote {
   id: string;
   char: string;
   meaning: string;
-  kind: 'deep_hint' | 'ask_reply';
+  kind: 'deep_hint' | 'ask_reply' | 'living_note';
   jpLead: string;
   text: string;
   questionAsked?: string;
   modelLabel?: string;
+  routeId?: string;
+  sourceLabel?: string;
   savedAt: number;
 }
 
 export interface PlayerSaveData {
   living?: import('../engine/livingJapanese').LivingRecord;
+  /** Personal Field Archive (言葉の採集) collected words, kanji & FSRS review state */
+  fieldArchive?: import('../engine/fieldArchiveEngine').FieldArchiveRecord;
   /** Versioned independently of the existing portable save envelope. */
   career?: import('../engine/masteryCareer').Career;
   version: number;
@@ -652,13 +676,13 @@ export interface PlayerSaveData {
   roundCounter: number;
   /** v4 Per-word Mode 2 & Mode 2.5 memory & adaptive free-hint states */
   mode2WordMemory?: Record<string, Mode2WordMemory>;
-  /** v5 Persistent Ai.ri cross-session memory, outfit & player telemetry profile */
+  /** v5 Persistent AI.RI cross-session memory, outfit & player telemetry profile */
   airiMemory?: AiriMemoryProfile;
   /** v6 Iron Crucible Survival Lives Mode earned badges & stats */
   crucibleBadges?: string[];
   survivalRuns?: number;
   survivalClears?: number;
-  /** v7 Player-bookmarked standout Gemini Deep Hints & Ask-Ai.ri replies reviewable in Codex */
+  /** v7 Player-bookmarked standout Gemini Deep Hints & Ask-AI.RI replies reviewable in Codex */
   savedAiriNotes?: SavedAiriNote[];
 }
 

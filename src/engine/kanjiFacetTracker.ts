@@ -11,6 +11,7 @@ import {
   Mode1QuestionPromptType,
 } from '../types/kanji';
 import { cleanReading, katakanaToHiragana, readingStem } from '../utils/japanese';
+import { classifyMeaningPos, POS_TAG_META } from './airi/airiTacticalEconomy';
 
 export type KanjiFacetStatus =
   | 'unseen'
@@ -64,7 +65,7 @@ export interface KanjiFacetProfile {
   recommendedTrack: Mode1QuestionPromptType;
   /** Concise UI badge (e.g., "1/3 かな · Missing 「すい」") */
   summaryBadge: string;
-  /** Detailed human-readable explanation for Codex Dossier & Ai.ri context */
+  /** Detailed human-readable explanation for Codex Dossier & AI.RI context */
   detailNote: string;
 }
 
@@ -82,7 +83,7 @@ function isCleanHiragana(str: string): boolean {
 
 /**
  * Finds the best real Japanese lexicon word matching a specific reading of a kanji
- * so post-lock reveals & Ai.ri hints show authentic context instead of bare labels.
+ * so post-lock reveals & AI.RI hints show authentic context instead of bare labels.
  */
 function findMatchingWordForReading(
   kanji: KanjiEntry,
@@ -351,7 +352,8 @@ export function evaluateKanjiFacetProfile(
   const knownOn = knownReadingTargets.filter((t) => t.kind === 'on').map((t) => t.hiragana);
   const missingOn = missingReadingTargets.filter((t) => t.kind === 'on').map((t) => t.hiragana);
 
-  const typedWordsCount = progress?.typedWordIds?.length ?? 0;
+  const typedWordsCount =
+    (progress?.typedWordIds?.length ?? 0) + (progress?.livingVocabIndependent ?? 0);
   const masteredHiraganaWords = progress?.masteredHiraganaWords ?? [];
   const hasAnyReadingOrWordKnowledge =
     knownReadings.length > 0 || typedWordsCount > 0 || masteredHiraganaWords.length > 0;
@@ -378,6 +380,8 @@ export function evaluateKanjiFacetProfile(
     (progress?.seenCount ?? 0) > 0 ||
     (progress?.readingSeenCount ?? 0) > 0 ||
     (progress?.mode2Attempts ?? 0) > 0 ||
+    (progress?.livingRoutesCompleted ?? 0) > 0 ||
+    (progress?.livingImmersionReads ?? 0) > 0 ||
     hasAnyReadingOrWordKnowledge ||
     hasAnyMeaningKnowledge;
 
@@ -1107,10 +1111,405 @@ export function buildPhoneticShapeClue(
   return shape;
 }
 
+export type TargetFormCategory =
+  | 'multi_kanji_compound'
+  | 'mixed_compound_word'
+  | 'standalone_kun_reading'
+  | 'compound_on_reading';
+
+export type TargetCommonalityTier =
+  | 'everyday_common'
+  | 'standard_situational'
+  | 'less_common_narrow';
+
+export interface KanjiTargetUsageProfile {
+  target: string;
+  formCategory: TargetFormCategory;
+  /** Human-readable form label (e.g., "2-kanji compound noun", "standalone non-compound verb", "bound compound reading (on'yomi)") */
+  formSummary: string;
+  commonalityTier: TargetCommonalityTier;
+  commonalityScore: number;
+  /** Plain-language frequency summary (e.g., "very common in everyday speech", "less common than the primary reading") */
+  commonalityLabel: string;
+  /** Grammatical classification (e.g., "Noun (place / district)", "Verb (action)", "Adjective (quality)") */
+  wordClassLabel: string;
+  /** Number of verified lexicon words for this kanji using this reading/sense */
+  matchingCompoundCount: number;
+  /** Partner kanji context for compound words (e.g., `pairs 「町」 with 「下」 ("below / lower")`) */
+  partnerBreakdown?: string;
+  /** What an average Japanese speaker actually uses this side of the kanji for */
+  averageSpeakerNote: string;
+  /** Comparison against already-locked tile(s) when present */
+  relativeToLockedNote?: string;
+}
+
+const PLACE_GLOSS_RE =
+  /\b(town|downtown|city|district|street|road|station|village|ward|block|quarter|park|shop|store|room|hall|house|building|school|market|bridge|port|harbor|bay|island|mountain|river|valley|forest|field|garden|shrine|temple|gate|exit|entrance|neighborhood|area|zone|region|capital|prefecture)\b/i;
+const PERSON_GLOSS_RE =
+  /\b(person|people|man|woman|child|friend|teacher|student|doctor|worker|chief|leader|king|master|guest|customer|clerk|neighbor|family|parent|mother|father|brother|sister|citizen|resident|speaker|author|player|member)\b/i;
+const TIME_GLOSS_RE =
+  /\b(time|hour|day|night|morning|evening|week|month|year|season|spring|summer|autumn|winter|century|era|moment|future|past|today|tomorrow|yesterday|schedule|period)\b/i;
+
+function refineWordClassLabel(
+  meaningGloss: string,
+  kanji: KanjiEntry,
+  kind?: HiraganaTargetKind,
+  annotatedReading?: string
+): string {
+  const pos = classifyMeaningPos(meaningGloss, kanji);
+  if (kind === 'kun' && annotatedReading?.includes('.')) {
+    const clean = normalizeKanaTile(annotatedReading);
+    if (clean.endsWith('い')) return 'i-Adjective · quality / state';
+    if (/[うくぐすつぬぶむる]$/.test(clean)) return 'Action Verb · standalone Japanese';
+  }
+  if (pos === 'Noun') {
+    if (PLACE_GLOSS_RE.test(meaningGloss)) return 'Noun · place / area';
+    if (PERSON_GLOSS_RE.test(meaningGloss)) return 'Noun · person / role';
+    if (TIME_GLOSS_RE.test(meaningGloss)) return 'Noun · time / span';
+    return 'Noun · concrete term';
+  }
+  return POS_TAG_META[pos].shortLabel.replace(' (', ' · ').replace(/\)$/, '');
+}
+
+function describeDomainContext(domain?: LexiconEntry['domain'], category?: string): string {
+  switch (domain) {
+    case 'daily':
+      return 'everyday conversation, neighborhood signs, and daily routines';
+    case 'anime':
+      return 'spoken dialogue, stories, and modern casual conversation';
+    case 'shinto':
+      return 'traditional Japanese culture, shrines, history, and formal literature';
+    default: {
+      const cat = (category || 'daily Japanese').toLowerCase();
+      return `${cat} contexts and standard spoken Japanese`;
+    }
+  }
+}
+
+function scoreHiraganaTargetCommonality(
+  kanji: KanjiEntry,
+  target: Mode1HiraganaTarget,
+  lexicon: LexiconEntry[]
+): {
+  score: number;
+  tier: TargetCommonalityTier;
+  matchedLex?: LexiconEntry;
+  compoundCount: number;
+} {
+  const hira = target.hiragana;
+  const stem = target.annotatedReading ? normalizeKanaTile(readingStem(target.annotatedReading)) : '';
+
+  const matchedLex =
+    (target.nativeWord
+      ? lexicon.find((w) => w.word === target.nativeWord)
+      : undefined) ??
+    lexicon.find((w) => normalizeKanaTile(w.reading) === hira);
+
+  const matchingCompounds = lexicon.filter((w) => {
+    if (w.word.length < 2) return false;
+    const wRead = normalizeKanaTile(w.reading);
+    return wRead === hira || wRead.includes(hira) || (stem.length >= 2 && wRead.includes(stem));
+  });
+
+  const inCuratedExamples = kanji.examples.some(
+    (ex) =>
+      normalizeKanaTile(ex.reading) === hira ||
+      (target.nativeWord && ex.word === target.nativeWord) ||
+      normalizeKanaTile(ex.targetPronunciation) === hira
+  );
+
+  let score = 46;
+  if (inCuratedExamples) score += 26;
+  if (matchedLex?.domain === 'daily') score += 22;
+  else if (matchedLex?.domain === 'anime') score += 14;
+  else if (matchedLex?.domain === 'shinto') score += 6;
+
+  if (target.kind === 'kun') {
+    const kunIdx = kanji.kun.findIndex((k) => normalizeKanaTile(k) === hira);
+    if (kunIdx === 0) score += 24;
+    else if (kunIdx === 1) score += 8;
+    else if (kunIdx >= 2) score -= 12;
+  } else if (target.kind === 'on') {
+    const onIdx = kanji.on.findIndex((o) => normalizeKanaTile(o) === hira);
+    if (onIdx === 0) score += 18;
+    else if (onIdx >= 2) score -= 10;
+    if (matchingCompounds.length >= 5) score += 16;
+    else if (matchingCompounds.length >= 2) score += 8;
+    else if (matchingCompounds.length === 0) score -= 14;
+  } else if (target.kind === 'word') {
+    const nativeLen = target.nativeWord?.length ?? 2;
+    if (nativeLen === 2) score += 14;
+    else if (nativeLen >= 4) score -= 8;
+    if (kanji.freqRank <= 600) score += 10;
+  }
+
+  if (kanji.jlpt === 'N5' || kanji.jlpt === 'N4') score += 6;
+  else if (kanji.jlpt === 'N1') score -= 8;
+
+  score = Math.max(10, Math.min(100, score));
+  const tier: TargetCommonalityTier =
+    score >= 74
+      ? 'everyday_common'
+      : score >= 52
+        ? 'standard_situational'
+        : 'less_common_narrow';
+
+  return { score, tier, matchedLex, compoundCount: matchingCompounds.length };
+}
+
+function buildPartnerKanjiBreakdown(
+  nativeWord: string,
+  targetKanji: KanjiEntry,
+  hasLeak?: (text: string) => boolean
+): string | undefined {
+  const otherKanji = Array.from(nativeWord).filter(
+    (ch) => ch !== targetKanji.char && /[\u4e00-\u9faf\u3400-\u4dbf]/.test(ch)
+  );
+  if (otherKanji.length === 0) return undefined;
+
+  const partnerNotes: string[] = [];
+  for (const ch of otherKanji.slice(0, 2)) {
+    const info = getKanjiByChar(ch);
+    if (info) {
+      const piece = `「${ch}」 ("${info.meaning}")`;
+      if (!hasLeak || !hasLeak(piece)) {
+        partnerNotes.push(piece);
+      }
+    }
+  }
+  if (partnerNotes.length === 0) return undefined;
+  return `pairs 「${targetKanji.char}」 with ${partnerNotes.join(' + ')}`;
+}
+
+/**
+ * Produces a rich, learner-first usage & classification profile for any Hiragana board target
+ * (compound vs. non-compound, commonality vs. locked answer, POS, and average Japanese speaker usage).
+ */
+export function analyzeHiraganaTargetUsage(params: {
+  kanji: KanjiEntry;
+  target: Mode1HiraganaTarget;
+  lockedTargets?: string[];
+  metaMap?: Record<string, Mode1HiraganaTarget>;
+  hasLeak?: (text: string) => boolean;
+}): KanjiTargetUsageProfile {
+  const { kanji, target, lockedTargets = [], metaMap = {}, hasLeak } = params;
+  const lexicon = getLexiconForKanji(kanji.char);
+  const cleanGloss = cleanGlossForHint(target.meaningGloss, kanji.meaning);
+  const wordClassLabel = refineWordClassLabel(
+    cleanGloss,
+    kanji,
+    target.kind,
+    target.annotatedReading
+  );
+  const { score, tier, matchedLex, compoundCount } = scoreHiraganaTargetCommonality(
+    kanji,
+    target,
+    lexicon
+  );
+
+  let formCategory: TargetFormCategory = 'standalone_kun_reading';
+  let formSummary = 'standalone non-compound reading';
+  let partnerBreakdown: string | undefined;
+
+  if (target.kind === 'word') {
+    const native = target.nativeWord ?? '';
+    const kanjiCount = Array.from(native).filter((c) => /[\u4e00-\u9faf\u3400-\u4dbf]/.test(c)).length;
+    if (kanjiCount >= 2 && kanjiCount === native.length) {
+      formCategory = 'multi_kanji_compound';
+      formSummary = `${kanjiCount}-kanji compound word (熟語)`;
+    } else {
+      formCategory = 'mixed_compound_word';
+      formSummary = 'compound Japanese word';
+    }
+    if (native) {
+      partnerBreakdown = buildPartnerKanjiBreakdown(native, kanji, hasLeak);
+    }
+  } else if (target.kind === 'on') {
+    formCategory = 'compound_on_reading';
+    formSummary = "compound reading (on'yomi, normally paired inside compounds rather than spoken alone)";
+  } else {
+    formCategory = 'standalone_kun_reading';
+    const isOkuri = Boolean(target.annotatedReading?.includes('.'));
+    formSummary = isOkuri
+      ? "non-compound native reading (kun'yomi word with okurigana)"
+      : "standalone non-compound native reading (kun'yomi)";
+  }
+
+  const commonalityLabel =
+    tier === 'everyday_common'
+      ? 'very common in everyday Japanese'
+      : tier === 'standard_situational'
+        ? 'familiar standard Japanese used in specific contexts'
+        : 'less common and narrower in daily speech than the core reading';
+
+  const domainCtx = describeDomainContext(matchedLex?.domain, kanji.category);
+  let averageSpeakerNote = '';
+  if (formCategory === 'multi_kanji_compound' || formCategory === 'mixed_compound_word') {
+    averageSpeakerNote =
+      tier === 'everyday_common'
+        ? `An average Japanese speaker recognizes and uses this compound immediately in ${domainCtx} when talking about "${cleanGloss}".`
+        : tier === 'standard_situational'
+          ? `An average Japanese speaker knows this compound well and reaches for it in ${domainCtx} specifically to express "${cleanGloss}".`
+          : `An average Japanese speaker understands this compound, though it appears more selectively in ${domainCtx} for "${cleanGloss}".`;
+  } else if (formCategory === 'compound_on_reading') {
+    const countPhrase =
+      compoundCount >= 4
+        ? `across ${compoundCount} compounds`
+        : compoundCount >= 1
+          ? `inside a smaller set of compounds`
+          : 'in specialized compounds';
+    const exSafe =
+      target.exampleWord &&
+      target.exampleEnglish &&
+      (!hasLeak || !hasLeak(`「${target.exampleWord}」 ("${target.exampleEnglish}")`))
+        ? ` such as 「${target.exampleWord}」 ("${target.exampleEnglish}")`
+        : '';
+    averageSpeakerNote =
+      tier === 'everyday_common'
+        ? `Instead of saying it alone, an average Japanese speaker uses this side of 「${kanji.char}」 ${countPhrase}${exSafe} whenever building compact two-kanji words.`
+        : `An average Japanese speaker rarely says this reading standalone; it surfaces ${countPhrase}${exSafe} mostly in more formal or specific compound vocabulary.`;
+  } else {
+    averageSpeakerNote =
+      tier === 'everyday_common'
+        ? `This is the direct everyday native word an average Japanese speaker says aloud in ${domainCtx} for "${cleanGloss}".`
+        : tier === 'standard_situational'
+          ? `An average Japanese speaker uses this standalone native reading for "${cleanGloss}" in ${domainCtx}, rather than inside Sino-Japanese compounds.`
+          : `This is a less-used non-compound native reading; an average Japanese speaker uses it only in narrower expressions for "${cleanGloss}", reaching for compounds more often.`;
+  }
+
+  let relativeToLockedNote: string | undefined;
+  if (lockedTargets.length > 0) {
+    const lockedFirst = lockedTargets[0];
+    const lockedMeta = metaMap[lockedFirst];
+    if (lockedMeta) {
+      const lockedScore = scoreHiraganaTargetCommonality(kanji, lockedMeta, lexicon).score;
+      const lockedIsCompound = lockedMeta.kind === 'word' || lockedMeta.kind === 'on';
+      const targetIsCompound = target.kind === 'word' || target.kind === 'on';
+      const delta = score - lockedScore;
+
+      if (lockedIsCompound && !targetIsCompound) {
+        relativeToLockedNote =
+          delta >= -8
+            ? `Unlike the compound 「${lockedFirst}」 you locked, this remaining answer is a standalone non-compound reading.`
+            : `Unlike 「${lockedFirst}」, this remaining answer is a less commonly used non-compound native reading.`;
+      } else if (!lockedIsCompound && targetIsCompound) {
+        relativeToLockedNote =
+          delta >= -5
+            ? `Unlike the standalone reading 「${lockedFirst}」 you locked, this remaining one comes from compounds and is widely heard in daily Japanese.`
+            : `Unlike the everyday standalone 「${lockedFirst}」 you locked, this remaining compound side is used more selectively.`;
+      } else if (delta >= 8) {
+        relativeToLockedNote = `Compared with 「${lockedFirst}」, this remaining one is actually even more common in everyday speech.`;
+      } else if (delta <= -10) {
+        relativeToLockedNote = `Compared with 「${lockedFirst}」, this remaining one is less frequently used in casual talk.`;
+      } else {
+        relativeToLockedNote = `It sits at roughly the same everyday familiarity level as 「${lockedFirst}」, covering a different angle of 「${kanji.char}」.`;
+      }
+    }
+  }
+
+  return {
+    target: target.hiragana,
+    formCategory,
+    formSummary,
+    commonalityTier: tier,
+    commonalityScore: score,
+    commonalityLabel,
+    wordClassLabel,
+    matchingCompoundCount: compoundCount,
+    partnerBreakdown,
+    averageSpeakerNote,
+    relativeToLockedNote,
+  };
+}
+
+/**
+ * Produces a spoiler-safe usage & classification profile for a remaining ENGLISH meaning
+ * on Mode 1 English boards (teaches compound vs. standalone reading, commonality vs. locked sense,
+ * POS classification, and what an average Japanese speaker uses that side of the kanji for).
+ */
+export function buildEnglishRemainingUsageNote(params: {
+  kanji: KanjiEntry;
+  focusMeaning: string;
+  lockedMeanings?: string[];
+  hasLeak?: (text: string) => boolean;
+}): {
+  wordClassLabel: string;
+  formSummary: string;
+  commonalityLabel: string;
+  summarySentence: string;
+} {
+  const { kanji, focusMeaning, lockedMeanings = [], hasLeak } = params;
+  const lexicon = getLexiconForKanji(kanji.char);
+  const wordClassLabel = refineWordClassLabel(focusMeaning, kanji);
+  const lowerFocus = focusMeaning.toLowerCase().trim();
+  const focusWords = lowerFocus.split(/[^a-z]+/).filter((w) => w.length >= 3);
+
+  const matchingExamples = kanji.examples.filter((ex) =>
+    focusWords.some((tok) => ex.english.toLowerCase().includes(tok))
+  );
+  const matchingLex = lexicon.filter((w) =>
+    focusWords.some((tok) => w.meaning.toLowerCase().includes(tok))
+  );
+
+  const hasCompoundEvidence =
+    matchingExamples.some((ex) => ex.word.length >= 2) ||
+    matchingLex.some((w) => w.word.length >= 2);
+  const hasStandaloneEvidence =
+    matchingLex.some((w) => w.word === kanji.char || (w.word.includes(kanji.char) && /^[\u4e00-\u9faf][ぁ-ん]+$/.test(w.word))) ||
+    kanji.kun.length > 0;
+
+  const isPrimaryMeaning =
+    kanji.meaning.toLowerCase().trim() === lowerFocus ||
+    kanji.allMeanings[0]?.toLowerCase().trim() === lowerFocus;
+
+  const dailyMatches = matchingLex.filter((w) => w.domain === 'daily').length;
+  const totalMatches = matchingLex.length + matchingExamples.length;
+
+  let formSummary = 'both standalone words and compounds';
+  if (hasCompoundEvidence && (!hasStandaloneEvidence || !isPrimaryMeaning)) {
+    formSummary = 'compound words (熟語) more than standalone speech';
+  } else if (hasStandaloneEvidence && !hasCompoundEvidence) {
+    formSummary = 'standalone non-compound native words';
+  }
+
+  let commonalityLabel = 'common in everyday Japanese';
+  if (isPrimaryMeaning || dailyMatches >= 2 || totalMatches >= 4) {
+    commonalityLabel = 'very common in everyday Japanese';
+  } else if (totalMatches >= 1) {
+    commonalityLabel = 'familiar in standard compounds, though narrower than the core sense';
+  } else {
+    commonalityLabel = 'a secondary / less common side of this kanji compared with its main everyday sense';
+  }
+
+  const lockedCompare =
+    lockedMeanings.length > 0
+      ? isPrimaryMeaning
+        ? `Compared with "${lockedMeanings[0]}", this is actually the main everyday side of 「${kanji.char}」.`
+        : totalMatches >= 2
+          ? `Compared with "${lockedMeanings[0]}", an average Japanese speaker still meets this sense regularly inside ${formSummary}.`
+          : `Compared with "${lockedMeanings[0]}", this is a less-used side of 「${kanji.char}」 that appears mainly in ${formSummary}.`
+      : `An average Japanese speaker uses this side of 「${kanji.char}」 mainly through ${formSummary}.`;
+
+  const domainCtx = describeDomainContext(matchingLex[0]?.domain, kanji.category);
+  const rawSummary = `Classification: ${wordClassLabel} (${commonalityLabel}). ${lockedCompare} In daily life, native speakers reach for this side in ${domainCtx}.`;
+  const safeSummary =
+    hasLeak && hasLeak(rawSummary)
+      ? `Classification: ${wordClassLabel} (${commonalityLabel}). Native speakers encounter this side of 「${kanji.char}」 mostly through ${formSummary}.`
+      : rawSummary;
+
+  return {
+    wordClassLabel,
+    formSummary,
+    commonalityLabel,
+    summarySentence: safeSummary,
+  };
+}
+
 /**
  * Builds a comprehensive, human-centered Broad Understanding Hook for a Hiragana board:
  * explains what the kanji means overall, acknowledges what version(s) the user already knows/locked,
- * and gives a distinct conceptual hook for EACH remaining missing hiragana target!
+ * and teaches compound vs. non-compound status, commonality vs. locked tile, word class (POS),
+ * and what an average Japanese speaker actually uses each remaining version for!
  * Supports `passIndex >= 1` for a distinct length/row/register breakdown so repeat clicks never copy Pass 0!
  */
 export function buildBroadHiraganaHook(params: {
@@ -1144,15 +1543,14 @@ export function buildBroadHiraganaHook(params: {
   if (passIndex >= 1) {
     const breakdowns = remainingTargets.slice(0, 3).map((t, idx) => {
       const m = metaMap[t];
-      const kindLabel =
-        m?.kind === 'word'
-          ? 'full vocab word'
-          : m?.kind === 'kun'
-            ? "native kun'yomi"
-            : "compound on'yomi";
+      const profile = m
+        ? analyzeHiraganaTargetUsage({ kanji, target: m, lockedTargets, metaMap, hasLeak })
+        : null;
       const rowLabel = classifyKanaRow(t[0] ?? '');
       const slot = remainingTargets.length > 1 ? `Target #${idx + 1}: ` : '';
-      return `${slot}${t.length} hiragana · ${kindLabel} · opens in ${rowLabel}`;
+      const formTag = profile ? `${profile.formSummary} · ${profile.wordClassLabel}` : `${t.length} hiragana`;
+      const partnerPart = profile?.partnerBreakdown ? ` (${profile.partnerBreakdown})` : '';
+      return `${slot}${t.length} hiragana · ${formTag}${partnerPart} · opens in ${rowLabel}`;
     });
     const combined = `Reading anatomy for 「${kanji.char}」 (${meaningsPreview}): ${breakdowns.join('; ')}.`;
     if (!hasLeak || !hasLeak(combined)) return combined;
@@ -1175,37 +1573,61 @@ export function buildBroadHiraganaHook(params: {
     parts.push(`「${kanji.char}」 carries the meaning: ${meaningsPreview}.`);
   }
 
-  const describeRole = (t: string): string => {
+  const describeRichTarget = (t: string, compact: boolean): string => {
     const m = metaMap[t];
     const g = cleanGlossForHint(m?.meaningGloss, kanji.meaning);
     const len = t.length;
     if (!m) return `a ${len}-hiragana reading tied to "${kanji.meaning}"`;
-    if (m.kind === 'word') {
-      return `a ${len}-hiragana Japanese word meaning "${g}"`;
+
+    const profile = analyzeHiraganaTargetUsage({
+      kanji,
+      target: m,
+      lockedTargets,
+      metaMap,
+      hasLeak,
+    });
+
+    if (compact) {
+      const partnerPart = profile.partnerBreakdown ? `, ${profile.partnerBreakdown}` : '';
+      return `${profile.formSummary} (${profile.wordClassLabel}, ${profile.commonalityLabel}, ${len} hiragana) for "${g}"${partnerPart}`;
     }
-    if (m.kind === 'kun') {
-      const isOkuri = Boolean(m.annotatedReading?.includes('.'));
-      const isAdj = isOkuri && t.endsWith('い');
-      const formLabel = isAdj
-        ? 'native adjective'
-        : isOkuri
-          ? 'native Japanese verb'
-          : 'standalone native Japanese word';
-      return `the ${formLabel} for "${g}" (${len} hiragana)`;
+
+    const segments: string[] = [];
+    const partnerPart = profile.partnerBreakdown ? ` that ${profile.partnerBreakdown}` : '';
+    const senseClause =
+      profile.formCategory === 'compound_on_reading'
+        ? `carrying the core sense "${g}"`
+        : `meaning "${g}"`;
+    segments.push(
+      `The remaining tile is a ${profile.formSummary}${partnerPart} (${profile.wordClassLabel}; ${len} hiragana) ${senseClause}.`
+    );
+    if (profile.relativeToLockedNote) {
+      segments.push(profile.relativeToLockedNote);
+    } else {
+      segments.push(`Usage frequency: ${profile.commonalityLabel}.`);
     }
-    if (m.exampleWord && m.exampleEnglish) {
-      return `the ${len}-hiragana compound sound heard in words like 「${m.exampleWord}」 ("${m.exampleEnglish}")`;
-    }
-    return `the ${len}-hiragana compound reading used when 「${kanji.char}」 joins another kanji`;
+    segments.push(profile.averageSpeakerNote);
+    return segments.join(' ');
   };
 
   if (remainingTargets.length === 1) {
-    parts.push(`For the remaining tile, look for ${describeRole(remainingTargets[0])}.`);
+    parts.push(describeRichTarget(remainingTargets[0], false));
   } else if (remainingTargets.length >= 2) {
     const described = remainingTargets
       .slice(0, 3)
-      .map((t, idx) => `Missing #${idx + 1}: ${describeRole(t)}`);
+      .map((t, idx) => `Missing #${idx + 1}: ${describeRichTarget(t, true)}`);
     parts.push(`Still open on this board: ${described.join('; ')}.`);
+    const firstMeta = metaMap[remainingTargets[0]];
+    if (firstMeta) {
+      const firstProfile = analyzeHiraganaTargetUsage({
+        kanji,
+        target: firstMeta,
+        lockedTargets,
+        metaMap,
+        hasLeak,
+      });
+      parts.push(firstProfile.averageSpeakerNote);
+    }
   }
 
   const combined = parts.join(' ');

@@ -5,7 +5,7 @@ interface LumenIconProps {
 }
 
 /**
- * Custom faceted crystalline prism emblem for Lumen (◆) — Ai.ri's tactical hint currency.
+ * Custom faceted crystalline prism emblem for Lumen (◆) — AI.RI's tactical hint currency.
  * Styled in cool ice-cyan & astral violet so it is unmistakably distinct from gold Mastery XP
  * and blue Score pts at every size.
  */

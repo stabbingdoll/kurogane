@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, History, Sparkles } from 'lucide-react';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from './data/kanjiCatalog';
 import { synthesizeAiriSessionDebrief } from './engine/airiFormula';
@@ -6,8 +6,10 @@ import {
   getMasteryRankProfileByIndex,
   MasteryRankProfile,
 } from './engine/masteryRanks';
-import { LivingJapanese, LivingLaunch } from './components/LivingJapanese';
+import { FieldArchiveLaunch } from './components/FieldArchiveLaunch';
+import { LivingLaunch } from './components/LivingLaunch';
 import { PromotionStudio } from './components/ui/PromotionStudio';
+import { getFieldArchiveFocusKanji } from './engine/fieldArchiveEngine';
 import type { Milestone } from './engine/masteryCareer';
 import { computeMode1SessionGrade } from './engine/mode1SmartEngine';
 import { playSound } from './engine/soundEngine';
@@ -54,36 +56,106 @@ import {
   SavedAiriNote,
   StageNumber,
 } from './types/kanji';
-import { AuraShowcaseModal } from './components/AuraShowcaseModal';
-import { FudeDojoArena } from './components/FudeDojoArena';
-import { KanjiCodexModal } from './components/KanjiCodexModal';
-import { Mode1Arena } from './components/Mode1Arena';
-import { Mode2Arena } from './components/Mode2Arena';
-import { Mode2Workspace, Mode2WorkspaceTab } from './components/Mode2Workspace';
-import { Mode3Arena } from './components/Mode3Arena';
+import type { Mode2WorkspaceTab } from './components/Mode2Workspace';
+import type { RoundSurvivalMeta } from './components/RoundSummary';
 import { ReflectCosmicBackdrop } from './components/ReflectCosmicBackdrop';
-import { ReflectStageHub } from './components/ReflectStageHub';
-import { RoundSummary, type RoundSurvivalMeta } from './components/RoundSummary';
 import { SkinSwitcherBar } from './components/SkinSwitcherBar';
-import { OgProfile1Hub } from './components/skins/OgProfile1Hub';
 import { OgProfile2Hub } from './components/skins/OgProfile2Hub';
-import { OgProfile3Hub } from './components/skins/OgProfile3Hub';
-import { Profile2BlackShader1Hub } from './components/skins/checkpoints/Profile2BlackShader1Hub';
-import { Profile2BlackShader2Hub } from './components/skins/checkpoints/Profile2BlackShader2Hub';
-import { Profile2BlackShader3Hub } from './components/skins/checkpoints/Profile2BlackShader3Hub';
-import { Profile2BlackShader4Hub } from './components/skins/checkpoints/Profile2BlackShader4Hub';
-import { Profile2BlackShader5Hub } from './components/skins/checkpoints/Profile2BlackShader5Hub';
-import { SpecializedLessonArena } from './components/SpecializedLessonArena';
 import { DisplayTweakerToggle } from './components/ui/DisplayTweakerToggle';
 import { VoiceCastToggle } from './components/ui/VoiceCastToggle';
-import { GlobalEffectsEditor } from './components/ui/GlobalEffectsEditor';
 import { LiquidGlassFilterDefs } from './components/ui/LiquidButton';
-import { RankUpCelebrationOverlay } from './components/ui/RankUpCelebrationOverlay';
-import { SessionHistoryModal } from './components/ui/SessionHistoryModal';
+
+// Code-split heavy non-initial arenas, modals, and alternate UI skins via React.lazy
+const FieldArchiveStudio = lazy(() =>
+  import('./components/FieldArchiveStudio').then((m) => ({ default: m.FieldArchiveStudio }))
+);
+const LivingJapanese = lazy(() =>
+  import('./components/LivingJapanese').then((m) => ({ default: m.LivingJapanese }))
+);
+const Mode1Arena = lazy(() =>
+  import('./components/Mode1Arena').then((m) => ({ default: m.Mode1Arena }))
+);
+const Mode2Arena = lazy(() =>
+  import('./components/Mode2Arena').then((m) => ({ default: m.Mode2Arena }))
+);
+const Mode2Workspace = lazy(() =>
+  import('./components/Mode2Workspace').then((m) => ({ default: m.Mode2Workspace }))
+);
+const Mode3Arena = lazy(() =>
+  import('./components/Mode3Arena').then((m) => ({ default: m.Mode3Arena }))
+);
+const FudeDojoArena = lazy(() =>
+  import('./components/FudeDojoArena').then((m) => ({ default: m.FudeDojoArena }))
+);
+const SpecializedLessonArena = lazy(() =>
+  import('./components/SpecializedLessonArena').then((m) => ({ default: m.SpecializedLessonArena }))
+);
+const RoundSummary = lazy(() =>
+  import('./components/RoundSummary').then((m) => ({ default: m.RoundSummary }))
+);
+const KanjiCodexModal = lazy(() =>
+  import('./components/KanjiCodexModal').then((m) => ({ default: m.KanjiCodexModal }))
+);
+const AuraShowcaseModal = lazy(() =>
+  import('./components/AuraShowcaseModal').then((m) => ({ default: m.AuraShowcaseModal }))
+);
+const SessionHistoryModal = lazy(() =>
+  import('./components/ui/SessionHistoryModal').then((m) => ({ default: m.SessionHistoryModal }))
+);
+const RankUpCelebrationOverlay = lazy(() =>
+  import('./components/ui/RankUpCelebrationOverlay').then((m) => ({ default: m.RankUpCelebrationOverlay }))
+);
+const GlobalEffectsEditor = lazy(() =>
+  import('./components/ui/GlobalEffectsEditor').then((m) => ({ default: m.GlobalEffectsEditor }))
+);
+const ReflectStageHub = lazy(() =>
+  import('./components/ReflectStageHub').then((m) => ({ default: m.ReflectStageHub }))
+);
+const OgProfile1Hub = lazy(() =>
+  import('./components/skins/OgProfile1Hub').then((m) => ({ default: m.OgProfile1Hub }))
+);
+const OgProfile3Hub = lazy(() =>
+  import('./components/skins/OgProfile3Hub').then((m) => ({ default: m.OgProfile3Hub }))
+);
+const Profile2BlackShader1Hub = lazy(() =>
+  import('./components/skins/checkpoints/Profile2BlackShader1Hub').then((m) => ({ default: m.Profile2BlackShader1Hub }))
+);
+const Profile2BlackShader2Hub = lazy(() =>
+  import('./components/skins/checkpoints/Profile2BlackShader2Hub').then((m) => ({ default: m.Profile2BlackShader2Hub }))
+);
+const Profile2BlackShader3Hub = lazy(() =>
+  import('./components/skins/checkpoints/Profile2BlackShader3Hub').then((m) => ({ default: m.Profile2BlackShader3Hub }))
+);
+const Profile2BlackShader4Hub = lazy(() =>
+  import('./components/skins/checkpoints/Profile2BlackShader4Hub').then((m) => ({ default: m.Profile2BlackShader4Hub }))
+);
+const Profile2BlackShader5Hub = lazy(() =>
+  import('./components/skins/checkpoints/Profile2BlackShader5Hub').then((m) => ({ default: m.Profile2BlackShader5Hub }))
+);
+
+function StudioSuspenseFallback() {
+  return (
+    <div className="min-h-[60vh] flex items-center justify-center px-6">
+      <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-full bg-[#090c14]/90 border border-white/[0.12] text-xs font-mono text-[#9aa5ba]">
+        <span className="w-2 h-2 rounded-full bg-[#38bdf8] animate-pulse" />
+        <span>Loading Kurogane module...</span>
+      </div>
+    </div>
+  );
+}
 
 type ActiveScreen =
   | { view: 'hub' }
-  | { view: 'living' }
+  | {
+      view: 'field_archive';
+      launchNonce?: number;
+    }
+  | {
+      view: 'living';
+      initialRouteId?: string;
+      initialSnippetId?: string;
+      launchNonce?: number;
+    }
   | { view: 'mode2_workspace'; initialTab: Mode2WorkspaceTab; focusKanjiChar?: string | null }
   | {
       view: 'mode1';
@@ -190,6 +262,14 @@ export default function App() {
     setScreen({ view: 'specialized', queue });
   }, [save.progress]);
 
+  const combinedFocusChars = useMemo(() => {
+    const merged = new Set<string>([
+      ...(save.living?.focus ?? []),
+      ...getFieldArchiveFocusKanji(save),
+    ]);
+    return Array.from(merged);
+  }, [save]);
+
   const startMode = useCallback(
     (
       stage: StageNumber,
@@ -206,7 +286,14 @@ export default function App() {
       setSelectedStage(stage);
 
       if (mode === 'mode1') {
-        const queue = selectMode1RoundQueue(stageKanji, save.progress, roundCount);
+        const queue = selectMode1RoundQueue(
+          stageKanji,
+          save.progress,
+          roundCount,
+          Date.now(),
+          Math.random,
+          combinedFocusChars
+        );
         setScreen({ view: 'mode1', stage, queue, roundCount, initialPhase: mode1InitialPhase });
         return;
       }
@@ -229,7 +316,7 @@ export default function App() {
         setScreen({ view: 'fude_dojo', stage, launchNonce: Date.now() });
       }
     },
-    [save.progress, startSpecializedLesson]
+    [save.progress, combinedFocusChars, startSpecializedLesson]
   );
 
   // Support ?autostart=1 to jump straight into Stage 1 Mode 1 gameplay
@@ -616,7 +703,11 @@ export default function App() {
   };
 
   const activeScreenLabel =
-    screen.view === 'living' ? 'Living Japanese' : screen.view === 'mode1'
+    screen.view === 'field_archive'
+      ? 'Field Archive · 言葉の採集'
+      : screen.view === 'living'
+        ? 'Living Japanese'
+        : screen.view === 'mode1'
       ? `Kanji Forge · ${STAGE_METADATA[screen.stage].shortCode}`
       : screen.view === 'mode2_workspace'
         ? 'Bishoujo Studio · Story & Reverse'
@@ -728,6 +819,7 @@ export default function App() {
       )}
 
       <main className="relative z-10 min-h-screen">
+        <Suspense fallback={<StudioSuspenseFallback />}>
         {screen.view === 'hub' && uiSkin !== 'profile2' && uiSkin !== 'profile2_bs1' && uiSkin !== 'profile1' && (
           <div className="max-w-6xl mx-auto px-4 pt-5">{promotion()}</div>
         )}
@@ -740,6 +832,8 @@ export default function App() {
               onStartMode: startMode,
               onOpenMode2Workspace: (initialTab: Mode2WorkspaceTab) =>
                 setScreen({ view: 'mode2_workspace', initialTab }),
+              onOpenFieldArchive: () => setScreen({ view: 'field_archive', launchNonce: Date.now() }),
+              onOpenLiving: () => setScreen({ view: 'living', launchNonce: Date.now() }),
               onStartSpecialized: startSpecializedLesson,
               onOpenCodex: (
                 focusChar?: string | null,
@@ -764,7 +858,8 @@ export default function App() {
             if (uiSkin === 'reflect') return <ReflectStageHub {...hubProps} />;
             if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} promotion={snapshot => <>
               {promotion(snapshot)}
-              <LivingLaunch save={save} open={()=>setScreen({view:'living'})}/>
+              <FieldArchiveLaunch save={save} open={() => setScreen({ view: 'field_archive', launchNonce: Date.now() })} />
+              <LivingLaunch save={save} open={() => setScreen({ view: 'living', launchNonce: Date.now() })} />
             </>} />;
             if (uiSkin === 'profile3') return <OgProfile3Hub {...hubProps} />;
             if (uiSkin === 'profile2_bs1') return <Profile2BlackShader1Hub {...hubProps} />;
@@ -775,7 +870,26 @@ export default function App() {
             return <OgProfile1Hub {...hubProps} />;
           })()}
 
-        {screen.view === 'living' && <LivingJapanese save={save} update={setSave}
+        {screen.view === 'field_archive' && (
+          <FieldArchiveStudio
+            key={screen.launchNonce ?? 0}
+            save={save}
+            update={setSave}
+            close={() => {
+              setScreen({ view: 'hub' });
+              window.scrollTo(0, 0);
+            }}
+            openCodex={(ch) => {
+              setCodexChar(ch);
+              setCodexTab('kanji');
+              setCodexStageFilter(0);
+              setCodexOpen(true);
+            }}
+          />
+        )}
+        {screen.view === 'living' && <LivingJapanese key={screen.launchNonce ?? 0} save={save} update={setSave}
+          initialRouteId={screen.initialRouteId}
+          initialSnippetId={screen.initialSnippetId}
           close={()=>{setScreen({view:'hub'});window.scrollTo(0,0)}}
           openCodex={ch=>{setCodexChar(ch);setCodexTab('kanji');setCodexStageFilter(0);setCodexOpen(true)}}/>}
         {screen.view === 'mode2_workspace' && (
@@ -807,6 +921,7 @@ export default function App() {
             unlockedCrucibleBadges={save.crucibleBadges ?? []}
             survivalClears={save.survivalClears ?? 0}
             mode2WordMemory={save.mode2WordMemory}
+            livingFocusChars={combinedFocusChars}
             airiMemory={save.airiMemory}
             savedAiriNotes={save.savedAiriNotes ?? []}
             recentSessions={save.sessions}
@@ -967,8 +1082,10 @@ export default function App() {
             }}
           />
         )}
+        </Suspense>
       </main>
 
+      <Suspense fallback={null}>
       {codexOpen && (
         <KanjiCodexModal
           key={`${codexTab}-${codexStageFilter}-${codexChar ?? 'grid'}`}
@@ -979,12 +1096,22 @@ export default function App() {
           initialStageFilter={codexStageFilter}
           airiOutfit={save.airiMemory?.preferredOutfit ?? 'tactical_operator'}
           mode2WordMemory={save.mode2WordMemory}
+          living={save.living}
           savedAiriNotes={save.savedAiriNotes ?? []}
           onToggleSaveNote={handleToggleSaveAiriNote}
           onRemoveSavedNote={handleRemoveSavedAiriNote}
           onPracticeInMode2={(char) => {
             setCodexOpen(false);
             setScreen({ view: 'mode2_workspace', initialTab: 'play', focusKanjiChar: char });
+          }}
+          onPracticeInLiving={(target) => {
+            setCodexOpen(false);
+            setScreen({
+              view: 'living',
+              initialRouteId: target.routeId,
+              initialSnippetId: target.snippetId,
+              launchNonce: Date.now(),
+            });
           }}
           onPracticeWritingInDojo={(kanji) => {
             setCodexOpen(false);
@@ -1039,7 +1166,7 @@ export default function App() {
       )}
 
       {/* Universal User Display & Kanji Size Tweaker Pill + Japanese Voice Cast Pill */}
-      {screen.view !== 'living' && <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
+      {screen.view !== 'living' && screen.view !== 'field_archive' && <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
         {screen.view !== 'hub' && (
           <DisplayTweakerToggle popoverDirection="up" popoverAlign="left" variant="pill" />
         )}
@@ -1052,6 +1179,7 @@ export default function App() {
         uiSkin === 'profile2_bs3' ||
         uiSkin === 'profile2_bs4' ||
         uiSkin === 'profile2_bs5') && <GlobalEffectsEditor screenLabel={activeScreenLabel} />}
+      </Suspense>
     </div>
   );
 }

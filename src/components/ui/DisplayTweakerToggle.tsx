@@ -336,7 +336,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
             </div>
           </div>
 
-          {/* Slider 4: Chibi Companion Size (Ai.ri + Mode 2 Bishoujo Chibis) */}
+          {/* Slider 4: Chibi Companion Size (AI.RI + Mode 2 Bishoujo Chibis) */}
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px]">
               <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>Chibi Companion Size</span>

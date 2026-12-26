@@ -725,9 +725,17 @@ export function evaluateKanjiAuras(
     );
   }
 
-  // 6. INK BLOSSOM — Contextual Fluency
-  if (p.mode2Correct >= 1) {
-    const sentenceScore = p.mode2Correct + p.solvedSentenceIds.length * 1.2 + (m2Avg >= 90 ? 1.5 : 0);
+  // 6. INK BLOSSOM — Contextual Fluency (Mode 2 + Living Production & Immersion)
+  const livingRoutes = p.livingRoutesCompleted ?? 0;
+  const livingImmersion = p.livingImmersionReads ?? 0;
+  const totalContextSolves = p.mode2Correct + livingRoutes + livingImmersion;
+  if (totalContextSolves >= 1) {
+    const sentenceScore =
+      p.mode2Correct +
+      p.solvedSentenceIds.length * 1.2 +
+      livingRoutes * 1.15 +
+      livingImmersion * 0.85 +
+      (m2Avg >= 90 ? 1.5 : 0);
     const tier = clampTier(
       sentenceScore >= 9
         ? 5
@@ -741,13 +749,17 @@ export function evaluateKanjiAuras(
     );
     const nextHint =
       tier < 5
-        ? `Master more full Japanese sentences in Mode 2 / 2.5 for ${TIER_NAMES[clampTier(tier + 1)]} (${TIER_ROMAN[clampTier(tier + 1)]})`
+        ? `Solve more Japanese sentences in Mode 2 or Living Studio for ${TIER_NAMES[clampTier(tier + 1)]} (${TIER_ROMAN[clampTier(tier + 1)]})`
         : null;
+    const reasonParts: string[] = [];
+    if (p.mode2Correct > 0) reasonParts.push(`${p.mode2Correct} Mode 2 (${m2Avg}% avg)`);
+    if (livingRoutes > 0) reasonParts.push(`${livingRoutes} Living route${livingRoutes > 1 ? 's' : ''}`);
+    if (livingImmersion > 0) reasonParts.push(`${livingImmersion} i+1 read${livingImmersion > 1 ? 's' : ''}`);
     auras.push(
       makeAura(
         'blossom',
         tier,
-        `Solved ${p.mode2Correct} Japanese sentence${p.mode2Correct > 1 ? 's' : ''} (${m2Avg}% avg)`,
+        `Solved ${reasonParts.join(' · ')}`,
         nextHint,
         tier * 20
       )

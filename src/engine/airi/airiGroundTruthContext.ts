@@ -73,7 +73,7 @@ export interface AiriGroundTruthContext {
   targetRelation: TargetRelationKind;
   /** Wrong choices already clicked by user */
   wrongChoicesClicked: string[];
-  /** Wrong choices selectively removed by Ai.ri */
+  /** Wrong choices selectively removed by AI.RI */
   eliminatedChoices: string[];
   /** Live wrong choices still clickable on THIS board */
   activeWrongPool: string[];
@@ -132,7 +132,7 @@ function getMeaningOwnerIndex(): Map<string, KanjiEntry[]> {
 }
 
 /**
- * Inspects a wrong board choice against ALL_KANJI so Ai.ri can accurately explain
+ * Inspects a wrong board choice against ALL_KANJI so AI.RI can accurately explain
  * why that specific option does NOT belong to the current kanji.
  */
 export function inspectBoardDistractor(
@@ -272,7 +272,7 @@ export interface BuildGroundTruthParams {
 
 /**
  * Single authoritative builder for the live per-turn ground-truth state.
- * Guarantees Ai.ri sees ONLY verified kanji facts, exact active board options,
+ * Guarantees AI.RI sees ONLY verified kanji facts, exact active board options,
  * exact remaining targets, and real player history.
  */
 export function buildAiriGroundTruthContext(

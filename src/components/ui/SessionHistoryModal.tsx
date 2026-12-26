@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -11,12 +11,19 @@ import {
   Zap,
 } from 'lucide-react';
 import { STAGE_METADATA } from '../../data/kanjiCatalog';
+import { IMMERSION_SNIPPETS } from '../../data/livingImmersionData';
+import { allRoutes as livingRoutes } from '../../data/livingPlans';
+import { labels as livingStepLabels } from '../../engine/livingJapanese';
+import { wordBank as livingWordBank } from '../../engine/livingIndex';
 import {
   AIRI_MOOD_META,
   AIRI_OUTFITS,
   getAiriSpriteUrl,
 } from '../../engine/airiFormula';
+import { AIRI_HISTORY_OPEN_LINES, pickFreshAiriVoiceLine } from '../../engine/airiLivingVoices';
 import { useColorMode } from '../../engine/colorMode';
+import { getLivingOverviewStats } from '../../engine/livingBridge';
+import { speakAiriVoice } from '../../utils/japaneseSpeech';
 import { playSound } from '../../engine/soundEngine';
 import { GameMode, PlayerSaveData, SessionRecord } from '../../types/kanji';
 
@@ -26,7 +33,7 @@ interface SessionHistoryModalProps {
   onInspectKanji?: (char: string) => void;
 }
 
-type ModeFilter = 'all' | GameMode;
+type ModeFilter = 'all' | 'living' | GameMode;
 
 const MODE_LABELS: Record<GameMode, { label: string; color: string }> = {
   mode1: { label: 'Mode 1 · Kanji Forge', color: '#38bdf8' },
@@ -74,11 +81,30 @@ export function SessionHistoryModal({
 }: SessionHistoryModalProps) {
   const { resolvedTheme } = useColorMode();
   const isLight = resolvedTheme === 'light';
-  const [filter, setFilter] = useState<ModeFilter>('all');
+  const livingStats = useMemo(() => getLivingOverviewStats(save), [save]);
+  const [filter, setFilter] = useState<ModeFilter>(() =>
+    (save.sessions ?? []).length === 0 && (save.living?.history.length ?? 0) > 0 ? 'living' : 'all'
+  );
+
+  useEffect(() => {
+    const line = pickFreshAiriVoiceLine('history_open', AIRI_HISTORY_OPEN_LINES);
+    const timer = window.setTimeout(() => {
+      speakAiriVoice(line.text, {
+        emotion: line.emotion,
+        voisonaPresetId: line.voisonaPresetId,
+      });
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const airiMemory = save.airiMemory;
   const preferredOutfit = airiMemory?.preferredOutfit ?? 'tactical_operator';
   const sessions = save.sessions ?? [];
+  const hasLivingTelemetry =
+    livingStats.routesStarted > 0 ||
+    livingStats.immersionRead > 0 ||
+    livingStats.vocabAttempted > 0 ||
+    (airiMemory?.livingSummary?.sessionsCompleted ?? 0) > 0;
 
   const filteredSessions = useMemo(() => {
     if (filter === 'all') return sessions;
@@ -96,34 +122,44 @@ export function SessionHistoryModal({
   }, [sessions]);
 
   const airiArchiveSummary = useMemo(() => {
-    if (sessions.length === 0) {
+    if (sessions.length === 0 && !hasLivingTelemetry) {
       return {
         mood: 'idle_deadpan' as const,
         jp: '「記録待機中。」',
-        en: 'No sessions archived yet. Finish a Mode 1, Mode 2, or Rescue run and I will log every grade, slip, and breakthrough here.',
+        en: 'No sessions archived yet. Finish a Mode 1, Mode 2, Rescue, or Living Studio run and I will log every grade, slip, and breakthrough here.',
+      };
+    }
+    if (sessions.length === 0 && hasLivingTelemetry) {
+      return {
+        mood: 'quiet_approve' as const,
+        jp: '「実践記録を確認。」',
+        en: `Living Studio active: ${livingStats.routesCompleted}/${livingStats.totalRoutes} routes completed, ${livingStats.immersionRead} i+1 immersion reads, and ${livingStats.independentSteps} unaided steps recorded.${livingStats.topWeaknesses[0] ? ` Keep an eye on ${livingStats.topWeaknesses[0].label}.` : ''}`,
       };
     }
     const latest = sessions[0];
+    const livingNote = hasLivingTelemetry
+      ? ` Living Studio: ${livingStats.routesCompleted}/${livingStats.totalRoutes} routes · ${livingStats.immersionRead} i+1 reads.`
+      : '';
     if (latest.airiDebrief) {
       return {
         mood: latest.airiDebrief.mood,
         jp: latest.airiDebrief.jpLead,
-        en: `Latest set (${MODE_LABELS[latest.mode].label}): ${latest.airiDebrief.enBody}`,
+        en: `Latest set (${MODE_LABELS[latest.mode].label}): ${latest.airiDebrief.enBody}${livingNote}`,
       };
     }
     return {
       mood: 'idle_deadpan' as const,
       jp: overview.avgScore >= 85 ? '「記録照合済み。」' : '「観測継続中。」',
-      en: `${overview.total} sessions archived (${overview.avgScore} avg pts across ${overview.totalRounds} cards). I am tracking your pace, hints, and recurring slips automatically.`,
+      en: `${overview.total} sessions archived (${overview.avgScore} avg pts across ${overview.totalRounds} cards).${livingNote} I am tracking your pace, hints, and recurring slips automatically.`,
     };
-  }, [sessions, overview]);
+  }, [sessions, overview, hasLivingTelemetry, livingStats]);
 
   return (
     <div
       data-testid="session-history-modal"
       role="dialog"
       aria-modal="true"
-      aria-label="Session History & Ai.ri Archive"
+      aria-label="Session History & AI.RI Archive"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-fade-up"
       onClick={onClose}
     >
@@ -152,10 +188,11 @@ export function SessionHistoryModal({
             </div>
             <div className="min-w-0">
               <h2 className="font-[var(--font-display)] text-lg font-bold truncate">
-                Session History &amp; Ai.ri Telemetry Archive
+                Session History &amp; AI.RI Telemetry Archive
               </h2>
               <p className="text-xs text-[#8f99ad] truncate">
-                Cross-session grades, debrief remarks, and struggled kanji logs ({sessions.length} stored)
+                Cross-session grades, debrief remarks, and Living Studio logs ({sessions.length} runs
+                {livingStats.recentEvents.length > 0 ? ` · ${livingStats.recentEvents.length} Living events` : ''})
               </p>
             </div>
           </div>
@@ -176,7 +213,7 @@ export function SessionHistoryModal({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          {/* Ai.ri Cross-Session Analyst Banner */}
+          {/* AI.RI Cross-Session Analyst Banner */}
           <div className="rounded-[16px] border border-[#38bdf8]/25 bg-[#090d16]/90 p-4 flex flex-col sm:flex-row items-center sm:items-start gap-4">
             <div
               className="relative shrink-0 flex items-center justify-center transition-[width,height] duration-200"
@@ -192,7 +229,7 @@ export function SessionHistoryModal({
               />
               <img
                 src={getAiriSpriteUrl(preferredOutfit, airiArchiveSummary.mood)}
-                alt={`Ai.ri (${AIRI_OUTFITS[preferredOutfit].name})`}
+                alt={`AI.RI (${AIRI_OUTFITS[preferredOutfit].name})`}
                 className={`relative z-10 w-full h-full object-contain ${AIRI_MOOD_META[airiArchiveSummary.mood].animClass}`}
               />
             </div>
@@ -250,18 +287,90 @@ export function SessionHistoryModal({
               </div>
             </div>
             <div className="rounded-[12px] border border-white/[0.08] bg-[#08090f] p-3">
-              <div className="text-[11px] text-[#8994a9]">Logged Session XP</div>
+              <div className="text-[11px] text-[#8994a9]">Logged XP</div>
               <div className="font-mono text-xl font-bold text-[#7dd3fc] mt-0.5">
-                +{overview.totalXp.toLocaleString()}
+                +{(overview.totalXp + livingStats.totalLivingXp).toLocaleString()}
               </div>
             </div>
           </div>
+
+          {/* Living Japanese Telemetry Snapshot */}
+          {hasLivingTelemetry && (
+            <div
+              data-testid="session-history-living-telemetry"
+              className={`rounded-[14px] border p-3.5 space-y-2 ${
+                isLight
+                  ? 'border-[#059669]/30 bg-[#ecfdf5]'
+                  : 'border-[#34d399]/25 bg-[#071110]/90'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span
+                  className={`text-xs font-semibold ${
+                    isLight ? 'text-[#065f46]' : 'text-[#a7f3d0]'
+                  }`}
+                >
+                  Living Japanese Studio Telemetry
+                </span>
+                <span
+                  className={`text-[10.5px] font-mono tabular-nums ${
+                    isLight ? 'text-[#047857]' : 'text-[#6ee7b7]'
+                  }`}
+                >
+                  +{livingStats.totalLivingXp} practice XP
+                </span>
+              </div>
+              <div
+                className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono ${
+                  isLight ? 'text-[#064e3b]' : 'text-[#d1fae5]'
+                }`}
+              >
+                <span>
+                  {livingStats.routesCompleted}/{livingStats.totalRoutes} routes
+                </span>
+                <span>
+                  {livingStats.immersionRead}/{livingStats.immersionTotal} i+1 read
+                </span>
+                <span>{livingStats.independentSteps} unaided steps</span>
+                <span>{livingStats.vocabIndependent} unaided vocab</span>
+                {livingStats.dueReturns > 0 && (
+                  <span className={isLight ? 'text-[#b45309]' : 'text-[#fde68a]'}>
+                    {livingStats.dueReturns} recall due
+                  </span>
+                )}
+              </div>
+              {livingStats.topWeaknesses.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span
+                    className={`text-[10px] font-mono uppercase tracking-wider ${
+                      isLight ? 'text-[#b45309]' : 'text-[#fbbf24]'
+                    }`}
+                  >
+                    Active Grammar Traps:
+                  </span>
+                  {livingStats.topWeaknesses.map((w) => (
+                    <span
+                      key={w.tag}
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono border ${
+                        isLight
+                          ? 'bg-[#fef3c7] border-[#d97706]/35 text-[#92400e]'
+                          : 'bg-[#f59e0b]/12 border-[#f59e0b]/35 text-[#fde68a]'
+                      }`}
+                    >
+                      {w.label} ({w.misses - w.recoveries}×)
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Mode Filter Bar */}
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'all', label: `All (${sessions.length})` },
+                { id: 'all', label: `Arena Runs (${sessions.length})` },
+                { id: 'living', label: `Living (${livingStats.recentEvents.length})` },
                 { id: 'mode1', label: 'Mode 1' },
                 { id: 'mode2', label: 'Mode 2' },
                 { id: 'mode2_5', label: 'Mode 2.5' },
@@ -274,6 +383,7 @@ export function SessionHistoryModal({
                 <button
                   key={tab.id}
                   type="button"
+                  data-testid={`session-history-tab-${tab.id}`}
                   data-sfx="custom"
                   onClick={() => {
                     playSound('uiClick');
@@ -281,7 +391,9 @@ export function SessionHistoryModal({
                   }}
                   className={`px-3 py-1.5 rounded-[8px] text-xs font-mono border transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#38bdf8]/20 border-[#38bdf8]/55 text-white font-semibold'
+                      ? tab.id === 'living'
+                        ? 'bg-[#34d399]/20 border-[#34d399]/55 text-white font-semibold'
+                        : 'bg-[#38bdf8]/20 border-[#38bdf8]/55 text-white font-semibold'
                       : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.09] text-[#9aa5ba]'
                   }`}
                 >
@@ -291,8 +403,72 @@ export function SessionHistoryModal({
             })}
           </div>
 
-          {/* Session Cards List */}
-          {filteredSessions.length === 0 ? (
+          {/* Living Japanese Chronological Evidence Timeline OR Session Cards List */}
+          {filter === 'living' ? (
+            livingStats.recentEvents.length === 0 ? (
+              <div className="rounded-[14px] border border-dashed border-white/[0.12] p-8 text-center text-sm text-[#8f99ad]">
+                No Living Japanese studio events logged yet. Complete a conversation step, delayed recall, or i+1 immersion read to see it here.
+              </div>
+            ) : (
+              <div className="space-y-2.5" data-testid="session-history-living-list">
+                {livingStats.recentEvents.map((ev) => {
+                  const isImm = ev.activity === 'immersion';
+                  const isVocab = ev.activity === 'vocab';
+                  const routeId = !isImm && !isVocab ? ev.itemId.split('/')[0] : '';
+                  const routeObj = routeId ? livingRoutes.find((r) => r.id === routeId) : undefined;
+                  const snId = isImm ? ev.itemId.replace(/\/immersion$/, '') : '';
+                  const snippetObj = snId ? IMMERSION_SNIPPETS.find((s) => s.id === snId) : undefined;
+                  const vocabObj = isVocab ? livingWordBank.get(ev.itemId) : undefined;
+                  const title =
+                    ev.activity === 'immersion'
+                      ? `i+1 Immersion · ${snippetObj?.title ?? snId}`
+                      : ev.activity === 'vocab'
+                        ? `Word Recall · ${vocabObj?.word ?? ev.itemId}`
+                        : `${routeObj?.title ?? routeId} · ${livingStepLabels[ev.activity]}`;
+                  const outcomeColor =
+                    ev.outcome === 'independent'
+                      ? '#34d399'
+                      : ev.outcome === 'assisted' || ev.outcome === 'recovered'
+                        ? '#38bdf8'
+                        : ev.outcome === 'studied'
+                          ? '#c084fc'
+                          : '#fb7185';
+                  return (
+                    <article
+                      key={ev.id}
+                      data-testid="session-history-living-item"
+                      className="rounded-[13px] border border-white/[0.09] bg-[#080d0d] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold uppercase"
+                            style={{
+                              color: outcomeColor,
+                              backgroundColor: `${outcomeColor}18`,
+                              border: `1px solid ${outcomeColor}44`,
+                            }}
+                          >
+                            {ev.outcome}
+                          </span>
+                          <span className="text-sm font-semibold text-white truncate">{title}</span>
+                        </div>
+                        <div className="text-[11px] font-mono text-[#8994a9] flex flex-wrap items-center gap-2">
+                          <span>{formatTimestamp(ev.timestamp)}</span>
+                          <span>· Try {ev.attemptCount}</span>
+                          {ev.elapsedMs > 0 && <span>· {formatDuration(Math.round(ev.elapsedMs / 1000))}</span>}
+                          {ev.aids.length > 0 && <span>· aids: {ev.aids.join(', ')}</span>}
+                        </div>
+                      </div>
+                      <span className="text-xs font-mono font-semibold text-[#6ee7b7] shrink-0">
+                        +{ev.xp} XP
+                      </span>
+                    </article>
+                  );
+                })}
+              </div>
+            )
+          ) : filteredSessions.length === 0 ? (
             <div className="rounded-[14px] border border-dashed border-white/[0.12] p-8 text-center text-sm text-[#8f99ad]">
               No completed runs recorded under this filter yet.
             </div>
@@ -374,12 +550,12 @@ export function SessionHistoryModal({
                       </div>
                     </div>
 
-                    {/* Saved Ai.ri Debrief Remark */}
+                    {/* Saved AI.RI Debrief Remark */}
                     {debrief && (
                       <div className="rounded-[11px] border border-[#38bdf8]/20 bg-[#0b101b]/85 px-3 py-2.5 flex items-center gap-3">
                         <img
                           src={getAiriSpriteUrl(debriefOutfit, debrief.mood)}
-                          alt="Ai.ri debrief"
+                          alt="AI.RI debrief"
                           className="w-11 h-11 object-contain shrink-0"
                         />
                         <div className="min-w-0 flex-1">

@@ -61,7 +61,7 @@ export function reversePromotionCard(k: KanjiEntry, memory: Mode2WordMemory, who
   };
   return {
     id: source.id, targetChar: k.char, targetMeaning:k.meaning, targetReading:source.targetReading,
-    sceneKey:null, sceneLabel:'Ai.ri · Context practice', artStyle:'Text-Only Context',
+    sceneKey:null, sceneLabel:'AI.RI · Context practice', artStyle:'Text-Only Context',
     speakerName:who.name, speakerJp:who.jpName, speakerAccent:who.accentHex, atmosphere:'lantern',
     featuredWord:word, featuredWordReading:reading, featuredWordMeaning:source.featuredWordEnglish,
     forgedHookDemo:false, hookBannerText:'', hint:source.featuredWordEnglish, choices:[],

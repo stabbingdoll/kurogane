@@ -4,7 +4,7 @@
  * so every Jōyō & Frontier kanji has rich real compounds wired into:
  *  - Kanji Codex & Lexicon Explorer,
  *  - Golden Active Recall Forge (Mode 1 typing),
- *  - Ai.ri Reusable Word Link Hints & Compound Graph,
+ *  - AI.RI Reusable Word Link Hints & Compound Graph,
  *  - Mode 2 Full Jōyō Context & Mode 2.5 Reverse Recall,
  *  - Mode 3 Kiwami Reading Shift & Zero-Aid Synthesis.
  *

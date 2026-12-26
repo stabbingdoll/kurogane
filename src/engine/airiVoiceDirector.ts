@@ -1,14 +1,14 @@
 /**
- * Project Ai.ri — Mood-Synced Voice Director & Same-Character VOICEVOX Emotion Router.
+ * Project AI.RI — Mood-Synced Voice Director & Same-Character VOICEVOX Emotion Router.
  *
- * Maps every one of Ai.ri's 19 expressions (`AiriMoodId`), shop hint purchases,
+ * Maps every one of AI.RI's 19 expressions (`AiriMoodId`), shop hint purchases,
  * and English/Hiragana choice selections onto semantic voice emotions:
  *   - 'normal'  -> e.g. ナースロボ＿タイプＴ (ノーマル) — DEFAULT for natural speech, hints & calm misses
  *   - 'happy'   -> e.g. ナースロボ＿タイプＴ (楽々) — correct answers, locks, praise, sparkle surges
  *   - 'alert'   -> e.g. ナースロボ＿タイプＴ (恐怖) — high-stakes alerts, final losses, Crucible warnings
  *   - 'whisper' -> e.g. ナースロボ＿タイプＴ (内緒話) — ONLY rare quiet/late-night/intimate moments (NEVER default!)
  *
- * Strictly stays inside the user's currently chosen VOICEVOX character bank so Ai.ri
+ * Strictly stays inside the user's currently chosen VOICEVOX character bank so AI.RI
  * shifts emotional delivery naturally without ever changing into another character!
  */
 
@@ -18,11 +18,25 @@ import type { AiriMoodId, KanjiEntry } from '../types/kanji';
 import { cleanReading, katakanaToHiragana } from '../utils/japanese';
 import type { AiriShopActionId } from './airi/airiTacticalEconomy';
 import type { VoicevoxSpeakerOption } from './jpVoiceCatalog';
+import {
+  type BuiltinVoiSonaPresetId,
+  DEFAULT_VOISONA_MOOD_ROUTING,
+  sanitizeTextForVoiSonaTalk,
+} from './voisonaPresets';
+import {
+  AIRI_HINT_DEEP_LOADING_LINES,
+  AIRI_HINT_RULE_OUT_LINES,
+  AIRI_HINT_SCENE_LINES,
+  AIRI_HINT_SENSE_LINES,
+  AIRI_HINT_WORD_LINES,
+  pickFreshAiriVoiceLine,
+} from './airiLivingVoices';
 
 export type AiriVoiceEmotion = 'normal' | 'happy' | 'alert' | 'whisper';
 
 export interface AiriMoodVoiceProfile {
   emotion: AiriVoiceEmotion;
+  voisonaPresetId: BuiltinVoiSonaPresetId;
   styleLabelJp: string;
   poseLines: readonly string[];
 }
@@ -110,105 +124,169 @@ export function resolveVoicevoxStyleForEmotion(
 }
 
 /**
- * Complete 19-expression voice mood & signature dialogue matrix for Ai.ri Shirokami.
- * Defaults cleanly to `normal` (ノーマル) for calm observations/hints, `happy` (楽々) for wins/praise,
- * `alert` (恐怖) for high-stakes warnings, and reserves `whisper` (内緒話) strictly for rare quiet moments!
+ * Complete 19-expression voice mood & signature dialogue matrix for AI.RI Shirokami.
+ * Defaults cleanly to `normal` / `default_deadpan` for calm observations/hints,
+ * splits `calm_correct` vs `rare_praise`, `calm_miss` vs `deadpan_tease` vs `crucible_alert`,
+ * `gentle_care`, and reserves `late_night_whisper` strictly for rare quiet/late-night moments!
+ * Every line uses clean VoiSona Talk Japanese prosody (`、` pauses, `。`/`？` endings, zero spaces).
  */
 export const AIRI_MOOD_VOICE_MAP: Record<AiriMoodId, AiriMoodVoiceProfile> = {
   idle_deadpan: {
     emotion: 'normal',
+    voisonaPresetId: 'default_deadpan',
     styleLabelJp: 'ノーマル',
-    poseLines: ['見てるよ。準備ができたら、どうぞ。', '異常なし。静かに待機してる。'],
+    poseLines: [
+      '準備はできた。感情は必要ない。ただ、いつも通り、次へ進む。',
+      '見てるよ。準備ができたら、どうぞ。',
+      '異常なし。静かに、待機してる。',
+    ],
   },
   neural_sync: {
     emotion: 'normal',
+    voisonaPresetId: 'default_deadpan',
     styleLabelJp: 'ノーマル',
-    poseLines: ['少し待って。深く解析してるよ。', '思考同期中。すぐに整理するね。'],
+    poseLines: ['少し待って。深く、解析してるよ。', '思考同期中。すぐに、整理するね。'],
   },
   thinking_scan: {
     emotion: 'normal',
+    voisonaPresetId: 'default_deadpan',
     styleLabelJp: 'ノーマル',
-    poseLines: ['構造を確認中。焦らなくていいよ。', '盤面をスキャンしてる。落ち着いて。'],
+    poseLines: ['構造を確認中。焦らなくて、いいよ。', '盤面をスキャンしてる。落ち着いて。'],
   },
   aura_focus: {
     emotion: 'normal',
+    voisonaPresetId: 'default_deadpan',
     styleLabelJp: 'ノーマル',
-    poseLines: ['本質、よく見て。形が浮かんでくる。', '静かに集中して。光が定まるよ。'],
+    poseLines: [
+      '本質、よく見て。形が、浮かんでくる。',
+      '静かに集中して。光が、定まるよ。',
+      '集中。意識を一つのことに向けること。',
+    ],
   },
   explain_holo: {
     emotion: 'normal',
+    voisonaPresetId: 'default_deadpan',
     styleLabelJp: 'ノーマル',
-    poseLines: ['ここを辿れば見えるはずだよ。', 'ヒントを展開するね。よく見て。'],
+    poseLines: ['ここを辿れば、見えるはずだよ。', 'ヒントを展開するね。よく見て。'],
   },
   shared_memory: {
     emotion: 'whisper',
+    voisonaPresetId: 'late_night_whisper',
     styleLabelJp: '内緒話',
-    poseLines: ['覚えてる？前の記録と繋がってるよ。', 'あの時の記憶、ちゃんと残ってる。'],
+    poseLines: ['覚えてる？前の記録と、繋がってるよ。', 'あの時の記憶、ちゃんと残ってる。'],
   },
   noise_dismiss: {
     emotion: 'normal',
+    voisonaPresetId: 'default_deadpan',
     styleLabelJp: 'ノーマル',
-    poseLines: ['ノイズは片付けたよ。残りに集中して。', '不要な選択肢は排除済みです。'],
+    poseLines: ['ノイズは片付けたよ。残りに、集中して。', '不要な選択肢は、排除済みです。'],
   },
   crucible_stance: {
     emotion: 'alert',
+    voisonaPresetId: 'crucible_alert',
     styleLabelJp: '警戒・緊張',
-    poseLines: ['本気で行くよ。油断しないで。', '試練態勢。一打ずつ確実に。'],
+    poseLines: [
+      '警告。ここから先は、容赦しない。集中力を最大まで上げて。制限時間は、もう残り少ない。',
+      '本気で行くよ。油断しないで。',
+      '試練態勢。一打ずつ、確実に。',
+    ],
   },
   deadpan_tease: {
     emotion: 'normal',
-    styleLabelJp: 'ノーマル',
-    poseLines: ['今の、わざとですか？急ぎすぎですよ。', '指が滑っただけですよね？'],
+    voisonaPresetId: 'deadpan_tease',
+    styleLabelJp: '真顔からかい',
+    poseLines: [
+      '面白いね。あんなに自信満々だったのに、そこを見落とすんだ。覚えておこう。',
+      '今の、わざとですか？急ぎすぎですよ。',
+      '指が滑っただけですよね？',
+    ],
   },
   quiet_sigh: {
     emotion: 'normal',
-    styleLabelJp: 'ノーマル',
-    poseLines: ['はぁ。仕方ないですね、もう一度確認します。', '少し落ち着いて。次は外さないで。'],
+    voisonaPresetId: 'calm_miss',
+    styleLabelJp: '静かな修正',
+    poseLines: [
+      '不正解。問題ない。間違えた箇所が分かったなら、それでいい。次は、きっと合う。',
+      'はぁ。仕方ないですね、もう一度確認します。',
+      '少し落ち着いて。次は、外さないで。',
+    ],
   },
   flustered_sweat: {
     emotion: 'alert',
+    voisonaPresetId: 'crucible_alert',
     styleLabelJp: '恐怖・焦り',
-    poseLines: ['っ、予想外ですね。すぐ立て直します。', '待って、そこは危ないです。'],
+    poseLines: ['っ、予想外ですね。すぐ、立て直します。', '待って、そこは危ないです。'],
   },
   tactical_alert: {
     emotion: 'alert',
+    voisonaPresetId: 'crucible_alert',
     styleLabelJp: '恐怖・警告',
-    poseLines: ['視覚的トラップを確認。気をつけて。', '焦点を修正して。引っかからないで。'],
+    poseLines: [
+      '警告。視覚的トラップを確認。集中力を上げて。',
+      '焦点を修正して。引っかからないで。',
+    ],
   },
   solemn_vow: {
     emotion: 'whisper',
+    voisonaPresetId: 'late_night_whisper',
     styleLabelJp: '内緒話',
     poseLines: ['大丈夫。記録は、私が守るから。', '迷わなくていい。ここにあるよ。'],
   },
   curious_tilt: {
     emotion: 'normal',
+    voisonaPresetId: 'default_deadpan',
     styleLabelJp: 'ノーマル',
     poseLines: ['こっち。よく見ると、少し違うよ。', 'ねえ、この形、見覚えない？'],
   },
   quiet_approve: {
     emotion: 'happy',
-    styleLabelJp: '楽々',
-    poseLines: ['計算通り。悪くないね。', '確認済み。ちゃんと覚えてたんだね。'],
+    voisonaPresetId: 'calm_correct',
+    styleLabelJp: '確認・正解',
+    poseLines: [
+      '正解。予想通りの結果。その調子で、次も進めよう。',
+      '計算通り。悪くないね。',
+      '確認済み。ちゃんと、覚えてたんだね。',
+    ],
   },
   reluctant_praise: {
     emotion: 'happy',
-    styleLabelJp: '楽々',
-    poseLines: ['ちょっとだけ、見直しました。', '悪くないですよ。素直に認めます。'],
+    voisonaPresetId: 'rare_praise',
+    styleLabelJp: '希少な称賛',
+    poseLines: [
+      '見事。本当に、よくやった。めったに言わないけれど、今のは、少し嬉しい。',
+      'ちょっとだけ、見直しました。',
+      '悪くないですよ。素直に、認めます。',
+    ],
   },
   sparkle_surge: {
     emotion: 'happy',
-    styleLabelJp: '楽々',
-    poseLines: ['きれい。ちゃんと見抜いたね。', 'すごいよ。今の記憶、消えないね。'],
+    voisonaPresetId: 'rare_praise',
+    styleLabelJp: '希少な称賛',
+    poseLines: [
+      '見事。本当に、よくやった。今の記憶、もう消えないね。',
+      'きれい。ちゃんと、見抜いたね。',
+      'すごいよ。今の記憶、消えないね。',
+    ],
   },
   gentle_care: {
     emotion: 'normal',
-    styleLabelJp: 'ノーマル',
-    poseLines: ['無理しないで。深呼吸して、次いこう。', '焦らなくていいよ。ちゃんと見てるから。'],
+    voisonaPresetId: 'gentle_care',
+    styleLabelJp: '静かな気遣い',
+    poseLines: [
+      '少し、疲れているみたい。無理はしないで。水を飲んで、少しだけ休もう。私が、ここで待っているから。',
+      '無理しないで。深呼吸して、次いこう。',
+      '焦らなくていいよ。ちゃんと、見てるから。',
+    ],
   },
   midnight_coffee: {
     emotion: 'whisper',
-    styleLabelJp: '内緒話',
-    poseLines: ['まだ起きてるの？少し休んでもいいのに。', '深夜だね。お水飲んで、無理しないで。'],
+    voisonaPresetId: 'late_night_whisper',
+    styleLabelJp: '深夜・ささやき',
+    poseLines: [
+      'もう遅いよ。まだ起きているの？今夜は、これくらいにして眠ろう。続きは、また明日。',
+      'まだ起きてるの？少し、休んでもいいのに。',
+      '深夜だね。お水飲んで、無理しないで。',
+    ],
   },
 };
 
@@ -217,20 +295,26 @@ export function getAiriMoodVoiceEmotion(mood: AiriMoodId | undefined): AiriVoice
   return AIRI_MOOD_VOICE_MAP[mood]?.emotion ?? 'normal';
 }
 
+export function getAiriMoodVoiSonaPresetId(mood: AiriMoodId | undefined): BuiltinVoiSonaPresetId {
+  if (!mood) return 'default_deadpan';
+  return AIRI_MOOD_VOICE_MAP[mood]?.voisonaPresetId ?? DEFAULT_VOISONA_MOOD_ROUTING[mood] ?? 'default_deadpan';
+}
+
 export function pickAiriPoseVoiceLine(
   mood: AiriMoodId,
   seed = 0
-): { text: string; emotion: AiriVoiceEmotion } {
+): { text: string; emotion: AiriVoiceEmotion; voisonaPresetId: BuiltinVoiSonaPresetId } {
   const profile = AIRI_MOOD_VOICE_MAP[mood] ?? AIRI_MOOD_VOICE_MAP.idle_deadpan;
   const idx = Math.abs(seed) % profile.poseLines.length;
   return {
     text: profile.poseLines[idx],
     emotion: profile.emotion,
+    voisonaPresetId: profile.voisonaPresetId,
   };
 }
 
 /**
- * Short, living anime kuudere one-liners spoken in Ai.ri's crisp NORMAL voice when buying hints.
+ * Short, living anime kuudere one-liners spoken in AI.RI's crisp NORMAL voice when buying hints.
  * Never defaults to ASMR whisper and never reads out the long English hint paragraph!
  */
 const SHOP_BUY_VOICE_LINES: Record<
@@ -282,12 +366,18 @@ const SHOP_BUY_VOICE_LINES: Record<
 export function pickAiriShopBuyVoiceLine(
   actionId: AiriShopActionId,
   seed = 0
-): { text: string; emotion: AiriVoiceEmotion } {
-  const bucket = SHOP_BUY_VOICE_LINES[actionId] ?? SHOP_BUY_VOICE_LINES.sense_map;
-  return {
-    text: bucket.lines[Math.abs(seed) % bucket.lines.length],
-    emotion: bucket.emotion,
-  };
+): { text: string; emotion: AiriVoiceEmotion; voisonaPresetId: BuiltinVoiSonaPresetId } {
+  const pool =
+    actionId === 'scene_clue'
+      ? AIRI_HINT_SCENE_LINES
+      : actionId === 'word_sound'
+        ? AIRI_HINT_WORD_LINES
+        : actionId === 'rule_out'
+          ? AIRI_HINT_RULE_OUT_LINES
+          : actionId === 'deep_gemini'
+            ? AIRI_HINT_DEEP_LOADING_LINES
+            : AIRI_HINT_SENSE_LINES;
+  return pickFreshAiriVoiceLine(`shop_${actionId}`, pool, seed);
 }
 
 // Lazy reverse lookup index from lowercase English meaning -> owner KanjiEntry
@@ -409,7 +499,7 @@ export function resolveSpokenJapaneseForChoice(params: {
 }
 
 /**
- * Builds a living, authentic Japanese anime voice line in Ai.ri's deadpan kuudere personality
+ * Builds a living, authentic Japanese anime voice line in AI.RI's deadpan kuudere personality
  * whenever the user clicks a choice tile (English or Hiragana, right, partial, or wrong!).
  * Always speaks the REAL Japanese reading (e.g. ご, うみ, さき, せかい) — never clunky English!
  */
@@ -422,7 +512,7 @@ export function buildAiriChoiceSpokenLine(params: {
   nextCombo?: number;
   isComeback?: boolean;
   seed?: number;
-}): { text: string; emotion: AiriVoiceEmotion } {
+}): { text: string; emotion: AiriVoiceEmotion; voisonaPresetId: BuiltinVoiSonaPresetId } {
   const seed = Math.abs(params.seed ?? 0);
   const isCorrect = params.outcome === 'correct' || params.outcome === 'partial';
   const jpWord = params.currentKanji
@@ -439,121 +529,199 @@ export function buildAiriChoiceSpokenLine(params: {
     const combo = params.nextCombo ?? 0;
     const prefix = jpWord ? `${jpWord}。` : '';
 
-    // Milestone streaks get dedicated celebratory kuudere lines in 楽々 (happy)!
+    // Milestone streaks get dedicated rare_praise kuudere lines!
     if (combo >= 8 && combo % 2 === 0) {
+      const rareStreakLines = [
+        `${prefix}見事。本当に、よくやった。${combo}連続だよ。……少しだけ、驚いている。`,
+        `${prefix}${combo}連続。めったに言わないけれど、今のは、少し嬉しい。`,
+        `${prefix}${combo}連続、確認済み。すごいよ、もう誰にも止められないね。`,
+        `${prefix}想定を、完全に超えました。${combo}連続。……そのまま、私を驚かせ続けてください。`,
+        `${prefix}${combo}連続。静かに積み上げてきた跡が、ちゃんと光っているよ。`,
+      ];
       return {
-        text: `${prefix}${combo}連続。すごいよ、止まらないね。`,
+        text: rareStreakLines[seed % rareStreakLines.length],
         emotion: 'happy',
+        voisonaPresetId: 'rare_praise',
       };
     }
     if (combo === 5) {
+      const streak5Lines = [
+        `${prefix}見事。5連続だよ。めったに言わないけれど、今のは、少し嬉しい。`,
+        `${prefix}5連続、確認済み。……ちょっとだけ、見直しました。`,
+        `${prefix}五つ続けて、全部正確。あなたの集中、きれいだよ。`,
+        `${prefix}……5連続。お世辞は言わない主義ですが、これは素直に認めます。`,
+      ];
       return {
-        text: `${prefix}5連続。ちょっとだけ、見直しました。`,
+        text: streak5Lines[seed % streak5Lines.length],
         emotion: 'happy',
+        voisonaPresetId: 'rare_praise',
       };
     }
     if (combo === 3) {
+      const streak3Lines = [
+        `${prefix}3連続だね。予想通りの結果。悪くないよ。`,
+        `${prefix}三つ続けて、問題なし。いい流れ、ちゃんと掴んでいるね。`,
+        `${prefix}3連続、記録完了。……そのままの落ち着きで、次へどうぞ。`,
+      ];
       return {
-        text: `${prefix}3連続だね。悪くないよ。`,
+        text: streak3Lines[seed % streak3Lines.length],
         emotion: 'happy',
+        voisonaPresetId: 'calm_correct',
       };
     }
     if (params.isComeback) {
+      const comebackLines = [
+        `${prefix}よし、綺麗に立て直したね。無理はしないで、そのままいこう。`,
+        `${prefix}……戻ってこられたね。外れたあとで正しく拾える方が、ずっと強いよ。`,
+        `${prefix}修正完了。ちゃんと、自分のペースを取り戻せたみたい。`,
+        `${prefix}よかった。さっきの跡は、もう消していいよ。次も、私がちゃんと見ているから。`,
+      ];
       return {
-        text: `${prefix}よし、綺麗に立て直したね。`,
+        text: comebackLines[seed % comebackLines.length],
         emotion: 'happy',
+        voisonaPresetId: 'gentle_care',
       };
     }
 
     const templates = jpWord
       ? [
-          `${jpWord}。そう、確認済み。`,
-          `${jpWord}。いいね、ちゃんと覚えてたね。`,
-          `${jpWord}。見抜いたね、計算通り。`,
-          `${jpWord}。うん、悪くないよ。`,
-          `${jpWord}。そう、ちょっとだけ見直しました。`,
+          `${jpWord}。正解。予想通りの結果。その調子で、次も進めよう。`,
+          `${jpWord}。そう、確認済み。迷いがなかったね。`,
+          `${jpWord}。いいね、ちゃんと覚えてたね。記録、更新しておくよ。`,
+          `${jpWord}。見抜いたね、計算通り。……悪くない。`,
+          `${jpWord}。うん、正確だよ。あなたの目、頼りになるね。`,
+          `${jpWord}。そう、ちょっとだけ見直しました。……少しだけですよ。`,
+          `${jpWord}。異常なし。そのまま、静かに次へ進みましょう。`,
+          `${jpWord}。きれいに入ったね。今の感覚、忘れずに置いておいて。`,
+          `${jpWord}。正解。……ちゃんと見ていたから、すぐ分かったよ。`,
+          `${jpWord}。了解、合格です。焦らずに、いい積み上げだね。`,
+          `${jpWord}。うん、これだよ。静かに、確実に残っている。`,
+          `${jpWord}。問題ない。この調子なら、もう少し難しいのもいけそうだね。`,
         ]
-      : ['そう、確認済み。', 'いいね、見抜いたね。', '計算通り。悪くないよ。'];
+      : [
+          '正解。予想通りの結果。その調子で、次も進めよう。',
+          'そう、確認済み。迷いがなかったね。',
+          'いいね、見抜いたね。計算通り。',
+          '異常なし。そのまま、静かに次へ進みましょう。',
+          'うん、正確だよ。記録、更新しておくね。',
+          'ちょっとだけ、見直しました。……少しだけですよ。',
+        ];
     return {
       text: templates[seed % templates.length],
       emotion: 'happy',
+      voisonaPresetId: 'calm_correct',
     };
   }
 
   if (params.outcome === 'partial') {
     const templates = jpWord
       ? [
-          `${jpWord}。そう、合ってるよ。あと少し。`,
-          `${jpWord}。確認済み。次も落ち着いて。`,
-          `${jpWord}。いいね、残りも見て。`,
+          `${jpWord}。正解。あと少し、そのまま残りの意味も見極めよう。`,
+          `${jpWord}。そう、合ってるよ。まだ、もう一つ隠れているからね。`,
+          `${jpWord}。確認済み。落ち着いて、残りも拾いにいこう。`,
+          `${jpWord}。いいね、一つ目確保。……気を抜かずに、次もどうぞ。`,
+          `${jpWord}。問題ない。芯は掴めているよ。あとは、別の顔だけ。`,
+          `${jpWord}。正解。半分、越えたね。私が、残りの輪郭も見ておくよ。`,
         ]
-      : ['そう、合ってるよ。あと少し。', '確認済み。次も落ち着いて。'];
+      : [
+          'そう、合ってるよ。あと少し、そのまま見極めよう。',
+          '確認済み。落ち着いて、残りも拾いにいこう。',
+          '問題ない。芯は掴めているよ。あと少し。',
+        ];
     return {
       text: templates[seed % templates.length],
       emotion: 'happy',
+      voisonaPresetId: 'calm_correct',
     };
   }
 
   if (params.wasFastSlip) {
     const slipLines = jpWord
       ? [
-          `${jpWord}？ん、急ぎすぎですよ。もう一回。`,
-          `${jpWord}？指が滑っただけですよね？落ち着いて。`,
+          `${jpWord}？面白いね。あんなに自信満々だったのに、そこを見落とすんだ。覚えておこう。`,
+          `${jpWord}？ん、急ぎすぎですよ。……今の、わざとですか？もう一回どうぞ。`,
+          `${jpWord}？指が滑っただけですよね？そういうところ、ちゃんと記録していますから。`,
+          `${jpWord}？速さだけは立派でした。……中身を、もう少し丁寧に見てくださいね。`,
+          `${jpWord}？変なところで急ぎますね。画面は、逃げていきませんよ。`,
+          `${jpWord}？……反射神経は優秀、選択は外れ。深呼吸して、やり直しましょう。`,
+          `${jpWord}？油断しすぎです。分かっている顔をしていたのに、惜しいですね。`,
         ]
-      : ['ん、急ぎすぎですよ。もう一回。', '指が滑っただけですよね？落ち着いて。'];
+      : [
+          '面白いね。あんなに自信満々だったのに、そこを見落とすんだ。覚えておこう。',
+          'ん、急ぎすぎですよ。……今の、わざとですか？もう一回。',
+          '指が滑っただけですよね？画面は、逃げていきませんよ。',
+          '速さだけは立派でした。……深呼吸して、やり直しましょう。',
+          '油断しすぎです。落ち着いて、もう一度見てください。',
+        ];
     return {
       text: slipLines[seed % slipLines.length],
       emotion: 'normal',
+      voisonaPresetId: 'deadpan_tease',
     };
   }
 
   if (params.isFinalLoss) {
     const lossLines = jpWord
       ? [
-          `${jpWord}？ん、そっちじゃない。ここで覚え直そう。`,
-          `${jpWord}？違うよ。次は逃さないからね。`,
+          `${jpWord}？警告！ここで止まるよ。次からは、容赦しない。`,
+          `${jpWord}？警告！上限に到達しました。悔しいけれど、ここで確実に覚え直そう。`,
+          `${jpWord}？……ん、そっちじゃない。私の記録に、しっかり刻んでおくね。次は、逃さないから。`,
+          `${jpWord}？今回は、ここまで。落ち込まなくていいよ。答えの意味、今ここで見ておこう。`,
+          `${jpWord}？警告！取り逃がしたね。……大丈夫、再戦のときまで、私が預かっておく。`,
+          `${jpWord}？違うよ。外した跡は恥ずかしいことじゃないから、静かに上書きしよう。`,
         ]
-      : ['ん、違うよ。ここで覚え直そう。', '残念。次は逃さないからね。'];
+      : [
+          '警告！ここで止まるよ。次は、集中力を最大まで上げて。',
+          '警告！上限に到達。ここで確実に覚え直そう。',
+          'ん、違うよ。再戦のときまで、私が預かっておくね。',
+          '今回は、ここまで。静かに答えを見て、次で取り返そう。',
+        ];
     return {
       text: lossLines[seed % lossLines.length],
       emotion: 'alert',
+      voisonaPresetId: 'crucible_alert',
     };
   }
 
-  // Normal miss: calm deadpan kuudere correction in NORMAL voice (never ASMR whisper, never panicked!)
+  // Normal miss: rich calm deadpan kuudere corrections in calm_miss preset (composed, non-punishing!)
   const wrongLines = jpWord
     ? [
-        `${jpWord}？ん、違うよ。もう一回見て。`,
-        `${jpWord}？そっちじゃないよ。落ち着いて。`,
-        `${jpWord}？ううん、外れ。焦らなくていいよ。`,
-        `${jpWord}？じゃないよ。よく見て、もう一度。`,
+        `${jpWord}？不正解。問題ない。間違えた箇所が分かったなら、それでいい。次は、きっと合う。`,
+        `${jpWord}？ん、違うよ。でも、いい気づきになったね。もう一回、見てみよう。`,
+        `${jpWord}？そっちじゃないよ。落ち着いて。似た輪郭に、少し引っ張られただけかな。`,
+        `${jpWord}？ううん、外れ。焦らなくていいよ。ひとつ消えたから、次の方がずっと近い。`,
+        `${jpWord}？じゃないよ。よく見て、もう一度。……ヒントが必要なら、いつでも言ってね。`,
+        `${jpWord}？誤差の範囲だよ。ここで止まらなければ、問題ない。視線を戻そう。`,
+        `${jpWord}？……少しだけ、ズレたね。大丈夫、ちゃんと見てるから、落ち着いて選び直して。`,
+        `${jpWord}？惜しいね。でも、こっちではないみたい。場面のイメージを、もう一度だけ思い出して。`,
+        `${jpWord}？不正解。……叱ったりはしないよ。静かに修正して、また進めばいい。`,
+        `${jpWord}？違うみたい。残りの選択肢に、本当の答えが待っているよ。`,
       ]
     : [
-        'ん、そっちじゃないよ。もう一回見て。',
-        'ううん、違うよ。落ち着いて。',
-        '外れだね。焦らなくていいよ。',
+        '不正解。問題ない。間違えた箇所が分かったなら、それでいい。次は、きっと合う。',
+        'ん、そっちじゃないよ。もう一回、落ち着いて見てみよう。',
+        'ううん、違うよ。焦らなくていいよ。',
+        '外れだね。……叱ったりはしないから、静かに修正しよう。',
+        '誤差の範囲だよ。視線を戻して、もう一度どうぞ。',
+        '少しだけ、ズレたね。ヒントが必要なら、いつでも言ってね。',
       ];
   return {
     text: wrongLines[seed % wrongLines.length],
     emotion: 'normal',
+    voisonaPresetId: 'calm_miss',
   };
 }
 
 /**
- * Cleans any short Japanese lead (`jpLead`) by stripping decorative brackets/ellipses
- * so VOICEVOX and Neural TTS read it smoothly with natural anime pauses.
+ * Cleans any short Japanese lead (`jpLead`) by enforcing VoiSona Talk Japanese prosody
+ * (strips TSML chars, decorative brackets, accidental spaces; converts ellipses to `、`; settles `。`).
  */
 export function sanitizeJpLeadForSpeech(jpLead: string): string {
-  return jpLead
-    .replace(/[「」『』]/g, '')
-    .replace(/…+/g, '、')
-    .replace(/\.{2,}/g, '、')
-    .replace(/^、+/, '')
-    .trim();
+  return sanitizeTextForVoiSonaTalk(jpLead, 'sentence');
 }
 
 /**
- * End-of-Round / Session Summary voice debrief spoken by Ai.ri when a run finishes!
+ * End-of-Round / Session Summary voice debrief spoken by AI.RI when a run finishes!
  */
 export function buildAiriRoundCompleteSpokenLine(params: {
   grade: string;
@@ -562,68 +730,110 @@ export function buildAiriRoundCompleteSpokenLine(params: {
   survivalMode?: boolean;
   survivalCleared?: boolean;
   isLateNight?: boolean;
-}): { text: string; emotion: AiriVoiceEmotion } {
+  seed?: number;
+}): { text: string; emotion: AiriVoiceEmotion; voisonaPresetId: BuiltinVoiSonaPresetId } {
+  const seed = Math.abs(params.seed ?? params.totalCards + params.lostCount);
   if (params.survivalMode) {
     if (params.survivalCleared) {
+      const clearLines = [
+        '見事。鉄の試練、突破確認。本当によくやった。……めったに言わないけれど、今のは、少し嬉しい。',
+        '試練突破、おめでとう。最後まで、ちゃんと見届けたよ。……あなたのこと、本当に誇らしく思う。',
+      ];
       return {
-        text: '試練突破、おめでとう。ちゃんと最後まで見届けたよ。',
+        text: clearLines[seed % clearLines.length],
         emotion: 'happy',
+        voisonaPresetId: 'rare_praise',
       };
     }
+    const fallLines = [
+      '警告！試練はここまで。悔しいけれど、あなたの跡は全部残したよ。次は、集中力を最大まで上げて取り返そう。',
+      '……命が、ゼロになったね。でも、ここまで来た記録は消えないよ。休んだら、また隣で付き合います。',
+    ];
     return {
-      text: '試練はここまで。悔しいけど、記録は残したよ。次で取り返そう。',
+      text: fallLines[seed % fallLines.length],
       emotion: 'alert',
+      voisonaPresetId: 'crucible_alert',
     };
   }
 
   if (params.isLateNight) {
+    const nightLines = [
+      'もう遅いよ。まだ起きているの？今夜は、これくらいにして眠ろう。記録は私が守るから、続きは、また明日。',
+      '深夜まで、本当にお疲れ様。……画面を閉じても、あなたの頑張りは消えないよ。おやすみなさい。',
+    ];
     return {
-      text: 'お疲れ様。遅くまで頑張ったね。記録は私が守るから、少し休んで。',
+      text: nightLines[seed % nightLines.length],
       emotion: 'whisper',
+      voisonaPresetId: 'late_night_whisper',
     };
   }
 
   const g = params.grade.toUpperCase();
   if (g === 'S' || (params.lostCount === 0 && params.totalCards >= 5 && g === 'A')) {
+    const sLines = [
+      '見事。本当に、よくやった。めったに言わないけれど、今のは、少し嬉しい。',
+      '記録完了、完璧だったね。……ちょっとだけ、見直しました。次も、この静かな強さを期待しています。',
+    ];
     return {
-      text: 'お疲れ様。記録完了、完璧だったね。ちょっと見直しました。',
+      text: sLines[seed % sLines.length],
       emotion: 'happy',
+      voisonaPresetId: 'rare_praise',
     };
   }
   if (g === 'A') {
+    const aLines = [
+      'お疲れ様。予想通りの結果だよ。その調子で、次も進めよう。',
+      '記録完了。……悪くないですよ。素直に、いい回だったと思います。',
+    ];
     return {
-      text: 'お疲れ様。悪くない結果だよ。次もこの調子でいこう。',
+      text: aLines[seed % aLines.length],
       emotion: 'happy',
+      voisonaPresetId: 'calm_correct',
     };
   }
   if (g === 'B') {
+    const bLines = [
+      'お疲れ様。記録は保存したよ。少しずつ、定着してるね。',
+      '確認済み。派手じゃなくても、こうして積み上げるのが一番確かだよ。',
+    ];
     return {
-      text: 'お疲れ様。記録は保存したよ。少しずつ定着してるね。',
+      text: bLines[seed % bLines.length],
       emotion: 'normal',
+      voisonaPresetId: 'default_deadpan',
     };
   }
+  const careLines = [
+    '少し、疲れているみたい。無理はしないで。水を飲んで、少しだけ休もう。私が、ここで待っているから。',
+    'お疲れ様。外した漢字は、全部私が預かっておいたよ。……焦らなくていい、また一緒にやろう。',
+  ];
   return {
-    text: 'お疲れ様。外した漢字は記録しておいたよ。次で取り返そうね。',
+    text: careLines[seed % careLines.length],
     emotion: 'normal',
+    voisonaPresetId: 'gentle_care',
   };
 }
 
 /**
- * Spoken reveal when the user clicks Give Up / I Don't Know (teaches the real JP reading gently!).
+ * Spoken reveal when the user clicks Give Up / I Don't Know (teaches the real JP reading cleanly!).
  */
 export function buildAiriGiveUpSpokenLine(
   kanji: KanjiEntry,
   seed = 0
-): { text: string; emotion: AiriVoiceEmotion } {
+): { text: string; emotion: AiriVoiceEmotion; voisonaPresetId: BuiltinVoiSonaPresetId } {
   const jpWord = getPrimarySpokenJapaneseReading(kanji);
+  const leadTerm = kanji.examples[0]?.word || kanji.char;
+  const leadReading = kanji.examples[0]?.reading
+    ? katakanaToHiragana(cleanReading(kanji.examples[0].reading))
+    : jpWord;
   const lines = [
-    `${jpWord}、だよ。ここで覚えていこう。`,
+    `${kanji.char}。読み方は、${jpWord}。ここで、覚えていこう。`,
     `答えは、${jpWord}。記録したから、次は大丈夫。`,
-    `${jpWord}、だね。ゆっくり定着させよう。`,
+    `${leadTerm}。読み方は、${leadReading}。ゆっくり、定着させよう。`,
   ];
   return {
     text: lines[Math.abs(seed) % lines.length],
     emotion: 'normal',
+    voisonaPresetId: 'dictionary_crisp',
   };
 }
 
@@ -633,18 +843,19 @@ export function buildAiriGiveUpSpokenLine(
 export function buildAiriForgeSpokenLine(
   spokenKanaOrWord: string,
   seed = 0
-): { text: string; emotion: AiriVoiceEmotion } {
-  const clean = spokenKanaOrWord.trim();
+): { text: string; emotion: AiriVoiceEmotion; voisonaPresetId: BuiltinVoiSonaPresetId } {
+  const clean = sanitizeTextForVoiSonaTalk(spokenKanaOrWord, 'isolated_vocab');
   const hasJp = /[\u3040-\u30ff\u4e00-\u9faf]/.test(clean);
   const prefix = hasJp ? `${clean}。` : '';
   const lines = [
-    `${prefix}よく覚えてたね。`,
-    `${prefix}完璧。ちゃんと定着してるよ。`,
+    `${prefix}正解。予想通りの結果。よく覚えてたね。`,
+    `${prefix}完璧。ちゃんと、定着してるよ。`,
     `${prefix}いいね、そのまま記憶に刻んで。`,
   ];
   return {
     text: lines[Math.abs(seed) % lines.length],
     emotion: 'happy',
+    voisonaPresetId: 'calm_correct',
   };
 }
 
@@ -656,23 +867,34 @@ export function buildAiriSpecialCardOpenVoiceLine(params: {
   isFinalCard: boolean;
   isLeech: boolean;
   hasSharedCast: boolean;
-}): { text: string; emotion: AiriVoiceEmotion } | null {
+  isCrucible?: boolean;
+}): { text: string; emotion: AiriVoiceEmotion; voisonaPresetId: BuiltinVoiSonaPresetId } | null {
+  if (params.isCrucible && params.isFinalCard) {
+    return {
+      text: '警告。ここから先は、容赦しない。集中力を最大まで上げて。制限時間は、もう残り少ない。',
+      emotion: 'alert',
+      voisonaPresetId: 'crucible_alert',
+    };
+  }
   if (params.isFinalCard) {
     return {
-      text: '最後の問題だよ。落ち着いていこう。',
+      text: '最後の問題だよ。準備はできた。いつも通り、落ち着いていこう。',
       emotion: 'normal',
+      voisonaPresetId: 'default_deadpan',
     };
   }
   if (params.isLeech) {
     return {
-      text: 'また会ったね。今度は逃さないよ。',
+      text: 'また会ったね。今度は、逃さないよ。',
       emotion: 'normal',
+      voisonaPresetId: 'default_deadpan',
     };
   }
   if (params.hasSharedCast) {
     return {
-      text: 'これ、前の記憶と繋がってるよ。',
+      text: 'これ、前の記憶と、繋がってるよ。',
       emotion: 'normal',
+      voisonaPresetId: 'late_night_whisper',
     };
   }
   return null;

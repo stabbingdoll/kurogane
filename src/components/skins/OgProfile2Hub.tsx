@@ -241,7 +241,7 @@ export function OgProfile2Hub({
   return (
     <div
       data-testid="og-profile-2-hub"
-      className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-16 animate-fade-up"
+      className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-28 animate-fade-up"
     >
       {/* HERO TOP BANNER: Seamless Learned Kanji & Words Neon Banner + Kurogane Menu + Sound & Theme Toggles */}
       <NeonKatakanaTopBanner
@@ -550,7 +550,7 @@ export function OgProfile2Hub({
                     </h3>
                   </div>
                   <p className="text-xs sm:text-[13px] text-[#9aa5ba] leading-relaxed">
-                    Adaptive FSRS sessions with English &amp; Hiragana reading tracks, Hick–Hyman speed par, Ai.ri coaching, and the{' '}
+                    Adaptive FSRS sessions with English &amp; Hiragana reading tracks, Hick–Hyman speed par, AI.RI coaching, and the{' '}
                     <span className="text-[#f5d076] font-medium">Golden Active Recall Forge</span>.
                   </p>
                 </div>
@@ -807,7 +807,7 @@ export function OgProfile2Hub({
           {importNotice && <span className="ml-3 text-[#68e6b0]">{importNotice}</span>}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {onOpenSessionHistory && (
             <button
               type="button"
@@ -820,7 +820,10 @@ export function OgProfile2Hub({
               className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#38bdf8]/10 hover:bg-[#38bdf8]/18 border border-[#38bdf8]/30 text-[#7dd3fc] hover:text-white whitespace-nowrap cursor-pointer transition-colors"
             >
               <History className="w-3.5 h-3.5 text-[#38bdf8]" />
-              <span>Session History ({save.sessions.length})</span>
+              <span>
+                Session History ({save.sessions.length}
+                {(save.living?.history.length ?? 0) > 0 ? ` · ${save.living!.history.length} Living` : ''})
+              </span>
             </button>
           )}
 
@@ -940,7 +943,7 @@ export function OgProfile2Hub({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => updateEffectsRuntime({ pickMode: true })}

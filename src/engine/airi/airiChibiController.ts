@@ -1,7 +1,7 @@
 import { AiriArchetypeId, AiriMoodId, AiriOutfitId } from '../../types/kanji';
 
 /**
- * Strict Kuudere Chibi Expression Controller for Ai.ri Shirokami.
+ * Strict Kuudere Chibi Expression Controller for AI.RI Shirokami.
  *
  * Visual Audit Policy (verified directly against all 132 rendered sprites across 7 outfits):
  * - ALL 7 OUTFITS (tactical_operator, casual_tech, white_dress, cyber_academy, midnight_lounge,
@@ -96,7 +96,7 @@ export interface AiriExpressionDecision {
 }
 
 /**
- * Decides Ai.ri's exact chibi pose and dominant psychological register.
+ * Decides AI.RI's exact chibi pose and dominant psychological register.
  * Enforces strict deadpan defaults and rare-earned smile gating across all events.
  */
 export function selectAiriExpression(

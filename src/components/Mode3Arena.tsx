@@ -15,6 +15,10 @@ import {
   type AiriSpeechPacket,
 } from '../engine/airiFormula';
 import {
+  AIRI_MODE3_PHASE_LINES,
+  type AiriVoiceLine,
+} from '../engine/airiLivingVoices';
+import {
   getAiriMoodVoiceEmotion,
   sanitizeJpLeadForSpeech,
 } from '../engine/airiVoiceDirector';
@@ -116,7 +120,7 @@ export function Mode3Arena({
   const [synthesisWrongIdx, setSynthesisWrongIdx] = useState<number[]>([]);
   const [evaluation, setEvaluation] = useState<Mode3Evaluation | null>(null);
 
-  // Live Project Ai.ri Mode 3 Kiwami Mastery Companion (instant offline!)
+  // Live Project AI.RI Mode 3 Kiwami Mastery Companion (instant offline!)
   const [localOutfit, setLocalOutfit] = useState<AiriOutfitId>(
     airiMemory?.preferredOutfit ?? 'tactical_operator'
   );
@@ -124,9 +128,16 @@ export function Mode3Arena({
   const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket | null>(null);
   const [airiNonce, setAiriNonce] = useState(0);
 
-  const pushAiri = useCallback((packet: AiriSpeechPacket) => {
+  const pushAiri = useCallback((packet: AiriSpeechPacket, voiceLine?: AiriVoiceLine) => {
     setAiriSpeech(packet);
     setAiriNonce((n) => n + 1);
+    if (voiceLine) {
+      speakAiriVoice(voiceLine.text, {
+        emotion: voiceLine.emotion,
+        voisonaPresetId: voiceLine.voisonaPresetId,
+      });
+      return;
+    }
     const cleanLead = sanitizeJpLeadForSpeech(packet.jpLead);
     if (cleanLead) {
       speakAiriVoice(cleanLead, {
@@ -173,7 +184,7 @@ export function Mode3Arena({
         contextClass: 'steady_climb',
         jpLead: '「極試験、開始。」',
         enBody: `Kiwami Trial on 「${currentKanji.char}」 (${currentKanji.meaning}). ${readingCountNote}${castClause}`,
-      });
+      }, AIRI_MODE3_PHASE_LINES.reading);
     } else if (phase === 'stroke') {
       pushAiri({
         mood: 'aura_focus',
@@ -182,7 +193,7 @@ export function Mode3Arena({
         contextClass: 'steady_climb',
         jpLead: '……形、そのまま描いて。',
         enBody: `Hold the whole silhouette of 「${currentKanji.char}」 (${currentKanji.meaning}) in your mind, not just isolated lines. Keep the guide off for an independent seal attempt.`,
-      });
+      }, AIRI_MODE3_PHASE_LINES.stroke);
     } else if (phase === 'synthesis') {
       const pairNote =
         ex0 && ex1 && ex0.word !== ex1.word
@@ -195,7 +206,7 @@ export function Mode3Arena({
         contextClass: 'steady_climb',
         jpLead: '「最終検証。」',
         enBody: `Zero-aid synthesis for 「${currentKanji.char}」. ${posSummary.summaryLine}${pairNote} No romaji, no hints.`,
-      });
+      }, AIRI_MODE3_PHASE_LINES.synthesis);
     }
   }, [currentKanji, index, phase, mode2WordMemory, pushAiri]);
 
@@ -247,7 +258,7 @@ export function Mode3Arena({
           jpLead: wasFirstTry ? '確認済み。' : '……修正完了。',
           enBody: `Locked 「${option}」 for 「${currentKanji.char}」. Now check the next sentence; the reading shifts with the compound.`,
           reactionOutcome: 'correct',
-        });
+        }, AIRI_MODE3_PHASE_LINES.readingLocked);
       } else {
         setPhase('stroke');
       }
@@ -263,7 +274,7 @@ export function Mode3Arena({
         jpLead: '……今の、急ぎすぎですよ。',
         enBody: `「${option}」 does not fit 「${activeReadingPrompt.sentence.featuredWord}」 here. Look at the whole word clue "${activeReadingPrompt.sentence.featuredWordEnglish}" before picking again.`,
         reactionOutcome: 'wrong',
-      });
+      }, AIRI_MODE3_PHASE_LINES.readingWrong);
     }
   };
 
@@ -302,7 +313,7 @@ export function Mode3Arena({
           ? `「${currentKanji.char}」 (${currentKanji.meaning}) cleared Kiwami at ${evalResult.score}/100. Readings ${evalResult.readingPoints}/50, strokes ${evalResult.strokePoints}/20, synthesis ${evalResult.synthesisPoints}/30. Permanently sealed.`
           : `Scored ${evalResult.score}/100 on 「${currentKanji.char}」. The seal needs 85 points, a complete verified drawing without a guide, and first-try synthesis.`,
         reactionOutcome: evalResult.masteryEarned ? 'correct' : 'wrong',
-      });
+      }, evalResult.masteryEarned ? AIRI_MODE3_PHASE_LINES.sealed : AIRI_MODE3_PHASE_LINES.missed);
 
       onRecordMastery({
         char: currentKanji.char,
@@ -334,7 +345,7 @@ export function Mode3Arena({
         jpLead: '焦点修正。',
         enBody: `That option misses the tone of the sentence. Re-read the phrase surrounding 「${currentKanji.char}」 and check how the action lands.`,
         reactionOutcome: 'wrong',
-      });
+      }, AIRI_MODE3_PHASE_LINES.synthesisWrong);
     }
   };
 
@@ -649,7 +660,7 @@ export function Mode3Arena({
         </div>
       )}
 
-      {/* Persistent Project Ai.ri Companion across all 3 Kiwami Mastery Phases */}
+      {/* Persistent Project AI.RI Companion across all 3 Kiwami Mastery Phases */}
       {airiSpeech && (
         <div className="mt-5">
           <AiriCompanion

@@ -8,7 +8,7 @@ import { ambiguous, catalog, kanjiRoutes, kanjiWords, makeDeck, searchKanji, sea
 import { playSound } from '../engine/soundEngine';
 import { applyHiraganaModifier } from '../utils/japanese';
 import { HiraganaKeyboard } from './HiraganaKeyboard';
-import { Audio, Coach, speakLivingOutcome, type LivingProps } from './LivingCompanion';
+import { Audio, Coach, formatPartnerRole, speakLivingOutcome, type LivingProps } from './LivingCompanion';
 import GlowingEffect from './ui/GlowingEffect';
 
 // Only rows that reach the viewport are aids. A long index or journal
@@ -127,7 +127,7 @@ export function LivingIndex({save,update,openCodex,choose,start,initial}:IndexPr
             <button disabled={!total} onClick={()=>{select([...focus,...rows.map(k=>k.char)]);setCh(rows[0].char)}}>Add all {total}</button>
           </>}
         </div>
-        <div className="lj-pages"><span>{total.toLocaleString()} matches</span>
+        <div className="lj-pages"><span>{total.toLocaleString()} {total === 1 ? 'match' : 'matches'}</span>
           <button aria-label="Previous page" disabled={!current} onClick={()=>flip(current-1)}><ChevronLeft size={15}/></button>
           <span>{current+1} / {pages}</span>
           <button aria-label="Next page" disabled={current+1>=pages} onClick={()=>flip(current+1)}><ChevronRight size={15}/></button>
@@ -175,9 +175,15 @@ export function LivingIndex({save,update,openCodex,choose,start,initial}:IndexPr
             <button onClick={()=>{setCh(active);tab(true);setQuery(active)}}>Words with {active}</button>
           </div>
           {choices.length>0 && <><h3>In conversation</h3>
-            <div className="lj-rail">{choices.map(r=><button key={r.id} onClick={()=>choose(r)}>
-              <span>{r.who[0]}</span><span>{r.title}<small>{r.who} · {r.register}</small></span><ArrowRight size={15}/>
-            </button>)}</div></>}
+            <div className="lj-rail">{choices.map(r=>{
+              const pRole = formatPartnerRole(r);
+              const meta = pRole.toLowerCase() === r.register.toLowerCase() || (pRole === 'Friend' && r.register === 'Friends')
+                ? r.register
+                : `${pRole} · ${r.register}`;
+              return <button key={r.id} onClick={()=>choose(r)}>
+                <span>{pRole[0]}</span><span>{r.title}<small>{meta}</small></span><ArrowRight size={15}/>
+              </button>;
+            })}</div></>}
         </div>
         <Coach {...{save,update}} badge="Word practice">{focus.length
           ? 'I’ll draw words from your selection. If a compound belongs to two of these kanji, I’ll only ask for it once in this set.'
@@ -262,7 +268,7 @@ function WordPrompt({save,update,word:w,next,preview}:LivingProps & {word:Word;n
         onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();submit()}}}/>
       {!result && <><div className="lj-inline">
         <button aria-expanded={keyboard} onClick={()=>setKeyboard(!keyboard)}>Kana keyboard</button>
-        {!hintShown && <button onClick={()=>{playSound('hint');setHintShown(true)}}><HelpCircle size={15}/> Ask Ai.ri</button>}
+        {!hintShown && <button onClick={()=>{playSound('hint');setHintShown(true)}}><HelpCircle size={15}/> Ask AI.RI</button>}
         <button className="lj-primary" disabled={!draft.trim()} onClick={()=>submit()}>Check word</button></div>
         {keyboard && <div className="lj-keys"><HiraganaKeyboard onChar={c=>setDraft(s=>(s+c).slice(0,100))}
           onModifier={m=>setDraft(s=>applyHiraganaModifier(s,m))} onClear={()=>setDraft('')} onBackspace={()=>setDraft(s=>s.slice(0,-1))}/></div>}</>}

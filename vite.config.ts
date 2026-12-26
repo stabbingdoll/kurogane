@@ -4,9 +4,28 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+const ROOT_DIR = import.meta.dirname;
+
 export default defineConfig(() => {
   return {
     base: './',
+    build: {
+      chunkSizeWarningLimit: 900,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 30 },
+              { name: 'vendor-icons', test: /node_modules[\\/]lucide-react[\\/]/, priority: 25 },
+              { name: 'data-lexicon', test: /src[\\/]data[\\/]lexicon/, priority: 20 },
+              { name: 'data-worlds', test: /src[\\/]data[\\/]characterWorlds[\\/]/, priority: 20 },
+              { name: 'data-kanji', test: /src[\\/]data[\\/](joyo|stage\d|kanjiCatalog|expansionKanji|airiKanjiPersonaDb)/, priority: 18 },
+              { name: 'living-studio', test: /src[\\/](data[\\/]living|engine[\\/]living|components[\\/]Living)/, priority: 15 },
+            ],
+          },
+        },
+      },
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -55,7 +74,7 @@ export default defineConfig(() => {
                   return;
                 }
 
-                const targetPath = path.resolve(__dirname, 'src/config/uiStyleDefaults.ts');
+                const targetPath = path.resolve(ROOT_DIR, 'src/config/uiStyleDefaults.ts');
                 let prevRevision = 0;
                 if (fs.existsSync(targetPath)) {
                   const existing = fs.readFileSync(targetPath, 'utf8');
@@ -133,8 +152,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(ROOT_DIR, 'dist');
+          const srcAssets = path.resolve(ROOT_DIR, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -150,7 +169,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(ROOT_DIR, '.'),
       },
     },
     server: {

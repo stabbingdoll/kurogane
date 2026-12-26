@@ -253,7 +253,7 @@ export const EXPANSION_KANJI_RAW = `
 掃|は・そう|sweep / clean|D|11|2
 除|のぞ・じょ|remove / clean|D|10|3
 濯|たく|rinse / laundry|D|17|2
-改|あらた・かい|ticket gate / revise|T|7|2
+改|あらた・かい|revise / reform|T|7|2
 札|ふだ・さつ|tag / ticket / bill|T|5|2
 符|ふ|ticket / token|T|11|2
 券|けん|ticket / pass|T|8|2

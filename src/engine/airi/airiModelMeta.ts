@@ -1,5 +1,5 @@
 /**
- * Single source of truth for Ai.ri's live Gemini vs. Offline engine metadata,
+ * Single source of truth for AI.RI's live Gemini vs. Offline engine metadata,
  * display labels, and user mode preference persistence.
  *
  * Shared by `server.ts`, `Mode1Arena.tsx`, and `AiriCompanion.tsx` so model IDs
@@ -55,7 +55,7 @@ export interface AiriEngineMeta {
 export interface AiriThinkingState {
   active: boolean;
   event: string;
-  /** Short deadpan Japanese micro-cue shown in Ai.ri's floating thinking bubble */
+  /** Short deadpan Japanese micro-cue shown in AI.RI's floating thinking bubble */
   bubbleJp: string;
   /** Short composed Japanese line inside the speech box */
   leadJp: string;
@@ -102,7 +102,7 @@ export function loadAiriResponseMode(): AiriResponseMode {
     // Ignore storage quota / private mode errors
   }
   // Offline compositional engine is now the fast instant default;
-  // Upgraded Deep-Thinking Gemini is triggered explicitly as a premium hint & Ask-Ai.ri option!
+  // Upgraded Deep-Thinking Gemini is triggered explicitly as a premium hint & Ask-AI.RI option!
   return 'offline';
 }
 

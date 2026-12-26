@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, RefreshCw, RotateCcw, Sparkles, Volume2, X } from 'lucide-react';
+import { Play, RefreshCw, RotateCcw, Sliders, Sparkles, Volume2, X } from 'lucide-react';
 import { useColorMode } from '../../engine/colorMode';
 import {
   DEFAULT_JP_VOICE_PREFS,
@@ -14,6 +14,7 @@ import {
 } from '../../engine/jpVoiceCatalog';
 import { playSound } from '../../engine/soundEngine';
 import { fetchJpVoiceServerStatus, speakJapanese } from '../../utils/japaneseSpeech';
+import { VoiSonaPresetStudioModal } from './VoiSonaPresetStudioModal';
 
 interface VoiceCastToggleProps {
   popoverDirection?: 'up' | 'down';
@@ -21,7 +22,7 @@ interface VoiceCastToggleProps {
 }
 
 /**
- * Compact Japanese Voice Cast Switcher pill (Yuki Soft · 歌愛風, Ai.ri Kuudere, Hina Seiyuu,
+ * Compact Japanese Voice Cast Switcher pill (Yuki Soft · 歌愛風, AI.RI Kuudere, Hina Seiyuu,
  * Nanami Tokyo + automatic local VOICEVOX / AivisSpeech anime voicebank bridge!).
  */
 export function VoiceCastToggle({
@@ -31,6 +32,7 @@ export function VoiceCastToggle({
   const { resolvedTheme } = useColorMode();
   const isLight = resolvedTheme === 'light';
   const [open, setOpen] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
   const [prefs, setPrefs] = useState<JpVoicePreferences>(() => loadJpVoicePrefs());
   const [serverStatus, setServerStatus] = useState<JpVoiceServerStatus | null>(null);
   const [probing, setProbing] = useState(false);
@@ -99,7 +101,12 @@ export function VoiceCastToggle({
   };
 
   const activePreset = JP_NEURAL_PRESETS[prefs.neuralPresetId] ?? JP_NEURAL_PRESETS.yuki_soft;
+  const voisonaActiveNow =
+    Boolean(serverStatus?.voisonaAvailable || (serverStatus?.voisonaConfigured && (serverStatus?.voisonaCacheCount ?? 0) > 0)) &&
+    (prefs.engine === 'auto' || prefs.engine === 'voisona');
+
   const voicevoxActiveNow =
+    !voisonaActiveNow &&
     Boolean(serverStatus?.voicevoxAvailable) &&
     (prefs.engine === 'auto' || prefs.engine === 'voicevox');
 
@@ -113,9 +120,11 @@ export function VoiceCastToggle({
   const pillLabel =
     prefs.engine === 'browser'
       ? 'Browser TTS'
-      : activeVoicevoxSpeaker
-        ? `${serverStatus?.voicevoxEngineLabel ?? 'VOICEVOX'} · ${activeVoicevoxSpeaker.characterName}`
-        : activePreset.label;
+      : voisonaActiveNow
+        ? `VoiSona · ${serverStatus?.voisonaDisplayName ?? '雨衣 (Ui)'}`
+        : activeVoicevoxSpeaker
+          ? `${serverStatus?.voicevoxEngineLabel ?? 'VOICEVOX'} · ${activeVoicevoxSpeaker.characterName}`
+          : activePreset.label;
 
   return (
     <div ref={wrapRef} className="relative">
@@ -123,14 +132,20 @@ export function VoiceCastToggle({
         type="button"
         data-testid="voice-cast-toggle"
         data-voice-engine={
-          prefs.engine === 'browser' ? 'browser' : voicevoxActiveNow ? 'voicevox' : 'neural'
+          prefs.engine === 'browser'
+            ? 'browser'
+            : voisonaActiveNow
+              ? 'voisona'
+              : voicevoxActiveNow
+                ? 'voicevox'
+                : 'neural'
         }
         data-voice-preset={prefs.neuralPresetId}
         onClick={() => {
           playSound('uiClick');
           setOpen((v) => !v);
         }}
-        title="Japanese Pronunciation Voice Cast (Vocaloid Soft / Ai.ri Kuudere / VOICEVOX)"
+        title="Japanese Pronunciation Voice Cast (VoiSona Ui / VOICEVOX / Vocaloid Soft)"
         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono border backdrop-blur-md transition-all cursor-pointer ${
           isLight
             ? open
@@ -143,15 +158,17 @@ export function VoiceCastToggle({
       >
         <span
           className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-            voicevoxActiveNow
-              ? 'bg-[#ec4899] shadow-[0_0_8px_#f472b6]'
-              : prefs.engine === 'browser'
-                ? 'bg-[#94a3b8]'
-                : 'bg-[#0284c7] shadow-[0_0_8px_#38bdf8]'
+            voisonaActiveNow
+              ? 'bg-[#c084fc] shadow-[0_0_8px_#c084fc]'
+              : voicevoxActiveNow
+                ? 'bg-[#ec4899] shadow-[0_0_8px_#f472b6]'
+                : prefs.engine === 'browser'
+                  ? 'bg-[#94a3b8]'
+                  : 'bg-[#0284c7] shadow-[0_0_8px_#38bdf8]'
           }`}
         />
         <Volume2 className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-sky-700' : 'text-[#7dd3fc]'}`} />
-        <span className="max-w-[140px] truncate">{pillLabel}</span>
+        <span className="max-w-[168px] truncate">{pillLabel}</span>
       </button>
 
       {open && (
@@ -191,6 +208,65 @@ export function VoiceCastToggle({
             </div>
           </div>
 
+          {/* 0. Local VoiSona Talk (Ui) Lossless WAV Bridge & Mood Preset Studio */}
+          {(serverStatus?.voisonaConfigured || serverStatus?.voisonaAvailable) && (
+            <div className="rounded-[12px] border border-[#c084fc]/35 bg-[#120a20]/80 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[10.5px] font-mono min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      serverStatus?.voisonaAvailable
+                        ? 'bg-[#34d399] shadow-[0_0_8px_#34d399]'
+                        : 'bg-amber-400'
+                    }`}
+                  />
+                  <span className="font-semibold text-white truncate">
+                    VoiSona · {serverStatus?.voisonaDisplayName ?? '雨衣 (Ui)'}
+                  </span>
+                </div>
+                <span className="text-[9.5px] font-mono text-[#d8b4fe] shrink-0">
+                  {serverStatus?.voisonaAvailable ? 'Live WAV' : 'Cache'} ·{' '}
+                  {serverStatus?.voisonaCacheCount ?? 0} clips
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1 text-[10px] font-mono">
+                  <button
+                    type="button"
+                    data-testid="voice-use-voisona-btn"
+                    onClick={() =>
+                      updatePrefs(
+                        { engine: 'auto' },
+                        '準備はできた。感情は必要ない。ただ、いつも通り、次へ進む。'
+                      )
+                    }
+                    className={`px-2 py-0.5 rounded-full border cursor-pointer ${
+                      voisonaActiveNow
+                        ? 'bg-[#c084fc]/22 border-[#c084fc]/60 text-[#f5d0fe]'
+                        : 'bg-white/[0.04] border-white/10 text-[#94a3b8]'
+                    }`}
+                  >
+                    Use VoiSona Ui
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="voice-open-voisona-studio-btn"
+                    onClick={() => {
+                      playSound('uiClick');
+                      setOpen(false);
+                      setStudioOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-[#38bdf8]/15 hover:bg-[#38bdf8]/28 border-[#38bdf8]/45 text-[#bae6fd] cursor-pointer"
+                  >
+                    <Sliders className="w-2.5 h-2.5" />
+                    Mood Presets ({serverStatus?.voisonaPresetCount ?? 9})
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 1. Built-In Formant-Sculpted Neural Seiyuu / Vocaloid-Soft Presets */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.12em] text-[#8f9bb3]">
@@ -200,7 +276,11 @@ export function VoiceCastToggle({
             <div className="grid grid-cols-2 gap-1.5">
               {JP_NEURAL_PRESET_ORDER.map((id: JpNeuralPresetId) => {
                 const p = JP_NEURAL_PRESETS[id];
-                const selected = !voicevoxActiveNow && prefs.engine !== 'browser' && prefs.neuralPresetId === id;
+                const selected =
+                  !voisonaActiveNow &&
+                  !voicevoxActiveNow &&
+                  prefs.engine !== 'browser' &&
+                  prefs.neuralPresetId === id;
                 return (
                   <button
                     key={id}
@@ -297,9 +377,9 @@ export function VoiceCastToggle({
                 <div className="flex items-center gap-1.5 text-[10px] font-mono">
                   <button
                     type="button"
-                    onClick={() => updatePrefs({ engine: 'auto' })}
+                    onClick={() => updatePrefs({ engine: 'voicevox' })}
                     className={`px-2 py-0.5 rounded-full border cursor-pointer ${
-                      prefs.engine !== 'neural' && prefs.engine !== 'browser'
+                      voicevoxActiveNow
                         ? 'bg-[#f472b6]/18 border-[#f472b6]/50 text-[#fbcfe8]'
                         : 'bg-white/[0.04] border-white/10 text-[#94a3b8]'
                     }`}
@@ -389,6 +469,18 @@ export function VoiceCastToggle({
           </div>
         </div>
       )}
+
+      <VoiSonaPresetStudioModal
+        open={studioOpen}
+        onClose={() => setStudioOpen(false)}
+        voiceDisplayName={serverStatus?.voisonaDisplayName ?? '雨衣 (Ui)'}
+        voisonaAvailable={Boolean(serverStatus?.voisonaAvailable)}
+        onSaved={() => {
+          void fetchJpVoiceServerStatus(true).then((st) => {
+            if (st) setServerStatus(st);
+          });
+        }}
+      />
     </div>
   );
 }

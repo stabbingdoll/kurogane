@@ -111,7 +111,7 @@ function Practice({ save, plan, update, close, finish }: Pick<Props, 'save' | 'u
       <h3 className="text-2xl font-semibold">{earned ? 'Your crest is ready' : plan.trial ? 'Trial complete' : 'Training complete'}</h3>
       <div className="flex items-center gap-3">
         <img alt="" src={sprite} className="w-20 h-20 object-contain" />
-        <div><b className="eyebrow">Ai.ri</b><p>{failed.length
+        <div><b className="eyebrow">AI.RI</b><p>{failed.length
           ? 'I marked ' + failed.map(f => '「' + f.k.char + '」').join(' ') + ' for review. Your earlier achievements are safe.'
           : 'You retrieved all ' + passed + '. I kept this session in your history.'}</p></div>
       </div>
@@ -139,8 +139,8 @@ function Practice({ save, plan, update, close, finish }: Pick<Props, 'save' | 'u
             aria-pressed={!!feedback && v === card.solution} onClick={() => answer(v)}>{v}</button>)}
         </div>}
       {feedback ? <div aria-live="polite">
-        <div className="flex gap-3 mt-5 items-center"><img className="size-16 object-contain" alt="Ai.ri" src={sprite} />
-          <div><b className="eyebrow">Ai.ri · {feedback.learned} · +{feedback.xp} XP</b>
+        <div className="flex gap-3 mt-5 items-center"><img className="size-16 object-contain" alt="AI.RI" src={sprite} />
+          <div><b className="eyebrow">AI.RI · {feedback.learned} · +{feedback.xp} XP</b>
             <div className="mt-1">{feedback.correct ? '「' + card.k.char + '」 · ' : 'One answer is '}{feedback.reveal}</div>
             {card.sentence && <div className="text-xs text-slate-300">{card.sentence.fullHiragana}</div>}
             <p className="mt-2 text-[13px] text-slate-300">{feedback.reflection}</p>
@@ -189,7 +189,7 @@ export function PromotionStudio({ save, telemetry, stage, update, celebrate, kiw
     if (plan.tasks.length) setRun(plan);
   }
   const label = ready ? trial ? 'Begin trial' : 'Claim rank' :
-    plan.kiwami ? 'Enter Kiwami' : !plan.tasks.length ? 'Review pending' : !target ? 'Continue mastery' : 'Train with Ai.ri';
+    plan.kiwami ? 'Enter Kiwami' : !plan.tasks.length ? 'Review pending' : !target ? 'Continue mastery' : 'Train with AI.RI';
   const customize = (patch: Partial<Career>) => update({ ...save, career: { ...c, ...patch } });
   const badges: [number, number, string][] = [
     [counts.joyo, JOYO_COUNT, 'Jōyō archivist'], [counts.frontier, FRONTIER_COUNT, 'Frontier explorer'],
@@ -220,10 +220,10 @@ export function PromotionStudio({ save, telemetry, stage, update, celebrate, kiw
       </div>
     </div>
     <div className="guide">
-      <img alt="Ai.ri" src={getAiriSpriteUrl(save.airiMemory?.preferredOutfit ?? 'tactical_operator',
+      <img alt="AI.RI" src={getAiriSpriteUrl(save.airiMemory?.preferredOutfit ?? 'tactical_operator',
         ready ? 'quiet_approve' : 'thinking_scan')} />
       <div>
-        <div className="eyebrow">Ai.ri　/　{target ? 'Next · ' + target.title : 'Celestial Apex'}</div>
+        <div className="eyebrow">AI.RI　/　{target ? 'Next · ' + target.title : 'Celestial Apex'}</div>
         <p className="text-[13px] leading-snug mt-1 text-slate-100">{plan.line}</p>
         <div className="mt-1 text-[11px] text-slate-300">
           {gap ? gap.label + ' · ' + Math.min(gap.current, gap.goal) + '/' + gap.goal :
@@ -290,7 +290,7 @@ export function PromotionStudio({ save, telemetry, stage, update, celebrate, kiw
         <button className="ghost mt-3" onClick={() => { setJournal(false); openAuras(); }}>Open Aura showcase <ChevronRight size={14} /></button>
       </details>
       <details>
-        <summary>Milestones &amp; Ai.ri’s memories</summary>
+        <summary>Milestones &amp; AI.RI’s memories</summary>
         <p>Select an earned title to display it beside your crest.</p>
         <div className="flex gap-2 my-4 flex-wrap">{badges.map(([n, goal, title]) => <button
           className="tile text-xs" key={title} aria-pressed={title === equippedBadge} disabled={n < goal}

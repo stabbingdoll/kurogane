@@ -257,7 +257,7 @@ export function evaluateMode1PsychometricRound(params: {
           : 35;
 
   if (misses === 0 && params.hintsUsed > 0) {
-    // Smooth 4-step Ai.ri coaching curve: 90 -> 80 -> 70 -> 62 pts (rewards learning hard kanji!)
+    // Smooth 4-step AI.RI coaching curve: 90 -> 80 -> 70 -> 62 pts (rewards learning hard kanji!)
     baseScore = Math.max(62, baseScore - params.hintsUsed * 10);
   } else if (misses > 0 && params.hintsUsed > 0) {
     baseScore = Math.max(25, baseScore - params.hintsUsed * 5);
@@ -541,23 +541,27 @@ export function buildMode1SmartQueue(
   progressMap: Record<string, KanjiProgress>,
   config: Mode1SessionConfig,
   nowMs: number = Date.now(),
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  livingFocusChars?: Iterable<string>
 ): KanjiEntry[] {
   const count = Math.min(config.roundCount, stageKanji.length);
-  const scored: Array<{ kanji: KanjiEntry; priority: number; seen: boolean; weak: boolean }> = [];
+  const focusSet = livingFocusChars ? new Set(livingFocusChars) : null;
+  const scored: Array<{ kanji: KanjiEntry; priority: number; seen: boolean; weak: boolean; inFocus: boolean }> = [];
 
   for (const k of stageKanji) {
     const p = progressMap[k.char];
     const seen = Boolean(p && (p.seenCount > 0 || (p.readingSeenCount ?? 0) > 0 || (p.typedReadings?.length ?? 0) > 0));
+    const inFocus = Boolean(focusSet?.has(k.char));
     const diag = evaluateMode1KanjiPsychometrics(p, nowMs);
     const facet = evaluateKanjiFacetProfile(k, p);
     const weak = diag.status === 'failing' || diag.status === 'shaky';
     const jitter = (rng() - 0.5) * 5;
+    const focusBoost = inFocus ? 26 : 0;
 
     let priority = 50;
     if (!seen) {
       priority =
-        config.focusMode === 'new_discovery'
+        (config.focusMode === 'new_discovery'
           ? 125
           : config.focusMode === 'version_gaps'
             ? 20
@@ -565,7 +569,7 @@ export function buildMode1SmartQueue(
               ? 25
               : config.focusMode === 'review_spaced'
                 ? 18
-                : 58;
+                : 58) + focusBoost;
     } else {
       const recallDeficit = (1 - diag.posteriorRecall) * 55;
       const forgettingUrgency = (1 - diag.retrievability) * 48;
@@ -577,11 +581,12 @@ export function buildMode1SmartQueue(
           : facet.hasVersionGap
             ? 6
             : 0;
-      const base = 36 + recallDeficit + forgettingUrgency + missPenalty + facetGapBoost - masteryDamp;
+      const base =
+        36 + recallDeficit + forgettingUrgency + missPenalty + facetGapBoost + focusBoost - masteryDamp;
 
       if (config.focusMode === 'version_gaps') {
         priority = facet.hasVersionGap
-          ? 85 + facet.blindspotPriorityScore * 0.9 + missPenalty * 0.4
+          ? 85 + facet.blindspotPriorityScore * 0.9 + missPenalty * 0.4 + focusBoost * 0.5
           : base * 0.45;
       } else if (config.focusMode === 'weak_rescue') {
         priority = base + (weak ? 55 : -10);
@@ -595,15 +600,20 @@ export function buildMode1SmartQueue(
       }
     }
 
-    scored.push({ kanji: k, priority: priority + jitter, seen, weak });
+    scored.push({ kanji: k, priority: priority + jitter, seen, weak, inFocus });
   }
 
   if (config.focusMode === 'smart_fsrs') {
     const seenItems = scored.filter((x) => x.seen).sort((a, b) => b.priority - a.priority);
-    const unseenItems = shuffleArray(
-      scored.filter((x) => !x.seen),
+    const unseenFocus = shuffleArray(
+      scored.filter((x) => !x.seen && x.inFocus),
       rng
     );
+    const unseenOther = shuffleArray(
+      scored.filter((x) => !x.seen && !x.inFocus),
+      rng
+    );
+    const unseenItems = [...unseenFocus, ...unseenOther];
     if (seenItems.length === 0) {
       return unseenItems.slice(0, count).map((x) => x.kanji);
     }

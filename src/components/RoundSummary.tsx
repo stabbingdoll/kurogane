@@ -156,7 +156,7 @@ export function RoundSummary({
     playGradeSound(gradeReport.grade);
   }, [gradeReport.grade]);
 
-  // Speak Ai.ri's end-of-round voice debrief once when the summary screen opens!
+  // Speak AI.RI's end-of-round voice debrief once when the summary screen opens!
   useEffect(() => {
     if (spokeRoundRef.current || results.length === 0) return;
     spokeRoundRef.current = true;
@@ -171,7 +171,10 @@ export function RoundSummary({
       isLateNight,
     });
     const timer = window.setTimeout(() => {
-      speakAiriVoice(spoken.text, { emotion: spoken.emotion });
+      speakAiriVoice(spoken.text, {
+        emotion: spoken.emotion,
+        voisonaPresetId: spoken.voisonaPresetId,
+      });
     }, 260);
     return () => {
       window.clearTimeout(timer);
@@ -201,7 +204,8 @@ export function RoundSummary({
         data-testid="summary-airi-voice-tag"
         data-voice-engine={liveSpeech.lastEngine ?? 'neural'}
         data-voice-emotion={liveSpeech.lastEmotion ?? 'normal'}
-        title={`Last spoken voice (${(liveSpeech.lastEngine ?? 'neural').toUpperCase()} · ${liveSpeech.lastEmotion ?? 'normal'}): ${liveSpeech.lastVoiceLabel}`}
+        data-voice-preset={liveSpeech.lastPresetId ?? ''}
+        title={`Last spoken voice (${(liveSpeech.lastEngine ?? 'neural').toUpperCase()} · ${liveSpeech.lastPresetId ?? liveSpeech.lastEmotion ?? 'normal'}): ${liveSpeech.lastVoiceLabel}`}
         className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9.5px] font-[var(--font-jp)] border shrink-0 transition-all ${
           liveSpeech.lastEmotion === 'happy'
             ? 'bg-[#10b981]/14 border-[#34d399]/40 text-[#a7f3d0]'
@@ -209,12 +213,14 @@ export function RoundSummary({
               ? 'bg-[#fb7185]/14 border-[#fb7185]/45 text-[#fecdd3]'
               : liveSpeech.lastEmotion === 'whisper'
                 ? 'bg-[#a855f7]/14 border-[#c4b5fd]/40 text-[#e9d5ff]'
-                : 'bg-[#f472b6]/12 border-[#f472b6]/38 text-[#fbcfe8]'
+                : liveSpeech.lastEngine === 'voisona'
+                  ? 'bg-[#c084fc]/14 border-[#c084fc]/45 text-[#f3e8ff]'
+                  : 'bg-[#f472b6]/12 border-[#f472b6]/38 text-[#fbcfe8]'
         }`}
         lang="ja"
       >
         <Volume2 className={`w-2.5 h-2.5 shrink-0 ${liveSpeech.active ? 'animate-pulse' : 'opacity-80'}`} />
-        <span className="max-w-[185px] truncate">{liveSpeech.lastVoiceLabel}</span>
+        <span className="max-w-[220px] truncate">{liveSpeech.lastVoiceLabel}</span>
       </span>
     );
   };
@@ -467,13 +473,13 @@ export function RoundSummary({
           </div>
         ) : null}
 
-        {/* Project Ai.ri Saved Session Debrief Card */}
+        {/* Project AI.RI Saved Session Debrief Card */}
         {airiDebrief && (
           <div
             data-testid="round-summary-airi-debrief"
             className="relative rounded-[16px] border border-[#38bdf8]/30 bg-[#070b14]/95 p-4 flex flex-col sm:flex-row items-center sm:items-start justify-between gap-4"
           >
-            <GlowingEffect targetId="summary-airi-debrief" targetLabel="Session Report · Ai.ri Debrief" />
+            <GlowingEffect targetId="summary-airi-debrief" targetLabel="Session Report · AI.RI Debrief" />
             <div className="flex flex-col sm:flex-row items-center sm:items-start gap-3.5 min-w-0 flex-1">
               <div
                 className="relative shrink-0 flex items-center justify-center transition-[width,height] duration-200"
@@ -489,7 +495,7 @@ export function RoundSummary({
                 />
                 <img
                   src={getAiriSpriteUrl(airiDebrief.outfitId ?? airiOutfit, airiDebrief.mood)}
-                  alt="Ai.ri session debrief chibi"
+                  alt="AI.RI session debrief chibi"
                   className={`relative z-10 w-full h-full object-contain ${
                     summarySpeakingAnimClass ?? AIRI_MOOD_META[airiDebrief.mood].animClass
                   }`}
@@ -498,7 +504,7 @@ export function RoundSummary({
               <div className="min-w-0 flex-1 text-center sm:text-left space-y-1">
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                   <span className="font-[var(--font-jp)] text-xs font-semibold text-white" lang="ja">
-                    白神 アイリ · Ai.ri Debrief
+                    白神 アイリ · AI.RI Debrief
                   </span>
                   {airiDebrief.tag && (
                     <span
@@ -528,11 +534,17 @@ export function RoundSummary({
                     if (cleanLead) {
                       speakAiriVoice(cleanLead, {
                         emotion: gradeReport.lostCount === 0 ? 'happy' : 'normal',
+                        voisonaPresetId:
+                          gradeReport.grade === 'S'
+                            ? 'rare_praise'
+                            : gradeReport.lostCount === 0
+                              ? 'calm_correct'
+                              : 'gentle_care',
                         force: true,
                       });
                     }
                   }}
-                  title="Tap to hear Ai.ri speak this closing line again"
+                  title="Tap to hear AI.RI speak this closing line again"
                   className="group inline-flex items-center gap-1.5 font-[var(--font-jp)] text-sm font-semibold hover:brightness-115 transition-all cursor-pointer"
                   style={{ color: AIRI_MOOD_META[airiDebrief.mood].accentHex }}
                   lang="ja"

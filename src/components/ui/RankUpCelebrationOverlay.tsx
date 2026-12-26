@@ -7,6 +7,8 @@ import React, { useEffect } from 'react';
 import { ArrowRight, Sparkles, X, Zap } from 'lucide-react';
 import { useColorMode } from '../../engine/colorMode';
 import { MasteryRankProfile } from '../../engine/masteryRanks';
+import { AIRI_RANK_UP_LINES, pickFreshAiriVoiceLine } from '../../engine/airiLivingVoices';
+import { speakAiriVoice } from '../../utils/japaneseSpeech';
 import { playRankUpSound } from '../../engine/soundEngine';
 import { MasteryRankCrest } from './MasteryRankCrest';
 
@@ -37,6 +39,14 @@ export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> =
 
   useEffect(() => {
     playRankUpSound(toProfile.rankNumber);
+    const rankLine = pickFreshAiriVoiceLine('rank_up', AIRI_RANK_UP_LINES);
+    const timer = window.setTimeout(() => {
+      speakAiriVoice(rankLine.text, {
+        emotion: rankLine.emotion,
+        voisonaPresetId: rankLine.voisonaPresetId,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, [toProfile.rankNumber]);
 
   useEffect(() => {
@@ -188,10 +198,10 @@ export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> =
         </div>
 
         {moment && <div className={`rank-memory ${major ? 'major' : ''} relative z-10 flex items-center gap-3 text-left mt-4`}>
-          <img className="w-20 h-24 object-contain shrink-0" alt="Ai.ri"
+          <img className="w-20 h-24 object-contain shrink-0" alt="AI.RI"
             src={getAiriSpriteUrl(outfit, moment.rank === 12 ? 'shared_memory' : major ? 'solemn_vow' : 'quiet_approve')} />
           <div><div className="text-[11px] tracking-widest uppercase" style={{ color: accent }}>
-            Ai.ri · {new Date(moment.at).toLocaleDateString()} {moment.aura && ' · ' + moment.aura}
+            AI.RI · {new Date(moment.at).toLocaleDateString()} {moment.aura && ' · ' + moment.aura}
           </div>
           <p className="text-sm leading-relaxed mt-1">{moment.line}</p>
           </div>

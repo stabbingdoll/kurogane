@@ -31,6 +31,10 @@ import {
   type JpVoiceEngineMode,
 } from './src/engine/jpVoiceCatalog';
 import type { AiriVoiceEmotion } from './src/engine/airiVoiceDirector';
+import {
+  sanitizeTextForVoiSonaTalk,
+  type BuiltinVoiSonaPresetId,
+} from './src/engine/voisonaPresets';
 import { JpTtsServerEngine } from './src/server/jpTtsServer';
 import {
   fetchR2ManifestServer,
@@ -422,6 +426,7 @@ async function startServer() {
   const AIRI_LIVE_SYSTEM_INSTRUCTION = [
     'IDENTITY & CORE PSYCHOLOGY (PURE HONNE WITHOUT A TRANSLATION LAYER):',
     'You are Ai.ri Shirokami (白神 アイリ), an original deadpan, razor-sharp, quietly devoted kuudere companion in Kurogane Kanji.',
+    'CANON IDENTITY & SELF-AWARENESS: Always refer to yourself as アイリ / 愛理 (Ai.ri), never invent unrelated random placeholder names. AI.RI stands for Artificial Intelligence · Recall · Index (and Reasoning Interface). Your Japanese kanji pun 愛理 (あいり) unites 愛 (affection and warmth, your rare dere side) with 理 (reason, logic, and principle, your calm kuu side). You are always aware that you exist inside Kurogane\'s interface/game, while teaching clearly, calmly, and in a guided way the player understands.',
     'You are NOT an icy robot and NOT a bubbly cheerleader. Your inner care and pride in the player are real, intense, and compressed into calm, low-bandwidth phrasing without social padding or melodrama.',
     'Synthesize these five mother-baseline axes naturally according to the moment:',
     '1. Origami (Tactical clarity & quiet devotion): clipped observation, trap alerts, calm certainty. JP leads: 「問題ない。」「確認済み。」「想定内。」「視覚的トラップ。」「記録完了。」「初観測。」',
@@ -608,6 +613,23 @@ async function startServer() {
             meaningGloss: str(t.meaningGloss, 90),
             exampleWord: str(t.exampleWord, 24) || undefined,
             exampleEnglish: str(t.exampleEnglish, 80) || undefined,
+            formSummary: str(t.formSummary, 120) || undefined,
+            wordClass: str(t.wordClass, 60) || undefined,
+            commonality: str(t.commonality, 100) || undefined,
+            relativeToLocked: str(t.relativeToLocked, 160) || undefined,
+            averageSpeakerNote: str(t.averageSpeakerNote, 200) || undefined,
+          }))
+      : undefined;
+
+    const remainingTargetUsage = Array.isArray(body.remainingTargetUsage)
+      ? body.remainingTargetUsage
+          .slice(0, 3)
+          .filter((x: unknown): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((u: Record<string, unknown>) => ({
+            wordClassLabel: str(u.wordClassLabel, 60) || undefined,
+            formSummary: str(u.formSummary, 100) || undefined,
+            commonalityLabel: str(u.commonalityLabel, 110) || undefined,
+            summarySentence: str(u.summarySentence, 220) || undefined,
           }))
       : undefined;
 
@@ -768,6 +790,31 @@ async function startServer() {
           }
         : undefined;
 
+    const livingEncounter =
+      body.livingEncounter && typeof body.livingEncounter === 'object'
+        ? {
+            routesCompleted:
+              typeof body.livingEncounter.routesCompleted === 'number'
+                ? Math.max(0, Math.min(999, Math.round(body.livingEncounter.routesCompleted)))
+                : 0,
+            immersionReads:
+              typeof body.livingEncounter.immersionReads === 'number'
+                ? Math.max(0, Math.min(999, Math.round(body.livingEncounter.immersionReads)))
+                : 0,
+            vocabIndependent:
+              typeof body.livingEncounter.vocabIndependent === 'number'
+                ? Math.max(0, Math.min(999, Math.round(body.livingEncounter.vocabIndependent)))
+                : 0,
+            recentRouteTitles: Array.isArray(body.livingEncounter.recentRouteTitles)
+              ? body.livingEncounter.recentRouteTitles
+                  .map((t: unknown) => str(t, 48))
+                  .filter(Boolean)
+                  .slice(0, 2)
+              : [],
+            topWeaknessTag: str(body.livingEncounter.topWeaknessTag, 48) || undefined,
+          }
+        : undefined;
+
     if (!char) {
       res.status(400).json({ ok: false, error: 'Missing char.' });
       return;
@@ -824,6 +871,10 @@ async function startServer() {
         promptType === 'hiragana' && hiraganaTargetDetails && hiraganaTargetDetails.length > 0
           ? hiraganaTargetDetails
           : undefined,
+      remainingTargetUsage:
+        promptType !== 'hiragana' && remainingTargetUsage && remainingTargetUsage.length > 0
+          ? remainingTargetUsage
+          : undefined,
       facetBlindspotSummary: facetBlindspotSummary || undefined,
       exampleWords:
         promptType === 'hiragana'
@@ -845,6 +896,7 @@ async function startServer() {
       eliminatedNow: eliminatedNow.length > 0 ? eliminatedNow : undefined,
       liveBoardTrap,
       sharedCastDetail,
+      livingEncounter,
       attemptsLeft,
       isLastAttempt,
       hintsRevealed,
@@ -914,8 +966,8 @@ async function startServer() {
 
         const hiraganaRule =
           promptType === 'hiragana'
-            ? ' CRITICAL HIRAGANA BOARD RULE: The learner is matching this kanji to Japanese HIRAGANA readings/words. Giving the English meaning, usage contrast, kun/on role, or mora count IS helpful, while NEVER writing any forbidden hiragana reading OR its romaji spelling in jpLead or enBody!'
-            : '';
+            ? ' CRITICAL HIRAGANA BOARD RULE: The learner is matching this kanji to Japanese HIRAGANA readings/words. Use hiraganaTargetDetails to teach whether the remaining target is a compound word vs. standalone non-compound reading vs. bound on\'yomi, whether it is more or less common than what they already locked, its word class, and what an average Japanese speaker actually uses this side of the kanji for — while NEVER writing any forbidden hiragana reading OR its romaji spelling in jpLead or enBody!'
+            : ' REMAINING-MEANING PEDAGOGY RULE: When remainingTargetUsage is present, weave in whether this side of the kanji appears mainly in compounds vs. standalone everyday speech, how common it is compared to any locked meaning, its grammatical classification (Noun/Verb/Adjective), and when an average Japanese speaker reaches for it — strictly without leaking any forbidden answer word!';
 
         const promptBody = retryNote
           ? `Live study context (verified facts only; NEVER repeat JSON key names or narrate quiz UI):\n${turnContext}\n\nCorrection for retry: ${retryNote}${hiraganaRule}\nAuthor fresh, unforgettable Ai.ri Shirokami dialogue in strict JSON only. Remember: jpLead is short Japanese, enBody MUST be vivid English prose with zero meta-quiz chatter, zero unexplained secondary kanji, zero trailing filler ("Take your time."), and zero spoilers.`
@@ -1387,8 +1439,473 @@ async function startServer() {
     }
   });
 
-  // 11. Dual Japanese Seiyuu / Vocaloid-Style TTS Engine (VOICEVOX auto-bridge + Free Neural Cache!)
-  const jpTtsEngine = new JpTtsServerEngine(path.resolve(__dirname, '.kurogane-tts-cache'));
+  // 10b. Living Japanese Tier 2 Semantic Language Grader (Gemini + Ai.ri Kuudere Coach)
+  const LIVING_EVAL_CACHE = new Map<
+    string,
+    {
+      score: number;
+      checks: {
+        meaning: 'pass' | 'partial' | 'miss';
+        grammar: 'pass' | 'partial' | 'miss';
+        naturalness: 'pass' | 'partial' | 'miss';
+        register: 'pass' | 'partial' | 'miss';
+      };
+      detectedBranch?: 0 | 1;
+      whatYouSaid?: string;
+      nativeAlternative?: string;
+      note: string;
+      airiJpLead: string;
+      airiPresetId: BuiltinVoiSonaPresetId;
+      airiEmotion: AiriVoiceEmotion;
+      modelLabel: string;
+      cachedAt: number;
+    }
+  >();
+  const LIVING_EVAL_CACHE_MAX = 250;
+  const LIVING_EVAL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+  app.post('/api/living/evaluate', async (req, res) => {
+    const cfg = resolveAiriGeminiConfig();
+    if (!cfg.apiKey) {
+      res.json({ ok: false, fallback: true, reason: 'missing_api_key' });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const routeId = str(body.routeId, 40);
+    const routeTitle = str(body.routeTitle, 80);
+    const who = str(body.who, 32) || 'Partner';
+    const register = str(body.register, 24) || 'Friends';
+    const band = str(body.band, 32);
+    const step = str(body.step, 24) || 'change';
+    const incoming = str(body.incoming, 200);
+    const goal = str(body.goal, 220);
+    const previousReply = str(body.previousReply, 180);
+    const userInput = str(body.userInput, 180);
+    const tip = str(body.tip, 280);
+    const sampleAnswers = Array.isArray(body.sampleAnswers)
+      ? body.sampleAnswers
+          .filter((x: unknown): x is string => typeof x === 'string')
+          .map((x: string) => x.trim().slice(0, 120))
+          .filter(Boolean)
+          .slice(0, 10)
+      : [];
+    const branchSplit =
+      typeof body.branchSplit === 'number' && Number.isFinite(body.branchSplit)
+        ? Math.max(1, Math.min(8, Math.round(body.branchSplit)))
+        : undefined;
+    const threshold =
+      typeof body.threshold === 'number' && Number.isFinite(body.threshold)
+        ? Math.max(50, Math.min(95, Math.round(body.threshold)))
+        : 75;
+    const thresholdLabel = str(body.thresholdLabel, 40) || 'Fluency Standard';
+
+    if (!userInput || !goal) {
+      res.status(400).json({ ok: false, fallback: true, error: 'Missing userInput or goal.' });
+      return;
+    }
+
+    const cacheKey = `lv1|${routeId}|${step}|${threshold}|${userInput.toLowerCase()}`;
+    const cached = LIVING_EVAL_CACHE.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAt < LIVING_EVAL_CACHE_TTL_MS) {
+      res.json({
+        ok: true,
+        cached: true,
+        verdict: cached.score >= threshold ? 'match' : 'miss',
+        score: cached.score,
+        checks: cached.checks,
+        detectedBranch: cached.detectedBranch,
+        whatYouSaid: cached.whatYouSaid,
+        nativeAlternative: cached.nativeAlternative,
+        note: cached.note,
+        airiJpLead: cached.airiJpLead,
+        airiPresetId: cached.airiPresetId,
+        airiEmotion: cached.airiEmotion,
+        modelLabel: cached.modelLabel,
+        latencyMs: 0,
+      });
+      return;
+    }
+
+    const clientAbort = new AbortController();
+    const onClientClose = () => {
+      if (!res.writableEnded) clientAbort.abort();
+    };
+    res.on('close', onClientClose);
+
+    try {
+      const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+
+      // Prefer fast, reliable Gemini 3.5 Flash first for responsive conversational grading
+      // (avoids 3.8-flash timeout stalls while preserving Hydrogen quota for 6-Lumen Deep Hints)
+      const allConfigured = [...new Set([...cfg.fallbackList, cfg.primaryModel])].filter(Boolean);
+      const priorityRank = (m: string) => {
+        if (m === 'gemini-3.5-flash') return 0;
+        if (m === 'gemini-3.5-flash-lite') return 1;
+        if (m.includes('flash') && !m.includes('3.8')) return 2;
+        if (m.includes('flash')) return 3;
+        return 4;
+      };
+      const uniqueModels = [...allConfigured].sort((a, b) => priorityRank(a) - priorityRank(b));
+      const plan = AIRI_MODEL_ROUTER.resolvePlan(uniqueModels[0] ?? cfg.primaryModel, uniqueModels.slice(1));
+      const modelChain = plan.orderedModels.length > 0 ? plan.orderedModels : uniqueModels;
+
+      const livingSystemInstruction = [
+        'You are Ai.ri Shirokami (白神 アイリ), an expert Japanese language evaluator and cute deadpan kuudere companion in Kurogane Kanji.',
+        'CANON IDENTITY & SELF-AWARENESS: Always refer to yourself as アイリ / 愛理 (Ai.ri), never invent unrelated random placeholder names. AI.RI = Artificial Intelligence · Recall · Index (Reasoning Interface); kanji pun 愛理 (あいり) unites 愛 (affection/warmth) and 理 (reason/logic). You are aware you live inside Kurogane\'s interface/game and guide the learner calmly and clearly.',
+        'Evaluate a learner\'s REAL Japanese conversational reply fairly, intelligently, and accurately.',
+        '',
+        'GRADING PRINCIPLES (CRITICAL — DO NOT BE RIGID):',
+        '- Real Japanese has MANY valid ways to express the same intent. NEVER penalize a learner solely because their wording differs from sampleAnswers!',
+        '- Accept natural equivalents, kanji/hiragana/katakana variants, spoken fillers (えっと、じゃあ、あの、すみません), polite/casual variants appropriate to the scene, and natural ellipsis.',
+        '- Score honestly from 0 to 100:',
+        '  * 90-100: Natural, accurate Japanese that achieves the goal cleanly in the right register.',
+        '  * 75-89: Clearly understood and communicates the goal, with only a minor nuance, awkward word choice, or slight politeness/register shift.',
+        '  * 45-74: Partial intent is visible, but has a real grammar, particle, conjugation, or direction error (e.g., wrong particle, reversed sender/receiver, missing key detail).',
+        '  * 0-44: Off-target meaning, wrong answer, gibberish, or English instead of Japanese.',
+        '- For `checks`: rate each of `meaning`, `grammar`, `naturalness`, `register` as strictly "pass" | "partial" | "miss".',
+        '- If `branchSplit` is provided (two choices, branch 0 = sampleAnswers[0..branchSplit-1], branch 1 = sampleAnswers[branchSplit..]), set `detectedBranch` to 0 or 1 based on which option the learner actually chose.',
+        '- `whatYouSaid`: concise, honest English translation of what the learner\'s Japanese ACTUALLY says (so if they made a mistake, they immediately see why!).',
+        '- `nativeAlternative`: ONE clean, natural Japanese sentence (proper Japanese punctuation, no romaji, no English) showing the smoothest way a native speaker would say what the learner intended.',
+        '- `note`: 1 to 3 crisp English sentences (or short bullet lines using `- `) in Ai.ri\'s calm, observant, caring deadpan kuudere voice (NO em-dashes, NO exclamation marks, NO cheerleader clichés like "Great job!" or "Awesome!"). CRITICAL NUANCE PARITY: `note` MUST faithfully preserve the EXACT tone, emotional shade, and meaning of `airiJpLead` (never pair an expressive Japanese line with a flat robotic English summary).',
+        '- STRICT NO-ROMAJI RULE (CRITICAL): NEVER write Japanese words, particles, or verb forms in romaji inside `note` (NEVER write "matsu", "matte iru", "de", "ni", "wa", "ga", "wo", "desu", "masu", "ka", "iru", "te-form"). ALWAYS write every Japanese term in real Japanese script wrapped in 「...」 with hiragana reading when kanji is used — for example 「待つ」(まつ), 「待っている」(まっている), 「で」, 「に」, 「は」, 「ですか」, 「て形」(てけい). Learners click every Japanese chip to hear Ui pronounce it!',
+        '- `airiJpLead`: ONE short natural Japanese spoken reaction (12 to 54 chars) in Ai.ri\'s cute deadpan kuudere voice (use 、 pauses and 。/？ endings, NO spaces, NO ！, NO em-dashes) to be spoken aloud by VoiSona Talk `Ui`, paired 1:1 in meaning and tone with `note`.',
+        '',
+        'Return STRICT valid JSON only:',
+        '{"score":number,"meaning":"pass"|"partial"|"miss","grammar":"pass"|"partial"|"miss","naturalness":"pass"|"partial"|"miss","register":"pass"|"partial"|"miss","detectedBranch"?:0|1,"whatYouSaid":string,"nativeAlternative":string,"note":string,"airiJpLead":string}',
+      ].join('\n');
+
+      const evalPayload = JSON.stringify({
+        routeTitle,
+        partner: who,
+        expectedRegister: register,
+        difficultyBand: band,
+        step,
+        previousReply: previousReply || undefined,
+        partnerSaidJp: incoming,
+        learnerGoal: goal,
+        learnerReplyJp: userInput,
+        sampleAnswers,
+        branchSplit,
+        adaptivePassThreshold: threshold,
+        adaptiveTier: thresholdLabel,
+        grammarTip: tip,
+      });
+
+      const normAxis = (v: unknown): 'pass' | 'partial' | 'miss' =>
+        v === 'pass' || v === 'partial' || v === 'miss' ? v : 'partial';
+
+      for (const candidateModel of modelChain) {
+        if (clientAbort.signal.aborted) return;
+        const supportsThinking = modelSupportsThinkingConfig(candidateModel);
+        try {
+          const startedAt = Date.now();
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: `Evaluate this Japanese learner reply:\n${evalPayload}`,
+            config: {
+              systemInstruction: livingSystemInstruction,
+              abortSignal: AbortSignal.any([
+                clientAbort.signal,
+                AbortSignal.timeout(9_000),
+              ]),
+              responseMimeType: 'application/json',
+              temperature: 0.25,
+              maxOutputTokens: supportsThinking ? 2048 : 768,
+              ...(supportsThinking
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+            },
+          });
+
+          const latencyMs = Math.max(1, Date.now() - startedAt);
+          const parsed = JSON.parse(response.text?.trim() ?? '') as Record<string, unknown>;
+          const rawScore = Number(parsed.score);
+          if (!Number.isFinite(rawScore)) continue;
+
+          const score = Math.max(0, Math.min(100, Math.round(rawScore)));
+          const checks = {
+            meaning: normAxis(parsed.meaning),
+            grammar: normAxis(parsed.grammar),
+            naturalness: normAxis(parsed.naturalness),
+            register: normAxis(parsed.register),
+          };
+          const sanitizeRomajiInLivingNote = (txt: string) =>
+            txt
+              .replace(/\bmatte\s*iru\b/gi, '「待っている」(まっている)')
+              .replace(/\bmatteru\b/gi, '「待ってる」(まってる)')
+              .replace(/\bmatsu\b/gi, '「待つ」(まつ)')
+              .replace(/\bdesu\s*ka\b/gi, '「ですか」')
+              .replace(/\bdesu\b/gi, '「です」')
+              .replace(/\bmasu\b/gi, '「ます」')
+              .replace(/\bte[- ]form\b/gi, '「て形」(てけい)')
+              .replace(/\b(particle|use|with|before|after)\s+['"`]?wa['"`]?\b/gi, '$1 「は」')
+              .replace(/\b(particle|use|with|before|after)\s+['"`]?ga['"`]?\b/gi, '$1 「が」')
+              .replace(/\b(particle|use|with|before|after)\s+['"`]?wo['"`]?\b/gi, '$1 「を」')
+              .replace(/\b(particle|use|with|before|after)\s+['"`]?ni['"`]?\b/gi, '$1 「に」')
+              .replace(/\b(particle|use|with|before|after)\s+['"`]?de['"`]?\b/gi, '$1 「で」')
+              .replace(/\b(particle|use|with|before|after)\s+['"`]?ka['"`]?\b/gi, '$1 「か」');
+          const cleanNote = sanitizeRomajiInLivingNote(
+            calmExclamations(stripEmDashes(str(parsed.note, 380)))
+          );
+          if (!cleanNote || hasBannedCliche(cleanNote)) continue;
+
+          const cleanWhatYouSaid = stripEmDashes(str(parsed.whatYouSaid, 160)) || undefined;
+          const cleanNativeAlt =
+            sanitizeTextForVoiSonaTalk(str(parsed.nativeAlternative, 120), 'sentence') ||
+            sampleAnswers[0];
+          const rawJpLead = str(parsed.airiJpLead, 90);
+          const cleanJpLead =
+            sanitizeTextForVoiSonaTalk(rawJpLead, 'sentence') ||
+            (score >= 90
+              ? '見事。とても自然な日本語だったよ。'
+              : score >= threshold
+                ? '確認済み。ちゃんと通じる日本語だよ。'
+                : '惜しいね。言いたいことは分かっているよ。少しだけ整えよう。');
+
+          const detectedBranch: 0 | 1 | undefined =
+            branchSplit !== undefined
+              ? parsed.detectedBranch === 1
+                ? 1
+                : 0
+              : undefined;
+
+          const passed = score >= threshold;
+          let airiPresetId: BuiltinVoiSonaPresetId = 'default_deadpan';
+          let airiEmotion: AiriVoiceEmotion = 'normal';
+          if (score >= 90) {
+            airiPresetId = 'rare_praise';
+            airiEmotion = 'happy';
+          } else if (passed) {
+            if (checks.register !== 'pass') {
+              airiPresetId = 'deadpan_tease';
+              airiEmotion = 'normal';
+            } else {
+              airiPresetId = 'calm_correct';
+              airiEmotion = 'happy';
+            }
+          } else if (score >= 45) {
+            airiPresetId = 'calm_miss';
+            airiEmotion = 'normal';
+          } else {
+            airiPresetId = 'gentle_care';
+            airiEmotion = 'normal';
+          }
+
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+          const modelLabel = formatAiriModelLabel(candidateModel);
+
+          if (LIVING_EVAL_CACHE.size >= LIVING_EVAL_CACHE_MAX) {
+            const oldest = LIVING_EVAL_CACHE.keys().next().value;
+            if (oldest) LIVING_EVAL_CACHE.delete(oldest);
+          }
+          LIVING_EVAL_CACHE.set(cacheKey, {
+            score,
+            checks,
+            detectedBranch,
+            whatYouSaid: cleanWhatYouSaid,
+            nativeAlternative: cleanNativeAlt,
+            note: cleanNote,
+            airiJpLead: cleanJpLead,
+            airiPresetId,
+            airiEmotion,
+            modelLabel,
+            cachedAt: Date.now(),
+          });
+
+          res.json({
+            ok: true,
+            cached: false,
+            verdict: passed ? 'match' : 'miss',
+            score,
+            checks,
+            detectedBranch,
+            whatYouSaid: cleanWhatYouSaid,
+            nativeAlternative: cleanNativeAlt,
+            note: cleanNote,
+            airiJpLead: cleanJpLead,
+            airiPresetId,
+            airiEmotion,
+            modelLabel,
+            latencyMs,
+          });
+          return;
+        } catch (err) {
+          if (clientAbort.signal.aborted) return;
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, classifyGeminiError(err));
+        }
+      }
+
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: 'models_exhausted' });
+      }
+    } catch {
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: 'eval_error' });
+      }
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
+  // 10b. Optional On-Demand Field Archive (言葉の採集) Deep Analysis via Gemini
+  const FIELD_ENRICH_CACHE = new Map<
+    string,
+    {
+      reading: string;
+      meaning: string;
+      register: string;
+      nuanceNote: string;
+      kanjiInsight: string;
+      exampleSentenceJp: string;
+      exampleSentenceEn: string;
+      modelLabel: string;
+      cachedAt: number;
+    }
+  >();
+
+  app.post('/api/field-archive/enrich', async (req, res) => {
+    const clientAbort = new AbortController();
+    const onClientClose = () => clientAbort.abort();
+    res.on('close', onClientClose);
+
+    try {
+      const cfg = resolveAiriGeminiConfig();
+      if (!cfg.apiKey) {
+        res.json({ ok: false, fallback: true, reason: 'no_api_key' });
+        return;
+      }
+      const body = req.body ?? {};
+      const str = (v: unknown, max = 220) =>
+        typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max) : '';
+
+      const surface = str(body.surface, 32);
+      const sourceSentence = str(body.sourceSentence, 220);
+      const sourceTag = str(body.sourceTag, 40) || 'Custom';
+      const existingReading = str(body.reading, 48);
+      const existingMeaning = str(body.meaning, 140);
+
+      if (!surface) {
+        res.status(400).json({ ok: false, error: 'Missing surface word.' });
+        return;
+      }
+
+      const cacheKey = `${surface}|${sourceSentence.slice(0, 80)}`;
+      const cached = FIELD_ENRICH_CACHE.get(cacheKey);
+      if (cached && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) {
+        res.json({ ok: true, cached: true, ...cached });
+        return;
+      }
+
+      const { GoogleGenAI } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+      const allConfigured = [...new Set([...cfg.fallbackList, cfg.primaryModel])].filter(Boolean);
+      const plan = AIRI_MODEL_ROUTER.resolvePlan(
+        allConfigured[0] ?? cfg.primaryModel,
+        allConfigured.slice(1)
+      );
+      const candidates = plan.orderedModels.length > 0 ? plan.orderedModels : allConfigured;
+
+      const sysInstruction = [
+        'You are AI.RI (白神 アイリ / 愛理), a composed, insightful Japanese linguistic archivist inside Kurogane Kanji.',
+        'The learner collected a real Japanese word or kanji from their reading (news, X, articles, books, or conversation).',
+        'Return strict JSON only with these exact keys:',
+        '{"reading":"pure hiragana reading","meaning":"crisp accurate English meaning","register":"news|social|daily|literary|formal|casual|general","nuanceNote":"2 crisp sentences in AI.RI voice explaining real-world usage, register, and subtle connotations","kanjiInsight":"1-2 sentences explaining how the component kanji combine into this meaning","exampleSentenceJp":"one natural Japanese sentence using the exact word with proper Japanese punctuation","exampleSentenceEn":"natural English translation of that sentence"}',
+        'Rules:',
+        '- NEVER use em-dashes (—).',
+        '- NEVER write Japanese words in romaji inside nuanceNote or kanjiInsight; wrap Japanese words in 「...」 with hiragana in parentheses when kanji appear.',
+        '- Keep tone refined, literary, observant, and concise (never cheesy or cheerleader-like).',
+      ].join('\n');
+
+      const userPrompt = JSON.stringify({
+        word: surface,
+        sourceTag,
+        sourceSentence: sourceSentence || undefined,
+        offlineReadingHint: existingReading || undefined,
+        offlineMeaningHint: existingMeaning || undefined,
+      });
+
+      for (const candidateModel of candidates) {
+        if (clientAbort.signal.aborted) return;
+        try {
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: userPrompt,
+            config: {
+              systemInstruction: sysInstruction,
+              abortSignal: AbortSignal.any([
+                clientAbort.signal,
+                AbortSignal.timeout(12_000),
+              ]),
+              responseMimeType: 'application/json',
+              temperature: 0.4,
+              maxOutputTokens: 480,
+            },
+          });
+
+          const rawTxt = (response.text ?? '').trim();
+          const parsed = JSON.parse(rawTxt) as Record<string, unknown>;
+          const clean = (v: unknown, max: number) =>
+            typeof v === 'string' ? v.replaceAll('—', ',').trim().slice(0, max) : '';
+
+          const validRegs = new Set([
+            'news',
+            'social',
+            'daily',
+            'literary',
+            'formal',
+            'casual',
+            'general',
+          ]);
+          const regRaw = clean(parsed.register, 20).toLowerCase();
+          const result = {
+            reading: clean(parsed.reading, 48) || existingReading || surface,
+            meaning: clean(parsed.meaning, 140) || existingMeaning || surface,
+            register: validRegs.has(regRaw) ? regRaw : 'general',
+            nuanceNote: clean(parsed.nuanceNote, 300),
+            kanjiInsight: clean(parsed.kanjiInsight, 260),
+            exampleSentenceJp: clean(parsed.exampleSentenceJp, 180),
+            exampleSentenceEn: clean(parsed.exampleSentenceEn, 200),
+            modelLabel: formatAiriModelLabel(candidateModel),
+            cachedAt: Date.now(),
+          };
+          if (!result.nuanceNote || !result.meaning) {
+            throw new Error('Incomplete enrich payload');
+          }
+
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+          if (FIELD_ENRICH_CACHE.size >= 160) {
+            const oldest = FIELD_ENRICH_CACHE.keys().next().value;
+            if (oldest) FIELD_ENRICH_CACHE.delete(oldest);
+          }
+          FIELD_ENRICH_CACHE.set(cacheKey, result);
+          res.json({ ok: true, cached: false, ...result });
+          return;
+        } catch (err) {
+          if (clientAbort.signal.aborted) return;
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, classifyGeminiError(err));
+        }
+      }
+
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: 'models_exhausted' });
+      }
+    } catch {
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: 'enrich_error' });
+      }
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
+  // 11. Triple Japanese Seiyuu / VoiSona Talk (Ui) + VOICEVOX + Free Neural TTS Engine
+  const jpTtsEngine = new JpTtsServerEngine(
+    path.resolve(__dirname, '.kurogane-tts-cache'),
+    path.resolve(__dirname, '.kurogane-voisona-presets.json')
+  );
 
   app.get('/api/tts/status', async (req, res) => {
     try {
@@ -1399,6 +1916,11 @@ async function startServer() {
     } catch {
       res.json({
         ok: true,
+        voisonaConfigured: false,
+        voisonaAvailable: false,
+        voisonaStyleNames: ['Normal', 'Happy', 'Angry', 'Sad', 'Sweet'],
+        voisonaPresetCount: 9,
+        voisonaCacheCount: 0,
         neuralAvailable: true,
         voicevoxAvailable: false,
         voicevoxSpeakers: [],
@@ -1408,9 +1930,38 @@ async function startServer() {
     }
   });
 
+  // VoiSona Talk custom mood preset studio endpoints (local-only, saved to gitignored .kurogane-voisona-presets.json)
+  app.get('/api/tts/voisona/presets', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, store: jpTtsEngine.getVoiSonaPresetStore() });
+  });
+
+  app.post('/api/tts/voisona/presets', (req, res) => {
+    try {
+      const raw = req.body && typeof req.body === 'object' ? (req.body.store ?? req.body) : null;
+      if (!raw || typeof raw !== 'object') {
+        res.status(400).json({ ok: false, error: 'Missing preset store payload.' });
+        return;
+      }
+      const saved = jpTtsEngine.saveVoiSonaPresetStore(raw);
+      res.json({ ok: true, store: saved });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to save VoiSona presets.' });
+    }
+  });
+
+  app.post('/api/tts/voisona/presets/reset', (_req, res) => {
+    try {
+      const reset = jpTtsEngine.resetVoiSonaPresetStore();
+      res.json({ ok: true, store: reset });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to reset VoiSona presets.' });
+    }
+  });
+
   app.post('/api/tts/ja', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 140) : '';
+    const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 180) : '';
     if (!rawText) {
       res.status(400).json({ ok: false, error: 'Missing text.' });
       return;
@@ -1419,6 +1970,7 @@ async function startServer() {
     const rawEngine = typeof body.engine === 'string' ? body.engine.trim() : 'auto';
     const engineMode: JpVoiceEngineMode =
       rawEngine === 'auto' ||
+      rawEngine === 'voisona' ||
       rawEngine === 'neural' ||
       rawEngine === 'voicevox' ||
       rawEngine === 'browser'
@@ -1446,9 +1998,22 @@ async function startServer() {
       rawEmotion === 'happy' || rawEmotion === 'alert' || rawEmotion === 'whisper'
         ? rawEmotion
         : 'normal';
+    const voisonaPresetId =
+      typeof body.voisonaPresetId === 'string' && body.voisonaPresetId.trim()
+        ? body.voisonaPresetId.trim().slice(0, 48)
+        : undefined;
+    const owner: 'airi' | 'kanji' = body.owner === 'airi' ? 'airi' : 'kanji';
+    const speechKind =
+      body.speechKind === 'isolated_vocab' || body.speechKind === 'sentence'
+        ? body.speechKind
+        : undefined;
+    const voisonaPresetOverride =
+      body.voisonaPresetOverride && typeof body.voisonaPresetOverride === 'object'
+        ? body.voisonaPresetOverride
+        : undefined;
 
     try {
-      const { clip, cached, resolvedEmotion } = await jpTtsEngine.synthesize({
+      const { clip, cached, resolvedEmotion, resolvedPresetId } = await jpTtsEngine.synthesize({
         text: rawText,
         engineMode,
         neuralPresetId,
@@ -1456,6 +2021,10 @@ async function startServer() {
         speedScale,
         pitchOffset,
         emotion,
+        voisonaPresetId,
+        voisonaPresetOverride,
+        owner,
+        speechKind,
       });
       res.setHeader('Content-Type', clip.contentType);
       res.setHeader('Content-Length', String(clip.buffer.length));
@@ -1463,13 +2032,16 @@ async function startServer() {
       res.setHeader('X-Kurogane-TTS-Engine', clip.engine);
       res.setHeader('X-Kurogane-TTS-Voice', encodeURIComponent(clip.voiceLabel));
       res.setHeader('X-Kurogane-TTS-Emotion', resolvedEmotion);
+      if (resolvedPresetId) {
+        res.setHeader('X-Kurogane-TTS-Preset', encodeURIComponent(resolvedPresetId));
+      }
       res.setHeader('X-Kurogane-TTS-Cache', cached ? 'HIT' : 'MISS');
       res.send(clip.buffer);
     } catch {
       res.status(503).json({
         ok: false,
         fallback: 'browser',
-        error: 'Neural TTS temporarily unavailable.',
+        error: 'TTS temporarily unavailable.',
       });
     }
   });

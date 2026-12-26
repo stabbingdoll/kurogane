@@ -9,7 +9,7 @@
  * 3. Graceful upgraded Browser Web Speech API fallback when offline or on static GitHub Pages.
  */
 
-export type JpVoiceEngineMode = 'auto' | 'neural' | 'voicevox' | 'browser';
+export type JpVoiceEngineMode = 'auto' | 'voisona' | 'neural' | 'voicevox' | 'browser';
 export type JpNeuralPresetId =
   | 'yuki_soft'
   | 'airi_kuudere'
@@ -56,10 +56,10 @@ export const JP_NEURAL_PRESETS: Record<JpNeuralPresetId, JpNeuralVoicePreset> = 
   },
   airi_kuudere: {
     id: 'airi_kuudere',
-    label: 'Ai.ri Kuudere',
+    label: 'AI.RI Kuudere',
     jpLabel: '白神アイリ',
     vibeTag: 'Soft Kuudere',
-    description: 'Quiet, composed, whisper-soft anime voice tailored to Ai.ri Shirokami.',
+    description: 'Quiet, composed, whisper-soft anime voice tailored to AI.RI Shirokami.',
     edgeVoice: 'ja-JP-NanamiNeural',
     synthPitchHz: 6,
     synthRatePct: -10,
@@ -116,6 +116,15 @@ export interface VoicevoxSpeakerOption {
 }
 
 export interface JpVoiceServerStatus {
+  voisonaConfigured: boolean;
+  voisonaAvailable: boolean;
+  voisonaBaseUrl?: string;
+  voisonaVoiceName?: string;
+  voisonaVoiceVersion?: string;
+  voisonaDisplayName?: string;
+  voisonaStyleNames: string[];
+  voisonaPresetCount: number;
+  voisonaCacheCount: number;
   neuralAvailable: boolean;
   voicevoxAvailable: boolean;
   voicevoxEngineLabel?: 'VOICEVOX' | 'AivisSpeech';
@@ -148,7 +157,7 @@ export const JP_VOICE_PREFS_CHANGE_EVENT = 'kurogane-jp-voice-prefs-change';
 
 /**
  * Curated VOICEVOX / AivisSpeech character ranking putting delicate Kaai-Yuki-like
- * and soft Ai.ri kuudere anime voicebanks at the very top of the cast list.
+ * and soft AI.RI kuudere anime voicebanks at the very top of the cast list.
  */
 const VOICEVOX_PRIORITY_RULES: Array<{
   pattern: RegExp;
@@ -157,7 +166,7 @@ const VOICEVOX_PRIORITY_RULES: Array<{
 }> = [
   { pattern: /猫使ビィ|nekotsuka\s*bii/i, rank: 1, badge: 'Kaai Yuki Vibe' },
   { pattern: /雨晴はう|amehare\s*hau/i, rank: 2, badge: 'Soft Cute Anime' },
-  { pattern: /ナースロボ|nurse\s*robot/i, rank: 3, badge: 'Ai.ri Kuudere' },
+  { pattern: /ナースロボ|nurse\s*robot/i, rank: 3, badge: 'AI.RI Kuudere' },
   { pattern: /小夜|sayo/i, rank: 4, badge: 'Quiet Soft Girl' },
   { pattern: /中国うさぎ|chugoku\s*usagi/i, rank: 5, badge: 'Delicate Whisper' },
   { pattern: /冥鳴ひまり|meimei\s*himari/i, rank: 6, badge: 'Soft Anime' },
@@ -205,6 +214,7 @@ export function loadJpVoicePrefs(): JpVoicePreferences {
     const parsed = JSON.parse(raw) as Partial<JpVoicePreferences>;
     const engine: JpVoiceEngineMode =
       parsed.engine === 'auto' ||
+      parsed.engine === 'voisona' ||
       parsed.engine === 'neural' ||
       parsed.engine === 'voicevox' ||
       parsed.engine === 'browser'

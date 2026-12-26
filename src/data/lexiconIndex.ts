@@ -830,7 +830,7 @@ function buildLexiconIndex() {
   }
 
   // 3. Merge Living Modern Japanese pack FIRST after heroine banks so everyday X/LINE/Niconico/News/Anime
-  // vocabulary is prioritized across Kanji Codex, Mode 1 Hiragana Word Track, Forge & Ai.ri word links!
+  // vocabulary is prioritized across Kanji Codex, Mode 1 Hiragana Word Track, Forge & AI.RI word links!
   const modernLivingWords = new Set<string>();
   for (const [w, r, m, d] of parseRawLines(LEXICON_MODERN_LIVING_RAW, 'daily')) {
     modernLivingWords.add(w.trim());

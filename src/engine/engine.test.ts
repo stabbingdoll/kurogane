@@ -3546,7 +3546,7 @@ test('Japanese Anime/Vocaloid Voice Catalog configures Yuki Soft default and ran
   assert.equal(ranked[0].badge, 'Kaai Yuki Vibe');
   assert.equal(ranked[2].characterName, '雨晴はう');
   assert.equal(ranked[3].characterName, 'ナースロボ＿タイプＴ');
-  assert.equal(ranked[3].badge, 'Ai.ri Kuudere');
+  assert.equal(ranked[3].badge, 'AI.RI Kuudere');
   assert.equal(ranked[5].characterName, '小夜/SAYO');
   assert.equal(ranked[ranked.length - 1].characterName, '青山龍星');
 });
@@ -3592,7 +3592,7 @@ test('Ai.ri Mood-Synced Voice Director routes same-character VOICEVOX styles acr
   // Shop buy lines use crisp NORMAL voice (never ASMR whisper!)
   const hintQuip = pickAiriShopBuyVoiceLine('scene_clue', 1);
   assert.equal(hintQuip.emotion, 'normal');
-  assert.ok(hintQuip.text.length > 0 && hintQuip.text.length < 30);
+  assert.ok(hintQuip.text.length >= 12 && hintQuip.text.length <= 65);
   assert.equal(AIRI_MOOD_VOICE_MAP.explain_holo.emotion, 'normal');
   assert.equal(AIRI_MOOD_VOICE_MAP.midnight_coffee.emotion, 'whisper');
 
@@ -3682,7 +3682,10 @@ test('Ai.ri Mood-Synced Voice Director routes same-character VOICEVOX styles acr
   // Round Complete spoken debriefs cover Grade S, Grade C, Crucible Cleared/Fallen, and Late Night
   const roundS = buildAiriRoundCompleteSpokenLine({ grade: 'S', lostCount: 0, totalCards: 5 });
   assert.equal(roundS.emotion, 'happy');
-  assert.ok(roundS.text.includes('お疲れ様'));
+  assert.equal(roundS.voisonaPresetId, 'rare_praise');
+  assert.ok(
+    roundS.text.includes('見事') || roundS.text.includes('完璧') || roundS.text.includes('お疲れ様')
+  );
 
   const roundC = buildAiriRoundCompleteSpokenLine({ grade: 'C', lostCount: 2, totalCards: 5 });
   assert.equal(roundC.emotion, 'normal');
@@ -4393,27 +4396,36 @@ test('Live aura decoding uses the checkpoint prior even when both mode stabiliti
 
 import { episodes, usage } from '../data/livingWorlds';
 import { allRoutes } from '../data/livingPlans';
+import { expansionRoutes } from '../data/livingExpansions';
 import { wordBank, kanjiWords, makeDeck, wordMatches, searchKanji, searchWords, routeKanji } from './livingIndex';
-import { focusKanji, recordWord, noteWordViews } from './livingJapanese';
-import { getSceneAsset as getLivingScene } from '../data/characterWorlds/sceneAssetRegistry';
+import { focusKanji, recordImmersion, recordWord, noteWordViews } from './livingJapanese';
+import { IMMERSION_SNIPPETS } from '../data/livingImmersionData';
+import {
+  calibrateSnippetForPlayer,
+  getCalibratedImmersionFeed,
+  tokenizeImmersionLine,
+} from './livingImmersion';
 
-test('Living conversations attach to the skill graph with grounded prompts, artwork and senses',()=>{
+test('Living conversations attach to the skill graph with grounded prompts, senses, and standalone decoupling',()=>{
   const ids=new Set(routes.map(r=>r.id));
   assert.equal(episodes.length,12);
-  for(const r of episodes) {
-    assert.ok(!ids.has(r.id) && r.requires.every(id=>ids.has(id)));
+  assert.equal(expansionRoutes.length,16);
+  for(const r of [...episodes, ...expansionRoutes]) {
+    assert.ok(!ids.has(r.id) && r.requires.every(id=>ids.has(id)), `${r.id} missing requires`);
     ids.add(r.id);
-    assert.ok(r.world?.focus.every(w=>usage[w]?.frame && usage[w].part));
-    assert.ok(getLivingScene(r.world!.scene)?.image);
-    assert.ok(r.model.split(' ').every(id=>senses[id]),r.model);
-    assert.ok(routeKanji.get(r.id)!.length>=5);
-    assert.equal(evaluateLine(r,'build',modelText(r)).verdict,'match');
-    for (const wrong of r.listen.slice(3)) assert.equal(evaluateLine(r,'listen',wrong).verdict,'miss');
-    assert.equal(new Set(r.listen.slice(2)).size,3);
+    assert.ok(r.model.split(' ').every(id=>senses[id]), `${r.id}: ${r.model}`);
+    assert.equal(evaluateLine(r,'build',modelText(r)).verdict,'match', r.id);
+    for (const wrong of r.listen.slice(3)) assert.equal(evaluateLine(r,'listen',wrong).verdict,'miss', `${r.id} listen`);
+    assert.equal(new Set(r.listen.slice(2)).size,3, r.id);
     for(const step of steps.slice(2)) for(const answer of prompt(r,step).slice(2))
-      assert.equal(evaluateLine(r,step,answer).verdict,'match',answer);
+      assert.equal(evaluateLine(r,step,answer).verdict,'match',`${r.id}/${step}: ${answer}`);
+  }
+  for(const r of episodes) {
+    assert.ok(r.world?.focus.every(w=>usage[w]?.frame && usage[w].part));
+    assert.ok(routeKanji.get(r.id)!.length>=5);
   }
   assert.equal(ids.size,allRoutes.length);
+  assert.equal(allRoutes.length, 38);
 });
 
 test('Both conversation paths survive reload, reject opposite replies and keep a distinct delayed turn',()=>{
@@ -4567,6 +4579,1625 @@ test('Phase 2 elevation: branchSplit variants, natural Japanese punctuation, exp
   assert.equal(assistedSolve.living!.items[w.id].lastIndependent,0);
   assert.equal(assistedSolve.totalXp,4);
 });
+
+test('Phase 4 i+1 Real-World Immersion Feed calibrates to known kanji, tokenizes modern words, and logs honest practice XP', () => {
+  assert.equal(IMMERSION_SNIPPETS.length, 28);
+  const channels = new Set(IMMERSION_SNIPPETS.map((s) => s.channel));
+  assert.deepEqual([...channels].sort(), ['anime', 'line', 'news', 'x']);
+
+  // Fresh learner gets ranked feed across all 28 snippets with valid comprehension options
+  const fresh = createEmptySaveData();
+  const initialFeed = getCalibratedImmersionFeed(fresh);
+  assert.equal(initialFeed.length, 28);
+  for (const item of initialFeed) {
+    assert.equal(item.snippet.question.options.length, 3);
+    assert.ok(item.snippet.question.correctIndex >= 0 && item.snippet.question.correctIndex <= 2);
+    assert.ok(item.snippet.highlights.length >= 3, item.snippet.id);
+  }
+
+  // Mark most kanji of the heatwave bulletin as seen -> moves into i+1 sweet spot (high familiarity + few new kanji)
+  const targetSnippet = IMMERSION_SNIPPETS.find((s) => s.id === 'imm_news_heatwave_alert')!;
+  const baseCal = calibrateSnippetForPlayer(targetSnippet, fresh);
+  const partialSave = createEmptySaveData();
+  for (const ch of baseCal.allKanji.slice(0, Math.max(1, baseCal.allKanji.length - 2))) {
+    partialSave.progress[ch] = { ...createEmptyKanjiProgress(ch), seenCount: 2, correctCount: 2 };
+  }
+  const sweetCal = calibrateSnippetForPlayer(targetSnippet, partialSave);
+  assert.equal(sweetCal.fitBand, 'sweet_spot');
+  assert.equal(sweetCal.newTargetKanji.length, 2);
+
+  // Word tokenization preserves full sentence text and flags "+1" highlights accurately
+  const line = targetSnippet.lines[0].jp;
+  const tokens = tokenizeImmersionLine(line, targetSnippet.highlights, new Set(sweetCal.newTargetKanji));
+  assert.equal(tokens.map((t) => t.text).join(''), line);
+  assert.ok(tokens.some((t) => t.isHighlight && t.text === '猛暑'));
+
+  // Immersion evidence persistence: unaided pays 8 XP, assisted pays 4 XP, replay pays 0 XP, survives compact save round-trip
+  const unaided = recordImmersion(fresh, targetSnippet.id, {
+    id: 1,
+    now: testTime,
+    correct: true,
+    usedTranslation: false,
+    elapsedMs: 4200,
+  });
+  assert.equal(unaided.totalXp, 8);
+  assert.equal(unaided.living!.items[`${targetSnippet.id}/immersion`].outcome, 'independent');
+  const restored = decodeLocalSave(encodeLocalSave(unaided));
+  assert.equal(restored.living!.items[`${targetSnippet.id}/immersion`].complete, true);
+  const replay = recordImmersion(restored, targetSnippet.id, {
+    id: 2,
+    now: testTime + 5000,
+    correct: true,
+    usedTranslation: false,
+    elapsedMs: 2500,
+  });
+  assert.equal(replay.totalXp, 8, 'Replay must not duplicate immersion XP');
+
+  const assisted = recordImmersion(fresh, targetSnippet.id, {
+    id: 1,
+    now: testTime,
+    correct: true,
+    usedTranslation: true,
+    elapsedMs: 4200,
+  });
+  assert.equal(assisted.totalXp, 4);
+  assert.equal(assisted.living!.items[`${targetSnippet.id}/immersion`].outcome, 'assisted');
+});
+
+test('VoiSona Talk (Ui) 9 presets, Japanese prosody sanitizer, style mapping, and 9-mood routing hold strict integrity', async () => {
+  const {
+    BUILTIN_VOISONA_PRESET_ORDER,
+    DEFAULT_VOISONA_PRESETS,
+    buildStyleWeightsArray,
+    createDefaultVoiSonaPresetStore,
+    normalizeVoiSonaPresetStore,
+    sanitizeTextForVoiSonaTalk,
+  } = await import('./voisonaPresets');
+  const {
+    buildAiriChoiceSpokenLine,
+    buildAiriRoundCompleteSpokenLine,
+    pickAiriPoseVoiceLine,
+  } = await import('./airiVoiceDirector');
+
+  // All 9 tuned user presets exist with exact slider tuning
+  assert.equal(BUILTIN_VOISONA_PRESET_ORDER.length, 9);
+  assert.deepEqual(DEFAULT_VOISONA_PRESETS.dictionary_crisp.styles, {
+    Normal: 1,
+    Happy: 0,
+    Angry: 0,
+    Sad: 0,
+    Sweet: 0.2,
+  });
+  assert.equal(DEFAULT_VOISONA_PRESETS.dictionary_crisp.global_parameters.speed, 0.9);
+  assert.equal(DEFAULT_VOISONA_PRESETS.rare_praise.global_parameters.pitch, 10);
+  assert.equal(DEFAULT_VOISONA_PRESETS.rare_praise.global_parameters.alp, -0.1);
+  assert.equal(DEFAULT_VOISONA_PRESETS.crucible_alert.global_parameters.intonation, 1.0);
+  assert.equal(DEFAULT_VOISONA_PRESETS.late_night_whisper.global_parameters.huskiness, 1.9);
+
+  // Dynamic style_weights array mapping matches Ui's exact style_names order
+  assert.deepEqual(
+    buildStyleWeightsArray(DEFAULT_VOISONA_PRESETS.late_night_whisper.styles, [
+      'Normal',
+      'Happy',
+      'Angry',
+      'Sad',
+      'Sweet',
+    ]),
+    [1, 0, 0, 0.5, 0.5]
+  );
+
+  // Official VoiSona Talk Japanese prosody & TSML XML sanitization (verified live via /text-analyses!)
+  assert.equal(
+    sanitizeTextForVoiSonaTalk('  <集中>　しゅうちゅう！ ', 'isolated_vocab'),
+    '集中しゅうちゅう'
+  );
+  assert.equal(
+    sanitizeTextForVoiSonaTalk('はーーーーい！？', 'sentence'),
+    'はーい！？'
+  );
+  assert.equal(
+    sanitizeTextForVoiSonaTalk('……「準備はできた」 & 　次へ進む', 'sentence'),
+    '……準備はできた次へ進む。'
+  );
+  assert.equal(
+    sanitizeTextForVoiSonaTalk('ここにいるよ。……安心していい。', 'sentence'),
+    'ここにいるよ。……安心していい。'
+  );
+  assert.equal(
+    sanitizeTextForVoiSonaTalk('……ん？', 'sentence'),
+    'ん？'
+  );
+  assert.equal(
+    sanitizeTextForVoiSonaTalk('デス’', 'isolated_vocab'),
+    'デス'
+  );
+
+  // Custom preset creation & fallback normalization
+  const baseStore = createDefaultVoiSonaPresetStore();
+  const customStore = normalizeVoiSonaPresetStore({
+    ...baseStore,
+    presets: {
+      ...baseStore.presets,
+      my_soft_mode: {
+        id: 'my_soft_mode',
+        label: 'My Soft Mode',
+        jpLabel: 'カスタム',
+        purpose: 'Testing custom preset',
+        styles: { Normal: 0, Happy: 0, Angry: 0, Sad: 0, Sweet: 0 },
+        global_parameters: { speed: 1.0, intonation: 1.0, pitch: 0, alp: 0, huskiness: 0.5, volume: 0 },
+        previewText: 'テストだよ。',
+      },
+    },
+  });
+  assert.equal(customStore.presets.my_soft_mode.styles.Normal, 1, 'All-zero styles safely default Normal to 1');
+
+  // 9-mood routing integrates user's new lines & maps distinct presets
+  assert.equal(
+    buildAiriChoiceSpokenLine({ choice: 'ご', outcome: 'correct', nextCombo: 5, seed: 0 }).voisonaPresetId,
+    'rare_praise'
+  );
+  assert.equal(
+    buildAiriChoiceSpokenLine({ choice: 'ご', outcome: 'wrong', wasFastSlip: true, seed: 0 }).voisonaPresetId,
+    'deadpan_tease'
+  );
+  assert.equal(
+    buildAiriChoiceSpokenLine({ choice: 'ご', outcome: 'wrong', wasFastSlip: false, seed: 0 }).voisonaPresetId,
+    'calm_miss'
+  );
+  assert.equal(
+    buildAiriChoiceSpokenLine({ choice: 'ご', outcome: 'wrong', isFinalLoss: true, seed: 0 }).voisonaPresetId,
+    'crucible_alert'
+  );
+  assert.equal(
+    buildAiriRoundCompleteSpokenLine({ grade: 'C', lostCount: 3, totalCards: 5 }).voisonaPresetId,
+    'gentle_care'
+  );
+  assert.equal(
+    buildAiriRoundCompleteSpokenLine({ grade: 'A', lostCount: 0, totalCards: 5, isLateNight: true }).voisonaPresetId,
+    'late_night_whisper'
+  );
+  assert.equal(pickAiriPoseVoiceLine('idle_deadpan', 0).voisonaPresetId, 'default_deadpan');
+  assert.ok(pickAiriPoseVoiceLine('idle_deadpan', 0).text.includes('準備はできた'));
+
+  // Full-sentence Ai.ri Living Voice Bank: strict persona + VoiSona Talk prosody audit across EVERY line
+  const {
+    AIRI_CHIBI_TAP_LINES,
+    AIRI_OUTFIT_VOICE_LINES,
+    getAllAiriLivingBakeItems,
+  } = await import('./airiLivingVoices');
+  const { hasEmDash, hasBannedCliche } = await import('./airi/airiVoiceValidator');
+  const allLiving = getAllAiriLivingBakeItems();
+  assert.ok(allLiving.length >= 120, `Expected >=120 full-sentence living Ai.ri lines, got ${allLiving.length}`);
+  assert.ok(AIRI_CHIBI_TAP_LINES.length >= 10);
+  assert.equal(Object.keys(AIRI_OUTFIT_VOICE_LINES).length, 7, 'All 7 outfits must have bespoke voice lines');
+  // Session openings must explicitly introduce Ai.ri (`アイリ`)
+  const { AIRI_SESSION_OPEN_STANDARD } = await import('./airiLivingVoices');
+  assert.ok(
+    AIRI_SESSION_OPEN_STANDARD.every((l) => l.text.includes('アイリ')),
+    'Every standard session opening should introduce Ai.ri by name'
+  );
+  for (const item of allLiving) {
+    assert.ok(item.text.length >= 12, `Line too short to feel natural: ${item.text}`);
+    assert.ok(/[。？！]$/.test(item.text), `Line missing VoiSona sentence terminator: ${item.text}`);
+    assert.ok(!hasEmDash(item.text), `Em-dash forbidden in Ai.ri speech: ${item.text}`);
+    assert.ok(!/[<>&]/.test(item.text), `TSML disallowed char found: ${item.text}`);
+    assert.ok(!/[ \u3000\n\r]/.test(item.text), `Accidental space/newline inside JP line: ${item.text}`);
+    assert.ok(!/ー{2,}/.test(item.text), `Stacked ー forbidden in VoiSona Talk: ${item.text}`);
+    assert.ok(!hasBannedCliche(item.text), `Banned cliché detected: ${item.text}`);
+    assert.ok(item.voisonaPresetId in DEFAULT_VOISONA_PRESETS, `Unknown preset: ${item.voisonaPresetId}`);
+    assert.ok(
+      !/[！]/.test(item.text) || item.voisonaPresetId === 'crucible_alert',
+      `Keep ！ strictly reserved for crucible_alert warnings: ${item.text}`
+    );
+  }
+});
+
+test('Living Japanese 2-Tier Smart Grader adapts passing thresholds by difficulty/proficiency and accepts natural conversational Japanese', async () => {
+  const {
+    computeAdaptiveLivingThreshold,
+    evaluateLivingTier1,
+  } = await import('./livingSmartGrader');
+  const { allRoutes } = await import('../data/livingPlans');
+  const { recordLiving } = await import('./livingJapanese');
+
+  const fresh = createEmptySaveData();
+  const beginnerRoute = allRoutes.find((r) => r.id === 'locate')!;
+  const hinasDrinkRoute = allRoutes.find((r) => r.id === 'drinks')!;
+  const politeRoute = allRoutes.find((r) => r.band === 'Register' && r.register === 'Polite')!;
+
+  // 1. Adaptive threshold rises smoothly from beginner onboarding -> intermediate -> polite recall
+  const begChange = computeAdaptiveLivingThreshold(beginnerRoute, 'change', fresh);
+  const midReply = computeAdaptiveLivingThreshold(hinasDrinkRoute, 'reply', fresh);
+  const polReturn = computeAdaptiveLivingThreshold(politeRoute, 'return', fresh);
+  assert.ok(begChange.threshold >= 60 && begChange.threshold <= 66, `Beginner bar=${begChange.threshold}`);
+  assert.ok(polReturn.threshold >= 79 && polReturn.threshold <= 85, `Polite recall bar=${polReturn.threshold}`);
+  assert.ok(begChange.threshold < midReply.threshold && midReply.threshold < polReturn.threshold);
+
+  // 2. Experienced learner (12+ explored routes) gets a tighter bar than a fresh learner
+  const veteranSave = createEmptySaveData();
+  const livingItems: Record<string, { attempts: number; lastSeen: number; lastIndependent: number; outcome: 'independent'; complete: boolean; xp: number }> = {};
+  for (const r of allRoutes.slice(0, 14)) {
+    livingItems[`${r.id}/transfer`] = {
+      attempts: 1,
+      lastSeen: 1_750_000_000_000,
+      lastIndependent: 1_750_000_000_000,
+      outcome: 'independent',
+      complete: true,
+      xp: 12,
+    };
+  }
+  veteranSave.living = { version: 1, serial: 14, items: livingItems, history: [] };
+  const vetChange = computeAdaptiveLivingThreshold(beginnerRoute, 'change', veteranSave);
+  assert.ok(vetChange.threshold > begChange.threshold);
+
+  // 3. Tier 1 exact hit passes at 100% with zero Gemini call needed
+  const exact = evaluateLivingTier1(hinasDrinkRoute, 'change', '紅茶にする', fresh);
+  assert.equal(exact.verdict, 'match');
+  assert.equal(exact.score, 100);
+  assert.equal(exact.needsGeminiUpgrade, false);
+  assert.equal(exact.detectedBranch, 0);
+
+  // 4. Tier 1 conversational filler/softener stripping accepts natural wrappers at 0ms + detects branch 1!
+  const naturalWrap = evaluateLivingTier1(hinasDrinkRoute, 'change', 'じゃあ、コーヒーにしますかな', fresh);
+  assert.equal(naturalWrap.verdict, 'match');
+  assert.equal(naturalWrap.detectedBranch, 1);
+  assert.equal(naturalWrap.needsGeminiUpgrade, false);
+
+  // 5. Known grammar mistake is caught immediately without wasting Gemini quota
+  const gramErr = evaluateLivingTier1(hinasDrinkRoute, 'change', '紅茶をにする', fresh);
+  assert.equal(gramErr.verdict, 'miss');
+  assert.equal(gramErr.checks.grammar, 'miss');
+  assert.equal(gramErr.needsGeminiUpgrade, false);
+
+  // 6. Creative valid Japanese not in sample list triggers Tier 2 Gemini upgrade
+  const creative = evaluateLivingTier1(hinasDrinkRoute, 'change', 'アイスコーヒーをひとつお願いします', fresh);
+  assert.equal(creative.needsGeminiUpgrade, true);
+  assert.equal(creative.detectedBranch, 1);
+
+  // 7. recordLiving respects semanticOverride for creative passes & sets branch cleanly
+  const saved = recordLiving(fresh, {
+    id: 1,
+    route: hinasDrinkRoute,
+    step: 'change',
+    answer: 'アイスコーヒーをひとつお願いします',
+    aids: [],
+    now: 1_750_000_000_000,
+    elapsedMs: 3200,
+    semanticOverride: { verdict: 'match', choice: 1 },
+  });
+  assert.equal(saved.living?.items['drinks/change']?.complete, true);
+  assert.equal(saved.living?.items['drinks/change']?.choice, 1);
+  assert.ok(saved.totalXp > 0);
+});
+
+test('All 38 Living Japanese routes generate Slot Blueprints, worked Examples, 5-round Sentence Forge drills, and Word Bank helpers', async () => {
+  const { buildLessonBriefing, getRouteDifficultyTier, getStepWordBank } = await import('./livingBuildDrills');
+  const { computeAdaptiveLivingThreshold } = await import('./livingSmartGrader');
+  const { allRoutes } = await import('../data/livingPlans');
+  const { createEmptySaveData } = await import('./storage');
+  assert.equal(allRoutes.length, 38);
+
+  const tierCounts = [0, 0, 0, 0];
+  const fresh = createEmptySaveData();
+
+  for (const r of allRoutes) {
+    const tier = getRouteDifficultyTier(r).tier;
+    tierCounts[tier - 1] += 1;
+
+    const b = buildLessonBriefing(r);
+    assert.ok(b.examples.length >= 2, `${r.id} should show worked examples before practice`);
+    assert.ok(b.patternSlots.length >= 2, `${r.id} needs visual slot blueprint`);
+    assert.ok(b.literalGloss.length >= 4, `${r.id} needs literal Japanese flow gloss`);
+    assert.ok(b.keyWords.length >= 2, `${r.id} should expose clickable word bank helpers`);
+    assert.equal(b.drills.length, 5, `${r.id} must produce 5 progressive Build drills`);
+    assert.equal(b.drills[0].hideFuriganaByDefault, false);
+    assert.equal(b.drills[3].audioFirst, true, `${r.id} Drill 4 must be Audio-First`);
+    assert.equal(b.drills[4].hideFuriganaByDefault, true, `${r.id} Drill 5 must hide furigana by default`);
+    for (const d of b.drills) {
+      assert.ok(d.correctTiles.length >= 2, `${r.id} ${d.label} needs >=2 tiles`);
+      assert.ok(d.bankTiles.length >= d.correctTiles.length);
+      assert.ok(d.targetSentence.length >= 3);
+    }
+
+    // Tier 1 Foundation MUST ALWAYS stay in Beginner Grace (<=68%) across ALL steps!
+    if (tier === 1) {
+      for (const st of ['change', 'reply', 'transfer', 'return'] as const) {
+        const bar = computeAdaptiveLivingThreshold(r, st, fresh);
+        assert.ok(bar.threshold <= 68, `${r.id}/${st} exceeded Tier 1 Beginner Grace: ${bar.threshold}%`);
+      }
+    }
+
+    // Active step Word Bank MUST never be empty for any reply step
+    for (const st of ['change', 'reply', 'transfer', 'return'] as const) {
+      const bank = getStepWordBank(r, st, b, fresh);
+      assert.ok(bank.length >= 2, `${r.id}/${st} step Word Bank too small`);
+    }
+  }
+
+  // Exact balanced 38-route tier distribution: 8 Tier 1, 10 Tier 2, 10 Tier 3, 10 Tier 4
+  assert.deepEqual(tierCounts, [8, 10, 10, 10]);
+});
+
+test('Living 2.0 Core Directive CI Gates: 0 Mode 2 coupling, 0 heroine names, 0 slow TTS, save migration, and Grammar Lab 2.0', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { CONJUGATION_DRILLS, PARTICLE_LESSONS, SANDBOX_PUZZLES } = await import('../data/livingGrammarData');
+  const { allRoutes } = await import('../data/livingPlans');
+  const { recordLiving, restoreLiving } = await import('./livingJapanese');
+  const { createEmptySaveData, decodeLocalSave, encodeLocalSave } = await import('./storage');
+
+  // 1. Grammar Lab 2.0 completeness
+  assert.ok(CONJUGATION_DRILLS.length >= 5);
+  assert.ok(PARTICLE_LESSONS.length >= 7);
+  assert.ok(SANDBOX_PUZZLES.length >= 6);
+
+  // 2. Legacy 22-route save progress migrates cleanly onto the 38-route Living 2.0 curriculum
+  const legacyRoute = allRoutes.find((r) => r.id === 'drinks')!;
+  let saved = createEmptySaveData();
+  saved = recordLiving(saved, {
+    id: 1,
+    route: legacyRoute,
+    step: 'change',
+    answer: '紅茶にする',
+    aids: [],
+    now: testTime,
+    elapsedMs: 900,
+  });
+  const roundTripped = decodeLocalSave(encodeLocalSave(saved));
+  assert.equal(roundTripped.living?.items['drinks/change']?.complete, true);
+  assert.ok(restoreLiving(roundTripped.living)?.items['drinks/change']?.complete);
+
+  // 3. Static architectural audit across ALL Living Japanese files:
+  //    - 0 Mode 2 imports (betaMode2Mock / sceneAssetRegistry)
+  //    - 0 Mode 2 heroine names (Hina / Shiori / Kuroha / 陽菜 / 栞 / 黒羽)
+  //    - 0 removed slow-TTS buttons ("0.8× slower")
+  const root = path.resolve(process.cwd(), 'src');
+  const livingFiles = [
+    'data/livingPlans.ts',
+    'data/livingWorlds.ts',
+    'data/livingExpansions.ts',
+    'data/livingImmersionData.ts',
+    'data/livingGrammarData.ts',
+    'engine/livingJapanese.ts',
+    'engine/livingBuildDrills.ts',
+    'engine/livingSmartGrader.ts',
+    'components/LivingCompanion.tsx',
+    'components/LivingJapanese.tsx',
+    'components/LivingImmersionFeed.tsx',
+    'components/LivingGrammarStudio.tsx',
+    'components/LivingIndex.tsx',
+  ];
+  for (const rel of livingFiles) {
+    const content = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.doesNotMatch(content, /betaMode2Mock|sceneAssetRegistry/, `${rel} must not import Mode 2`);
+    assert.doesNotMatch(content, /\b(Hina|Shiori|Kuroha)\b|陽菜|黒羽/, `${rel} must not reference Mode 2 heroines`);
+    assert.doesNotMatch(content, /0\.8× slower/, `${rel} must not contain deleted slow TTS option`);
+  }
+});
+
+test('Living Japanese step Word Bank guarantees 南口, Tier 1 Foundation caps at <=68%, and bleached English lines are gone', async () => {
+  const { buildLessonBriefing, getStepWordBank, tokenizeWithFurigana } = await import('./livingBuildDrills');
+  const { computeAdaptiveLivingThreshold, evaluateLivingTier1 } = await import('./livingSmartGrader');
+  const { ORDER_BLUEPRINT_EXAMPLES, PARTICLE_LESSONS, SANDBOX_PUZZLES } = await import('../data/livingGrammarData');
+  const { allRoutes } = await import('../data/livingPlans');
+  const { createEmptySaveData } = await import('./storage');
+
+  const fresh = createEmptySaveData();
+  const askRoute = allRoutes.find((r) => r.id === 'ask')!;
+  assert.ok(askRoute);
+
+  // 1. Tier 1 Foundation MUST stay in Beginner Grace (<=68%), even on polite 「ですか」!
+  for (const step of ['change', 'reply', 'transfer', 'return'] as const) {
+    const bar = computeAdaptiveLivingThreshold(askRoute, step, fresh);
+    assert.ok(bar.threshold <= 68, `ask/${step} spiked to ${bar.threshold}% (expected <=68% Beginner Grace)`);
+  }
+
+  // 2. Step-aware Word Bank on ask/transfer MUST include 南口 (south exit)!
+  const askBrief = buildLessonBriefing(askRoute);
+  const transferBank = getStepWordBank(askRoute, 'transfer', askBrief, fresh);
+  assert.ok(
+    transferBank.some((w) => w.word === '南口'),
+    `Expected 南口 inside ask/transfer Word Bank, got: ${transferBank.map((w) => w.word).join(', ')}`
+  );
+
+  // 3. Exact match English feedback preserves Ai.ri nuance (NEVER bleached generic string!)
+  const exactAsk = evaluateLivingTier1(askRoute, 'change', '入口はどこですか', fresh);
+  assert.equal(exactAsk.verdict, 'match');
+  assert.ok(!exactAsk.note.includes('The wording fits this situation.'));
+  assert.ok(exactAsk.note.includes('expected'), `Expected faithful nuance matching jpLead, got: ${exactAsk.note}`);
+
+  // 4. Furigana tokenizer provides reading for 南口 AND single/stem kanji like 何をお探しですか。
+  const tokens = tokenizeWithFurigana('南口への行き方が分かりません。');
+  assert.ok(tokens.some((t) => t.text === '南口' && t.reading === 'みなみぐち'));
+  const askTokens = tokenizeWithFurigana('何をお探しですか。');
+  assert.ok(askTokens.some((t) => t.text === '何' && t.reading === 'なに'));
+  assert.ok(askTokens.some((t) => t.reading && t.reading.includes('さが')));
+
+  // 5. Grammar Studio data integrity
+  assert.ok(ORDER_BLUEPRINT_EXAMPLES.length >= 4);
+  assert.ok(PARTICLE_LESSONS.length >= 7);
+  assert.ok(SANDBOX_PUZZLES.length >= 3);
+});
+
+test('Ai.ri Scenario Dossier covers all 38 routes with voiced prosody and crucible_alert heals robotic intonation=0', async () => {
+  const { buildAiriScenarioBriefing } = await import('./livingAiriDirector');
+  const { buildLessonBriefing } = await import('./livingBuildDrills');
+  const { sanitizeVoiSonaPreset, DEFAULT_VOISONA_PRESETS } = await import('./voisonaPresets');
+  const { allRoutes } = await import('../data/livingPlans');
+
+  // 1. Crucible Alert must have natural intonation (1.0) and auto-heal legacy intonation=0
+  assert.equal(DEFAULT_VOISONA_PRESETS.crucible_alert.global_parameters.intonation, 1.0);
+  const healed = sanitizeVoiSonaPreset(
+    {
+      id: 'crucible_alert',
+      global_parameters: { speed: 1.05, intonation: 0, pitch: 0, alp: 0, huskiness: 0.5, volume: 0 },
+    },
+    'crucible_alert'
+  );
+  assert.equal(healed.global_parameters.intonation, 1.0);
+
+  // 2. All 38 routes generate full voiced Ai.ri scenario briefings
+  allRoutes.forEach((r, idx) => {
+    const b = buildLessonBriefing(r);
+    const d = buildAiriScenarioBriefing(r, b, String(idx + 1).padStart(2, '0'));
+    assert.ok(d.jpTitle.length >= 2, `${r.id} missing jpTitle`);
+    assert.ok(d.roleplaySetup.length >= 20, `${r.id} missing roleplaySetup`);
+    assert.ok(d.whereCommon.length >= 20, `${r.id} missing whereCommon`);
+    assert.ok(d.signatureThought.length >= 20, `${r.id} missing signatureThought`);
+    assert.ok(/[。？！]$/.test(d.spokenIntroJp), `${r.id} spokenIntroJp missing terminator`);
+    assert.ok(!/！|ー{2,}/.test(d.spokenIntroJp), `${r.id} spokenIntroJp invalid prosody`);
+    assert.equal(d.stepRoadmapLines.length, 4);
+  });
+});
+
+test('Living Japanese canon Ai.ri identity, accurate blueprint slot roles, and no duplicated Warmup briefing', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const { buildLessonBriefing } = await import('./livingBuildDrills');
+  const { buildAiriScenarioBriefing } = await import('./livingAiriDirector');
+  const { allRoutes } = await import('../data/livingPlans');
+  const { modelText } = await import('./livingJapanese');
+
+  // 1. Zero stray "Ken" / "ケン" placeholder names in Living data, engine, or UI
+  const files = [
+    'src/data/livingExpansions.ts',
+    'src/engine/livingBuildDrills.ts',
+    'src/engine/livingAiriDirector.ts',
+    'src/components/LivingJapanese.tsx',
+  ];
+  for (const rel of files) {
+    const src = readFileSync(resolve(process.cwd(), rel), 'utf8');
+    assert.ok(!/\bKen\b|ケン/.test(src), `${rel} must not contain Ken/ケン placeholder name`);
+  }
+
+  // 2. Left Warmup card must not duplicate Ai.ri's right-hand bubble sections
+  const uiSrc = readFileSync(resolve(process.cwd(), 'src/components/LivingJapanese.tsx'), 'utf8');
+  assert.ok(!uiSrc.includes('Roleplay Setup'), 'Left Warmup must not duplicate Roleplay Setup');
+  assert.ok(!uiSrc.includes('Where You Hear This in Japan'), 'Left Warmup must not duplicate Where You Hear This in Japan');
+  assert.ok(!uiSrc.includes('Ai.ri’s Signature Take'), 'Left Warmup must not duplicate Ai.ri Signature Take');
+
+  // 3. greet_name uses canon アイリ / 愛理 identity, pause-formatted reading, and accurate slot roles
+  const greet = allRoutes.find((r) => r.id === 'greet_name');
+  assert.ok(greet, 'greet_name route missing');
+  assert.equal(modelText(greet), 'はじめまして、アイリです。');
+
+  const briefing = buildLessonBriefing(greet);
+  assert.deepEqual(
+    briefing.patternSlots.map((s) => s.role),
+    ['greeting', 'name', 'end']
+  );
+  assert.equal(briefing.examples[0].reading, 'はじめまして、あいりです');
+
+  const dossier = buildAiriScenarioBriefing(greet, briefing, '23');
+  assert.ok(dossier.signatureThought.includes('Artificial Intelligence, Recall, Index'));
+  assert.ok(dossier.signatureThought.includes('愛理'));
+  assert.ok(dossier.spokenIntroJp.includes('アイリ'));
+  assert.ok(dossier.coachBriefingBody.includes('Roleplay:'));
+  assert.ok(dossier.coachBriefingBody.includes("Where you'll hear this:"));
+  assert.ok(dossier.coachBriefingBody.includes("AI.RI's note:"));
+});
+
+test('Living full integration (Batches 1-3): focus queue boost, two-way FSRS/Viterbi sync, grammar traps, FSRS return intervals, Auras, Codex bridge, and Ai.ri memory', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const {
+    computeReturnIntervalMs,
+    focusKanji,
+    formatRecallInterval,
+    getGrammarCoachingCue,
+    getTopGrammarWeaknesses,
+    interval,
+    modelText,
+    progressFor,
+    prompt,
+    recordImmersion,
+    recordLiving,
+    recordWord,
+    steps,
+  } = await import('./livingJapanese');
+  const { getLivingOverviewStats, getLivingReadinessForKanji } = await import('./livingBridge');
+  const { evaluateKanjiAuras } = await import('./auras');
+  const { evaluateLiveKanjiAura2 } = await import('./aura2Engine');
+  const { allRoutes } = await import('../data/livingPlans');
+  const { KANJI_BY_STAGE } = await import('../data/kanjiCatalog');
+  const { IMMERSION_SNIPPETS } = await import('../data/livingImmersionData');
+  const { wordBank } = await import('./livingIndex');
+  const {
+    createEmptyKanjiProgress,
+    createEmptySaveData,
+    decodeLocalSave,
+    encodeLocalSave,
+    toggleSavedAiriNote,
+  } = await import('./storage');
+
+  // 1. Batch 1: save.living.focus boosts Mode 1 queues for both unseen and seen kanji
+  const stage1 = KANJI_BY_STAGE[1];
+  const targetA = stage1[stage1.length - 1];
+  const targetB = stage1[stage1.length - 2];
+  const focusedSave = focusKanji(createEmptySaveData(), [targetA.char, targetB.char]);
+  const q1 = selectMode1RoundQueue(stage1, focusedSave.progress, 4, testTime, () => 0.5, focusedSave.living?.focus);
+  assert.ok(q1.some((k) => k.char === targetA.char), 'selectMode1RoundQueue must prioritize living.focus unseen kanji');
+  assert.ok(q1.some((k) => k.char === targetB.char), 'selectMode1RoundQueue must prioritize living.focus unseen kanji');
+
+  const qSmart = buildMode1SmartQueue(
+    stage1,
+    focusedSave.progress,
+    {
+      roundCount: 4,
+      difficulty: 'adaptive',
+      choiceDensity: 'stage',
+      focusMode: 'smart_fsrs',
+      selectAllEnabled: true,
+      answerTrack: 'dual',
+      showKanaKindTags: false,
+    },
+    testTime,
+    () => 0.5,
+    focusedSave.living?.focus
+  );
+  assert.ok(qSmart.some((k) => k.char === targetA.char), 'buildMode1SmartQueue must prioritize living.focus kanji');
+
+  // 2. Batch 1: Two-way sync reinforces existing save.progress ONLY on independent solves, never duplicates XP/seenCount
+  const locate = allRoutes.find((r) => r.id === 'locate')!;
+  const arrive = allRoutes.find((r) => r.id === 'arrive')!;
+  let s = createEmptySaveData();
+  s.progress['駅'] = {
+    ...createEmptyKanjiProgress('駅'),
+    seenCount: 3,
+    correctCount: 3,
+    lastSeenAt: testTime - 3 * 86_400_000,
+    mode1FsrsStabilityDays: 1.5,
+    mode2FsrsStabilityDays: 1.0,
+    masteredMeanings: ['station'],
+    masteredReadings: ['えき'],
+    kanjiXp: 40,
+  };
+  const beforeXp = s.progress['駅'].kanjiXp;
+
+  // Assisted build step MUST NOT increment livingRoutesCompleted or add Viterbi living obs
+  s = recordLiving(s, {
+    id: 1,
+    route: locate,
+    step: 'build',
+    answer: modelText(locate),
+    aids: [],
+    now: testTime,
+    elapsedMs: 1000,
+  });
+  assert.equal(s.progress['駅'].viterbiHistory?.length ?? 0, 0);
+
+  // Independent transfer step MUST reinforce existing '駅', leave unseen kanji absent, never inflate seenCount/kanjiXp
+  s = recordLiving(s, {
+    id: 2,
+    route: locate,
+    step: 'transfer',
+    answer: prompt(locate, 'transfer')[2],
+    aids: [],
+    now: testTime + 1000,
+    elapsedMs: 1200,
+  });
+  assert.equal(s.progress['駅'].seenCount, 3, 'Living sync must never inflate Mode 1 seenCount');
+  assert.equal(s.progress['駅'].kanjiXp, beforeXp, 'Living sync must never duplicate kanjiXp');
+  assert.equal(s.progress['駅'].livingRoutesCompleted, 1);
+  assert.equal(s.progress['駅'].viterbiHistory?.at(-1)?.mode, 'living');
+  assert.ok((s.progress['駅'].retrievalV1?.context?.stability ?? 0) > 1.0, 'Spaced independent Living solve should reinforce context stability');
+  assert.equal(s.progress['館'], undefined, 'Living sync must never fabricate progress rows for unseen kanji');
+
+  // 3. Batch 1: Cross-lesson grammar & particle weakness tracker
+  s = recordLiving(s, {
+    id: 3,
+    route: arrive,
+    step: 'change',
+    answer: '着いたら連絡する',
+    aids: [],
+    now: testTime + 2000,
+    elapsedMs: 1000,
+  });
+  assert.ok(getTopGrammarWeaknesses(s).length >= 1, 'Failed contrast should record a grammar weakness');
+  assert.ok(getGrammarCoachingCue(s, arrive), 'Grammar coaching cue should surface for the failed contrast');
+  const reloadedWeak = decodeLocalSave(encodeLocalSave(s));
+  assert.deepEqual(reloadedWeak.living?.grammarWeaknesses, s.living?.grammarWeaknesses);
+
+  // Independent solve on matching route records recovery and clears active pressure
+  s = recordLiving(s, {
+    id: 4,
+    route: arrive,
+    step: 'change',
+    answer: prompt(arrive, 'change')[2],
+    aids: [],
+    now: testTime + interval + 5000,
+    elapsedMs: 1000,
+  });
+  assert.equal(getGrammarCoachingCue(s, arrive), null, 'Independent recovery should neutralize single-miss trap');
+
+  // 4. Batch 2: Ai.ri continuous memory + saved Living notes + Codex reverse bridge
+  assert.ok((s.airiMemory?.livingSummary?.sessionsCompleted ?? 0) >= 1, 'Ai.ri memory must track completed Living routes');
+  assert.ok((s.airiMemory?.livingSummary?.routesCompleted ?? 0) >= 1);
+
+  s = toggleSavedAiriNote(s, {
+    char: '駅',
+    meaning: 'station',
+    kind: 'living_note',
+    jpLead: '「確認済み。」',
+    text: 'Use 「で」 for waiting somewhere and 「に」 for being at a pin.',
+    routeId: 'locate',
+    sourceLabel: 'Say where you are · Adapt',
+  });
+  const roundTripped = decodeLocalSave(encodeLocalSave(s));
+  assert.equal(roundTripped.savedAiriNotes?.[0]?.kind, 'living_note');
+  assert.equal(roundTripped.savedAiriNotes?.[0]?.routeId, 'locate');
+
+  const bridge = getLivingReadinessForKanji(roundTripped, '駅', testTime);
+  assert.ok(bridge.routes.some((r) => r.route.id === 'locate'), 'Codex bridge must list Living routes containing 駅');
+  assert.ok(bridge.readyToSpeakCount >= 1, 'Acquainted kanji should surface Ready to speak cues');
+
+  // 5. Batch 3: FSRS-informed return interval scaling (fresh = 18h, repeated independent returns scale up)
+  const freshSave = createEmptySaveData();
+  assert.equal(computeReturnIntervalMs(freshSave, locate), interval, 'Fresh route return interval must remain 18h');
+  assert.equal(formatRecallInterval(interval), '18h');
+
+  let spaced = createEmptySaveData();
+  let t = testTime;
+  for (const step of steps.slice(0, 5)) {
+    spaced = recordLiving(spaced, {
+      id: (spaced.living?.serial ?? 0) + 1,
+      route: locate,
+      step,
+      answer: step === 'build' ? modelText(locate) : step === 'listen' ? locate.listen[2] : prompt(locate, step)[2],
+      aids: [],
+      now: t,
+      elapsedMs: 900,
+    });
+  }
+  assert.equal(computeReturnIntervalMs(spaced, locate), interval);
+  t += interval;
+  spaced = recordLiving(spaced, {
+    id: (spaced.living?.serial ?? 0) + 1,
+    route: locate,
+    step: 'return',
+    answer: prompt(locate, 'return')[2],
+    aids: [],
+    now: t,
+    elapsedMs: 900,
+  });
+  assert.ok(
+    computeReturnIntervalMs(spaced, locate) > interval,
+    'After an independent delayed return, FSRS-informed interval should expand past 18h'
+  );
+  assert.equal(progressFor(spaced, locate, t).scheduledInterval, computeReturnIntervalMs(spaced, locate));
+
+  // 6. Batch 3: Aid-free immersion & vocab sync contribute to Ink Blossom (Aura 1.0) & Sakura/Kotodama (Aura 2.0)
+  const snippet = IMMERSION_SNIPPETS.find((sn) => sn.lines.map((l) => l.jp).join('').includes('駅')) ?? IMMERSION_SNIPPETS[0];
+  const sampleWord = [...wordBank.values()].find((w) => w.kanji.includes('駅') && w.word.length >= 2)!;
+  s = recordImmersion(s, snippet.id, {
+    id: (s.living?.serial ?? 0) + 1,
+    now: testTime + interval + 9000,
+    correct: true,
+    usedTranslation: false,
+    usedFurigana: false,
+    elapsedMs: 2500,
+  });
+  s = recordWord(s, sampleWord.id, {
+    id: (s.living?.serial ?? 0) + 1,
+    now: testTime + interval + 11000,
+    answer: sampleWord.reading,
+    aids: [],
+    elapsedMs: 1400,
+  });
+  const aura1 = evaluateKanjiAuras(s.progress['駅']);
+  assert.ok(aura1.auras.some((a) => a.type === 'blossom'), 'Living production must awaken Ink Blossom in Aura 1.0');
+  const aura2 = evaluateLiveKanjiAura2('駅', s.progress['駅'], testTime + interval + 12000);
+  assert.ok(aura2.tiers.sakura >= 1, 'Living production must contribute to Sakura in Aura 2.0');
+
+  const overview = getLivingOverviewStats(s, testTime + interval + 12000);
+  assert.ok(overview.totalRoutes === allRoutes.length);
+  assert.ok(overview.immersionRead >= 1);
+  assert.ok(overview.vocabIndependent >= 1);
+
+  // 7. Canon hygiene: zero Ken/ケン, zero Mode 2 heroine coupling, zero em-dashes in new Living bridge file
+  const bridgeSrc = readFileSync(resolve(process.cwd(), 'src/engine/livingBridge.ts'), 'utf8');
+  assert.ok(!/\bKen\b|ケン/.test(bridgeSrc));
+  assert.ok(!/\b(Hina|Shiori|Kuroha)\b|陽菜|黒羽/.test(bridgeSrc));
+  assert.ok(!bridgeSrc.includes('—'), 'livingBridge.ts must contain zero em-dashes');
+});
+
+test('Living integration audit regressions: exact grammar traps, rollover-safe FSRS return interval, single route count, Airi cross-mode read, weakness-biased decoys, packed saves, and zero em-dashes', async () => {
+  const { allRoutes } = await import('../data/livingPlans');
+  const {
+    computeReturnIntervalMs,
+    detectGrammarTrapForRoute,
+    interval,
+    modelText,
+    prompt,
+    recordLiving,
+    steps,
+  } = await import('./livingJapanese');
+  const { buildLessonBriefing } = await import('./livingBuildDrills');
+  const { synthesizeAiriSessionStart } = await import('./airiFormula');
+
+  // 1. Exact grammar trap classification (no ni_vs_de false-positive flood!)
+  const expectTrap: Record<string, string> = {
+    locate: 'ni_vs_de',
+    wait: 'ni_vs_de',
+    invite: 'volitional_invite',
+    notice: 'kara_vs_made',
+    books: 'made_vs_madeni',
+    time_now: 'made_vs_madeni',
+    hotel_checkin: 'azukeru_vs_azukaru',
+    rain: 'kasu_vs_kariru',
+    arrive: 'te_form_request',
+    greet_name: 'desu_register',
+    price_ask: 'particle_wa_ga',
+    clinic_symptom: 'particle_wa_ga',
+    allergy_food: 'adj_conjugation',
+    small_talk: 'adj_conjugation',
+    tickets: 'counters',
+    restaurant_seat: 'counters',
+    pay_method: 'ni_vs_de',
+    transferTrain: 'ni_vs_de',
+  };
+  for (const [id, expectedTag] of Object.entries(expectTrap)) {
+    const r = allRoutes.find((x) => x.id === id)!;
+    const trap = detectGrammarTrapForRoute(r);
+    assert.equal(trap?.tag, expectedTag, `Route "${id}" must map to "${expectedTag}", got "${trap?.tag}"`);
+  }
+  const niCount = allRoutes.filter((r) => detectGrammarTrapForRoute(r)?.tag === 'ni_vs_de').length;
+  assert.ok(niCount <= 10, `ni_vs_de must not swallow unrelated routes (got ${niCount}/${allRoutes.length})`);
+
+  // 2. Rollover-safe FSRS return interval + repeat window respects scaled interval + single routesCompleted count
+  const locate = allRoutes.find((r) => r.id === 'locate')!;
+  const greet = allRoutes.find((r) => r.id === 'greet_name')!;
+  let t = 1_750_000_000_000;
+  let s = createEmptySaveData();
+  for (const step of steps.slice(0, 5)) {
+    s = recordLiving(s, {
+      id: (s.living?.serial ?? 0) + 1,
+      route: locate,
+      step,
+      answer: step === 'build' ? modelText(locate) : step === 'listen' ? locate.listen[2] : prompt(locate, step)[2],
+      aids: [],
+      now: t,
+      elapsedMs: 900,
+    });
+  }
+  assert.equal(s.airiMemory?.livingSummary?.routesCompleted, 1, 'transfer counts as 1 completed route');
+  assert.equal(s.airiMemory?.livingSummary?.sessionsCompleted, 1);
+
+  t += interval;
+  s = recordLiving(s, {
+    id: (s.living?.serial ?? 0) + 1,
+    route: locate,
+    step: 'return',
+    answer: prompt(locate, 'return')[2],
+    aids: [],
+    now: t,
+    elapsedMs: 900,
+  });
+  assert.equal(
+    s.airiMemory?.livingSummary?.routesCompleted,
+    1,
+    'Completing delayed return must NOT double-count routesCompleted'
+  );
+  assert.equal(
+    s.airiMemory?.livingSummary?.sessionsCompleted,
+    2,
+    'Completing delayed return counts as a recall session milestone'
+  );
+  const scaled = computeReturnIntervalMs(s, locate);
+  assert.ok(scaled > interval, 'First independent return must expand interval past 18h');
+
+  // Replaying return at +20h (inside the 72h scaled window) must be treated as assisted practice, not independent
+  const earlyReplay = recordLiving(s, {
+    id: (s.living?.serial ?? 0) + 1,
+    route: locate,
+    step: 'return',
+    answer: prompt(locate, 'return')[2],
+    aids: [],
+    now: t + 20 * 3_600_000,
+    elapsedMs: 900,
+  });
+  assert.equal(earlyReplay.living?.history.at(-1)?.outcome, 'assisted');
+
+  // Roll over the 120-event bounded journal and verify the scaled interval persists via independentReturns
+  for (let i = 0; i < 130; i++) {
+    t += 1000;
+    s = recordLiving(s, {
+      id: (s.living?.serial ?? 0) + 1,
+      route: greet,
+      step: 'build',
+      answer: modelText(greet),
+      aids: [],
+      now: t,
+      elapsedMs: 500,
+    });
+  }
+  assert.equal(s.living?.history.some((e) => e.itemId === 'locate/return'), false, 'Journal must have rolled over');
+  assert.equal(
+    computeReturnIntervalMs(s, locate),
+    scaled,
+    'Persistent independentReturns must preserve scaled FSRS interval after 120-event rollover'
+  );
+
+  // 3. Clearing stale topWeaknessTag on recovery inside Ai.ri livingSummary
+  const arrive = allRoutes.find((r) => r.id === 'arrive')!;
+  let wSave = createEmptySaveData();
+  wSave = recordLiving(wSave, {
+    id: 1,
+    route: arrive,
+    step: 'change',
+    answer: '着いたら連絡する',
+    aids: [],
+    now: t + 5000,
+    elapsedMs: 900,
+  });
+  assert.equal(wSave.airiMemory?.livingSummary?.topWeaknessTag, '〜て vs. 〜する');
+  wSave = recordLiving(wSave, {
+    id: 2,
+    route: arrive,
+    step: 'change',
+    answer: prompt(arrive, 'change')[2],
+    aids: [],
+    now: t + interval + 6000,
+    elapsedMs: 900,
+  });
+  assert.equal(
+    wSave.airiMemory?.livingSummary?.topWeaknessTag,
+    undefined,
+    'Resolved grammar trap must clear stale topWeaknessTag from Ai.ri memory'
+  );
+
+  // 4. Ai.ri Mode 1 session-start packet actually reads airiMemory.livingSummary
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const sampleKanji = ALL_KANJI[0];
+  const packet = synthesizeAiriSessionStart({
+    ctx: {
+      kanji: sampleKanji,
+      progress: undefined,
+      targetMeanings: sampleKanji.allMeanings.slice(0, 1),
+      lockedCorrectMulti: [],
+      choices: [...sampleKanji.allMeanings.slice(0, 1), 'cloud', 'river', 'stone'],
+      wrongChoices: [],
+      hintsRevealed: 0,
+      attemptsLeft: 3,
+      maxAttempts: 3,
+      liveCombo: 0,
+      lossStreak: 0,
+      sessionEarlierChars: [],
+      cardIndex: 0,
+      totalCards: 5,
+      isSelectAll: false,
+      airiMemory: s.airiMemory,
+    },
+    stage: 1,
+    difficulty: 'adaptive',
+    roundCount: 5,
+  });
+  assert.ok(
+    packet.enBody.includes('Living Studio'),
+    `Ai.ri Mode 1 opening should reference Living Studio memory, got: ${packet.enBody}`
+  );
+  assert.ok(!packet.enBody.includes('—'), 'Ai.ri packet must contain zero em-dashes');
+
+  // 5. buildLessonBriefing prioritizes weakness-matched decoys
+  const books = allRoutes.find((r) => r.id === 'books')!;
+  const biasedBriefing = buildLessonBriefing(books, ['made_vs_madeni']);
+  const drill5Decoys = biasedBriefing.drills[4].bankTiles.filter((tile) => tile.isDecoy);
+  assert.ok(
+    drill5Decoys.some((d) => d.text === 'まで' || d.text === 'までに'),
+    'Weakness-biased briefing should surface matching まで/までに decoy'
+  );
+
+  // 6. Packed save (350+ progress rows) preserves living counters and Viterbi living mode
+  const bigSave = createEmptySaveData();
+  for (const k of ALL_KANJI.slice(0, 350)) {
+    bigSave.progress[k.char] = {
+      ...createEmptyKanjiProgress(k.char),
+      seenCount: 2,
+      correctCount: 2,
+      livingRoutesCompleted: 2,
+      livingImmersionReads: 3,
+      livingVocabIndependent: 1,
+      viterbiHistory: [
+        {
+          timestamp: t,
+          mode: 'living',
+          correct: true,
+          wrongAttempts: 0,
+          lost: false,
+          usedHint: false,
+          paceRatio: 1,
+          choiceCount: 0,
+          stabilityDaysSnapshot: 2.2,
+        },
+      ],
+    };
+  }
+  const unpacked = decodeLocalSave(encodeLocalSave(bigSave), true);
+  const sampleRow = unpacked.progress[ALL_KANJI[0].char];
+  assert.equal(sampleRow.livingRoutesCompleted, 2);
+  assert.equal(sampleRow.livingImmersionReads, 3);
+  assert.equal(sampleRow.livingVocabIndependent, 1);
+  assert.equal(sampleRow.viterbiHistory?.[0]?.mode, 'living');
+
+  // 7. Strict zero em-dashes across ALL Living UI & engine files
+  for (const rel of [
+    'src/engine/livingJapanese.ts',
+    'src/engine/livingBridge.ts',
+    'src/components/LivingJapanese.tsx',
+    'src/components/LivingImmersionFeed.tsx',
+    'src/components/LivingLaunch.tsx',
+  ]) {
+    const src = readFileSync(resolve(process.cwd(), rel), 'utf8');
+    assert.ok(!src.includes('—'), `${rel} must contain zero em-dashes`);
+  }
+});
+
+test('Living full-pillar algorithms: Bayesian trap decay, Hick-Hyman Viterbi pace & return lapse, Sakura Tier 5 via Living, Facet parity, Mode 1 Living Sync & route readiness', async () => {
+  const { allRoutes } = await import('../data/livingPlans');
+  const {
+    computeReturnIntervalMs,
+    getGrammarTrapPressure,
+    getTopGrammarWeaknesses,
+    modelText,
+    prompt,
+    recordLiving,
+    steps,
+  } = await import('./livingJapanese');
+  const { getRouteKanjiReadiness } = await import('./livingBridge');
+  const { buildLessonBriefing } = await import('./livingBuildDrills');
+  const { evaluateLiveKanjiAura2 } = await import('./aura2Engine');
+  const { evaluateKanjiFacetProfile } = await import('./kanjiFacetTracker');
+  const { resolveKanjiEncounterMemory } = await import('./airi/airiMemoryProfile');
+  const { buildAiriGroundTruthContext } = await import('./airi/airiGroundTruthContext');
+  const { composeCardOpeningSpeech } = await import('./airi/airiAgentEngine');
+
+  const baseNow = 1_760_000_000_000;
+  const DAY = 86_400_000;
+
+  // 1. Recency-weighted Bayesian pressure decays old traps and credits recoveries at 1.35x
+  const freshPressure = getGrammarTrapPressure(
+    { tag: 'ni_vs_de', label: 'に vs. で', misses: 2, recoveries: 0, lastSeen: baseNow, lastRouteId: 'locate', tip: '' },
+    baseNow
+  );
+  const agedPressure = getGrammarTrapPressure(
+    { tag: 'ni_vs_de', label: 'に vs. で', misses: 2, recoveries: 0, lastSeen: baseNow - 20 * DAY, lastRouteId: 'locate', tip: '' },
+    baseNow
+  );
+  const recoveredPressure = getGrammarTrapPressure(
+    { tag: 'ni_vs_de', label: 'に vs. で', misses: 2, recoveries: 2, lastSeen: baseNow, lastRouteId: 'locate', tip: '' },
+    baseNow
+  );
+  assert.ok(freshPressure > agedPressure, 'Older grammar misses must decay via half-life');
+  assert.equal(recoveredPressure, 0, 'Consistent recoveries must completely retire active trap pressure');
+
+  // 2. Real Hick-Hyman production pace + honest delayed `return` recall lapse into Viterbi/FSRS
+  const locate = allRoutes.find((r) => r.id === 'locate')!;
+  let s = createEmptySaveData();
+  s.progress['駅'] = {
+    ...createEmptyKanjiProgress('駅'),
+    seenCount: 3,
+    correctCount: 3,
+    lastSeenAt: baseNow - 4 * DAY,
+    mode1FsrsStabilityDays: 2.0,
+    mode2FsrsStabilityDays: 2.0,
+    masteredMeanings: ['station'],
+    masteredReadings: ['えき'],
+  };
+  let t = baseNow;
+  for (const step of steps.slice(0, 5)) {
+    s = recordLiving(s, {
+      id: (s.living?.serial ?? 0) + 1,
+      route: locate,
+      step,
+      answer: step === 'build' ? modelText(locate) : step === 'listen' ? locate.listen[2] : prompt(locate, step)[2],
+      aids: [],
+      now: t,
+      elapsedMs: 3200, // fast, fluent response (paceRatio < 0.5)
+    });
+    t += 500;
+  }
+  const fastObs = s.progress['駅'].viterbiHistory?.at(-1);
+  assert.ok(fastObs && fastObs.mode === 'living' && fastObs.paceRatio < 0.5, `Expected fast Hick-Hyman paceRatio < 0.5, got ${fastObs?.paceRatio}`);
+  const stabilityBeforeLapse = s.progress['駅'].retrievalV1?.context?.stability ?? 0;
+
+  // Trigger a genuine delayed `return` miss after the FSRS-scheduled interval -> logs Viterbi lapse cleanly
+  t += computeReturnIntervalMs(s, locate) + 1000;
+  s = recordLiving(s, {
+    id: (s.living?.serial ?? 0) + 1,
+    route: locate,
+    step: 'return',
+    answer: '西口でいる',
+    aids: [],
+    now: t,
+    elapsedMs: 14000,
+  });
+  const lapseObs = s.progress['駅'].viterbiHistory?.at(-1);
+  assert.equal(lapseObs?.mode, 'living');
+  assert.equal(lapseObs?.correct, false, 'Delayed return recall failure must record honest forgetting observation');
+  assert.ok((lapseObs?.paceRatio ?? 0) > 1.2, 'Slow failed recall must record elevated paceRatio');
+  assert.ok(
+    (s.progress['駅'].retrievalV1?.context?.stability ?? 999) <= stabilityBeforeLapse,
+    'Delayed return recall failure must not increase context stability'
+  );
+  assert.ok(getTopGrammarWeaknesses(s, 3, t).length >= 1, 'Delayed return contrast miss should activate trap');
+
+  // 3. Aura 2.0 Sakura graduates all the way to Tier 4/5 via pure Living fluency (0 Mode 2 plays!)
+  const ekiEntry = ALL_KANJI.find((k) => k.char === '駅')!;
+  const livingMasterProgress = {
+    ...createEmptyKanjiProgress('駅'),
+    seenCount: 6,
+    correctCount: 6,
+    mode1FsrsStabilityDays: 14,
+    mode2FsrsStabilityDays: 14,
+    livingRoutesCompleted: 12,
+    livingImmersionReads: 8,
+    livingVocabIndependent: 4,
+    masteredMeanings: [...ekiEntry.allMeanings],
+    masteredReadings: ['えき'],
+    viterbiHistory: Array.from({ length: 8 }, (_, idx) => ({
+      timestamp: baseNow - (8 - idx) * 2 * DAY,
+      mode: 'living' as const,
+      correct: true,
+      wrongAttempts: 0,
+      lost: false,
+      usedHint: false,
+      paceRatio: 0.72,
+      choiceCount: 0,
+      stabilityDaysSnapshot: 3 + idx * 2,
+    })),
+  };
+  const aura2Living = evaluateLiveKanjiAura2('駅', livingMasterProgress, baseNow);
+  assert.ok(
+    aura2Living.tiers.sakura >= 4,
+    `Dedicated Living fluency must evolve Sakura past Tier 3 (got Tier ${aura2Living.tiers.sakura})`
+  );
+
+  // 4. Facet tracker credits livingVocabIndependent cleanly
+  const facet = evaluateKanjiFacetProfile(ekiEntry, livingMasterProgress);
+  assert.ok(facet.typedWordsCount >= 4, 'Facet tracker must credit livingVocabIndependent');
+  assert.equal(facet.immersionPhase, 4, 'Balanced meanings + readings + Living vocab reaches Phase 4');
+
+  // 5. Mode 1 Ai.ri directly recalls Living Studio encounters
+  const encounter = resolveKanjiEncounterMemory(ekiEntry, livingMasterProgress, s.airiMemory, undefined, [], baseNow);
+  assert.ok(encounter.livingEncounter && encounter.livingEncounter.routesCompleted === 12);
+  const gt = buildAiriGroundTruthContext({
+    kanji: ekiEntry,
+    progress: livingMasterProgress,
+    choices: ['station', 'mountain', 'river', 'book', 'rain', 'wind'],
+    targetMeanings: ['station'],
+    lockedCorrectMulti: [],
+    wrongChoices: [],
+    eliminatedChoices: [],
+    hintsRevealed: 0,
+    attemptsLeft: 3,
+    maxAttempts: 3,
+    liveCombo: 0,
+    lossStreak: 0,
+    sessionEarlierChars: [],
+    cardIndex: 1,
+    totalCards: 10,
+    airiMemory: s.airiMemory,
+    nowMs: baseNow,
+  });
+  const opening = composeCardOpeningSpeech(gt, s.airiMemory);
+  assert.equal(opening.tag, 'Living Sync');
+  assert.ok(opening.enBody.includes('Living Studio'));
+
+  // 6. getRouteKanjiReadiness accurately computes Mode 1 -> Living bridge
+  const readiness = getRouteKanjiReadiness(s, locate);
+  assert.ok(readiness.knownChars.includes('駅'), 'Mode 1 familiar kanji must appear in knownChars');
+  assert.ok(readiness.totalKanji >= 1);
+
+  // 7. Adaptive Sentence Forge flags targetedTrapTag when an active weakness drives a decoy
+  const tickets = allRoutes.find((r) => r.id === 'tickets')!;
+  const counterBriefing = buildLessonBriefing(tickets, ['counters']);
+  assert.ok(
+    counterBriefing.drills.some((d) => d.targetedTrapTag === 'counters'),
+    'Active counters trap must tag adaptive Sentence Forge drills'
+  );
+});
+
+test('VoiSona Ui kanji resolver maps 100% of 2,227 Joyo kanji & bound characters to speakable kana with zero gaps', async () => {
+  const { resolveVoiSonaSpeakableText } = await import('../server/jpTtsServer');
+
+  // Every single one of Kurogane's 2,227 kanji resolves to a clean non-empty kana reading in isolated_vocab mode
+  for (const k of ALL_KANJI) {
+    const resolved = resolveVoiSonaSpeakableText(k.char, 'isolated_vocab');
+    assert.ok(
+      resolved.primaryText.length > 0 && resolved.primaryText !== k.char,
+      `Kanji ${k.char} must resolve to a speakable kana reading instead of bare kanji (got "${resolved.primaryText}")`
+    );
+  }
+
+  // Previously failing bound Joyo kanji & symbols resolve cleanly
+  for (const bound of ['曖', '緻', '毀', '慄', '彙', '稽', '々', '〆']) {
+    const res = resolveVoiSonaSpeakableText(bound, 'isolated_vocab');
+    assert.ok(res.primaryText.length > 0 && res.primaryText !== bound, `Bound symbol ${bound} must resolve cleanly`);
+  }
+
+  // Multi-kanji lexicon compounds keep kanji surface first for natural pitch accent AND supply kana fallback
+  const comp = resolveVoiSonaSpeakableText('下町', 'isolated_vocab');
+  assert.equal(comp.primaryText, '下町');
+  assert.equal(comp.fallbackKanaText, 'したまち');
+});
+
+test('Enhanced remaining-meaning hints teach compound vs non-compound, commonality, POS, and everyday speaker usage without spoilers', async () => {
+  const {
+    analyzeHiraganaTargetUsage,
+    buildEnglishRemainingUsageNote,
+    getCanonicalKanjiReadings,
+    getKanjiHiraganaWordTargets,
+  } = await import('./kanjiFacetTracker');
+  const { buildActiveSpoilerFilter } = await import('./airi/airiVoiceValidator');
+
+  // 1. 町 (まちなみ locked, したまち remaining — Screenshot 1 exact scenario!)
+  const machi = getKanjiByChar('町')!;
+  const machiWords = getKanjiHiraganaWordTargets(machi, new Set(), 4);
+  const machiMeta = Object.fromEntries(machiWords.map((w) => [w.hiragana, w]));
+  assert.ok(machiMeta['したまち'], '町 must include したまち (下町) word target');
+
+  const machiSpoiler = buildActiveSpoilerFilter(machi, ['したまち'], ['まちなみ'], 'hiragana');
+  const machiProfile = analyzeHiraganaTargetUsage({
+    kanji: machi,
+    target: machiMeta['したまち'],
+    lockedTargets: ['まちなみ'],
+    metaMap: machiMeta,
+    hasLeak: machiSpoiler.hasLeak,
+  });
+  assert.equal(machiProfile.formCategory, 'multi_kanji_compound');
+  assert.match(machiProfile.wordClassLabel, /Noun/i);
+  assert.ok(machiProfile.partnerBreakdown?.includes('下'), 'Compound hint should identify partner kanji 下');
+  assert.ok(machiProfile.relativeToLockedNote, 'Should compare remaining target against locked まちなみ');
+
+  const machiHook = buildBroadHiraganaHook({
+    kanji: machi,
+    facet: evaluateKanjiFacetProfile(machi),
+    lockedTargets: ['まちなみ'],
+    remainingTargets: ['したまち'],
+    metaMap: machiMeta,
+    hasLeak: machiSpoiler.hasLeak,
+  });
+  assert.equal(machiSpoiler.hasLeak(machiHook), false, `Hint must never leak したまち: ${machiHook}`);
+  assert.match(machiHook, /compound/i);
+  assert.match(machiHook, /average Japanese speaker/i);
+
+  // 2. 空 (そら locked, くう remaining — kun standalone vs on'yomi compound reading!)
+  const sora = getKanjiByChar('空')!;
+  const soraReads = getCanonicalKanjiReadings(sora);
+  const soraMeta = Object.fromEntries(soraReads.map((r) => [r.hiragana, r]));
+  const kuuTarget = soraReads.find((r) => r.kind === 'on' && r.hiragana === 'くう')!;
+  const soraSpoiler = buildActiveSpoilerFilter(sora, ['くう'], ['そら'], 'hiragana');
+  const soraHook = buildBroadHiraganaHook({
+    kanji: sora,
+    facet: evaluateKanjiFacetProfile(sora),
+    lockedTargets: ['そら'],
+    remainingTargets: ['くう'],
+    metaMap: soraMeta,
+    hasLeak: soraSpoiler.hasLeak,
+  });
+  assert.equal(soraSpoiler.hasLeak(soraHook), false, `Hint must never leak くう: ${soraHook}`);
+  assert.match(soraHook, /on'yomi|compound reading/i);
+  assert.ok(kuuTarget.hiragana === 'くう');
+
+  // 3. English multi-meaning remaining usage analysis (町: town locked, block remaining)
+  const engNote = buildEnglishRemainingUsageNote({
+    kanji: machi,
+    focusMeaning: 'block',
+    lockedMeanings: ['town'],
+  });
+  assert.match(engNote.wordClassLabel, /Noun/i);
+  assert.match(engNote.summarySentence, /Classification:/);
+  assert.match(engNote.summarySentence, /compared with "town"/i);
+});
+
+test('Living Japanese Drill 1 video-game tutorial walkthrough & drill-scoped commentary cover all 38 routes cleanly', async () => {
+  const { allRoutes } = await import('../data/livingPlans');
+  const { buildDrill1Walkthrough, buildDrillScopedCoachTip, buildLessonBriefing } = await import(
+    './livingBuildDrills'
+  );
+
+  // 1. Exact regression check on `time` (Set an arrival time · 三時に駅に着く — Screenshot 2!)
+  const timeRoute = allRoutes.find((r) => r.id === 'time')!;
+  const timeBriefing = buildLessonBriefing(timeRoute);
+  const timeDrill1 = timeBriefing.drills[0];
+  assert.deepEqual(
+    timeDrill1.correctTiles.map((t) => t.slotRole),
+    ['time', 'particle', 'place', 'particle', 'verb'],
+    'Particles に must be labeled particle, never Place + Place + Place'
+  );
+
+  const wt = buildDrill1Walkthrough(timeRoute, timeDrill1);
+  assert.equal(wt.steps.length, 5);
+  assert.equal(wt.steps[0].tile.text, '三時');
+  assert.equal(wt.steps[0].wordClass, 'Time Noun');
+  assert.equal(wt.steps[1].tile.text, 'に');
+  assert.equal(wt.steps[1].wordClass, 'Time Particle');
+  assert.equal(wt.steps[2].tile.text, '駅');
+  assert.equal(wt.steps[2].wordClass, 'Place Noun');
+  assert.equal(wt.steps[3].tile.text, 'に');
+  assert.equal(wt.steps[3].wordClass, 'Destination Particle');
+  assert.equal(wt.steps[4].tile.text, '着く');
+  assert.match(wt.steps[4].wordClass, /Action Verb/);
+
+  // Zero unrelated-word leaks (明日 / 半 are NOT on time Drill 1!)
+  for (const step of wt.steps) {
+    assert.ok(!step.explanationEn.includes('明日'), `Walkthrough step leaked absent 明日: ${step.explanationEn}`);
+    assert.ok(!step.explanationEn.includes('半'), `Walkthrough step leaked absent 半: ${step.explanationEn}`);
+  }
+  const scopedTip = buildDrillScopedCoachTip(timeRoute, timeDrill1, 0, timeBriefing.drills.length);
+  assert.ok(!scopedTip.includes('明日'), `Scoped coach tip leaked absent 明日: ${scopedTip}`);
+  assert.ok(!scopedTip.includes('半'), `Scoped coach tip leaked absent 半: ${scopedTip}`);
+
+  // 2. Full 38-route sweep: every Drill 1 walkthrough step matches an actual tile with zero em-dashes
+  for (const r of allRoutes) {
+    const b = buildLessonBriefing(r);
+    const d1 = b.drills[0];
+    const plan = buildDrill1Walkthrough(r, d1);
+    assert.equal(plan.steps.length, d1.correctTiles.length, `Route ${r.id} step count mismatch`);
+    assert.ok(!plan.introEn.includes('—'), `Route ${r.id} intro contains em-dash`);
+    assert.ok(!plan.readyToCheckEn.includes('—'), `Route ${r.id} ready text contains em-dash`);
+    for (let i = 0; i < plan.steps.length; i++) {
+      const s = plan.steps[i];
+      assert.equal(s.tile.id, d1.correctTiles[i].id, `Route ${r.id} step ${i} tile mismatch`);
+      assert.ok(s.wordClass.length > 0 && s.meaningLabel.length > 0 && s.explanationEn.length > 20);
+      assert.ok(s.whyBubbleText.length > 4 && !s.whyBubbleText.includes('—'));
+      assert.ok(!s.explanationEn.includes('—'), `Route ${r.id} step ${i} contains em-dash`);
+    }
+  }
+});
+
+test('Living Forge tracks learner word familiarity, introduces unseen words (e.g. を & ください), and keeps Ai.ri 100% synced across all 38 routes x 5 drills', async () => {
+  const { allRoutes } = await import('../data/livingPlans');
+  const {
+    buildDrillScopedCoachTip,
+    buildDrillWalkthrough,
+    buildLessonBriefing,
+    getDrillNewWordBriefings,
+    getKnownLivingWords,
+  } = await import('./livingBuildDrills');
+  const { recordLivingLearnedWords, restoreLiving } = await import('./livingJapanese');
+
+  // 1. Exact regression for `Ask the price` (price_ask) Drill 3 (`これをください。`)
+  const priceRoute = allRoutes.find((r) => r.id === 'price_ask')!;
+  const priceBriefing = buildLessonBriefing(priceRoute);
+  const drill1 = priceBriefing.drills[0]; // これはいくらですか
+  const drill2 = priceBriefing.drills[1]; // それはいくらですか
+  const drill3 = priceBriefing.drills[2]; // これをください
+
+  // After finishing Drills 1 & 2, learner knows これ / それ / は / いくら / ですか — NOT を or ください!
+  let save = createEmptySaveData();
+  save = recordLivingLearnedWords(
+    save,
+    [...drill1.correctTiles, ...drill2.correctTiles].map((t) => t.text),
+    1_700_000_000_000
+  );
+  const restored = restoreLiving(save.living);
+  assert.ok(restored?.learnedWords?.['これ'], 'learnedWords must survive restoreLiving cleanly');
+
+  const knownAfterD2 = getKnownLivingWords(save);
+  const newInD3 = getDrillNewWordBriefings(drill3, knownAfterD2);
+  const newTexts = newInD3.map((n) => n.tile.text);
+  assert.ok(newTexts.includes('を'), `Drill 3 must flag unseen particle を as new (got ${newTexts.join(',')})`);
+  assert.ok(newTexts.includes('ください'), `Drill 3 must flag unseen request ください as new (got ${newTexts.join(',')})`);
+  assert.ok(!newTexts.includes('これ'), 'Already-learned これ must not be flagged as new again');
+
+  // Ai.ri's Drill 3 coach tip MUST talk about を and ください and NEVER leak Drill 1's いくらですか or それ!
+  const d3CoachBefore = buildDrillScopedCoachTip(priceRoute, drill3, 2, priceBriefing.drills.length, {
+    knownWords: knownAfterD2,
+    drillPassed: false,
+  });
+  assert.ok(d3CoachBefore.includes('を') && d3CoachBefore.includes('ください'), `Drill 3 coach must teach を & ください: ${d3CoachBefore}`);
+  assert.ok(!d3CoachBefore.includes('いくら'), `Drill 3 coach leaked Drill 1 いくら: ${d3CoachBefore}`);
+  assert.ok(!d3CoachBefore.includes('それ'), `Drill 3 coach leaked Drill 2 それ: ${d3CoachBefore}`);
+
+  // After passing Drill 3, Ai.ri shows a clean sentence breakdown of これをください (still zero いくら/それ leaks)
+  const d3CoachAfter = buildDrillScopedCoachTip(priceRoute, drill3, 2, priceBriefing.drills.length, {
+    knownWords: knownAfterD2,
+    drillPassed: true,
+  });
+  assert.ok(d3CoachAfter.includes('これをください') && d3CoachAfter.includes('ください'), `Post-pass breakdown missing これをください: ${d3CoachAfter}`);
+  assert.ok(!d3CoachAfter.includes('いくら'), `Post-pass breakdown leaked いくら: ${d3CoachAfter}`);
+
+  // Once Drill 3's tiles are recorded as learned, they are no longer flagged as new!
+  const saveAfterD3 = recordLivingLearnedWords(
+    save,
+    drill3.correctTiles.map((t) => t.text),
+    1_700_000_005_000
+  );
+  assert.equal(getDrillNewWordBriefings(drill3, getKnownLivingWords(saveAfterD3)).length, 0);
+
+  // 2. Universal sweep across ALL 38 routes x ALL 5 drills (190 drills total!)
+  for (const r of allRoutes) {
+    const b = buildLessonBriefing(r);
+    const sessionKnown = new Set<string>();
+    for (let idx = 0; idx < b.drills.length; idx++) {
+      const d = b.drills[idx];
+      const wt = buildDrillWalkthrough(r, d, sessionKnown);
+      assert.equal(wt.steps.length, d.correctTiles.length, `${r.id} D${idx + 1} walkthrough length mismatch`);
+      for (const st of wt.steps) {
+        assert.ok(st.whyBubbleText.length >= 6 && !st.whyBubbleText.includes('—'));
+        assert.ok(st.spokenCueJp.length >= 4);
+      }
+      const coachBefore = buildDrillScopedCoachTip(r, d, idx, b.drills.length, {
+        knownWords: sessionKnown,
+        drillPassed: false,
+      });
+      const coachAfter = buildDrillScopedCoachTip(r, d, idx, b.drills.length, {
+        knownWords: sessionKnown,
+        drillPassed: true,
+      });
+      assert.ok(!coachBefore.includes('—') && !coachAfter.includes('—'), `${r.id} D${idx + 1} coach has em-dash`);
+      for (const t of d.correctTiles) sessionKnown.add(t.text);
+    }
+  }
+});
+
+test('Sentence tokenization isolates punctuation cleanly, Lexicon+Aura hover inspector resolves full meanings & Mode 1 Auras, and AI.RI spelling is canonical', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { tokenizeWithFurigana } = await import('./livingBuildDrills');
+  const { inspectJapaneseWord } = await import('./lexiconInspector');
+
+  // 1. Punctuation isolation on exact Screenshot 1 sentence (`五百円です。そちらも人気ですよ。`)
+  const tokens = tokenizeWithFurigana('五百円です。そちらも人気ですよ。');
+  const texts = tokens.map((t) => t.text);
+  assert.ok(!texts.some((t) => /[。、？！]/.test(t) && /[\u3040-\u30ff\u4e00-\u9faf]/.test(t)), `Punctuation must never fuse with words: ${JSON.stringify(texts)}`);
+  assert.ok(texts.includes('五百円'), `Missing 五百円 token: ${JSON.stringify(texts)}`);
+  assert.ok(texts.includes('そちら'), `Missing そちら token: ${JSON.stringify(texts)}`);
+  assert.ok(texts.includes('も'), `Missing も token: ${JSON.stringify(texts)}`);
+  assert.ok(texts.includes('人気'), `Missing 人気 token: ${JSON.stringify(texts)}`);
+  assert.equal(tokens.filter((t) => t.isPunct).length, 2, 'Two periods must be marked isPunct: true');
+
+  // 2. Lexicon + Mode 1 Mastery + Live Aura 2.0 Inspector
+  const save = createEmptySaveData();
+  save.progress['人'] = {
+    ...createEmptyKanjiProgress('人'),
+    seenCount: 6,
+    correctCount: 6,
+    mastered: true,
+    mode1FsrsStabilityDays: 12,
+  };
+  const ninki = inspectJapaneseWord('人気', 'にんき', save);
+  assert.equal(ninki.reading, 'にんき');
+  assert.match(ninki.meaning, /popular/i);
+  assert.equal(ninki.kanjiDetails.length, 2);
+  const hito = ninki.kanjiDetails.find((k) => k.char === '人')!;
+  assert.equal(hito.masteredInMode1, true);
+  assert.ok(hito.topAuras.length >= 1, 'Practiced kanji 人 must display live Aura 2.0 badges');
+
+  const yen500 = inspectJapaneseWord('五百円', 'ごひゃくえん', save);
+  assert.match(yen500.meaning, /500 yen/i);
+  const sochira = inspectJapaneseWord('そちら', undefined, save);
+  assert.match(sochira.meaning, /that one/i);
+
+  // 3. Canonical AI.RI / アイリ naming across key UI & engine files (zero Ai.ri / AI.ri!)
+  for (const rel of [
+    'src/components/LivingJapanese.tsx',
+    'src/components/ui/AiriCompanion.tsx',
+    'src/components/Mode1Arena.tsx',
+    'src/engine/livingAiriDirector.ts',
+    'src/engine/livingBuildDrills.ts',
+    'src/data/livingExpansions.ts',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.ok(!/\b(?:Ai\.ri|AI\.ri)\b/.test(src), `${rel} still contains non-canonical Ai.ri / AI.ri spelling`);
+  }
+
+  // 4. Open Studio ALWAYS lands on Studio Home ('stories') menu unless explicitly deep-linked
+  const livingSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LivingJapanese.tsx'), 'utf8');
+  assert.ok(livingSrc.includes("return 'stories';"), 'LivingJapanese must default to Studio Home (stories) view on Open Studio');
+  assert.ok(livingSrc.includes('data-testid="living-studio-home-hero"'), 'Studio Home hero hub must exist');
+  assert.ok(livingSrc.includes('data-testid="living-lesson-filters"'), 'Lesson filter bar must exist');
+  assert.ok(livingSrc.includes('data-testid="living-current-page-pill"'), 'Current page breadcrumb pill must exist');
+  assert.ok(livingSrc.includes('data-testid="living-back-to-studio-home"'), 'Back to All Lessons button must exist inside lessons');
+});
+
+test('Field Archive (言葉の採集): offline extraction, FSRS persistence, cross-mode Mode 1/Aura sync, and canonical editorial hygiene', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    addFieldArchiveEntries,
+    buildFieldMeaningChoices,
+    extractFieldArchiveCandidates,
+    getFieldArchiveFocusKanji,
+    getFieldArchiveStats,
+    recordFieldArchiveReview,
+    removeFieldArchiveEntry,
+    restoreFieldArchive,
+  } = await import('./fieldArchiveEngine');
+
+  const now = 1_750_000_000_000;
+  let save = createEmptySaveData();
+
+  // 1. Offline extraction on a real NHK economy headline (0 API calls)
+  const { tokenizeWithFurigana } = await import('./livingBuildDrills');
+  const headline = '円安と物価高が続き、家計への影響が懸念されている。';
+  const headlineTokens = tokenizeWithFurigana(headline);
+  assert.ok(
+    headlineTokens.some((t) => t.text === '家計' && t.reading === 'かけい'),
+    `Expected atomic 家計 (かけい) token in ${JSON.stringify(headlineTokens)}`
+  );
+  const headlineCandidates = extractFieldArchiveCandidates(headline, save);
+  const surfaces = headlineCandidates.map((c) => c.surface);
+  assert.ok(surfaces.includes('物価高'), `Expected 物価高 in ${JSON.stringify(surfaces)}`);
+  assert.ok(surfaces.includes('円安'), `Expected 円安 in ${JSON.stringify(surfaces)}`);
+  assert.ok(surfaces.includes('家計'), `Expected 家計 in ${JSON.stringify(surfaces)}`);
+  assert.ok(surfaces.includes('懸念'), `Expected 懸念 in ${JSON.stringify(surfaces)}`);
+  assert.ok(
+    !surfaces.includes('家') && !surfaces.includes('計'),
+    `Single kanji covered by 家計 should not be extracted redundantly: ${JSON.stringify(surfaces)}`
+  );
+  const bukkadaka = headlineCandidates.find((c) => c.surface === '物価高')!;
+  assert.equal(bukkadaka.reading, 'ぶっかだか');
+  assert.match(bukkadaka.meaning, /price|inflation/i);
+  assert.equal(bukkadaka.sourceSentence, headline);
+
+  // 2. Comma/list extraction covering modern social & literary vocabulary
+  const listCandidates = extractFieldArchiveCandidates('曖昧, 余韻, 推し活', save);
+  assert.deepEqual(
+    listCandidates.map((c) => c.surface),
+    ['曖昧', '余韻', '推し活']
+  );
+  assert.equal(listCandidates[2].reading, 'おしかつ');
+
+  // 3. Adding entries persists cleanly through restoreFieldArchive round-trip & exposes Mode 1 focus kanji
+  save = addFieldArchiveEntries(
+    save,
+    headlineCandidates.slice(0, 3).map((c) => ({ ...c, sourceTag: 'NHK / News' as const })),
+    now
+  );
+  assert.equal(save.fieldArchive?.entries.length, 3);
+  const restored = restoreFieldArchive(JSON.parse(JSON.stringify(save.fieldArchive)));
+  assert.equal(restored?.entries.length, 3);
+  const focusBefore = getFieldArchiveFocusKanji(save);
+  assert.ok(
+    focusBefore.includes('物') || focusBefore.includes('円') || focusBefore.includes('懸'),
+    `Expected active Field Archive kanji in Mode 1 focus boost, got ${JSON.stringify(focusBefore)}`
+  );
+
+  // 4. Meaning choices builder always includes the target meaning and 4 distinct options
+  const firstEntry = save.fieldArchive!.entries[0];
+  const choices = buildFieldMeaningChoices(firstEntry);
+  assert.equal(choices.length, 4);
+  assert.ok(choices.includes(firstEntry.meaning));
+
+  // 5. FSRS review schedules future dueAt, awards Mastery XP, and syncs per-kanji Viterbi + Retrieval + Aura context
+  const xpBefore = save.totalXp;
+  save = recordFieldArchiveReview(save, firstEntry.id, 'good', 4800, now);
+  const reviewedEntry = save.fieldArchive!.entries.find((e) => e.id === firstEntry.id)!;
+  assert.ok(save.totalXp > xpBefore, 'Good FSRS review must award Mastery XP');
+  assert.ok(
+    reviewedEntry.srs.stabilityDays > 0 && reviewedEntry.srs.dueAt > now,
+    'Good review must schedule future dueAt'
+  );
+  const linkedKanji = firstEntry.kanjiChars[0];
+  assert.ok(linkedKanji, 'Compound entry must carry linked kanji');
+  assert.ok(
+    (save.progress[linkedKanji]?.viterbiHistory?.length ?? 0) >= 1,
+    'Field Archive review must feed per-kanji Viterbi HMM history'
+  );
+  assert.ok(
+    (save.progress[linkedKanji]?.retrievalV1?.context?.tested ?? 0) > 0,
+    'Field Archive review must feed retrievalV1.context'
+  );
+  assert.ok(
+    (save.progress[linkedKanji]?.livingVocabIndependent ?? 0) >= 1,
+    'Field Archive review must feed Aura 2.0 livingVocabIndependent'
+  );
+
+  // Repeat easy reviews until entry reaches mastered stage
+  let t = now + 2 * 86_400_000;
+  for (let i = 0; i < 4; i++) {
+    save = recordFieldArchiveReview(save, firstEntry.id, 'easy', 3400, t);
+    const cur = save.fieldArchive!.entries.find((e) => e.id === firstEntry.id)!;
+    t += Math.max(2, Math.ceil(cur.srs.stabilityDays)) * 86_400_000;
+  }
+  const masteredEntry = save.fieldArchive!.entries.find((e) => e.id === firstEntry.id)!;
+  assert.equal(masteredEntry.srs.state, 'mastered');
+  assert.ok(getFieldArchiveStats(save, now).mastered >= 1);
+
+  // Removal works cleanly
+  save = removeFieldArchiveEntry(save, firstEntry.id);
+  assert.equal(save.fieldArchive!.entries.length, 2);
+
+  // 6. Editorial naming hygiene: zero generic dojo naming, zero Ai.ri/AI.ri, zero em-dashes
+  for (const rel of [
+    'src/engine/fieldArchiveEngine.ts',
+    'src/components/FieldArchiveLaunch.tsx',
+    'src/components/FieldArchiveStudio.tsx',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.ok(!/\b(?:Ai\.ri|AI\.ri)\b/.test(src), `${rel} contains non-canonical Ai.ri / AI.ri`);
+    assert.ok(!src.includes('—'), `${rel} contains an em-dash`);
+    assert.ok(!/\bdojo\b/i.test(src), `${rel} must not use generic "dojo" naming`);
+  }
+
+  // 7. Deep QA regression guards: anti-shatter modern extraction, preview/actual FSRS parity, XP cooldown, undo restore & margin notes
+  const {
+    computeFieldNextSrs,
+    previewFieldArchiveIntervals,
+    restoreRemovedFieldArchiveEntry,
+    updateFieldArchivePersonalNote,
+  } = await import('./fieldArchiveEngine');
+
+  const techCands = extractFieldArchiveCandidates('生成AIでテレワークのコスパを改善する。', save);
+  const techSurfaces = techCands.map((c) => c.surface);
+  assert.ok(techSurfaces.includes('生成AI'), `Expected 生成AI in ${JSON.stringify(techSurfaces)}`);
+  assert.ok(techSurfaces.includes('テレワーク'), `Expected テレワーク in ${JSON.stringify(techSurfaces)}`);
+  assert.ok(techSurfaces.includes('コスパ'), `Expected コスパ in ${JSON.stringify(techSurfaces)}`);
+  assert.ok(!techSurfaces.includes('生') && !techSurfaces.includes('成'), `生成AI must not shatter into 生/成: ${JSON.stringify(techSurfaces)}`);
+
+  const litCands = extractFieldArchiveCandidates('言葉の曖昧さと向き合い、本質を慎重に見極める。', save);
+  const litSurfaces = litCands.map((c) => c.surface);
+  assert.ok(litSurfaces.includes('向き合う'), `Expected conjugated 向き合い -> 向き合う in ${JSON.stringify(litSurfaces)}`);
+  assert.ok(!litSurfaces.includes('言') && !litSurfaces.includes('葉'), `言葉 must not shatter into 言/葉: ${JSON.stringify(litSurfaces)}`);
+  assert.ok(!litSurfaces.includes('向') && !litSurfaces.includes('合'), `向き合う must not shatter into 向/合: ${JSON.stringify(litSurfaces)}`);
+
+  const policyCands = extractFieldArchiveCandidates('少子高齢化と確定申告について検討したい。', save);
+  const policySurfaces = policyCands.map((c) => c.surface);
+  assert.ok(policySurfaces.includes('少子高齢化'), `Expected 少子高齢化 in ${JSON.stringify(policySurfaces)}`);
+  assert.ok(policySurfaces.includes('確定申告'), `Expected 確定申告 in ${JSON.stringify(policySurfaces)}`);
+  assert.ok(!policySurfaces.includes('少') && !policySurfaces.includes('子'), `少子高齢化 must not shatter into 少/子: ${JSON.stringify(policySurfaces)}`);
+
+  // Preview intervals strictly clamp at 365d and match computeFieldNextSrs!
+  const cappedPreview = previewFieldArchiveIntervals({
+    state: 'mastered',
+    stabilityDays: 250,
+    difficulty: 2,
+    reps: 6,
+    lapses: 0,
+    dueAt: now,
+    lastReviewedAt: now - 10_000,
+  });
+  assert.equal(cappedPreview.easy, '365d');
+  assert.equal(
+    computeFieldNextSrs(
+      { state: 'mastered', stabilityDays: 250, difficulty: 2, reps: 6, lapses: 0, dueAt: now, lastReviewedAt: now - 10_000 },
+      'easy',
+      now
+    ).stabilityDays,
+    365
+  );
+
+  // Anti-XP-farming guard: immediate repeat review on non-due card grants 0 XP!
+  const targetId = save.fieldArchive!.entries[0].id;
+  const xpBeforeFarm = save.totalXp;
+  const onceReviewed = recordFieldArchiveReview(save, targetId, 'easy', 2000, now + 86_400_000 * 30);
+  const xpAfterDue = onceReviewed.totalXp;
+  assert.ok(xpAfterDue > xpBeforeFarm, 'First due review must award XP');
+  const spamReviewed = recordFieldArchiveReview(onceReviewed, targetId, 'easy', 1500, now + 86_400_000 * 30 + 2000);
+  assert.equal(spamReviewed.totalXp, xpAfterDue, 'Immediate non-due spam review must grant 0 XP');
+
+  // Margin note update & undo delete restore
+  const withNote = updateFieldArchivePersonalNote(save, targetId, 'Seen on NHK evening bulletin');
+  assert.equal(withNote.fieldArchive!.entries.find((e) => e.id === targetId)?.personalNote, 'Seen on NHK evening bulletin');
+  const removedItem = withNote.fieldArchive!.entries.find((e) => e.id === targetId)!;
+  const afterDel = removeFieldArchiveEntry(withNote, targetId);
+  const restoredSave = restoreRemovedFieldArchiveEntry(afterDel, removedItem);
+  assert.equal(restoredSave.fieldArchive!.entries.find((e) => e.id === targetId)?.personalNote, 'Seen on NHK evening bulletin');
+});
+
 
 
 

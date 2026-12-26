@@ -643,7 +643,7 @@ export function classifyAiriPointPlaystyle(params: {
 
 /**
  * Returns a brief, deadpan, non-spammy kuudere observation tying the player's
- * live Insight Point reserve, Momentum multiplier, and risk habits into Ai.ri's voice.
+ * live Insight Point reserve, Momentum multiplier, and risk habits into AI.RI's voice.
  * Returns null on routine turns so point commentary always feels perceptive, never noisy.
  */
 export function buildAiriPointAwarenessRemark(

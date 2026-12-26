@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Award, Bookmark, BookMarked, Brain, Languages, PenTool, Search, Sparkles, Trash2, Volume2, X } from 'lucide-react';
 import {
   ALL_KANJI,
@@ -29,6 +29,8 @@ import {
 } from '../engine/auraEssencePrototype';
 import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
 import { evaluateKanjiFacetProfile } from '../engine/kanjiFacetTracker';
+import { getLivingReadinessForKanji } from '../engine/livingBridge';
+import type { LivingRecord } from '../engine/livingJapanese';
 import {
   getMode1Average,
   getMode2Average,
@@ -69,6 +71,8 @@ interface KanjiCodexModalProps {
   ) => void;
   onRemoveSavedNote?: (noteId: string) => void;
   onPracticeInMode2?: (char: string) => void;
+  onPracticeInLiving?: (target: { routeId?: string; snippetId?: string; focusChar?: string }) => void;
+  living?: LivingRecord;
   onPracticeWritingInDojo?: (kanji: KanjiEntry) => void;
   onRecordWritingOutcome?: (params: {
     char: string;
@@ -106,6 +110,8 @@ export function KanjiCodexModal({
   onToggleSaveNote,
   onRemoveSavedNote,
   onPracticeInMode2,
+  onPracticeInLiving,
+  living,
   onPracticeWritingInDojo,
   onRecordWritingOutcome,
   onClose,
@@ -175,6 +181,37 @@ export function KanjiCodexModal({
         : null,
     [selectedKanji, progressMap]
   );
+
+  const [showAllLivingRoutes, setShowAllLivingRoutes] = useState(false);
+  const [showAllLivingImmersion, setShowAllLivingImmersion] = useState(false);
+
+  const selectedLivingBridge = useMemo(
+    () =>
+      selectedKanji
+        ? getLivingReadinessForKanji(
+            {
+              version: 5,
+              progress: progressMap,
+              living,
+              sessions: [],
+              totalSessionsCompleted: 0,
+              lastPlayedStage: 1,
+              totalXp: 0,
+              dailyStreak: 0,
+              lastActiveDate: '',
+              discoveredWordIds: [],
+              roundCounter: 0,
+            },
+            selectedKanji.char
+          )
+        : null,
+    [selectedKanji, progressMap, living]
+  );
+
+  useEffect(() => {
+    setShowAllLivingRoutes(false);
+    setShowAllLivingImmersion(false);
+  }, [selectedKanji?.char]);
 
   // Precompute evolved & version-gap kanji sets ONCE per progressMap so search keystrokes never re-scan 2,227!
   const { evolvedCharSet, versionGapCharSet } = useMemo(() => {
@@ -278,7 +315,7 @@ export function KanjiCodexModal({
                 : activeTab === 'lexicon'
                   ? `Manuscript Lexicon (${LEXICON_TOTAL_COUNT.toLocaleString()} Words)`
                   : activeTab === 'saved'
-                    ? `Saved Ai.ri Notes (${savedAiriNotes.length})`
+                    ? `Saved AI.RI Notes (${savedAiriNotes.length})`
                     : `${ALL_KANJI.length.toLocaleString()} Kanji Atlas`}
             </h2>
             <p className="text-xs text-[#8f99ad] mt-0.5">
@@ -293,7 +330,7 @@ export function KanjiCodexModal({
                 : activeTab === 'lexicon'
                   ? `${filteredLexicon.length.toLocaleString()} of ${LEXICON_TOTAL_COUNT.toLocaleString()} words · Daily (${LEXICON_DOMAIN_COUNTS.daily.toLocaleString()}), Shinto (${LEXICON_DOMAIN_COUNTS.shinto.toLocaleString()}), Anime (${LEXICON_DOMAIN_COUNTS.anime.toLocaleString()})`
                   : activeTab === 'saved'
-                    ? `Your bookmarked Deep Gemini hints & Ai.ri explanations (${filteredSavedNotes.length} shown) · Click any kanji to open its full Dossier`
+                    ? `Your bookmarked Deep Gemini hints & AI.RI explanations (${filteredSavedNotes.length} shown) · Click any kanji to open its full Dossier`
                     : `${filteredKanji.length.toLocaleString()} of ${ALL_KANJI.length.toLocaleString()} kanji shown · 6 Balanced Jōyō Stages (356 each) + ★ Frontier (91)`}
             </p>
           </div>
@@ -379,8 +416,8 @@ export function KanjiCodexModal({
         {/* VIEW 1: KANJI DETAIL DOSSIER & WRITING STUDIO */}
         {selectedKanji ? (
           <div className="p-5 sm:p-7 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left: Live 3D-Tilt Aura 2.0 Kanji Card & Stroke Practice Pad */}
-            <div className="lg:col-span-5 flex flex-col items-center gap-5">
+            {/* Left: Live 3D-Tilt Aura 2.0 Kanji Card & Stroke Practice Pad (pinned gracefully while scrolling right column) */}
+            <div className="lg:col-span-5 lg:sticky lg:top-0 lg:self-start flex flex-col items-center gap-5">
               <div className="squircle-card bg-[#050508] border border-white/[0.10] w-full p-5 sm:p-6 flex flex-col items-center text-center">
                 <div className="flex flex-wrap items-center justify-center gap-1.5 mb-3">
                   <span
@@ -506,9 +543,9 @@ export function KanjiCodexModal({
               </div>
             </div>
 
-            {/* Right: Ai.ri Personal Dossier + Live Viterbi HMM × Aura 2.0 5-Rank Dossier, Readings, Lexicon, Sentences */}
+            {/* Right: AI.RI Personal Dossier + Live Viterbi HMM × Aura 2.0 5-Rank Dossier, Readings, Lexicon, Sentences */}
             <div className="lg:col-span-7 space-y-5">
-              {/* Project Ai.ri Personal Kanji Dossier & 1-Click Gemini Deep Breakdown */}
+              {/* Project AI.RI Personal Kanji Dossier & 1-Click Gemini Deep Breakdown */}
               {(() => {
                 const p = progressMap[selectedKanji.char];
                 const posInfo = summarizeTargetPosTags(
@@ -557,7 +594,7 @@ export function KanjiCodexModal({
                     <div className="flex items-center gap-3.5">
                       <img
                         src={getAiriSpriteUrl(airiOutfit, mood)}
-                        alt="Ai.ri Codex dossier chibi"
+                        alt="AI.RI Codex dossier chibi"
                         className="w-16 h-16 object-contain shrink-0 airi-anim-idle"
                       />
                       <div className="min-w-0 flex-1 space-y-1">
@@ -619,7 +656,7 @@ export function KanjiCodexModal({
                         <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.14em] text-[#fde68a]">
                           <span className="inline-flex items-center gap-1.5">
                             <Bookmark className="w-3 h-3 fill-current" />
-                            Saved Ai.ri Notes ({selectedSavedNotes.length})
+                            Saved AI.RI Notes ({selectedSavedNotes.length})
                           </span>
                         </div>
                         <div className="space-y-2">
@@ -640,6 +677,20 @@ export function KanjiCodexModal({
                                     <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono bg-white/[0.05] border border-white/[0.10] text-[#cbd5e1]">
                                       {note.modelLabel}
                                     </span>
+                                  )}
+                                  {note.kind === 'living_note' && (
+                                    <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono bg-[#34d399]/15 border border-[#34d399]/35 text-[#86efac]">
+                                      Living Note
+                                    </span>
+                                  )}
+                                  {note.routeId && onPracticeInLiving && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onPracticeInLiving({ routeId: note.routeId, focusChar: note.char })}
+                                      className="px-1.5 py-0.5 rounded-full text-[9px] font-mono bg-[#34d399]/15 border border-[#34d399]/35 text-[#a7f3d0] hover:bg-[#34d399]/25 cursor-pointer"
+                                    >
+                                      Open Lesson ↗
+                                    </button>
                                   )}
                                   {onRemoveSavedNote && (
                                     <button
@@ -887,13 +938,174 @@ export function KanjiCodexModal({
 
               {/* Unified Common Readings (Kun'yomi / On'yomi labels removed) */}
               <div className="squircle-card p-5">
-                <div className="text-xs text-[#8994a9] mb-1.5">Common Readings</div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="text-xs text-[#8994a9]">Common Readings</div>
+                  {isJapaneseSpeechSupported() && selectedReadings[0] && (
+                    <button
+                      type="button"
+                      data-testid="codex-speak-primary-reading"
+                      onClick={() =>
+                        speakJapanese(selectedReadings[0], {
+                          voisonaPresetId: 'dictionary_crisp',
+                          speechKind: 'isolated_vocab',
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-mono bg-[#38bdf8]/12 hover:bg-[#38bdf8]/24 border border-[#38bdf8]/35 text-[#7dd3fc] cursor-pointer"
+                    >
+                      <Volume2 className="w-3 h-3" />
+                      <span>Hear Ui</span>
+                    </button>
+                  )}
+                </div>
                 <div className="text-sm font-[var(--font-jp)] text-white leading-relaxed" lang="ja">
                   {selectedReadings.length > 0
                     ? selectedReadings.map((r) => `${r} (${kanaToRomaji(r)})`).join(' · ')
                     : '—'}
                 </div>
               </div>
+
+              {/* Living Japanese Reverse Link (Routes & i+1 Immersion Snippets) */}
+              {selectedLivingBridge &&
+                (selectedLivingBridge.routes.length > 0 ||
+                  selectedLivingBridge.immersionSnippets.length > 0) && (
+                  <div
+                    data-testid="codex-living-bridge"
+                    className="squircle-card p-5 space-y-3 border-[#34d399]/25"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-medium text-[#a7f3d0] flex items-center gap-2">
+                        <span>Living Japanese Bridge</span>
+                        {selectedLivingBridge.readyToSpeakCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#34d399]/18 border border-[#34d399]/40 text-[#86efac]">
+                            Ready to speak · {selectedLivingBridge.readyToSpeakCount}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-mono text-[#8994a9] tabular-nums">
+                        {selectedLivingBridge.routes.length} routes ·{' '}
+                        {selectedLivingBridge.immersionSnippets.length} immersion
+                      </span>
+                    </div>
+
+                    {selectedLivingBridge.routes.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {(showAllLivingRoutes
+                            ? selectedLivingBridge.routes
+                            : selectedLivingBridge.routes.slice(0, 8)
+                          ).map((item) => (
+                            <div
+                              key={item.route.id}
+                              className="rounded-[12px] border border-white/[0.08] bg-[#0e1514] p-3 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white truncate">
+                                  {item.route.title}
+                                </div>
+                                <div className="text-[10.5px] font-mono text-[#8fa3a0] mt-0.5 flex flex-wrap items-center gap-1.5">
+                                  <span>{item.done}/6</span>
+                                  <span>· {item.route.register}</span>
+                                  {item.next === 'return' && item.ready && (
+                                    <span className="text-[#fde68a]">· Recall Due</span>
+                                  )}
+                                  {item.next === 'return' && !item.ready && (
+                                    <span>· In {item.scheduledIntervalLabel}</span>
+                                  )}
+                                  {item.readyToSpeak && item.done === 0 && (
+                                    <span className="text-[#6ee7b7]">· Ready</span>
+                                  )}
+                                </div>
+                              </div>
+                              {onPracticeInLiving && (
+                                <button
+                                  type="button"
+                                  data-testid={`codex-jump-living-${item.route.id}`}
+                                  onClick={() =>
+                                    onPracticeInLiving({
+                                      routeId: item.route.id,
+                                      focusChar: selectedKanji.char,
+                                    })
+                                  }
+                                  className="shrink-0 px-2.5 py-1 rounded-[8px] text-[10.5px] font-mono font-semibold bg-[#34d399]/18 border border-[#34d399]/45 text-[#a7f3d0] hover:bg-[#34d399]/30 hover:text-white cursor-pointer"
+                                >
+                                  Practice ↗
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                        {selectedLivingBridge.routes.length > 8 && (
+                          <button
+                            type="button"
+                            data-testid="codex-living-routes-expand"
+                            onClick={() => setShowAllLivingRoutes((v) => !v)}
+                            className="px-2.5 py-1 rounded-[8px] text-[10.5px] font-mono bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.10] text-[#a7f3d0] cursor-pointer"
+                          >
+                            {showAllLivingRoutes
+                              ? 'Show fewer routes'
+                              : `Show all ${selectedLivingBridge.routes.length} routes (+${selectedLivingBridge.routes.length - 8} more)`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {selectedLivingBridge.immersionSnippets.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        <div className="text-[10.5px] font-mono uppercase tracking-wider text-[#8994a9]">
+                          i+1 Real-World Immersion Reads
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {(showAllLivingImmersion
+                            ? selectedLivingBridge.immersionSnippets
+                            : selectedLivingBridge.immersionSnippets.slice(0, 6)
+                          ).map((item) => (
+                            <div
+                              key={item.snippet.id}
+                              className="rounded-[11px] border border-white/[0.07] bg-[#0d111a] px-3 py-2 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs text-[#e2e8f0] truncate">
+                                  {item.snippet.title}
+                                </div>
+                                <div className="text-[10px] font-mono text-[#7c869b]">
+                                  {item.snippet.channel} · {item.snippet.tier}
+                                  {item.completed ? ' · Read' : ''}
+                                </div>
+                              </div>
+                              {onPracticeInLiving && (
+                                <button
+                                  type="button"
+                                  data-testid={`codex-jump-immersion-${item.snippet.id}`}
+                                  onClick={() =>
+                                    onPracticeInLiving({
+                                      snippetId: item.snippet.id,
+                                      focusChar: selectedKanji.char,
+                                    })
+                                  }
+                                  className="shrink-0 px-2 py-1 rounded-[7px] text-[10px] font-mono bg-[#38bdf8]/15 border border-[#38bdf8]/35 text-[#bae6fd] hover:bg-[#38bdf8]/28 cursor-pointer"
+                                >
+                                  Read ↗
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                        {selectedLivingBridge.immersionSnippets.length > 6 && (
+                          <button
+                            type="button"
+                            data-testid="codex-living-immersion-expand"
+                            onClick={() => setShowAllLivingImmersion((v) => !v)}
+                            className="px-2.5 py-1 rounded-[8px] text-[10.5px] font-mono bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.10] text-[#bae6fd] cursor-pointer"
+                          >
+                            {showAllLivingImmersion
+                              ? 'Show fewer reads'
+                              : `Show all ${selectedLivingBridge.immersionSnippets.length} reads (+${selectedLivingBridge.immersionSnippets.length - 6} more)`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
               {/* Cross-Indexed Lexicon Words Containing This Kanji */}
               {selectedLexiconWords.length > 0 && (
@@ -924,13 +1136,31 @@ export function KanjiCodexModal({
                           }`}
                         >
                           <div className="flex items-baseline justify-between gap-2">
-                            <span
-                              className={`text-base font-[var(--font-jp)] font-medium ${
-                                isForged ? 'text-[#fef3c7]' : 'text-white'
-                              }`}
-                              lang="ja"
-                            >
-                              {w.word}
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`text-base font-[var(--font-jp)] font-medium ${
+                                  isForged ? 'text-[#fef3c7]' : 'text-white'
+                                }`}
+                                lang="ja"
+                              >
+                                {w.word}
+                              </span>
+                              {isJapaneseSpeechSupported() && (
+                                <button
+                                  type="button"
+                                  data-sfx="custom"
+                                  onClick={() =>
+                                    speakJapanese(w.reading || w.word, {
+                                      voisonaPresetId: 'dictionary_crisp',
+                                      speechKind: 'isolated_vocab',
+                                    })
+                                  }
+                                  title={`Hear Ui pronounce ${w.word} (${w.reading})`}
+                                  className="p-0.5 rounded hover:bg-white/10 text-[#7dd3fc]/80 hover:text-white cursor-pointer shrink-0"
+                                >
+                                  <Volume2 className="w-3 h-3" />
+                                </button>
+                              )}
                             </span>
                             <span className="text-xs text-[#9bb0d4] font-[var(--font-jp)]" lang="ja">
                               {w.reading}
@@ -975,12 +1205,50 @@ export function KanjiCodexModal({
                       key={s.id}
                       className="rounded-[16px] bg-[#0e1118] border border-white/[0.06] p-4 space-y-2"
                     >
-                      <JapaneseSentenceView
-                        sentence={s}
-                        showRomaji={showSentenceRomaji}
-                        revealedChar={selectedKanji.char}
-                        size="sm"
-                      />
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <JapaneseSentenceView
+                            sentence={s}
+                            showRomaji={showSentenceRomaji}
+                            revealedChar={selectedKanji.char}
+                            size="sm"
+                            save={{
+                              version: 1,
+                              progress: progressMap,
+                              sessions: [],
+                              totalSessionsCompleted: 0,
+                              lastPlayedStage: 1,
+                              totalXp: 0,
+                              dailyStreak: 0,
+                              lastActiveDate: '',
+                              discoveredWordIds: discoveredWordIds,
+                              roundCounter: 0,
+                            }}
+                            onOpenKanji={(ch) => setSelectedChar(ch)}
+                          />
+                        </div>
+                        {isJapaneseSpeechSupported() && (
+                          <button
+                            type="button"
+                            data-sfx="custom"
+                            onClick={() =>
+                              speakJapanese(
+                                s.tokens
+                                  .map((tok) => (tok.isBlank ? selectedKanji.char : tok.text))
+                                  .join(''),
+                                {
+                                  voisonaPresetId: 'dictionary_crisp',
+                                  speechKind: 'sentence',
+                                }
+                              )
+                            }
+                            title="Hear Ui read this sentence"
+                            className="p-1.5 rounded-lg bg-[#38bdf8]/10 hover:bg-[#38bdf8]/22 border border-[#38bdf8]/30 text-[#7dd3fc] cursor-pointer shrink-0"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                       <div className="text-xs text-[#8d98ad] pt-1 border-t border-white/[0.05]">
                         {s.english}
                       </div>
@@ -1014,9 +1282,9 @@ export function KanjiCodexModal({
               {filteredSavedNotes.length === 0 ? (
                 <div className="py-16 text-center space-y-2 text-sm text-[#8994a9]">
                   <Bookmark className="w-7 h-7 mx-auto text-[#f5d076]/50" />
-                  <p className="text-white font-medium">No saved Ai.ri hints or replies yet.</p>
+                  <p className="text-white font-medium">No saved AI.RI hints or replies yet.</p>
                   <p className="text-xs max-w-md mx-auto leading-relaxed">
-                    Whenever Ai.ri delivers a standout Deep Gemini hint or Ask-Ai.ri explanation you want to remember forever, click <strong className="text-[#fde68a]">Save</strong> to bookmark it here and inside that kanji&apos;s Dossier.
+                    Whenever AI.RI delivers a standout Deep Gemini hint or Ask-AI.RI explanation you want to remember forever, click <strong className="text-[#fde68a]">Save</strong> to bookmark it here and inside that kanji&apos;s Dossier.
                   </p>
                 </div>
               ) : (
@@ -1045,7 +1313,11 @@ export function KanjiCodexModal({
                                 {note.meaning || 'Inspect Kanji'}
                               </div>
                               <div className="text-[10px] font-mono text-[#7dd3fc]">
-                                {note.kind === 'deep_hint' ? '✦ Deep Hint' : 'Ask Ai.ri Q&A'}
+                                {note.kind === 'deep_hint'
+                                  ? '✦ Deep Hint'
+                                  : note.kind === 'living_note'
+                                    ? `Living Note${note.sourceLabel ? ` · ${note.sourceLabel}` : ''}`
+                                    : 'Ask AI.RI Q&A'}
                                 {note.modelLabel ? ` · ${note.modelLabel}` : ''}
                               </div>
                             </div>
@@ -1080,15 +1352,31 @@ export function KanjiCodexModal({
                         </p>
                       </div>
 
-                      <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[10px] font-mono text-[#7c869b]">
+                      <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-[#7c869b]">
                         <span>{new Date(note.savedAt).toLocaleDateString()}</span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedChar(note.char)}
-                          className="text-[#7dd3fc] hover:underline cursor-pointer"
-                        >
-                          Open 「{note.char}」 Dossier →
-                        </button>
+                        <div className="flex items-center gap-2.5">
+                          {note.routeId && onPracticeInLiving && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPracticeInLiving({
+                                  routeId: note.routeId,
+                                  focusChar: note.char,
+                                })
+                              }
+                              className="text-[#6ee7b7] hover:underline cursor-pointer"
+                            >
+                              Practice Lesson ↗
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedChar(note.char)}
+                            className="text-[#7dd3fc] hover:underline cursor-pointer"
+                          >
+                            Open 「{note.char}」 Dossier →
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -1474,7 +1762,7 @@ export function KanjiCodexModal({
                           )}
                           {hasSavedNote && (
                             <span
-                              title="Has saved Ai.ri note(s)"
+                              title="Has saved AI.RI note(s)"
                               className="absolute -top-1 -right-1 z-20 w-5 h-5 rounded-full bg-[#171209] border border-[#f5d076]/60 flex items-center justify-center shadow"
                             >
                               <Bookmark className="w-2.5 h-2.5 text-[#fde68a] fill-current" />
