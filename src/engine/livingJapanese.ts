@@ -131,6 +131,42 @@ export const GRAMMAR_TRAP_CATALOG: readonly GrammarTrapMeta[] = [
     tip: 'Count flat objects like tickets with 枚 (いちまい・にまい) and people with 人 (ひとり・ふたり).',
     pattern: /count the tickets with 枚|two people is 二人/i,
   },
+  {
+    tag: 'te_auxiliaries',
+    label: '〜ておく / てみる / てしまう',
+    tip: 'Convert to て-form before attaching おく (prep ahead), みる (try), or しまった (regret/finished).',
+    pattern: /ておく|てみる|てしまった|before attaching おく|before しまった/i,
+  },
+  {
+    tag: 'giving_receiving',
+    label: 'あげる vs. くれる / もらう',
+    tip: 'Use くれる when someone acts for YOU (教えてくれてありがとう); never use あげる toward yourself.',
+    pattern: /くれて|もらえますか|never あげる/i,
+  },
+  {
+    tag: 'comparison_yori',
+    label: 'より vs. ほど',
+    tip: 'Put より behind the comparison baseline (バスより電車の方が…) and pair ほど with a negative verb.',
+    pattern: /より|ほど/i,
+  },
+  {
+    tag: 'evidentials',
+    label: 'そう vs. らしい',
+    tip: 'Verb stem + そう = direct visual prediction (降りそう); plain form + らしい = heard from others.',
+    pattern: /降りそう|美味しいらしい|visual prediction/i,
+  },
+  {
+    tag: 'keigo_register',
+    label: 'Humble vs. Respectful Keigo',
+    tip: 'Use 拝見する / 伺う for your own humble actions; reserve ご覧になる / いらっしゃる for the other person.',
+    pattern: /拝見|伺う|恐縮|により|のため/i,
+  },
+  {
+    tag: 'nuance_contrast',
+    label: 'Nuanced Framing & Collocations',
+    tip: 'Match adult collocation particles cleanly: 家計に影響する, 事情に配慮する, 優先度で判断する, 違和感を言語化する.',
+    pattern: /一理|違和感|優先度|葛藤|配慮|言い換え|要するに|影響する|余韻/i,
+  },
 ];
 
 // Explicit per-route grammar trap map grounded in each route's actual contrast rule.
@@ -174,7 +210,38 @@ const ROUTE_GRAMMAR_TRAP: Record<string, string> = {
   phone_reserve: 'adj_conjugation',
   work_confirm: 'desu_register',
   soft_request: 'desu_register',
+  share_opinion: 'desu_register',
+  hearsay_impression: 'evidentials',
+  try_and_prep: 'te_auxiliaries',
+  regret_slip: 'te_auxiliaries',
+  favor_gratitude: 'giving_receiving',
+  news_headline: 'nuance_contrast',
+  anime_review: 'nuance_contrast',
+  transit_alert: 'keigo_register',
+  sns_reply: 'particle_wa_ga',
+  article_summary: 'nuance_contrast',
+  compare_reviews: 'comparison_yori',
+  formal_cause: 'keigo_register',
+  reschedule_polite: 'keigo_register',
+  gentle_doublecheck: 'keigo_register',
+  keigo_workplace: 'keigo_register',
+  formal_closing: 'keigo_register',
+  diplomatic_disagree: 'nuance_contrast',
+  subtle_unease: 'nuance_contrast',
+  weigh_tradeoffs: 'nuance_contrast',
+  inner_growth: 'nuance_contrast',
+  explain_context: 'nuance_contrast',
+  reframe_paraphrase: 'nuance_contrast',
 };
+
+export interface LivingGrammarProgress {
+  /** Completed particle/pattern quiz keys -> timestamp first passed cleanly */
+  quizzes: Record<string, number>;
+  /** Completed sandbox puzzle IDs -> timestamp first solved */
+  puzzles: Record<string, number>;
+  /** Last remediation timestamp per grammar trap tag (18h cooldown prevents spam-clearing misses!) */
+  lastTrapRemediation?: Record<string, number>;
+}
 
 export interface LivingRecord {
   version: 1;
@@ -187,6 +254,8 @@ export interface LivingRecord {
   grammarWeaknesses?: Record<string, GrammarWeaknessEntry>;
   /** Exact Japanese tiles/words/particles the learner has already studied & locked in Living drills */
   learnedWords?: Record<string, number>;
+  /** Persistent Grammar Lab quiz & sandbox mastery */
+  grammar?: LivingGrammarProgress;
 }
 const blank = (): LivingRecord => ({ version: 1, serial: 0, items: {}, history: [] });
 const itemKey = (route: Route, step: Step) => route.id + '/' + step;
@@ -277,7 +346,107 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
     }
     if (Object.keys(cleanWords).length) restored.learnedWords = cleanWords;
   }
+  if (raw.grammar && typeof raw.grammar === 'object') {
+    const quizzes: Record<string, number> = {};
+    const puzzles: Record<string, number> = {};
+    const lastTrapRemediation: Record<string, number> = {};
+    if (raw.grammar.quizzes && typeof raw.grammar.quizzes === 'object') {
+      for (const [k, ts] of Object.entries(raw.grammar.quizzes)) {
+        if (k.trim() && k.length <= 40 && validTime(ts)) quizzes[k.trim()] = ts;
+      }
+    }
+    if (raw.grammar.puzzles && typeof raw.grammar.puzzles === 'object') {
+      for (const [k, ts] of Object.entries(raw.grammar.puzzles)) {
+        if (k.trim() && k.length <= 40 && validTime(ts)) puzzles[k.trim()] = ts;
+      }
+    }
+    if (raw.grammar.lastTrapRemediation && typeof raw.grammar.lastTrapRemediation === 'object') {
+      for (const [k, ts] of Object.entries(raw.grammar.lastTrapRemediation)) {
+        if (k.trim() && k.length <= 40 && validTime(ts)) lastTrapRemediation[k.trim()] = ts;
+      }
+    }
+    if (
+      Object.keys(quizzes).length ||
+      Object.keys(puzzles).length ||
+      Object.keys(lastTrapRemediation).length
+    ) {
+      restored.grammar = {
+        quizzes,
+        puzzles,
+        ...(Object.keys(lastTrapRemediation).length ? { lastTrapRemediation } : {}),
+      };
+    }
+  }
   return restored;
+}
+
+/**
+ * Persists a Grammar Lab quiz or Build Sandbox completion with anti-farming XP (+6 once per ID)
+ * and bounded 18h-cooldown remediation credit on matching `grammarWeaknesses` traps.
+ */
+export function recordGrammarPractice(
+  save: PlayerSaveData,
+  params: {
+    kind: 'quiz' | 'puzzle';
+    id: string;
+    trapTag?: string;
+    now?: number;
+  }
+): { save: PlayerSaveData; xpAwarded: number; cooledTrapLabel?: string } {
+  const cleanId = params.id.trim();
+  if (!cleanId) return { save, xpAwarded: 0 };
+  const now = params.now ?? Date.now();
+  const record = save.living ?? blank();
+  const prevGrammar: LivingGrammarProgress = {
+    quizzes: { ...(record.grammar?.quizzes ?? {}) },
+    puzzles: { ...(record.grammar?.puzzles ?? {}) },
+    lastTrapRemediation: { ...(record.grammar?.lastTrapRemediation ?? {}) },
+  };
+  const bucket = params.kind === 'quiz' ? prevGrammar.quizzes : prevGrammar.puzzles;
+  const alreadyCompleted = Boolean(bucket[cleanId]);
+  if (!alreadyCompleted) {
+    bucket[cleanId] = now;
+  }
+
+  const xpAwarded = alreadyCompleted ? 0 : Math.max(4, Math.round(6 * getRankXpMultiplier(save)));
+
+  // Bounded remediation credit: cools matching active grammar trap at most once per 18h!
+  let grammarWeaknesses = record.grammarWeaknesses ? { ...record.grammarWeaknesses } : undefined;
+  let cooledTrapLabel: string | undefined;
+  if (params.trapTag && grammarWeaknesses?.[params.trapTag]) {
+    const lastRem = prevGrammar.lastTrapRemediation?.[params.trapTag] ?? 0;
+    if (now - lastRem >= interval) {
+      const prevEntry = grammarWeaknesses[params.trapTag];
+      grammarWeaknesses[params.trapTag] = {
+        ...prevEntry,
+        recoveries: prevEntry.recoveries + 1,
+        lastSeen: now,
+      };
+      prevGrammar.lastTrapRemediation![params.trapTag] = now;
+      cooledTrapLabel = prevEntry.label;
+    }
+  }
+
+  if (alreadyCompleted && !cooledTrapLabel) {
+    return { save, xpAwarded: 0 };
+  }
+
+  const { dailyStreak, activeDate } = computeNextDailyStreak(save.lastActiveDate, save.dailyStreak, now);
+  return {
+    xpAwarded,
+    cooledTrapLabel,
+    save: {
+      ...save,
+      totalXp: save.totalXp + xpAwarded,
+      dailyStreak,
+      lastActiveDate: activeDate,
+      living: {
+        ...record,
+        ...(grammarWeaknesses ? { grammarWeaknesses } : {}),
+        grammar: prevGrammar,
+      },
+    },
+  };
 }
 
 /**
@@ -914,6 +1083,8 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
       ...(record.focus?{focus:record.focus}:{}),
       ...(Object.keys(pending).length ? {pending} : {}),
       ...(grammarWeaknesses && Object.keys(grammarWeaknesses).length ? {grammarWeaknesses} : {}),
+      ...(record.learnedWords && Object.keys(record.learnedWords).length ? {learnedWords:record.learnedWords} : {}),
+      ...(record.grammar ? {grammar:record.grammar} : {}),
       items: { ...record.items, [itemId]: item },
       history: [...record.history,event].slice(-120) } };
 }

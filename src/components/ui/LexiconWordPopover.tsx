@@ -7,6 +7,7 @@ import {
 } from '../../engine/lexiconInspector';
 import { speakAiriVoice } from '../../utils/japaneseSpeech';
 import type { PlayerSaveData } from '../../types/kanji';
+import { PitchAccentBadge } from './PitchAccentBadge';
 
 interface InteractiveLexiconTokenProps {
   surface: string;
@@ -264,6 +265,49 @@ export function InteractiveLexiconToken({
             </div>
 
             <div className="kurogane-lex-meaning">{info.meaning}</div>
+
+            <div style={{ marginBottom: 8 }}>
+              <PitchAccentBadge word={info.surface} reading={info.reading} compact />
+            </div>
+
+            {info.exampleFrame && (
+              <div
+                className="kurogane-lex-frame"
+                style={{
+                  fontSize: '12px',
+                  padding: '5px 8px',
+                  borderRadius: '8px',
+                  background: 'rgba(56, 189, 248, 0.08)',
+                  border: '1px solid rgba(56, 189, 248, 0.2)',
+                  marginBottom: '8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '6px',
+                }}
+              >
+                <span lang="ja" style={{ opacity: 0.92 }}>
+                  例: {info.exampleFrame}
+                </span>
+                <button
+                  type="button"
+                  data-sfx="custom"
+                  className="kurogane-lex-audio-btn"
+                  title="Hear natural usage frame"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    speakAiriVoice(info.exampleFrame!, {
+                      emotion: 'normal',
+                      voisonaPresetId: 'dictionary_crisp',
+                      speechKind: 'sentence',
+                      force: true,
+                    });
+                  }}
+                >
+                  <Volume2 size={11} />
+                </button>
+              </div>
+            )}
 
             {info.kanjiDetails.length > 0 && (
               <div className="kurogane-lex-kanji-list">

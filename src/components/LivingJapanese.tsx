@@ -35,7 +35,7 @@ import { indexChars, routeKanji, wordBank, wordId, type Word } from '../engine/l
 import { LivingIndex, FocusRow, WordPractice, useWordPreviews } from './LivingIndex';
 import { LivingImmersionFeed } from './LivingImmersionFeed';
 import { LivingGrammarStudio, type GrammarStudioTab } from './LivingGrammarStudio';
-import { SLOT_ROLE_META } from '../data/livingGrammarData';
+import { PARTICLE_LESSONS, SANDBOX_PUZZLES, SLOT_ROLE_META } from '../data/livingGrammarData';
 import {
   Audio,
   Coach,
@@ -115,23 +115,36 @@ function SenseList({ save, update, ids }: Props & { ids: string[] }) {
   })}</div>;
 }
 
-// Tier-based clean 4-row progression map covering ALL 38 routes with zero horizontal overlap
+// Tier-based clean progression map covering ALL 60 routes with zero horizontal overlap.
+// Tiers with > 11 routes split cleanly into 2 staggered sub-rows so every node keeps >= 44px spacing.
 const routeTierIndex = (r: Route) => getRouteDifficultyTier(r).tier - 1;
 const nodes: Record<string, [number, number]> = {};
+const SKILL_MAP_W = 580;
+let skillMapCursorY = 38;
 for (let tierIdx = 0; tierIdx < 4; tierIdx++) {
   const tierRoutes = routes.filter((r) => routeTierIndex(r) === tierIdx);
-  const count = Math.max(1, tierRoutes.length);
-  tierRoutes.forEach((r, idx) => {
-    const x = Math.round(34 + (idx / Math.max(1, count - 1)) * 492);
-    const y = 46 + tierIdx * 90;
-    nodes[r.id] = [x, y];
-  });
+  const subRows = tierRoutes.length > 11 ? 2 : 1;
+  const perRow = Math.ceil(tierRoutes.length / subRows);
+  for (let sr = 0; sr < subRows; sr++) {
+    const slice = tierRoutes.slice(sr * perRow, (sr + 1) * perRow);
+    const count = Math.max(1, slice.length);
+    const padX = sr === 1 ? 48 : 32;
+    slice.forEach((r, idx) => {
+      const x =
+        count === 1
+          ? Math.round(SKILL_MAP_W / 2)
+          : Math.round(padX + (idx / (count - 1)) * (SKILL_MAP_W - padX * 2));
+      nodes[r.id] = [x, skillMapCursorY];
+    });
+    skillMapCursorY += sr === 0 && subRows === 2 ? 52 : 76;
+  }
 }
+const SKILL_MAP_H = Math.max(364, skillMapCursorY - 24);
 function SkillMap({save,selected,now,select}:{
   save:PlayerSaveData;selected:Route;now:number;select:(r:Route)=>void;
 }) {
-  return <div className="lj-map">
-    <svg viewBox="0 0 560 364" aria-hidden="true">
+  return <div className="lj-map" style={{ aspectRatio: `${SKILL_MAP_W} / ${SKILL_MAP_H}` }}>
+    <svg viewBox={`0 0 ${SKILL_MAP_W} ${SKILL_MAP_H}`} aria-hidden="true">
       {routes.flatMap(r => r.requires.map(id => {
         const startPos = nodes[id];
         const endPos = nodes[r.id];
@@ -149,7 +162,7 @@ function SkillMap({save,selected,now,select}:{
       const [x,y] = pos;
       const status=progressFor(save,r,now);
       return <button key={r.id} aria-label={'Inspect '+r.title} title={r.title}
-        style={{left:x/560*100+'%',top:y/364*100+'%'}} data-active={status.started}
+        style={{left:x/SKILL_MAP_W*100+'%',top:y/SKILL_MAP_H*100+'%'}} data-active={status.started}
         aria-pressed={r===selected} onClick={()=>select(r)}>{order(r)}</button>;
     })}
   </div>;
@@ -206,10 +219,78 @@ function Journal({save,update}: Props) {
   const vocab=Object.entries(save.living?.items??{}).filter(([key])=>wordBank.has(key));
   const topWeaknesses = getTopGrammarWeaknesses(save, 6);
   const ids = Object.keys(senses).filter(id => senses[id].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
-  const groups: [string, Step[]][] = [['Guided formation',['build']],['Listening',['listen']],['Transformations',['change']],
-    ['Written replies',['reply']],['New situations',['transfer']],['Delayed recall',['return']]];
+
+  // 6-Axis Can-do Proficiency Portfolio (honest Practice provenance)
+  const immersionItems = IMMERSION_SNIPPETS.map((s) => save.living?.items[`${s.id}/immersion`]);
+  const immersionDone = immersionItems.filter((i) => i?.complete).length;
+  const immersionSolo = immersionItems.filter((i) => i?.lastIndependent).length;
+  const grammarQuizzesDone = Object.keys(save.living?.grammar?.quizzes ?? {}).length;
+  const grammarPuzzlesDone = Object.keys(save.living?.grammar?.puzzles ?? {}).length;
+
+  const portfolioAxes: Array<{
+    title: string;
+    subtitle: string;
+    explored: number;
+    unaided: number;
+    total: number;
+    attempts: number;
+  }> = [
+    ...([
+      ['Formation (Build)', 'Word order & slot building', ['build'] as Step[]],
+      ['Listening', 'Natural spoken audio comprehension', ['listen'] as Step[]],
+      ['Interaction (Adapt & Reply)', 'Live conversational turns', ['change', 'reply'] as Step[]],
+      ['Transfer (New Scene)', 'Applying patterns in fresh contexts', ['transfer'] as Step[]],
+      ['Delayed Recall', 'FSRS spaced return verification', ['return'] as Step[]],
+    ] as const).map(([title, subtitle, group]) => {
+      const items = routes.flatMap((r) => group.map((s) => skill(save, r, s)));
+      return {
+        title,
+        subtitle,
+        explored: items.filter((s) => s?.complete).length,
+        unaided: items.filter((s) => s?.lastIndependent).length,
+        total: items.length,
+        attempts: items.reduce((n, s) => n + (s?.attempts ?? 0), 0),
+      };
+    }),
+    {
+      title: 'Immersion & Grammar Lab',
+      subtitle: `${immersionDone}/${IMMERSION_SNIPPETS.length} snippets · ${grammarQuizzesDone} quizzes · ${grammarPuzzlesDone} sandboxes`,
+      explored: immersionDone + grammarQuizzesDone + grammarPuzzlesDone,
+      unaided: immersionSolo + grammarQuizzesDone + grammarPuzzlesDone,
+      total: IMMERSION_SNIPPETS.length + PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length,
+      attempts: immersionItems.reduce((n, s) => n + (s?.attempts ?? 0), 0) + grammarQuizzesDone + grammarPuzzlesDone,
+    },
+  ];
+
+  const tierPortfolio = [1, 2, 3, 4].map((t) => {
+    const tierRoutes = routes.filter((r) => getRouteDifficultyTier(r).tier === t);
+    const completed = tierRoutes.filter((r) => Boolean(skill(save, r, 'transfer')?.complete)).length;
+    const independent = tierRoutes.filter((r) => Boolean(skill(save, r, 'transfer')?.lastIndependent)).length;
+    return {
+      tier: t,
+      label:
+        t === 1
+          ? 'Tier 1 · Foundation'
+          : t === 2
+            ? 'Tier 2 · Daily Life'
+            : t === 3
+              ? 'Tier 3 · Everyday & Media'
+              : 'Tier 4 · Register & Nuance',
+      completed,
+      independent,
+      total: tierRoutes.length,
+    };
+  });
+
   return <div className="lj-graph">
-    <div><h2>Practice record</h2><p className="lj-muted">Explored includes studied examples. Unaided counts first answers without help, including independent retries after each route’s FSRS recall interval.</p>
+    <div>
+      <div className="lj-kicker-row" style={{ marginBottom: 6 }}>
+        <h2 style={{ margin: 0 }}>Can-do Proficiency Portfolio</h2>
+        <span className="lj-pass-pill" title="Self-paced practice evidence; not an official JLPT/CEFR certificate">
+          Practice · Self-Paced ({routes.length} routes)
+        </span>
+      </div>
+      <p className="lj-muted">Explored includes studied examples. Unaided counts first answers without help, including independent retries after each route’s FSRS recall interval.</p>
       {topWeaknesses.length > 0 && (
         <div className="lj-card squircle-panel" style={{ marginBottom: 14, padding: 14 }}>
           <strong style={{ fontSize: 13 }}>Tracked Grammar &amp; Particle Traps</strong>
@@ -225,16 +306,31 @@ function Journal({save,update}: Props) {
           </small>
         </div>
       )}
-      {groups.map(([title,group]) => {
-        const items = routes.flatMap(r => group.map(s => skill(save,r,s)));
-        const count = items.filter(s => s?.complete).length;
-        const solo = items.filter(s => s?.lastIndependent).length;
-        const attempts = items.reduce((n,s)=>n+(s?.attempts ?? 0),0);
-        return <div className="lj-meter" key={title}><strong>{title}</strong>
-          <small>{count}/{items.length} explored {group[0] !== 'build' && ' · ' + solo + ' unaided'} · {attempts} {attempts===1?'try':'tries'}</small>
-          <div><i style={{width: count/items.length*100+'%'}}/><b style={{width:solo/items.length*100+'%'}}/></div>
-        </div>;
-      })}
+      <div data-testid="living-cando-portfolio">
+        {portfolioAxes.map((ax) => (
+          <div className="lj-meter" key={ax.title}>
+            <strong>{ax.title}</strong>
+            <small>
+              {ax.explored}/{ax.total} explored · {ax.unaided} unaided · {ax.attempts} {ax.attempts === 1 ? 'try' : 'tries'} ({ax.subtitle})
+            </small>
+            <div>
+              <i style={{ width: `${Math.min(100, (ax.explored / Math.max(1, ax.total)) * 100)}%` }} />
+              <b style={{ width: `${Math.min(100, (ax.unaided / Math.max(1, ax.total)) * 100)}%` }} />
+            </div>
+          </div>
+        ))}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, margin: '14px 0' }}>
+          {tierPortfolio.map((tp) => (
+            <div key={tp.tier} className="lj-card squircle-panel" style={{ padding: '10px 12px' }}>
+              <span className="lj-kicker">{tp.label}</span>
+              <strong style={{ display: 'block', fontSize: 17, marginTop: 4 }}>
+                {tp.completed}/{tp.total} <small className="lj-muted" style={{ fontSize: 11 }}>cleared</small>
+              </strong>
+              <small className="lj-muted">{tp.independent} unaided transfer</small>
+            </div>
+          ))}
+        </div>
+      </div>
       <h3>Reverse recall</h3>
       <p>{vocab.length} {vocab.length===1?'word':'words'} tried · {vocab.filter(([,s])=>s.lastIndependent).length} unaided · {save.living?.focus?.length??0} kanji selected</p>
       <h3>Recent attempts</h3>
@@ -2506,12 +2602,14 @@ export function LivingJapanese({
   update,
   close,
   openCodex,
+  openFudeDojo,
   initialRouteId,
   initialSnippetId,
   initialView,
 }: Props & {
   close: () => void;
   openCodex: (ch: string) => void;
+  openFudeDojo?: (ch: string) => void;
   initialRouteId?: string;
   initialSnippetId?: string;
   initialView?: View;
@@ -2664,11 +2762,11 @@ export function LivingJapanese({
     </nav>
     <div key={view} className="animate-fade-up">
       {view==='stories' && <Conversations {...{save,update,choose,selected,select,now,practice}} onIndex={()=>setView('index')} onGrammar={openGrammarTab} onImmersion={()=>setView('immersion')}/>}
-      {view==='grammar' && <LivingGrammarStudio initialTab={grammarTab} recommendedTitle={next.title} onStartFirstLesson={()=>choose(next)}/>}
+      {view==='grammar' && <LivingGrammarStudio save={save} update={update} initialTab={grammarTab} recommendedTitle={next.title} onStartFirstLesson={()=>choose(next)}/>}
       {view==='immersion' && <LivingImmersionFeed {...{save,update,openCodex}} initialSnippetId={initialSnippetId}/>}
       {view==='graph' && <Graph {...{save,now,choose}}/>}
       {view==='journal' && <Journal {...{save,update}}/>}
-      {view==='index' && <LivingIndex {...{save,update,choose,openCodex}} start={practice}/>}
+      {view==='index' && <LivingIndex {...{save,update,choose,openCodex,openFudeDojo}} start={practice}/>}
       {view==='words' && <WordPractice {...{save,update,deck,preview}} exit={()=>setView('index')}/>}
       {view==='lesson' && <>
         <div className="lj-lesson-title">

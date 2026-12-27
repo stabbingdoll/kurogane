@@ -3,7 +3,8 @@ import type { PlayerSaveData } from '../types/kanji';
 import GlowingEffect from './ui/GlowingEffect';
 import './living.css';
 
-const TOTAL_LIVING_ROUTES = 38;
+const TOTAL_LIVING_ROUTES = 60;
+const TOTAL_IMMERSION_SNIPPETS = 60;
 
 /**
  * Lightweight Noir hub launcher for Living Japanese Studio.
@@ -36,7 +37,7 @@ export function LivingLaunch({ save, open }: { save: PlayerSaveData; open: () =>
       <span>
         <span className="lj-kicker">
           Conversations · {completed}/{TOTAL_LIVING_ROUTES}
-          {immersionRead > 0 ? ` · ${immersionRead} i+1 read` : ' · +28 i+1 Feed'}
+          {immersionRead > 0 ? ` · ${immersionRead}/${TOTAL_IMMERSION_SNIPPETS} i+1` : ` · +${TOTAL_IMMERSION_SNIPPETS} i+1 Feed`}
           {focusCount > 0 ? ` · ${focusCount} focus` : ''}
           {activeTraps > 0 ? ` · ${activeTraps} trap${activeTraps > 1 ? 's' : ''}` : ''}
         </span>

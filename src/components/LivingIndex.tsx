@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Bookmark, Check, ChevronLeft, ChevronRight, HelpCircle, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark, Check, ChevronLeft, ChevronRight, HelpCircle, PenTool, Search } from 'lucide-react';
 import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
 import { type Route } from '../data/livingPlans';
 import { focusKanji, interval, recordWord, noteWordViews } from '../engine/livingJapanese';
@@ -52,12 +52,13 @@ export function FocusRow({save,update,chars}:{chars:string[]} & LivingProps){
 
 type IndexProps = LivingProps & {
   openCodex:(ch:string)=>void;
+  openFudeDojo?:(ch:string)=>void;
   choose:(route:Route)=>void;
   start:(words:Word[],preview:boolean)=>void;
   initial?:string;
 };
 const filters:Filter[]=['All','In lessons','Selected','Seen','Needs work','Unseen'];
-export function LivingIndex({save,update,openCodex,choose,start,initial}:IndexProps){
+export function LivingIndex({save,update,openCodex,openFudeDojo,choose,start,initial}:IndexProps){
   const [query,setQuery]=useState('');
   const [stage,setStage]=useState(0);
   const [filter,setFilter]=useState<Filter>('All');
@@ -172,6 +173,15 @@ export function LivingIndex({save,update,openCodex,choose,start,initial}:IndexPr
             <div><strong>{k.meaning}</strong><p lang="ja">{[...k.kun,...k.on].join(' · ')}</p></div></div>
           <div className="lj-inline">
             <button onClick={()=>openCodex(active)}>Open Codex</button>
+            {openFudeDojo && (
+              <button
+                type="button"
+                data-testid="living-index-fude-btn"
+                onClick={() => openFudeDojo(active)}
+              >
+                <PenTool size={14} /> Write in Fude 筆
+              </button>
+            )}
             <button onClick={()=>{setCh(active);tab(true);setQuery(active)}}>Words with {active}</button>
           </div>
           {choices.length>0 && <><h3>In conversation</h3>

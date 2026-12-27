@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Feather,
   Languages,
   MessageCircle,
   Newspaper,
@@ -21,6 +22,10 @@ import {
   type ImmersionSnippet,
 } from '../data/livingImmersionData';
 import {
+  harvestWordIntoFieldArchive,
+  normalizeFieldArchiveId,
+} from '../engine/fieldArchiveEngine';
+import {
   getCalibratedImmersionFeed,
   tokenizeImmersionLine,
   type ImmersionCalibration,
@@ -33,6 +38,7 @@ import { playSound } from '../engine/soundEngine';
 import { Audio, Coach, sanitizeLivingCopy, speakLivingOutcome, type LivingProps } from './LivingCompanion';
 import { FocusRow } from './LivingIndex';
 import GlowingEffect from './ui/GlowingEffect';
+import { PitchAccentBadge } from './ui/PitchAccentBadge';
 
 const CHANNELS: Array<{ id: ImmersionChannel | 'all'; label: string; jp: string }> = [
   { id: 'all', label: 'All Feed', jp: 'すべて' },
@@ -498,6 +504,13 @@ export function LivingImmersionFeed({
                           .map((c) => `${c}: ${KANJI_BY_CHAR[c]?.meaning ?? ''}`)
                           .join(' · ')}
                   </p>
+                  <div style={{ marginBottom: 8 }}>
+                    <PitchAccentBadge
+                      word={inspected.surface}
+                      reading={inspected.word?.reading ?? inspected.surface}
+                      compact
+                    />
+                  </div>
                   {inspected.word?.usage?.frame && (
                     <p className="lj-frame" lang="ja">
                       {inspected.word.usage.frame}
@@ -509,6 +522,39 @@ export function LivingImmersionFeed({
                       label={`Hear ${inspected.surface}`}
                       onPlay={() => {}}
                     />
+                    {(() => {
+                      const entryId = normalizeFieldArchiveId(inspected.surface);
+                      const inArchive = Boolean(
+                        save.fieldArchive?.entries.some((e) => e.id === entryId)
+                      );
+                      const contextLine =
+                        activeItem.snippet.lines.find((l) => l.jp.includes(inspected.surface)) ??
+                        activeItem.snippet.lines[0];
+                      return (
+                        <button
+                          type="button"
+                          data-testid="immersion-harvest-word-btn"
+                          className={inArchive ? 'is-harvested' : ''}
+                          disabled={inArchive}
+                          onClick={() => {
+                            playSound('kanjiAcquainted');
+                            update((prev) =>
+                              harvestWordIntoFieldArchive(prev, {
+                                surface: inspected.surface,
+                                reading: inspected.word?.reading,
+                                meaning: inspected.word?.meaning,
+                                sourceSentence: contextLine?.jp,
+                                sourceSentenceEn: contextLine?.en,
+                                channel: activeItem.snippet.channel,
+                              })
+                            );
+                          }}
+                        >
+                          <Feather size={14} />
+                          {inArchive ? 'In Field Archive ✓' : '+ Collect to Field Archive'}
+                        </button>
+                      );
+                    })()}
                     {inspected.chars.length > 0 && (
                       <button
                         type="button"

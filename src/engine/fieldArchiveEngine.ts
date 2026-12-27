@@ -16,6 +16,15 @@ import { inspectJapaneseWord, type InspectedKanjiDetail } from './lexiconInspect
 import { tokenizeWithFurigana } from './livingBuildDrills';
 import { computeNextDailyStreak } from './masteryXp';
 import { getRankXpMultiplier } from './masteryRanks';
+import {
+  clampRetentionTarget,
+  computeRetentionForecast,
+  formatFsrsIntervalLabel,
+  fsrsRetrievability,
+  stepFsrs45,
+  type FsrsForecastDay,
+  type RetentionTarget,
+} from './fsrs45';
 import { boundedStability, recordClock, skillClock } from './retrieval';
 import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiveEngine';
 import { kanaToRomaji, katakanaToHiragana } from '../utils/japanese';
@@ -84,6 +93,8 @@ export interface FieldArchiveRecord {
   version: 1;
   entries: FieldArchiveEntry[];
   totalReviews: number;
+  /** User-selectable FSRS-4.5 desired retention target (0.85 | 0.90 | 0.95) */
+  desiredRetention?: RetentionTarget;
 }
 
 export interface ExtractedFieldCandidate {
@@ -550,7 +561,7 @@ const MIN_XP_COOLDOWN_MS = 10 * MINUTE_MS;
 const MAX_VITERBI_HISTORY = 32;
 
 export function createEmptyFieldArchive(): FieldArchiveRecord {
-  return { version: 1, entries: [], totalReviews: 0 };
+  return { version: 1, entries: [], totalReviews: 0, desiredRetention: 0.9 };
 }
 
 export function normalizeFieldArchiveId(surface: string): string {
@@ -634,6 +645,7 @@ export function restoreFieldArchive(raw?: FieldArchiveRecord): FieldArchiveRecor
     version: 1,
     entries,
     totalReviews: typeof raw.totalReviews === 'number' && raw.totalReviews >= 0 ? Math.floor(raw.totalReviews) : 0,
+    desiredRetention: clampRetentionTarget(raw.desiredRetention),
   };
 }
 
@@ -958,6 +970,7 @@ export function addFieldArchiveEntries(
   return {
     ...save,
     fieldArchive: {
+      ...existingRecord,
       version: 1,
       entries: nextEntries,
       totalReviews: existingRecord.totalReviews,
@@ -1045,86 +1058,129 @@ export function applyFieldArchiveEnrichment(
   };
 }
 
+export function setFieldArchiveRetentionTarget(
+  save: PlayerSaveData,
+  target: RetentionTarget
+): PlayerSaveData {
+  const existing = save.fieldArchive ?? createEmptyFieldArchive();
+  return {
+    ...save,
+    fieldArchive: {
+      ...existing,
+      desiredRetention: clampRetentionTarget(target),
+    },
+  };
+}
+
 /**
- * Single source of truth for Field Archive FSRS interval computation.
- * Guarantees preview labels ALWAYS match the exact scheduled interval (clamped at 365d).
+ * 1-Tap Harvest helper: saves a real-world word tapped inside Living Japanese Immersion Feed
+ * directly into Field Archive with verified offline reading, meaning, context & source provenance.
+ */
+export function harvestWordIntoFieldArchive(
+  save: PlayerSaveData,
+  params: {
+    surface: string;
+    reading?: string;
+    meaning?: string;
+    sourceSentence?: string;
+    sourceSentenceEn?: string;
+    channel?: 'x' | 'line' | 'news' | 'anime';
+    personalNote?: string;
+  },
+  now = Date.now()
+): PlayerSaveData {
+  const cleanSurface = normalizeFieldArchiveId(params.surface);
+  if (!cleanSurface) return save;
+  const sourceTag: FieldArchiveSourceTag =
+    params.channel === 'x'
+      ? 'X / Social'
+      : params.channel === 'news'
+        ? 'NHK / News'
+        : params.channel === 'anime'
+          ? 'Anime / Drama'
+          : params.channel === 'line'
+            ? 'Conversation'
+            : 'Custom';
+
+  const candidates = extractFieldArchiveCandidates(cleanSurface, save);
+  const base = candidates[0];
+  const inspected = inspectJapaneseWord(cleanSurface, params.reading || base?.reading, save);
+  const reading = katakanaToHiragana((params.reading || base?.reading || inspected.reading || cleanSurface).trim());
+  const meaning = (params.meaning || base?.meaning || inspected.meaning || cleanSurface).trim();
+
+  return addFieldArchiveEntries(
+    save,
+    [
+      {
+        surface: cleanSurface,
+        reading,
+        meaning,
+        register:
+          base?.register ??
+          (params.channel === 'news'
+            ? 'news'
+            : params.channel === 'x' || params.channel === 'anime'
+              ? 'social'
+              : 'daily'),
+        sourceTag,
+        sourceSentence: params.sourceSentence?.trim() || base?.sourceSentence,
+        usageNote:
+          base?.usageNote ??
+          `Harvested from Living Japanese ${sourceTag}. ${inspected.airiNote}`,
+        kanjiInsight:
+          base?.kanjiInsight ?? buildKanjiBridgeInsight(cleanSurface, meaning, inspected.kanjiDetails),
+        exampleSentenceJp: params.sourceSentence?.trim() || base?.exampleSentenceJp || `「${cleanSurface}」を実際の文で使う。`,
+        exampleSentenceEn:
+          params.sourceSentenceEn?.trim() ||
+          base?.exampleSentenceEn ||
+          `Collected from Living Immersion featuring 「${cleanSurface}」 ("${meaning}").`,
+        personalNote: params.personalNote,
+      },
+    ],
+    now
+  );
+}
+
+/**
+ * Single source of truth for Field Archive FSRS-4.5 interval computation.
+ * Uses true power-law retrievability R(t,S) = 1/(1 + t/(9S)) and anti-cramming short-term bounds.
  */
 export function computeFieldNextSrs(
   prevSrs: FieldArchiveSrs,
   rating: FieldArchiveRating,
-  now = Date.now()
+  now = Date.now(),
+  desiredRetention: number = 0.9
 ): FieldArchiveSrs {
-  const difficultyFactor = Math.max(0.75, Math.min(1.25, 1 + (5 - prevSrs.difficulty) * 0.04));
-  let nextStability = prevSrs.stabilityDays;
-  let nextDifficulty = prevSrs.difficulty;
-  let nextDueMs = now;
-  let nextReps = prevSrs.reps;
-  let nextLapses = prevSrs.lapses;
+  return stepFsrs45(prevSrs, rating, now, desiredRetention).next;
+}
 
-  if (rating === 'again') {
-    nextStability = Math.max(0.35, Number((prevSrs.stabilityDays * 0.45).toFixed(2)));
-    nextDifficulty = Math.min(10, Number((prevSrs.difficulty + 0.9).toFixed(2)));
-    nextDueMs = now + 10 * MINUTE_MS;
-    nextLapses += 1;
-    nextReps = 0;
-  } else if (rating === 'hard') {
-    nextStability = Math.min(
-      365,
-      Math.max(0.5, Number((prevSrs.stabilityDays * 1.2 * difficultyFactor).toFixed(2)))
-    );
-    nextDifficulty = Math.min(10, Number((prevSrs.difficulty + 0.25).toFixed(2)));
-    nextDueMs = now + nextStability * DAY_MS;
-    nextReps += 1;
-  } else if (rating === 'good') {
-    nextStability =
-      prevSrs.reps === 0
-        ? 1.0
-        : Math.min(365, Math.max(1.5, Number((prevSrs.stabilityDays * 2.25 * difficultyFactor).toFixed(2))));
-    nextDifficulty = Math.max(1, Number((prevSrs.difficulty - 0.15).toFixed(2)));
-    nextDueMs = now + nextStability * DAY_MS;
-    nextReps += 1;
-  } else {
-    nextStability =
-      prevSrs.reps === 0
-        ? 3.0
-        : Math.min(365, Math.max(4.0, Number((prevSrs.stabilityDays * 3.4 * difficultyFactor).toFixed(2))));
-    nextDifficulty = Math.max(1, Number((prevSrs.difficulty - 0.45).toFixed(2)));
-    nextDueMs = now + nextStability * DAY_MS;
-    nextReps += 1;
-  }
-
-  const state: FieldArchiveSrsState =
-    rating === 'again'
-      ? 'learning'
-      : nextReps >= 3 && nextStability >= 10
-        ? 'mastered'
-        : nextReps >= 1
-          ? 'review'
-          : 'learning';
-
+export function previewFieldArchiveIntervals(
+  srs: FieldArchiveSrs,
+  now = Date.now(),
+  desiredRetention: number = 0.9
+): Record<FieldArchiveRating, string> {
   return {
-    state,
-    stabilityDays: nextStability,
-    difficulty: nextDifficulty,
-    reps: nextReps,
-    lapses: nextLapses,
-    dueAt: nextDueMs,
-    lastReviewedAt: now,
+    again: '10m',
+    hard: formatFsrsIntervalLabel(stepFsrs45(srs, 'hard', now, desiredRetention).intervalDays),
+    good: formatFsrsIntervalLabel(stepFsrs45(srs, 'good', now, desiredRetention).intervalDays),
+    easy: formatFsrsIntervalLabel(stepFsrs45(srs, 'easy', now, desiredRetention).intervalDays),
   };
 }
 
-export function previewFieldArchiveIntervals(srs: FieldArchiveSrs): Record<FieldArchiveRating, string> {
-  const fmtDays = (days: number) => {
-    const clamped = Math.min(365, days);
-    if (clamped < 1) return `${Math.max(1, Math.round(clamped * 24))}h`;
-    return `${Math.round(clamped)}d`;
-  };
-  return {
-    again: '10m',
-    hard: fmtDays(computeFieldNextSrs(srs, 'hard', 0).stabilityDays),
-    good: fmtDays(computeFieldNextSrs(srs, 'good', 0).stabilityDays),
-    easy: fmtDays(computeFieldNextSrs(srs, 'easy', 0).stabilityDays),
-  };
+export function getFieldArchiveRetentionForecast(
+  save: PlayerSaveData,
+  now = Date.now()
+): FsrsForecastDay[] {
+  return computeRetentionForecast(save.fieldArchive?.entries ?? [], now, 7);
+}
+
+export function getFieldEntryRetrievabilityPct(
+  entry: FieldArchiveEntry,
+  now = Date.now()
+): number {
+  if (entry.srs.state === 'new' || entry.srs.lastReviewedAt <= 0) return 100;
+  const elapsedDays = Math.max(0, (now - entry.srs.lastReviewedAt) / DAY_MS);
+  return Math.round(fsrsRetrievability(elapsedDays, entry.srs.stabilityDays) * 100);
 }
 
 export function formatFieldDueLabel(entry: FieldArchiveEntry, now = Date.now()): string {
@@ -1147,9 +1203,10 @@ function appendFieldViterbiObs(
 }
 
 /**
- * Records an FSRS review for a Field Archive word AND syncs two-way with:
+ * Records an FSRS-4.5 review for a Field Archive word AND syncs two-way with:
  *  - Kurogane Mastery XP + daily streak (anti-farming gated: XP only when due or after 10m cooldown!)
- *  - Per-kanji checkpoint-bounded Viterbi HMM observation + FSRS context stability + Aura 2.0
+ *  - Per-kanji Viterbi HMM + FSRS context clock + Aura 2.0 ONLY for kanji already in `save.progress`
+ *    (strictly prevents phantom `seenCount: 0` Mode 1 records, matching Living Japanese's integrity rule!)
  */
 export function recordFieldArchiveReview(
   save: PlayerSaveData,
@@ -1164,6 +1221,7 @@ export function recordFieldArchiveReview(
   if (!target) return save;
 
   const prevSrs = target.srs;
+  const desiredRetention = clampRetentionTarget(existingRecord.desiredRetention);
   const isPass = rating !== 'again';
   const isDueForCredit =
     prevSrs.state === 'new' ||
@@ -1173,7 +1231,7 @@ export function recordFieldArchiveReview(
     prevSrs.lastReviewedAt === 0 || now - prevSrs.lastReviewedAt >= MIN_XP_COOLDOWN_MS;
   const grantCredit = isDueForCredit || (rating === 'again' && outsideSpamWindow);
 
-  const nextSrs = computeFieldNextSrs(prevSrs, rating, now);
+  const nextSrs = computeFieldNextSrs(prevSrs, rating, now, desiredRetention);
 
   const updatedEntries = existingRecord.entries.map((e) =>
     e.id === entryId ? { ...e, srs: nextSrs } : e
@@ -1187,52 +1245,16 @@ export function recordFieldArchiveReview(
     ? computeNextDailyStreak(save.lastActiveDate, save.dailyStreak, now)
     : { dailyStreak: save.dailyStreak, activeDate: save.lastActiveDate };
 
-  // Sync every component kanji into Kurogane's Viterbi HMM, FSRS context clock & Aura 2.0!
+  // Two-way sync ONLY for kanji already introduced in `save.progress` (zero phantom Mode 1 entries!)
   const nextProgress: Record<string, KanjiProgress> = { ...save.progress };
   const clampedElapsed = Math.max(1000, Math.min(35_000, elapsedMs));
   const paceRatio = Number((clampedElapsed / 5200).toFixed(2));
 
   if (grantCredit) {
     for (const ch of target.kanjiChars) {
-      if (!KANJI_BY_CHAR[ch]) continue;
-      const prevP: KanjiProgress = nextProgress[ch] ?? {
-        char: ch,
-        seenCount: 0,
-        correctCount: 0,
-        wrongCount: 0,
-        skipCount: 0,
-        hintUsedCount: 0,
-        totalScore: 0,
-        bestScore: 0,
-        recentScores: [],
-        streak: 0,
-        lastSeenAt: 0,
-        mode2Attempts: 0,
-        mode2Correct: 0,
-        mode2TotalScore: 0,
-        mode2BestScore: 0,
-        solvedSentenceIds: [],
-        mode3Attempts: 0,
-        mode3BestScore: 0,
-        mastered: false,
-        masteredAt: null,
-        consecutiveFailures: 0,
-        historicalStrugglePeak: 0,
-        specializedCompletions: 0,
-        fastSolveCount: 0,
-        noAidCleanCount: 0,
-        lastStruggleClearedAt: 0,
-        kanjiXp: 0,
-        masteredMeanings: [],
-        typedReadings: [],
-        typedWordIds: [],
-        forgeTriggerCount: 0,
-        forgePerfectEntries: 0,
-        lastForgeRound: 0,
-        lastForgeAt: 0,
-        sameDayRepeatCount: 0,
-        lastRepeatDate: '',
-      };
+      if (!KANJI_BY_CHAR[ch] || !Object.hasOwn(save.progress, ch)) continue;
+      const prevP = nextProgress[ch];
+      if (!prevP) continue;
 
       const prevCtxClock = skillClock(prevP, 'context');
       const baseStab = prevCtxClock?.stability ?? prevP.mode2FsrsStabilityDays ?? 1.0;
@@ -1284,8 +1306,31 @@ export function recordFieldArchiveReview(
       version: 1,
       entries: updatedEntries,
       totalReviews: existingRecord.totalReviews + 1,
+      desiredRetention,
     },
   };
+}
+
+/**
+ * Exports Field Archive entries as clean Anki/Yomitan-compatible TSV (`Surface\tReading\tMeaning\tExampleJP\tExampleEN\tNote\tSource`).
+ */
+export function exportFieldArchiveAsTsv(save: PlayerSaveData): string {
+  const entries = save.fieldArchive?.entries ?? [];
+  const cleanCell = (s?: string) => (s ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+  const header = 'Word\tReading\tMeaning\tExampleJP\tExampleEN\tUsageNote\tMarginNote\tSource';
+  const rows = entries.map((e) =>
+    [
+      cleanCell(e.surface),
+      cleanCell(e.reading),
+      cleanCell(e.meaning),
+      cleanCell(e.exampleSentenceJp),
+      cleanCell(e.exampleSentenceEn),
+      cleanCell(e.usageNote),
+      cleanCell(e.personalNote),
+      cleanCell(e.sourceTag),
+    ].join('\t')
+  );
+  return [header, ...rows].join('\n');
 }
 
 /**

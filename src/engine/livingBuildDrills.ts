@@ -1,7 +1,7 @@
 /**
  * Living Japanese 2.0 Scaffolding, 5-Round Progressive Sentence Forge & Furigana Engine.
  *
- * Delivers across ALL 38 graded routes:
+ * Delivers across ALL 60 graded routes:
  * 1. Color-coded Visual Slot Blueprint (Time / Topic / Place / Object / Adj / Verb / Ending)
  *    + Worked Examples with optional Literal Japanese Flow glosses.
  * 2. 5-Round Progressive Sentence Forge (`Build`):
@@ -180,7 +180,7 @@ function getVocabLookup() {
       map.set(word, { word, reading: reading || word, gloss: gloss.split('·')[0].trim() });
     }
   }
-  // Common glue words & inflections appearing across all 38 routes
+  // Common glue words & inflections appearing across all 60 routes
   const extras: Array<[string, string, string]> = [
     ['はじめまして', 'はじめまして', 'nice to meet you'],
     ['よろしくお願いします', 'よろしくおねがいします', 'pleased to meet you'],
@@ -513,9 +513,48 @@ export function getRouteDifficultyTier(route: Route): { tier: 1 | 2 | 3 | 4; lab
 
 const briefingCache = new Map<string, LessonBriefing>();
 
+// Extra authored drill variations for routes whose turns share phrases,
+// guaranteeing 0 duplicate target sentences across all 5 drills of every route!
+const EXTRA_DRILL_VARIATIONS: Record<string, Array<{ jp: string; en: string; tag: string }>> = {
+  drinks: [
+    { jp: '温かい紅茶にするよ。', en: 'Choose hot black tea casually.', tag: 'Warm Swap' },
+    { jp: '牛乳を入れてください。', en: 'Politely ask them to add milk.', tag: 'Polite Swap' },
+  ],
+  photos: [
+    { jp: '景色だけ撮るね。', en: 'Say you will film only the scenery.', tag: 'Scenery Swap' },
+    { jp: 'この写真を送るね。', en: 'Promise to send this photo.', tag: 'Follow-up Swap' },
+  ],
+  price_ask: [
+    { jp: 'こちらはいくらですか。', en: 'Ask politely how much this one here costs (polite こちら).', tag: 'Polite Swap' },
+    { jp: 'そちらはいくらですか。', en: 'Ask politely how much that one by the clerk costs (そちら).', tag: 'Distance Swap' },
+    { jp: 'これをお願いします。', en: 'Politely ask for this one at the counter.', tag: 'Counter Swap' },
+  ],
+  menu_point: [
+    { jp: 'これを一つください。', en: 'Order one of this item using ください.', tag: 'Quantity Swap' },
+    { jp: 'おすすめはどれですか。', en: 'Ask politely which item is the recommendation.', tag: 'Ask Swap' },
+  ],
+  konbini_bag: [
+    { jp: 'レシートをお願いします。', en: 'Politely ask for the receipt.', tag: 'Receipt Swap' },
+    { jp: '袋は大丈夫です。', en: 'Politely decline a bag using 大丈夫です.', tag: 'Polite Decline' },
+    { jp: 'お弁当を温めてください。', en: 'Politely ask the clerk to warm up the bento.', tag: 'Warm-up Swap' },
+  ],
+  time_now: [
+    { jp: '午後九時までですか。', en: 'Confirm politely whether they are open until 9 p.m.', tag: 'Closing Swap' },
+    { jp: '明日は何時からですか。', en: 'Ask politely from what time they open tomorrow.', tag: 'Tomorrow Swap' },
+  ],
+  small_talk: [
+    { jp: '週末に映画を見ました。', en: 'Say politely that you watched a movie on the weekend.', tag: 'Weekend Swap' },
+    { jp: 'すごく楽しかったです。', en: 'Say politely that it was really fun.', tag: 'Reaction Swap' },
+  ],
+  soft_request: [
+    { jp: '今少しお時間よろしいでしょうか。', en: 'Ask politely if they have a moment right now.', tag: 'Timing Swap' },
+    { jp: 'こちらを確認していただけますか。', en: 'Politely ask them to check this document.', tag: 'Polite Check' },
+  ],
+};
+
 /**
  * Generates the complete Pre-Build Examples Briefing, Color-Coded Slot Blueprint,
- * Clickable Word Bank, and 5-Round Progressive Sentence Forge Drills for ANY of the 38 routes.
+ * Clickable Word Bank, and 5-Round Progressive Sentence Forge Drills for ANY of the 38+ routes.
  */
 export function buildLessonBriefing(route: Route, activeWeaknessTags?: string[]): LessonBriefing {
   const hasWeaknessBias = Boolean(activeWeaknessTags && activeWeaknessTags.length > 0);
@@ -545,7 +584,7 @@ export function buildLessonBriefing(route: Route, activeWeaknessTags?: string[])
     slotRole: inferSlotRole(word, use),
   }));
 
-  // Collect real variation sentences across turns & transfer scenes
+  // Collect real variation sentences across turns, branches, transfer scenes & curated extras
   const candidateVariations: Array<{ jp: string; en: string; tag: string }> = [];
   const seenSentences = new Set<string>([coreModel.replace(/[。、？！]/g, '')]);
 
@@ -553,8 +592,10 @@ export function buildLessonBriefing(route: Route, activeWeaknessTags?: string[])
     if (!jpRaw || !enRaw) return;
     const norm = jpRaw.replace(/[。、？！\s]/g, '');
     if (norm.length < 3 || seenSentences.has(norm)) return;
-    seenSentences.add(norm);
     const ended = /[。？！]$/.test(jpRaw) ? jpRaw : `${jpRaw}。`;
+    // Only admit variations that genuinely segment into >= 2 clickable phrase tiles!
+    if (segmentSentenceIntoTiles(ended, `${route.id}_chk`).length < 2) return;
+    seenSentences.add(norm);
     candidateVariations.push({ jp: ended, en: enRaw, tag });
   };
 
@@ -569,6 +610,27 @@ export function buildLessonBriefing(route: Route, activeWeaknessTags?: string[])
   addCandidate(route.turns[1]?.[2], route.turns[1]?.[1], 'Follow-up');
   addCandidate(route.transfer[0]?.[2], route.transfer[0]?.[1], 'Real Scene');
   addCandidate(route.transfer[1]?.[2], route.transfer[1]?.[1], 'Recall Scene');
+  if (route.world?.otherReply?.[2]) {
+    addCandidate(route.world.otherReply[2], route.world.otherReply[1], 'Branch Follow-up');
+  }
+  for (const extra of EXTRA_DRILL_VARIATIONS[route.id] ?? []) {
+    addCandidate(extra.jp, extra.en, extra.tag);
+  }
+  // If a route still has < 4 multi-tile variations, harvest distinct multi-tile alternates from authored answers
+  if (candidateVariations.length < 4) {
+    const pools: Array<[string[] | undefined, string]> = [
+      [route.turns[0]?.slice(3), route.turns[0]?.[1] ?? route.gloss],
+      [route.turns[1]?.slice(3), route.turns[1]?.[1] ?? route.gloss],
+      [route.transfer[0]?.slice(3), route.transfer[0]?.[1] ?? route.gloss],
+      [route.transfer[1]?.slice(3), route.transfer[1]?.[1] ?? route.gloss],
+    ];
+    for (const [alts, en] of pools) {
+      for (const alt of alts ?? []) {
+        if (candidateVariations.length >= 4) break;
+        addCandidate(alt, en, 'Alt Phrasing');
+      }
+    }
+  }
 
   const varA = candidateVariations[0] ?? { jp: coreModel, en: route.gloss, tag: 'Variation A' };
   const varB = candidateVariations[1] ?? varA;

@@ -4410,7 +4410,7 @@ test('Living conversations attach to the skill graph with grounded prompts, sens
   const ids=new Set(routes.map(r=>r.id));
   assert.equal(episodes.length,12);
   assert.equal(expansionRoutes.length,16);
-  for(const r of [...episodes, ...expansionRoutes]) {
+  for(const r of allRoutes.slice(routes.length)) {
     assert.ok(!ids.has(r.id) && r.requires.every(id=>ids.has(id)), `${r.id} missing requires`);
     ids.add(r.id);
     assert.ok(r.model.split(' ').every(id=>senses[id]), `${r.id}: ${r.model}`);
@@ -4425,7 +4425,7 @@ test('Living conversations attach to the skill graph with grounded prompts, sens
     assert.ok(routeKanji.get(r.id)!.length>=5);
   }
   assert.equal(ids.size,allRoutes.length);
-  assert.equal(allRoutes.length, 38);
+  assert.equal(allRoutes.length, 60);
 });
 
 test('Both conversation paths survive reload, reject opposite replies and keep a distinct delayed turn',()=>{
@@ -4581,14 +4581,14 @@ test('Phase 2 elevation: branchSplit variants, natural Japanese punctuation, exp
 });
 
 test('Phase 4 i+1 Real-World Immersion Feed calibrates to known kanji, tokenizes modern words, and logs honest practice XP', () => {
-  assert.equal(IMMERSION_SNIPPETS.length, 28);
+  assert.equal(IMMERSION_SNIPPETS.length, 60);
   const channels = new Set(IMMERSION_SNIPPETS.map((s) => s.channel));
   assert.deepEqual([...channels].sort(), ['anime', 'line', 'news', 'x']);
 
-  // Fresh learner gets ranked feed across all 28 snippets with valid comprehension options
+  // Fresh learner gets ranked feed across all 60 snippets with valid comprehension options
   const fresh = createEmptySaveData();
   const initialFeed = getCalibratedImmersionFeed(fresh);
-  assert.equal(initialFeed.length, 28);
+  assert.equal(initialFeed.length, 60);
   for (const item of initialFeed) {
     assert.equal(item.snippet.question.options.length, 3);
     assert.ok(item.snippet.question.correctIndex >= 0 && item.snippet.question.correctIndex <= 2);
@@ -4870,12 +4870,12 @@ test('Living Japanese 2-Tier Smart Grader adapts passing thresholds by difficult
   assert.ok(saved.totalXp > 0);
 });
 
-test('All 38 Living Japanese routes generate Slot Blueprints, worked Examples, 5-round Sentence Forge drills, and Word Bank helpers', async () => {
+test('All 60 Living Japanese routes generate Slot Blueprints, worked Examples, 5-round Sentence Forge drills, and Word Bank helpers', async () => {
   const { buildLessonBriefing, getRouteDifficultyTier, getStepWordBank } = await import('./livingBuildDrills');
   const { computeAdaptiveLivingThreshold } = await import('./livingSmartGrader');
   const { allRoutes } = await import('../data/livingPlans');
   const { createEmptySaveData } = await import('./storage');
-  assert.equal(allRoutes.length, 38);
+  assert.equal(allRoutes.length, 60);
 
   const tierCounts = [0, 0, 0, 0];
   const fresh = createEmptySaveData();
@@ -4914,8 +4914,8 @@ test('All 38 Living Japanese routes generate Slot Blueprints, worked Examples, 5
     }
   }
 
-  // Exact balanced 38-route tier distribution: 8 Tier 1, 10 Tier 2, 10 Tier 3, 10 Tier 4
-  assert.deepEqual(tierCounts, [8, 10, 10, 10]);
+  // Exact balanced 60-route tier distribution: 8 Tier 1, 10 Tier 2, 21 Tier 3, 21 Tier 4
+  assert.deepEqual(tierCounts, [8, 10, 21, 21]);
 });
 
 test('Living 2.0 Core Directive CI Gates: 0 Mode 2 coupling, 0 heroine names, 0 slow TTS, save migration, and Grammar Lab 2.0', async () => {
@@ -5019,7 +5019,7 @@ test('Living Japanese step Word Bank guarantees 南口, Tier 1 Foundation caps a
   assert.ok(SANDBOX_PUZZLES.length >= 3);
 });
 
-test('Ai.ri Scenario Dossier covers all 38 routes with voiced prosody and crucible_alert heals robotic intonation=0', async () => {
+test('Ai.ri Scenario Dossier covers all 60 routes with voiced prosody and crucible_alert heals robotic intonation=0', async () => {
   const { buildAiriScenarioBriefing } = await import('./livingAiriDirector');
   const { buildLessonBriefing } = await import('./livingBuildDrills');
   const { sanitizeVoiSonaPreset, DEFAULT_VOISONA_PRESETS } = await import('./voisonaPresets');
@@ -5036,7 +5036,7 @@ test('Ai.ri Scenario Dossier covers all 38 routes with voiced prosody and crucib
   );
   assert.equal(healed.global_parameters.intonation, 1.0);
 
-  // 2. All 38 routes generate full voiced Ai.ri scenario briefings
+  // 2. All 60 routes generate full voiced Ai.ri scenario briefings
   allRoutes.forEach((r, idx) => {
     const b = buildLessonBriefing(r);
     const d = buildAiriScenarioBriefing(r, b, String(idx + 1).padStart(2, '0'));
@@ -5811,7 +5811,7 @@ test('Enhanced remaining-meaning hints teach compound vs non-compound, commonali
   assert.match(engNote.summarySentence, /compared with "town"/i);
 });
 
-test('Living Japanese Drill 1 video-game tutorial walkthrough & drill-scoped commentary cover all 38 routes cleanly', async () => {
+test('Living Japanese Drill 1 video-game tutorial walkthrough & drill-scoped commentary cover all 60 routes cleanly', async () => {
   const { allRoutes } = await import('../data/livingPlans');
   const { buildDrill1Walkthrough, buildDrillScopedCoachTip, buildLessonBriefing } = await import(
     './livingBuildDrills'
@@ -5849,7 +5849,7 @@ test('Living Japanese Drill 1 video-game tutorial walkthrough & drill-scoped com
   assert.ok(!scopedTip.includes('明日'), `Scoped coach tip leaked absent 明日: ${scopedTip}`);
   assert.ok(!scopedTip.includes('半'), `Scoped coach tip leaked absent 半: ${scopedTip}`);
 
-  // 2. Full 38-route sweep: every Drill 1 walkthrough step matches an actual tile with zero em-dashes
+  // 2. Full 60-route sweep: every Drill 1 walkthrough step matches an actual tile with zero em-dashes
   for (const r of allRoutes) {
     const b = buildLessonBriefing(r);
     const d1 = b.drills[0];
@@ -5867,7 +5867,7 @@ test('Living Japanese Drill 1 video-game tutorial walkthrough & drill-scoped com
   }
 });
 
-test('Living Forge tracks learner word familiarity, introduces unseen words (e.g. を & ください), and keeps Ai.ri 100% synced across all 38 routes x 5 drills', async () => {
+test('Living Forge tracks learner word familiarity, introduces unseen words (e.g. を & ください), and keeps Ai.ri 100% synced across all 60 routes x 5 drills', async () => {
   const { allRoutes } = await import('../data/livingPlans');
   const {
     buildDrillScopedCoachTip,
@@ -5927,7 +5927,7 @@ test('Living Forge tracks learner word familiarity, introduces unseen words (e.g
   );
   assert.equal(getDrillNewWordBriefings(drill3, getKnownLivingWords(saveAfterD3)).length, 0);
 
-  // 2. Universal sweep across ALL 38 routes x ALL 5 drills (190 drills total!)
+  // 2. Universal sweep across ALL 60 routes x ALL 5 drills (300 drills total!)
   for (const r of allRoutes) {
     const b = buildLessonBriefing(r);
     const sessionKnown = new Set<string>();
@@ -6082,8 +6082,16 @@ test('Field Archive (言葉の採集): offline extraction, FSRS persistence, cro
   assert.equal(choices.length, 4);
   assert.ok(choices.includes(firstEntry.meaning));
 
-  // 5. FSRS review schedules future dueAt, awards Mastery XP, and syncs per-kanji Viterbi + Retrieval + Aura context
+  // 5. FSRS-4.5 review schedules future dueAt, awards Mastery XP, syncs existing Mode 1 kanji ONLY (zero phantom seenCount:0 entries!)
   const xpBefore = save.totalXp;
+  const linkedKanji = firstEntry.kanjiChars[0];
+  const unseenKanji = firstEntry.kanjiChars[1];
+  assert.ok(linkedKanji, 'Compound entry must carry linked kanji');
+  save.progress[linkedKanji] = {
+    ...createEmptyKanjiProgress(linkedKanji),
+    seenCount: 2,
+    correctCount: 2,
+  };
   save = recordFieldArchiveReview(save, firstEntry.id, 'good', 4800, now);
   const reviewedEntry = save.fieldArchive!.entries.find((e) => e.id === firstEntry.id)!;
   assert.ok(save.totalXp > xpBefore, 'Good FSRS review must award Mastery XP');
@@ -6091,20 +6099,25 @@ test('Field Archive (言葉の採集): offline extraction, FSRS persistence, cro
     reviewedEntry.srs.stabilityDays > 0 && reviewedEntry.srs.dueAt > now,
     'Good review must schedule future dueAt'
   );
-  const linkedKanji = firstEntry.kanjiChars[0];
-  assert.ok(linkedKanji, 'Compound entry must carry linked kanji');
   assert.ok(
     (save.progress[linkedKanji]?.viterbiHistory?.length ?? 0) >= 1,
-    'Field Archive review must feed per-kanji Viterbi HMM history'
+    'Field Archive review must feed per-kanji Viterbi HMM history for practiced Mode 1 kanji'
   );
   assert.ok(
     (save.progress[linkedKanji]?.retrievalV1?.context?.tested ?? 0) > 0,
-    'Field Archive review must feed retrievalV1.context'
+    'Field Archive review must feed retrievalV1.context for practiced Mode 1 kanji'
   );
   assert.ok(
     (save.progress[linkedKanji]?.livingVocabIndependent ?? 0) >= 1,
-    'Field Archive review must feed Aura 2.0 livingVocabIndependent'
+    'Field Archive review must feed Aura 2.0 livingVocabIndependent for practiced Mode 1 kanji'
   );
+  if (unseenKanji && unseenKanji !== linkedKanji) {
+    assert.equal(
+      save.progress[unseenKanji],
+      undefined,
+      `Unseen kanji ${unseenKanji} must NEVER spawn a phantom seenCount:0 record in save.progress`
+    );
+  }
 
   // Repeat easy reviews until entry reaches mastered stage
   let t = now + 2 * 86_400_000;
@@ -6160,24 +6173,30 @@ test('Field Archive (言葉の採集): offline extraction, FSRS persistence, cro
   assert.ok(policySurfaces.includes('確定申告'), `Expected 確定申告 in ${JSON.stringify(policySurfaces)}`);
   assert.ok(!policySurfaces.includes('少') && !policySurfaces.includes('子'), `少子高齢化 must not shatter into 少/子: ${JSON.stringify(policySurfaces)}`);
 
-  // Preview intervals strictly clamp at 365d and match computeFieldNextSrs!
-  const cappedPreview = previewFieldArchiveIntervals({
-    state: 'mastered',
+  // Preview intervals strictly clamp at 365d on spaced due review and match computeFieldNextSrs!
+  const spacedSrs = {
+    state: 'mastered' as const,
     stabilityDays: 250,
     difficulty: 2,
     reps: 6,
     lapses: 0,
     dueAt: now,
-    lastReviewedAt: now - 10_000,
-  });
+    lastReviewedAt: now - 250 * 86_400_000,
+  };
+  const cappedPreview = previewFieldArchiveIntervals(spacedSrs, now, 0.9);
   assert.equal(cappedPreview.easy, '365d');
-  assert.equal(
-    computeFieldNextSrs(
-      { state: 'mastered', stabilityDays: 250, difficulty: 2, reps: 6, lapses: 0, dueAt: now, lastReviewedAt: now - 10_000 },
-      'easy',
-      now
-    ).stabilityDays,
-    365
+  assert.equal(computeFieldNextSrs(spacedSrs, 'easy', now, 0.9).stabilityDays, 365);
+
+  // Anti-cramming guard: immediate 10s repeat on a 250d card CANNOT inflate stability to 365d
+  const crammedNext = computeFieldNextSrs(
+    { ...spacedSrs, lastReviewedAt: now - 10_000 },
+    'easy',
+    now,
+    0.9
+  );
+  assert.ok(
+    crammedNext.stabilityDays < 300,
+    `Same-day cramming must stay bounded below 300d, got ${crammedNext.stabilityDays}`
   );
 
   // Anti-XP-farming guard: immediate repeat review on non-due card grants 0 XP!
@@ -6196,6 +6215,339 @@ test('Field Archive (言葉の採集): offline extraction, FSRS persistence, cro
   const afterDel = removeFieldArchiveEntry(withNote, targetId);
   const restoredSave = restoreRemovedFieldArchiveEntry(afterDel, removedItem);
   assert.equal(restoredSave.fieldArchive!.entries.find((e) => e.id === targetId)?.personalNote, 'Seen on NHK evening bulletin');
+});
+
+test('Phase A Architecture: FSRS-4.5 retention curve, Grammar Lab persistence & cooldown, 1-Tap Harvest, bidirectional bridge, and 0 duplicate drills', async () => {
+  const {
+    computeRetentionForecast,
+    fsrsIntervalForRetention,
+    fsrsRetrievability,
+    stepFsrs45,
+  } = await import('./fsrs45');
+  const {
+    harvestWordIntoFieldArchive,
+    setFieldArchiveRetentionTarget,
+    exportFieldArchiveAsTsv,
+  } = await import('./fieldArchiveEngine');
+  const { recordGrammarPractice, restoreLiving } = await import('./livingJapanese');
+  const { getLivingMatchesForWord } = await import('./livingBridge');
+  const { buildLessonBriefing } = await import('./livingBuildDrills');
+  const { allRoutes } = await import('../data/livingPlans');
+
+  const now = 1_760_000_000_000;
+
+  // 1. FSRS-4.5 exact math: R(S, S) === 0.90, desired retention ordering 0.85 > 0.90 > 0.95
+  assert.ok(Math.abs(fsrsRetrievability(10, 10) - 0.9) < 1e-6);
+  const ivl85 = fsrsIntervalForRetention(10, 0.85);
+  const ivl90 = fsrsIntervalForRetention(10, 0.9);
+  const ivl95 = fsrsIntervalForRetention(10, 0.95);
+  assert.ok(ivl85 > ivl90 && ivl90 > ivl95, `Expected ${ivl85} > ${ivl90} > ${ivl95}`);
+
+  const baseCard = {
+    state: 'review' as const,
+    stabilityDays: 4,
+    difficulty: 5,
+    reps: 2,
+    lapses: 0,
+    dueAt: now,
+    lastReviewedAt: now - 4 * 86_400_000,
+  };
+  const spacedGood = stepFsrs45(baseCard, 'good', now, 0.9);
+  const crammedGood = stepFsrs45({ ...baseCard, lastReviewedAt: now - 30_000 }, 'good', now, 0.9);
+  assert.ok(
+    spacedGood.next.stabilityDays > crammedGood.next.stabilityDays,
+    'Spaced recall must consolidate more stability than same-day cramming'
+  );
+
+  // 2. 7-day forecast returns 7 days with finite retrievability
+  const forecast = computeRetentionForecast([{ srs: baseCard }], now);
+  assert.equal(forecast.length, 7);
+  assert.ok(forecast[0].dueCount >= 1);
+
+  // 3. Grammar Lab persistence, one-time XP (+6), bounded 18h trap remediation cooldown, restoreLiving round-trip
+  const save = createEmptySaveData();
+  save.living = {
+    version: 1,
+    serial: 0,
+    history: [],
+    items: {},
+    grammarWeaknesses: {
+      wa_vs_ga: {
+        tag: 'wa_vs_ga',
+        label: 'は vs. が',
+        misses: 3,
+        recoveries: 0,
+        lastSeen: now - 1000,
+        lastRouteId: 'price',
+        tip: 'は sets topic; が spotlights subject.',
+      },
+    },
+  };
+  const xp0 = save.totalXp;
+  const g1 = recordGrammarPractice(save, { kind: 'quiz', id: 'wa_vs_ga', trapTag: 'wa_vs_ga', now });
+  assert.ok(g1.xpAwarded > 0 && g1.save.totalXp > xp0);
+  assert.ok(Boolean(g1.cooledTrapLabel), 'First remediation must cool matching grammar weakness');
+  assert.equal(g1.save.living?.grammarWeaknesses?.wa_vs_ga.recoveries, 1);
+
+  // Repeating immediately yields 0 XP and respects 18h remediation cooldown
+  const g2 = recordGrammarPractice(g1.save, {
+    kind: 'quiz',
+    id: 'wa_vs_ga',
+    trapTag: 'wa_vs_ga',
+    now: now + 60_000,
+  });
+  assert.equal(g2.xpAwarded, 0);
+  assert.equal(g2.cooledTrapLabel, undefined);
+  assert.equal(g2.save.living?.grammarWeaknesses?.wa_vs_ga.recoveries, 1);
+
+  const restoredLiving = restoreLiving(JSON.parse(JSON.stringify(g2.save.living)));
+  assert.ok(restoredLiving?.grammar?.quizzes?.wa_vs_ga, 'restoreLiving must preserve grammar quiz mastery');
+
+  // 4. 1-Tap Harvest from Immersion Feed + retention target + TSV export + bidirectional Living bridge
+  let harvested = harvestWordIntoFieldArchive(
+    save,
+    { surface: '駅前', reading: 'えきまえ', channel: 'x', sourceSentence: '駅前で待ち合わせしよう。' },
+    now
+  );
+  harvested = setFieldArchiveRetentionTarget(harvested, 0.95);
+  assert.equal(harvested.fieldArchive?.desiredRetention, 0.95);
+  assert.equal(harvested.fieldArchive?.entries.length, 1);
+  const tsv = exportFieldArchiveAsTsv(harvested);
+  assert.ok(tsv.includes('駅前\tえきまえ'), 'TSV export must include harvested word');
+
+  const bridge = getLivingMatchesForWord('駅', ['駅']);
+  assert.ok(bridge.routes.length > 0, 'Field Archive word containing 駅 must bridge back to Living routes');
+
+  // 5. ZERO duplicate target sentences across all 5 Build drills of EVERY route
+  const duplicateReports: string[] = [];
+  for (const r of allRoutes) {
+    const drills = buildLessonBriefing(r).drills;
+    assert.equal(drills.length, 5, `${r.id} must have 5 build drills`);
+    const seenTargets = new Set<string>();
+    for (const d of drills) {
+      const norm = d.targetSentence.replace(/[。？！?!\s]/g, '');
+      if (seenTargets.has(norm)) {
+        duplicateReports.push(`${r.id} duplicates "${d.targetSentence}"`);
+      }
+      seenTargets.add(norm);
+    }
+  }
+  assert.deepEqual(duplicateReports, [], `Found duplicate drills: ${duplicateReports.join('; ')}`);
+});
+
+test('Phase B Core Language Depth: Grammar Lab expansion (18 particles, 30+ conjugations, 16 sandboxes) and 1,000+ curated usage frames', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    CONJUGATION_DRILLS,
+    ORDER_BLUEPRINT_EXAMPLES,
+    PARTICLE_LESSONS,
+    SANDBOX_PUZZLES,
+  } = await import('../data/livingGrammarData');
+  const { usage } = await import('../data/livingWorlds');
+  await import('../data/livingPlans'); // ensure merge executed
+  const { inspectJapaneseWord } = await import('./lexiconInspector');
+
+  assert.ok(ORDER_BLUEPRINT_EXAMPLES.length >= 10, `Expected >= 10 order examples, got ${ORDER_BLUEPRINT_EXAMPLES.length}`);
+  assert.ok(PARTICLE_LESSONS.length >= 18, `Expected >= 18 particle lessons, got ${PARTICLE_LESSONS.length}`);
+  assert.ok(CONJUGATION_DRILLS.length >= 30, `Expected >= 30 conjugation drills, got ${CONJUGATION_DRILLS.length}`);
+  assert.ok(SANDBOX_PUZZLES.length >= 16, `Expected >= 16 sandbox puzzles, got ${SANDBOX_PUZZLES.length}`);
+
+  // Zero duplicate IDs
+  assert.equal(new Set(CONJUGATION_DRILLS.map((c) => c.id)).size, CONJUGATION_DRILLS.length, 'Duplicate conjugation IDs');
+  assert.equal(new Set(PARTICLE_LESSONS.map((p) => p.particle)).size, PARTICLE_LESSONS.length, 'Duplicate particle IDs');
+  assert.equal(new Set(SANDBOX_PUZZLES.map((s) => s.id)).size, SANDBOX_PUZZLES.length, 'Duplicate sandbox IDs');
+  assert.equal(new Set(ORDER_BLUEPRINT_EXAMPLES.map((o) => o.id)).size, ORDER_BLUEPRINT_EXAMPLES.length, 'Duplicate order IDs');
+
+  // Essential irregulars and pairs exist
+  const bases = new Set(CONJUGATION_DRILLS.map((c) => c.base));
+  for (const required of ['する', '来る', '行く', 'いい', '開く', '開ける', 'くれる', 'もらう']) {
+    assert.ok(bases.has(required), `Conjugation Lab missing essential entry: ${required}`);
+  }
+
+  // Every sandbox puzzle tiles set matches correctOrder cleanly
+  for (const p of SANDBOX_PUZZLES) {
+    const tileTexts = new Set(p.tiles.map((t) => t.text));
+    for (const req of p.correctOrder) {
+      assert.ok(tileTexts.has(req), `Sandbox ${p.id} missing tile "${req}"`);
+    }
+  }
+
+  // 1,000+ curated usage frames, every entry well-formed, zero em-dashes
+  const entries = Object.values(usage);
+  assert.ok(entries.length >= 1000, `Expected >= 1,000 curated usage frames, got ${entries.length}`);
+  for (const u of entries) {
+    assert.ok(u.word && u.reading && u.part && u.sense && u.frame, `Malformed usage entry: ${JSON.stringify(u)}`);
+    assert.ok(!u.sense.includes('—') && !u.frame.includes('—'), `Em-dash in usage entry ${u.word}`);
+  }
+
+  // Hover lexicon inspector exposes curated example frames
+  const mikiwameru = inspectJapaneseWord('見極める');
+  assert.ok(mikiwameru.exampleFrame && mikiwameru.exampleFrame.includes('見極める'), 'Expected curated exampleFrame on 見極める');
+  assert.ok(mikiwameru.usagePart?.includes('verb'));
+
+  // Editorial hygiene on new Phase B files
+  for (const rel of ['src/data/livingGrammarData.ts', 'src/data/livingUsageExpansion.ts']) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.ok(!src.includes('—'), `${rel} contains an em-dash`);
+    assert.ok(!/\b(?:kuroha|hina|shiori|hinata)\b/i.test(src), `${rel} contains Mode 2 heroine coupling`);
+  }
+});
+
+test('Phase C Upper-Tier Content: 60 routes, 60 Immersion snippets, Stages III-VI kanji coverage, and zero duplicate drills across all 300 drills', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { allRoutes } = await import('../data/livingPlans');
+  const { IMMERSION_SNIPPETS } = await import('../data/livingImmersionData');
+  const { indexChars, routeKanji } = await import('./livingIndex');
+  const { KANJI_BY_CHAR } = await import('../data/kanjiCatalog');
+
+  assert.equal(allRoutes.length, 60);
+  assert.equal(IMMERSION_SNIPPETS.length, 60);
+
+  // Balanced 15 snippets per channel, heavy Native representation
+  for (const ch of ['x', 'line', 'news', 'anime'] as const) {
+    assert.equal(
+      IMMERSION_SNIPPETS.filter((s) => s.channel === ch).length,
+      15,
+      `Expected 15 immersion snippets for channel ${ch}`
+    );
+  }
+  const nativeCount = IMMERSION_SNIPPETS.filter((s) => s.tier === 'Native').length;
+  assert.ok(nativeCount >= 18, `Expected >= 18 Native immersion snippets, got ${nativeCount}`);
+
+  // Balanced Living route bands
+  const mediaCount = allRoutes.filter((r) => r.band === 'Media').length;
+  const advCount = allRoutes.filter((r) => r.band === 'Advanced nuance').length;
+  assert.ok(mediaCount >= 7, `Expected >= 7 Media routes, got ${mediaCount}`);
+  assert.ok(advCount >= 8, `Expected >= 8 Advanced nuance routes, got ${advCount}`);
+
+  // Dramatic kanji coverage lift into Stages III-VI
+  const routeKanjiSet = new Set<string>();
+  for (const list of routeKanji.values()) for (const ch of list) routeKanjiSet.add(ch);
+  const immersionKanjiSet = new Set<string>();
+  for (const sn of IMMERSION_SNIPPETS) {
+    for (const ch of indexChars(sn.lines.map((l) => l.jp).join(''))) immersionKanjiSet.add(ch);
+  }
+  const combinedSet = new Set([...routeKanjiSet, ...immersionKanjiSet]);
+  const upperStageCount = [...combinedSet].filter((ch) => (KANJI_BY_CHAR[ch]?.stage ?? 0) >= 3).length;
+  assert.ok(routeKanjiSet.size >= 500, `Expected >= 500 unique kanji in Living routes, got ${routeKanjiSet.size}`);
+  assert.ok(combinedSet.size >= 680, `Expected >= 680 unique kanji across Living routes+Immersion, got ${combinedSet.size}`);
+  assert.ok(upperStageCount >= 220, `Expected >= 220 Stages III-VI kanji in Living, got ${upperStageCount}`);
+
+  // Zero em-dashes and zero Mode 2 heroine coupling in Phase C files
+  for (const rel of ['src/data/livingUpperRoutes.ts', 'src/data/livingImmersionExpansion.ts']) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.ok(!src.includes('—'), `${rel} contains an em-dash`);
+    assert.ok(!/\b(?:kuroha|hina|shiori|hinata)\b/i.test(src), `${rel} contains Mode 2 heroine coupling`);
+    assert.ok(!/\b(?:Ai\.ri|AI\.ri)\b/.test(src), `${rel} contains non-canonical Ai.ri / AI.ri`);
+  }
+});
+
+test('Phase D Studio Polish: Tokyo Pitch-Accent curves, FSRS-4.5 forecast & TSV export, packed save round-trip, and zero editorial regressions', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    lookupTokyoPitchAccent,
+    splitJapaneseMorae,
+    TOKYO_PITCH_ACCENT_COUNT,
+  } = await import('./pitchAccent');
+  const {
+    addFieldArchiveEntries,
+    exportFieldArchiveAsTsv,
+    getFieldArchiveRetentionForecast,
+    getFieldEntryRetrievabilityPct,
+    recordFieldArchiveReview,
+    setFieldArchiveRetentionTarget,
+  } = await import('./fieldArchiveEngine');
+  const { recordGrammarPractice } = await import('./livingJapanese');
+
+  // 1. Japanese phonological mora splitting
+  assert.deepEqual(splitJapaneseMorae('しゃしん'), ['しゃ', 'し', 'ん']);
+  assert.deepEqual(splitJapaneseMorae('きっさてん'), ['き', 'っ', 'さ', 'て', 'ん']);
+  assert.deepEqual(splitJapaneseMorae('コーヒー'), ['こ', 'ー', 'ひ', 'ー']);
+
+  // 2. Classic minimal pairs & modern Tokyo pitch accent patterns
+  assert.ok(TOKYO_PITCH_ACCENT_COUNT >= 300, `Expected >= 300 Tokyo pitch entries, got ${TOKYO_PITCH_ACCENT_COUNT}`);
+  const hashiBridge = lookupTokyoPitchAccent('橋', 'はし')!;
+  const hashiChopsticks = lookupTokyoPitchAccent('箸', 'はし')!;
+  const hashiEdge = lookupTokyoPitchAccent('端', 'はし')!;
+  assert.equal(hashiBridge.pattern, 'odaka');
+  assert.equal(hashiBridge.particleHigh, false);
+  assert.equal(hashiChopsticks.pattern, 'atamadaka');
+  assert.deepEqual(hashiChopsticks.levels, [true, false]);
+  assert.equal(hashiEdge.pattern, 'heiban');
+  assert.equal(hashiEdge.particleHigh, true);
+
+  const bukka = lookupTokyoPitchAccent('物価高', 'ぶっかだか')!;
+  assert.equal(bukka.pattern, 'nakadaka');
+  assert.equal(bukka.downstep, 3);
+  assert.equal(lookupTokyoPitchAccent('存在しない造語XYZ', 'そんざい'), null);
+
+  // 3. Field Archive 7-day forecast, live retrievability %, retention target persistence & TSV export
+  const now = 1_770_000_000_000;
+  let save = createEmptySaveData();
+  save = addFieldArchiveEntries(
+    save,
+    [
+      {
+        surface: '物価高',
+        reading: 'ぶっかだか',
+        meaning: 'high prices, inflation',
+        register: 'news',
+        sourceTag: 'NHK / News',
+        usageNote: 'Headline term',
+        kanjiInsight: '物 + 価 + 高',
+        exampleSentenceJp: '物価高が家計に影響している。',
+        exampleSentenceEn: 'Inflation is affecting household budgets.',
+      },
+    ],
+    now
+  );
+  save = setFieldArchiveRetentionTarget(save, 0.95);
+  const entryId = save.fieldArchive!.entries[0].id;
+  save = recordFieldArchiveReview(save, entryId, 'good', 4000, now);
+  const entry = save.fieldArchive!.entries[0];
+  const rPct = getFieldEntryRetrievabilityPct(entry, now + 86_400_000 * 0.5);
+  assert.ok(rPct >= 80 && rPct <= 100, `Expected sensible retrievability %, got ${rPct}`);
+  const forecast = getFieldArchiveRetentionForecast(save, now);
+  assert.equal(forecast.length, 7);
+  const tsv = exportFieldArchiveAsTsv(save);
+  assert.ok(tsv.includes('物価高\tぶっかだか') && tsv.includes('NHK / News'));
+
+  // 4. Packed save round-trip preserves Living grammar mastery + Field Archive retention target EVEN after harvesting new entries
+  const { harvestWordIntoFieldArchive, restoreFieldArchive } = await import('./fieldArchiveEngine');
+  save = harvestWordIntoFieldArchive(save, { surface: '残業', reading: 'ざんぎょう', channel: 'x' }, now);
+  save = recordGrammarPractice(save, { kind: 'quiz', id: 'の / んだ', trapTag: 'no_nominalizer', now }).save;
+  save = recordGrammarPractice(save, { kind: 'puzzle', id: 'sb_7', trapTag: 'no_nominalizer', now }).save;
+  const serialized = JSON.stringify(save);
+  const reparsed = JSON.parse(serialized) as typeof save;
+  assert.equal(restoreFieldArchive(reparsed.fieldArchive)?.desiredRetention, 0.95, 'Harvesting/adding entries must preserve desiredRetention across reload');
+  assert.ok(reparsed.living?.grammar?.quizzes?.['の / んだ']);
+  assert.ok(reparsed.living?.grammar?.puzzles?.['sb_7']);
+
+  // 5. Editorial hygiene on new Phase D files (zero em-dashes, zero dojo in Field Archive, canonical AI.RI)
+  for (const rel of ['src/engine/pitchAccent.ts', 'src/components/ui/PitchAccentBadge.tsx', 'src/components/FieldArchiveStudio.tsx']) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.ok(!src.includes('—'), `${rel} contains an em-dash`);
+    assert.ok(!/\b(?:Ai\.ri|AI\.ri)\b/.test(src), `${rel} contains non-canonical Ai.ri / AI.ri`);
+  }
+
+  // 6. All 60 routes have bespoke SETTING_CARDS entries & Journal derives Grammar denominator dynamically
+  const { allRoutes } = await import('../data/livingPlans');
+  const companionSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LivingCompanion.tsx'), 'utf8');
+  for (const r of allRoutes) {
+    assert.ok(
+      new RegExp(`\\b${r.id}:\\s*\\{\\s*kanji:`).test(companionSrc),
+      `LivingCompanion SETTING_CARDS missing bespoke card for route "${r.id}"`
+    );
+  }
+  const livingSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LivingJapanese.tsx'), 'utf8');
+  assert.ok(!livingSrc.includes('IMMERSION_SNIPPETS.length + 34'), 'Journal denominator must not hardcode + 34');
+  assert.ok(
+    livingSrc.includes('IMMERSION_SNIPPETS.length + PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length'),
+    'Journal denominator must derive PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length'
+  );
 });
 
 

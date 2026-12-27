@@ -821,7 +821,21 @@ export default function App() {
       <main className="relative z-10 min-h-screen">
         <Suspense fallback={<StudioSuspenseFallback />}>
         {screen.view === 'hub' && uiSkin !== 'profile2' && uiSkin !== 'profile2_bs1' && uiSkin !== 'profile1' && (
-          <div className="max-w-6xl mx-auto px-4 pt-5">{promotion()}</div>
+          <div className="max-w-6xl mx-auto px-4 pt-5">
+            {promotion()}
+            {uiSkin !== 'reflect' && (
+              <>
+                <FieldArchiveLaunch save={save} open={() => setScreen({ view: 'field_archive', launchNonce: Date.now() })} />
+                <LivingLaunch save={save} open={() => setScreen({ view: 'living', launchNonce: Date.now() })} />
+              </>
+            )}
+          </div>
+        )}
+        {screen.view === 'hub' && (uiSkin === 'profile2_bs1' || uiSkin === 'profile1') && (
+          <div className="max-w-6xl mx-auto px-4 pt-4">
+            <FieldArchiveLaunch save={save} open={() => setScreen({ view: 'field_archive', launchNonce: Date.now() })} />
+            <LivingLaunch save={save} open={() => setScreen({ view: 'living', launchNonce: Date.now() })} />
+          </div>
         )}
         {screen.view === 'hub' &&
           (() => {
@@ -885,13 +899,27 @@ export default function App() {
               setCodexStageFilter(0);
               setCodexOpen(true);
             }}
+            openLiving={(target) => {
+              setScreen({
+                view: 'living',
+                initialRouteId: target.routeId,
+                initialSnippetId: target.snippetId,
+                launchNonce: Date.now(),
+              });
+            }}
           />
         )}
         {screen.view === 'living' && <LivingJapanese key={screen.launchNonce ?? 0} save={save} update={setSave}
           initialRouteId={screen.initialRouteId}
           initialSnippetId={screen.initialSnippetId}
           close={()=>{setScreen({view:'hub'});window.scrollTo(0,0)}}
-          openCodex={ch=>{setCodexChar(ch);setCodexTab('kanji');setCodexStageFilter(0);setCodexOpen(true)}}/>}
+          openCodex={ch=>{setCodexChar(ch);setCodexTab('kanji');setCodexStageFilter(0);setCodexOpen(true)}}
+          openFudeDojo={ch=>{
+            const entry = ALL_KANJI.find((k) => k.char === ch);
+            if (!entry) return;
+            setSelectedStage(entry.stage);
+            setScreen({ view: 'fude_dojo', stage: entry.stage, focusKanji: entry, launchNonce: Date.now() });
+          }}/>}
         {screen.view === 'mode2_workspace' && (
           <Mode2Workspace
             save={save}

@@ -8,6 +8,8 @@
  * Original Kurogane practice material (reviewStatus: 'practice').
  */
 
+import { IMMERSION_EXPANSION_SNIPPETS } from './livingImmersionExpansion';
+
 export type ImmersionChannel = 'x' | 'line' | 'news' | 'anime';
 export type ImmersionTier = 'Foundation' | 'Everyday' | 'Native';
 
@@ -1114,4 +1116,5 @@ export const IMMERSION_SNIPPETS: ImmersionSnippet[] = [
       explanation: '睡眠不足だと定着しないよ points out that lack of sleep prevents retention.',
     },
   },
+  ...IMMERSION_EXPANSION_SNIPPETS,
 ];

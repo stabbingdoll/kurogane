@@ -5,18 +5,26 @@ import {
   expansionSenses,
   expansionUsage,
 } from './livingExpansions';
+import {
+  upperInstructions,
+  upperRoutes,
+  upperSenses,
+} from './livingUpperRoutes';
+import { usageExpansion } from './livingUsageExpansion';
 
-// Merge expansion usage frames into the shared usage registry cleanly
-Object.assign(worldUsage, expansionUsage);
+// Merge expansion + core language usage frames into the shared usage registry cleanly
+// (without mutating any existing ALL_LEXICON_ENTRIES IDs).
+Object.assign(worldUsage, expansionUsage, usageExpansion);
 
-// Original standalone Living Japanese practice material (38 graded routes across Tiers 1-4).
-export const contentRevision = 'living.4';
+// Original standalone Living Japanese practice material (60 graded routes across Tiers 1-4).
+export const contentRevision = 'living.5';
 export const reviewStatus = 'practice' as const;
 
 export type Sense = [form: string, kana: string, use: string, aliases?: string[]];
 export const senses: Record<string, Sense> = {
   ...worldSenses,
   ...expansionSenses,
+  ...upperSenses,
   の: ['の', 'の', 'possessive / noun connector · turns adj into “one”'],
   now: ['今','いま','now · time adverb'],
   here: ['ここ','ここ','here · near the writer'],
@@ -129,6 +137,7 @@ export const instructions: Record<string, [string, string]> = {
   courtesy: ['図書館という場所を入れて、丁寧に返事をしてください。','入口という場所を入れて、到着時に連絡すると丁寧に伝えてください。'],
   negotiate: ['四時の提案をやんわりと断り、五時を提案してください。','月曜日の提案をやんわりと断り、土曜日を提案してください。'],
   ...expansionInstructions,
+  ...upperInstructions,
 };
 
 export const routes: Route[] = [
@@ -295,4 +304,4 @@ export const routes: Route[] = [
   },
 ];
 
-export const allRoutes: Route[] = [...routes, ...episodes, ...expansionRoutes];
+export const allRoutes: Route[] = [...routes, ...episodes, ...expansionRoutes, ...upperRoutes];

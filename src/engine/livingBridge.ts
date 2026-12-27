@@ -241,3 +241,41 @@ export function getLivingOverviewStats(
     recentEvents: [...(living?.history ?? [])].slice(-20).reverse(),
   };
 }
+
+/**
+ * Bidirectional Field Archive -> Living Japanese bridge:
+ * Finds Living routes and Immersion snippets containing an exact Field Archive word or its component kanji.
+ */
+export function getLivingMatchesForWord(
+  surface: string,
+  kanjiChars: string[]
+): { routes: Route[]; snippets: ImmersionSnippet[] } {
+  const exactSnippets = IMMERSION_SNIPPETS.filter(
+    (s) =>
+      s.highlights.includes(surface) ||
+      s.lines.some((l) => l.jp.includes(surface))
+  );
+  const matchedSnippets = new Map<string, ImmersionSnippet>();
+  for (const s of exactSnippets) matchedSnippets.set(s.id, s);
+  for (const ch of kanjiChars) {
+    for (const s of getLivingImmersionSnippetsForKanji(ch)) {
+      if (!matchedSnippets.has(s.id)) matchedSnippets.set(s.id, s);
+    }
+  }
+
+  const matchedRoutes = new Map<string, Route>();
+  for (const r of routes) {
+    const joined = [r.listen[0], ...r.turns.flat(), ...r.transfer.flat()].join('');
+    if (joined.includes(surface)) matchedRoutes.set(r.id, r);
+  }
+  for (const ch of kanjiChars) {
+    for (const r of getLivingRoutesForKanji(ch)) {
+      if (!matchedRoutes.has(r.id)) matchedRoutes.set(r.id, r);
+    }
+  }
+
+  return {
+    routes: [...matchedRoutes.values()].slice(0, 3),
+    snippets: [...matchedSnippets.values()].slice(0, 3),
+  };
+}

@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   Clock3,
+  Download,
   Feather,
   Flame,
   Plus,
@@ -17,15 +18,19 @@ import {
   addFieldArchiveEntries,
   applyFieldArchiveEnrichment,
   buildFieldMeaningChoices,
+  exportFieldArchiveAsTsv,
   extractFieldArchiveCandidates,
   FIELD_ARCHIVE_SAMPLE_PRESETS,
   FIELD_ARCHIVE_SOURCES,
   formatFieldDueLabel,
+  getFieldArchiveRetentionForecast,
   getFieldArchiveStats,
+  getFieldEntryRetrievabilityPct,
   previewFieldArchiveIntervals,
   recordFieldArchiveReview,
   removeFieldArchiveEntry,
   restoreRemovedFieldArchiveEntry,
+  setFieldArchiveRetentionTarget,
   updateFieldArchivePersonalNote,
   type ExtractedFieldCandidate,
   type FieldArchiveEntry,
@@ -33,8 +38,10 @@ import {
   type FieldArchiveRating,
   type FieldArchiveSourceTag,
 } from '../engine/fieldArchiveEngine';
+import { ALLOWED_RETENTION_TARGETS } from '../engine/fsrs45';
 import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
 import { inspectJapaneseWord } from '../engine/lexiconInspector';
+import { getLivingMatchesForWord } from '../engine/livingBridge';
 import { tokenizeWithFurigana } from '../engine/livingBuildDrills';
 import { setAiriPreferredOutfit } from '../engine/storage';
 import { playSound } from '../engine/soundEngine';
@@ -46,6 +53,7 @@ import { AiriCompanion } from './ui/AiriCompanion';
 import { DisplayTweakerToggle } from './ui/DisplayTweakerToggle';
 import GlowingEffect from './ui/GlowingEffect';
 import { InteractiveLexiconToken } from './ui/LexiconWordPopover';
+import { PitchAccentBadge } from './ui/PitchAccentBadge';
 import { SoundToggle } from './ui/SoundToggle';
 import { ThemeModeToggle } from './ui/ThemeModeToggle';
 import { VoiceCastToggle } from './ui/VoiceCastToggle';
@@ -60,6 +68,7 @@ interface FieldArchiveStudioProps {
   update: Dispatch<SetStateAction<PlayerSaveData>>;
   close: () => void;
   openCodex: (char: string) => void;
+  openLiving?: (target: { routeId?: string; snippetId?: string }) => void;
 }
 
 function InteractiveSentenceLine({
@@ -132,7 +141,13 @@ function InteractiveSentenceLine({
   );
 }
 
-export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArchiveStudioProps) {
+export function FieldArchiveStudio({
+  save,
+  update,
+  close,
+  openCodex,
+  openLiving,
+}: FieldArchiveStudioProps) {
   const [tab, setTab] = useState<ArchiveTab>('collection');
   const [filter, setFilter] = useState<CollectionFilter>('all');
   const [sourceFilter, setSourceFilter] = useState<FieldArchiveSourceTag | 'all'>('all');
@@ -184,6 +199,27 @@ export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArch
 
   const entries = save.fieldArchive?.entries ?? [];
   const stats = useMemo(() => getFieldArchiveStats(save, now), [save, now]);
+  const desiredRetention = save.fieldArchive?.desiredRetention ?? 0.9;
+  const retentionForecast = useMemo(
+    () => getFieldArchiveRetentionForecast(save, now),
+    [save, now]
+  );
+
+  function handleExportTsv() {
+    if (entries.length === 0) return;
+    playSound('choiceSelect');
+    const tsv = exportFieldArchiveAsTsv(save);
+    const blob = new Blob([tsv], { type: 'text/tab-separated-values;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kurogane-field-archive-${new Date().toISOString().slice(0, 10)}.tsv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setEnrichNotice(`Exported ${entries.length} specimens as Anki/Yomitan TSV.`);
+  }
 
   const dueEntries = useMemo(
     () => entries.filter((e) => e.srs.state === 'new' || e.srs.dueAt <= now),
@@ -244,6 +280,14 @@ export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArch
         ? inspectJapaneseWord(activeStudyEntry.surface, activeStudyEntry.reading, save)
         : null,
     [activeStudyEntry, save]
+  );
+
+  const activeLivingMatches = useMemo(
+    () =>
+      activeStudyEntry
+        ? getLivingMatchesForWord(activeStudyEntry.surface, activeStudyEntry.kanjiChars)
+        : { routes: [], snippets: [] },
+    [activeStudyEntry]
   );
 
   const meaningChoices = useMemo(
@@ -779,6 +823,38 @@ export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArch
                     <ArrowRight size={15} />
                   </button>
                 )}
+                {stats.total > 0 && (
+                  <button
+                    type="button"
+                    data-testid="field-export-tsv-btn"
+                    className="fa-secondary"
+                    title="Export your archive for Anki or Yomitan"
+                    onClick={handleExportTsv}
+                  >
+                    <Download size={14} /> Export TSV
+                  </button>
+                )}
+              </div>
+
+              <div className="fa-retention-bar" data-testid="field-retention-selector">
+                <span className="fa-kicker">FSRS-4.5 Target Retention:</span>
+                <div className="fa-inline-actions" role="radiogroup" aria-label="Desired memory retention">
+                  {ALLOWED_RETENTION_TARGETS.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      aria-pressed={desiredRetention === r}
+                      data-testid={`field-retention-${Math.round(r * 100)}`}
+                      className={`fa-filter-pill ${desiredRetention === r ? 'is-active' : ''}`}
+                      onClick={() => {
+                        playSound('uiClick');
+                        update((prev) => setFieldArchiveRetentionTarget(prev, r));
+                      }}
+                    >
+                      {Math.round(r * 100)}%
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -800,6 +876,38 @@ export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArch
                 <span>Kanji Linked</span>
               </div>
             </div>
+
+            {entries.length > 0 && (
+              <div className="fa-forecast-strip" data-testid="field-retention-forecast">
+                <div className="fa-forecast-head">
+                  <span className="fa-kicker">7-Day Memory Retention &amp; Due Forecast</span>
+                  <span className="fa-muted" style={{ fontSize: 11.5 }}>
+                    Target {Math.round(desiredRetention * 100)}% · Power-law FSRS-4.5
+                  </span>
+                </div>
+                <div className="fa-forecast-bars">
+                  {(() => {
+                    const maxDue = Math.max(1, ...retentionForecast.map((d) => d.dueCount));
+                    return retentionForecast.map((day) => {
+                      const pctH = Math.max(12, Math.round((day.dueCount / maxDue) * 100));
+                      return (
+                        <div key={day.dayOffset} className="fa-forecast-col">
+                          <span className="fa-forecast-due">{day.dueCount}</span>
+                          <div className="fa-forecast-track">
+                            <span
+                              className={`fa-forecast-fill ${day.dayOffset === 0 && day.dueCount > 0 ? 'is-today' : ''}`}
+                              style={{ height: `${day.dueCount === 0 ? 8 : pctH}%` }}
+                            />
+                          </div>
+                          <span className="fa-forecast-lbl">{day.label}</span>
+                          <span className="fa-forecast-ret">R {day.avgRetrievabilityPct}%</span>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+            )}
           </div>
 
           {entries.length > 0 && (
@@ -884,18 +992,26 @@ export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArch
                             <Volume2 size={14} />
                           </button>
                           <span className="fa-spec-romaji">{entry.romaji}</span>
+                          <PitchAccentBadge word={entry.surface} reading={entry.reading} compact />
                         </div>
-                        <span
-                          className={`fa-due-pill ${
-                            entry.srs.state === 'mastered'
-                              ? 'is-mastered'
-                              : isDue
-                                ? 'is-due'
-                                : 'is-scheduled'
-                          }`}
-                        >
-                          {entry.srs.state === 'mastered' ? 'Mastered ✓' : dueLabel}
-                        </span>
+                        <div style={{ display: 'grid', justifyItems: 'end', gap: 4 }}>
+                          <span
+                            className={`fa-due-pill ${
+                              entry.srs.state === 'mastered'
+                                ? 'is-mastered'
+                                : isDue
+                                  ? 'is-due'
+                                  : 'is-scheduled'
+                            }`}
+                          >
+                            {entry.srs.state === 'mastered' ? 'Mastered ✓' : dueLabel}
+                          </span>
+                          {entry.srs.reps > 0 && (
+                            <span className="fa-ret-pill" title="Current FSRS-4.5 predicted retrievability">
+                              R {getFieldEntryRetrievabilityPct(entry, now)}%
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <div className="fa-spec-meaning">{entry.meaning}</div>
@@ -997,10 +1113,12 @@ export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArch
                         <div className="fa-spec-tags">
                           <span className="fa-tag">{entry.sourceTag}</span>
                           <span className="fa-tag">{entry.register}</span>
-                          {entry.geminiEnriched && (
+                          {entry.geminiEnriched ? (
                             <span className="fa-tag is-gemini">
                               <Sparkles size={10} /> AI.RI Deep
                             </span>
+                          ) : (
+                            <span className="fa-tag">Offline DB</span>
                           )}
                         </div>
                         <div className="fa-spec-actions">
@@ -1366,6 +1484,12 @@ export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArch
                   </button>
                   <div className="fa-study-meaning">{activeStudyEntry.meaning}</div>
                   <div className="fa-spec-romaji">{activeStudyEntry.romaji}</div>
+                  <div style={{ marginTop: 6 }}>
+                    <PitchAccentBadge
+                      word={activeStudyEntry.surface}
+                      reading={activeStudyEntry.reading}
+                    />
+                  </div>
                 </div>
 
                 {activeStudyInspection && activeStudyInspection.kanjiDetails.length > 0 && (
@@ -1472,6 +1596,36 @@ export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArch
                     <p className="fa-context-en">{activeStudyEntry.exampleSentenceEn}</p>
                   </div>
                 </div>
+
+                {openLiving &&
+                  (activeLivingMatches.routes.length > 0 ||
+                    activeLivingMatches.snippets.length > 0) && (
+                    <div className="fa-study-section" data-testid="field-living-bridge">
+                      <div className="fa-kicker">Also in Living Japanese</div>
+                      <div className="fa-spec-kanji-row">
+                        {activeLivingMatches.routes.map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            className="fa-mini-btn"
+                            onClick={() => openLiving({ routeId: r.id })}
+                          >
+                            {r.title} · {r.band} <ArrowRight size={11} />
+                          </button>
+                        ))}
+                        {activeLivingMatches.snippets.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            className="fa-mini-btn"
+                            onClick={() => openLiving({ snippetId: s.id })}
+                          >
+                            Immersion: {s.title} <ArrowRight size={11} />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                 {enrichNotice && <div className="fa-notice">{enrichNotice}</div>}
 
@@ -1730,7 +1884,11 @@ export function FieldArchiveStudio({ save, update, close, openCodex }: FieldArch
                     )}
                   </div>
                   {(() => {
-                    const intervals = previewFieldArchiveIntervals(activeStudyEntry.srs);
+                    const intervals = previewFieldArchiveIntervals(
+                      activeStudyEntry.srs,
+                      now,
+                      save.fieldArchive?.desiredRetention ?? 0.9
+                    );
                     return (
                       <div className="fa-fsrs-grid" data-testid="field-fsrs-ratings">
                         {(

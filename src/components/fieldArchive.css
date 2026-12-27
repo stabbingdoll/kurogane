@@ -1208,6 +1208,99 @@ button.fa-launch:hover {
   gap: 8px;
 }
 
+/* Phase D: FSRS-4.5 Desired Retention Switcher, 7-Day Forecast & Retrievability Pills */
+.fa-retention-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.fa-forecast-strip {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--fa-edge);
+  background: var(--fa-well);
+  display: grid;
+  gap: 10px;
+}
+.fa-forecast-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fa-forecast-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+.fa-forecast-col {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+.fa-forecast-due {
+  font: 700 11px ui-monospace, monospace;
+  color: var(--fa-fg);
+}
+.fa-forecast-track {
+  width: 100%;
+  max-width: 34px;
+  height: 44px;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.14);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  padding: 2px;
+}
+.fa-forecast-fill {
+  width: 100%;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #38bdf8, #818cf8);
+  transition: height 0.25s ease;
+}
+.fa-forecast-fill.is-today {
+  background: linear-gradient(180deg, #f59e0b, #fb7185);
+}
+.fa-forecast-lbl {
+  font: 600 10.5px ui-monospace, monospace;
+  color: var(--fa-sub);
+}
+.fa-forecast-ret {
+  font: 600 9.5px ui-monospace, monospace;
+  color: #34d399;
+  white-space: nowrap;
+}
+[data-theme='light'] .fa-forecast-ret {
+  color: #047857;
+}
+.fa-ret-pill {
+  font: 700 10px ui-monospace, monospace;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.1);
+  color: #34d399;
+}
+[data-theme='light'] .fa-ret-pill {
+  color: #047857;
+  background: #d1fae5;
+  border-color: #10b981;
+}
+[data-theme='light'] .kurogane-pitch-badge {
+  background: #f1f5f9 !important;
+  border-color: #94a3b8 !important;
+  color: #0f172a !important;
+}
+
 @media (max-width: 960px) {
   .fa-hero,
   .fa-study-layout {
@@ -1225,5 +1318,10 @@ button.fa-launch:hover {
   .fa-choice-grid,
   .fa-fsrs-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fa-retention-bar .fa-filter-pill,
+  .fa-toolbar .fa-filter-pill {
+    min-height: 38px;
+    padding: 7px 13px;
   }
 }

@@ -402,6 +402,36 @@ const SETTING_CARDS: Record<
   phone_reserve: { kanji: '予約', sub: 'よやく', place: 'Phone Booking', accent: '#f43f5e' },
   work_confirm: { kanji: '報告', sub: 'ほうこく', place: 'Team Check-in', accent: '#c084fc' },
   soft_request: { kanji: '依頼', sub: 'いらい', place: 'Polite Favor', accent: '#f43f5e' },
+
+  // Tier 3 · Social Fluency (+5)
+  share_opinion: { kanji: '意見', sub: 'いけん', place: 'Draft Review', accent: '#818cf8' },
+  hearsay_impression: { kanji: '評判', sub: 'ひょうばん', place: 'Weather & Buzz', accent: '#38bdf8' },
+  try_and_prep: { kanji: '準備', sub: 'じゅんび', place: 'Ahead of Time', accent: '#34d399' },
+  regret_slip: { kanji: '遺失', sub: 'いしつ', place: 'Forgotten Item', accent: '#f59e0b' },
+  favor_gratitude: { kanji: '感謝', sub: 'かんしゃ', place: 'Favors & Thanks', accent: '#a78bfa' },
+
+  // Tier 3 · Media & Culture (+6)
+  news_headline: { kanji: '経済', sub: 'けいざい', place: 'News Headline', accent: '#f59e0b' },
+  anime_review: { kanji: '余韻', sub: 'よいん', place: 'Film & Anime Critique', accent: '#c084fc' },
+  transit_alert: { kanji: '運行', sub: 'うんこう', place: 'Transit Alert', accent: '#fb7185' },
+  sns_reply: { kanji: '投稿', sub: 'とうこう', place: 'Timeline Reply', accent: '#38bdf8' },
+  article_summary: { kanji: '要約', sub: 'ようやく', place: 'Article Digest', accent: '#34d399' },
+  compare_reviews: { kanji: '比較', sub: 'ひかく', place: 'Reviews & Trade-offs', accent: '#60a5fa' },
+
+  // Tier 4 · Register & Workplace (+5)
+  formal_cause: { kanji: '延期', sub: 'えんき', place: 'Official Notice', accent: '#f59e0b' },
+  reschedule_polite: { kanji: '調整', sub: 'ちょうせい', place: 'Polite Reschedule', accent: '#c084fc' },
+  gentle_doublecheck: { kanji: '確認', sub: 'かくにん', place: 'Final Check', accent: '#34d399' },
+  keigo_workplace: { kanji: '敬意', sub: 'けいい', place: 'Client Correspondence', accent: '#fb7185' },
+  formal_closing: { kanji: '結語', sub: 'けつご', place: 'Email Closing', accent: '#818cf8' },
+
+  // Tier 4 · Advanced Nuance (+6)
+  diplomatic_disagree: { kanji: '観点', sub: 'かんてん', place: 'Balanced Debate', accent: '#f43f5e' },
+  subtle_unease: { kanji: '言語', sub: 'げんご', place: 'Nuance Critique', accent: '#c084fc' },
+  weigh_tradeoffs: { kanji: '判断', sub: 'はんだん', place: 'Priority Call', accent: '#f59e0b' },
+  inner_growth: { kanji: '葛藤', sub: 'かっとう', place: 'Growth Reflection', accent: '#34d399' },
+  explain_context: { kanji: '経緯', sub: 'けいい', place: 'Delicate Handover', accent: '#60a5fa' },
+  reframe_paraphrase: { kanji: '核心', sub: 'かくしん', place: 'Clear Reframing', accent: '#38bdf8' },
 };
 
 /**

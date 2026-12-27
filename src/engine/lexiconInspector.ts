@@ -12,6 +12,7 @@
 import { ALL_LEXICON_ENTRIES } from '../data/lexiconIndex';
 import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
 import { senses } from '../data/livingPlans';
+import { usage as curatedUsage } from '../data/livingWorlds';
 import { evaluateLiveKanjiAura2 } from './aura2Engine';
 import {
   CONDENSED_ESSENCE_ORDER,
@@ -58,6 +59,9 @@ export interface InspectedWordLexicon {
   kanjiDetails: InspectedKanjiDetail[];
   airiNote: string;
   spokenJp: string;
+  exampleFrame?: string;
+  usagePart?: string;
+  usageRegister?: string;
 }
 
 const GRAMMAR_AND_CONVERSATION_DICT: Record<
@@ -521,6 +525,7 @@ export function inspectJapaneseWord(
 ): InspectedWordLexicon {
   const surface = rawSurface.replace(/[「」『』\s。、？！?!]/g, '').trim();
   const lexEntry = getLexiconByWord().get(surface);
+  const usageEntry = curatedUsage[surface];
   const senseEntry = getSensesByWord().get(surface);
   const grammarEntry = GRAMMAR_AND_CONVERSATION_DICT[surface];
   const numericEntry = parseNumericCounterGloss(surface);
@@ -534,6 +539,7 @@ export function inspectJapaneseWord(
 
   let reading =
     readingHint?.trim() ||
+    usageEntry?.reading ||
     lexEntry?.reading ||
     senseEntry?.reading ||
     grammarEntry?.reading ||
@@ -548,8 +554,13 @@ export function inspectJapaneseWord(
 
   if (lexEntry) {
     meaning = lexEntry.meaning;
-    roleLabel = DOMAIN_BADGE_LABELS[lexEntry.domain] ?? 'Lexicon';
+    roleLabel = usageEntry ? `${usageEntry.part} · ${usageEntry.register}` : (DOMAIN_BADGE_LABELS[lexEntry.domain] ?? 'Lexicon');
     domain = lexEntry.domain;
+    inLexicon = true;
+  } else if (usageEntry) {
+    meaning = usageEntry.sense;
+    roleLabel = `${usageEntry.part} · ${usageEntry.register}`;
+    domain = 'living';
     inLexicon = true;
   } else if (grammarEntry) {
     meaning = grammarEntry.meaning;
@@ -613,5 +624,12 @@ export function inspectJapaneseWord(
     kanjiDetails,
     airiNote,
     spokenJp,
+    ...(usageEntry
+      ? {
+          exampleFrame: usageEntry.frame,
+          usagePart: usageEntry.part,
+          usageRegister: usageEntry.register,
+        }
+      : {}),
   };
 }

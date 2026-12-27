@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { ArrowRight, Check, Compass, Layers, Puzzle, RotateCcw, Sliders, Sparkles, Volume2 } from 'lucide-react';
 import {
   CONJUGATION_DRILLS,
@@ -8,7 +8,9 @@ import {
   SLOT_ROLE_META,
   WORD_CLASS_BLOCKS,
 } from '../data/livingGrammarData';
+import { recordGrammarPractice } from '../engine/livingJapanese';
 import { playSound } from '../engine/soundEngine';
+import type { PlayerSaveData } from '../types/kanji';
 import { speakAiriVoice } from '../utils/japaneseSpeech';
 import GlowingEffect from './ui/GlowingEffect';
 
@@ -36,10 +38,14 @@ export function LivingGrammarStudio({
   initialTab = 'order',
   onStartFirstLesson,
   recommendedTitle,
+  save,
+  update,
 }: {
   initialTab?: GrammarStudioTab;
   onStartFirstLesson?: () => void;
   recommendedTitle?: string;
+  save?: PlayerSaveData;
+  update?: Dispatch<SetStateAction<PlayerSaveData>>;
 }) {
   const [tab, setTab] = useState<GrammarStudioTab>(initialTab);
   useEffect(() => {
@@ -49,16 +55,30 @@ export function LivingGrammarStudio({
   const [orderIdx, setOrderIdx] = useState(0);
   const [particleIdx, setParticleIdx] = useState(0);
   const [pickedQuiz, setPickedQuiz] = useState<Record<string, string>>({});
-  const [conjIdx, setConjIdx] = useState(0);
+  const [conjCategory, setConjCategory] = useState<
+    'All' | 'Irregular Verb' | 'Godan Verb' | 'Ichidan Verb' | 'い-Adjective' | 'な-Adjective'
+  >('All');
+  const [conjId, setConjId] = useState<string>(CONJUGATION_DRILLS[0].id);
   const [conjForm, setConjForm] = useState<ConjFormKey>('polite');
   const [puzzleIdx, setPuzzleIdx] = useState(0);
   const [placed, setPlaced] = useState<string[]>([]);
   const [puzzleStatus, setPuzzleStatus] = useState<'idle' | 'pass' | 'miss'>('idle');
   const [showSandboxHint, setShowSandboxHint] = useState(false);
+  const [rewardBanner, setRewardBanner] = useState<string | null>(null);
 
+  const savedQuizzes = save?.living?.grammar?.quizzes ?? {};
+  const savedPuzzles = save?.living?.grammar?.puzzles ?? {};
+  const solvedQuizCount = PARTICLE_LESSONS.filter((p) => Boolean(savedQuizzes[p.particle])).length;
+  const solvedPuzzleCount = SANDBOX_PUZZLES.filter((p) => Boolean(savedPuzzles[p.id])).length;
+
+  const filteredConjs =
+    conjCategory === 'All'
+      ? CONJUGATION_DRILLS
+      : CONJUGATION_DRILLS.filter((c) => c.kind === conjCategory);
   const activeOrder = ORDER_BLUEPRINT_EXAMPLES[orderIdx];
   const activeParticle = PARTICLE_LESSONS[particleIdx];
-  const activeConj = CONJUGATION_DRILLS[conjIdx];
+  const activeConj =
+    filteredConjs.find((c) => c.id === conjId) ?? filteredConjs[0] ?? CONJUGATION_DRILLS[0];
   const activeConjForm = activeConj.forms[conjForm];
   const activePuzzle = SANDBOX_PUZZLES[puzzleIdx];
   const particleQuizPick = pickedQuiz[activeParticle.particle];
@@ -78,6 +98,26 @@ export function LivingGrammarStudio({
     playSound(ok ? 'correct' : 'wrong');
     if (ok) {
       speakJp(activePuzzle.fullJp);
+      if (update) {
+        update((prev) => {
+          const res = recordGrammarPractice(prev, {
+            kind: 'puzzle',
+            id: activePuzzle.id,
+            trapTag: activePuzzle.trapTag,
+          });
+          if (res.xpAwarded > 0 || res.cooledTrapLabel) {
+            setRewardBanner(
+              [
+                res.xpAwarded > 0 ? `+${res.xpAwarded} XP logged` : null,
+                res.cooledTrapLabel ? `Trap cooled: ${res.cooledTrapLabel}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            );
+          }
+          return res.save;
+        });
+      }
     } else {
       speakAiriVoice('惜しいね。並び順をもう一度見てみよう。', {
         emotion: 'normal',
@@ -96,6 +136,16 @@ export function LivingGrammarStudio({
           <span className="lj-muted">
             Master how Japanese sentences snap together: word order, particles, nouns, adjectives, live conjugations, and hands-on puzzles, with clickable Ui audio on every piece.
           </span>
+          <div className="lj-inline" style={{ margin: '6px 0 0', gap: 8 }}>
+            <span className="lj-pass-pill" data-testid="grammar-progress-pill">
+              Quizzes {solvedQuizCount}/{PARTICLE_LESSONS.length} · Sandboxes {solvedPuzzleCount}/{SANDBOX_PUZZLES.length}
+            </span>
+            {rewardBanner && (
+              <span className="lj-source-pill lj-source-exact" data-testid="grammar-reward-banner">
+                ✓ {rewardBanner}
+              </span>
+            )}
+          </div>
         </div>
         {onStartFirstLesson && (
           <button type="button" className="lj-primary" onClick={onStartFirstLesson}>
@@ -236,8 +286,8 @@ export function LivingGrammarStudio({
       {tab === 'particles' && (
         <div className="lj-stage lj-grammar-split">
           <div className="lj-card squircle-panel lj-particle-rail">
-            <span className="lj-kicker">Pick a Particle</span>
-            <div className="lj-rail">
+            <span className="lj-kicker">Pick a Particle ({PARTICLE_LESSONS.length})</span>
+            <div className="lj-rail" style={{ maxHeight: 540, overflowY: 'auto', paddingRight: 4 }}>
               {PARTICLE_LESSONS.map((p, i) => (
                 <button
                   key={p.particle}
@@ -253,7 +303,9 @@ export function LivingGrammarStudio({
                     <strong lang="ja">{p.particle}</strong>
                     <small>{p.spoken}</small>
                   </span>
-                  <strong>{pickedQuiz[p.particle] === p.quiz.answer ? '✓' : '→'}</strong>
+                  <strong>
+                    {savedQuizzes[p.particle] || pickedQuiz[p.particle] === p.quiz.answer ? '✓' : '→'}
+                  </strong>
                 </button>
               ))}
             </div>
@@ -334,6 +386,26 @@ export function LivingGrammarStudio({
                       playSound(ok ? 'correct' : 'wrong');
                       if (ok) {
                         speakJp(`${activeParticle.quiz.before}${opt}${activeParticle.quiz.after}`);
+                        if (update) {
+                          update((prev) => {
+                            const res = recordGrammarPractice(prev, {
+                              kind: 'quiz',
+                              id: activeParticle.particle,
+                              trapTag: activeParticle.trapTag,
+                            });
+                            if (res.xpAwarded > 0 || res.cooledTrapLabel) {
+                              setRewardBanner(
+                                [
+                                  res.xpAwarded > 0 ? `+${res.xpAwarded} XP logged` : null,
+                                  res.cooledTrapLabel ? `Trap cooled: ${res.cooledTrapLabel}` : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                              );
+                            }
+                            return res.save;
+                          });
+                        }
                       } else {
                         speakJp(opt);
                       }
@@ -401,15 +473,47 @@ export function LivingGrammarStudio({
             <strong>Stem + Tail Engine:</strong> Japanese verbs and adjectives keep their core stem steady and swap only the tail to shift politeness, past tense, negation, requests, or “can”.
           </div>
 
-          <div className="lj-inline">
-            {CONJUGATION_DRILLS.map((c, i) => (
+          <div className="lj-inline" role="tablist" aria-label="Filter conjugation class" data-testid="grammar-conj-filters">
+            {(
+              [
+                ['All', `All (${CONJUGATION_DRILLS.length})`],
+                ['Irregular Verb', 'Irregular'],
+                ['Godan Verb', 'Godan'],
+                ['Ichidan Verb', 'Ichidan'],
+                ['い-Adjective', 'い-Adj'],
+                ['な-Adjective', 'な-Adj'],
+              ] as const
+            ).map(([cat, lbl]) => (
+              <button
+                key={cat}
+                type="button"
+                role="tab"
+                aria-pressed={conjCategory === cat}
+                onClick={() => {
+                  setConjCategory(cat);
+                  const nextList =
+                    cat === 'All'
+                      ? CONJUGATION_DRILLS
+                      : CONJUGATION_DRILLS.filter((c) => c.kind === cat);
+                  if (nextList[0] && !nextList.some((c) => c.id === conjId)) {
+                    setConjId(nextList[0].id);
+                  }
+                }}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          <div className="lj-inline" style={{ maxHeight: 152, overflowY: 'auto', paddingBottom: 4 }}>
+            {filteredConjs.map((c) => (
               <button
                 key={c.id}
                 type="button"
                 data-sfx="custom"
-                aria-pressed={conjIdx === i}
+                aria-pressed={activeConj.id === c.id}
                 onClick={() => {
-                  setConjIdx(i);
+                  setConjId(c.id);
                   speakJp(c.forms[conjForm].reading);
                 }}
               >
@@ -471,7 +575,7 @@ export function LivingGrammarStudio({
                 aria-pressed={puzzleIdx === i}
                 onClick={() => resetPuzzle(i)}
               >
-                Puzzle {i + 1}
+                {savedPuzzles[p.id] ? '✓ ' : ''}Puzzle {i + 1}
               </button>
             ))}
           </div>

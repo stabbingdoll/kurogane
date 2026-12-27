@@ -1107,7 +1107,7 @@ export function AiriCompanion({
 
       {/* Main Split: Wide (Chibi Left + Full Bubble Right) OR Rail (Chibi + Live JP Hero Strip on Top -> Full-Width Briefing Below, Zero Dead Space!) */}
       <div
-        className={`flex flex-col sm:flex-row ${
+        className={`airi-rail-hero-split flex flex-col sm:flex-row ${
           isRailLayout ? 'items-center gap-3' : 'items-center sm:items-start gap-3.5 sm:gap-4'
         }`}
       >
