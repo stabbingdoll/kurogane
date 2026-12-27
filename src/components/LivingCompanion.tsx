@@ -132,106 +132,112 @@ export const MATCH_VOICE_LINES: readonly BilingualAiriLine[] = [
   { jp: '確認済み。', en: 'Confirmed.' },
   { jp: '計算通り。', en: 'Right on target.' },
   { jp: '迷いなし。', en: 'No hesitation.' },
+  { jp: '一撃。', en: 'Clean hit.' },
+  { jp: '鋭いね。', en: 'Sharp.' },
   { jp: '自然だよ。', en: 'That sounds natural.' },
   { jp: 'そのまま使える。', en: 'Usable verbatim.' },
   { jp: '悪くないね。', en: 'Not bad at all.' },
   { jp: '合格。', en: 'Pass.' },
   { jp: '完璧。', en: 'Spotless.' },
+  { jp: '誤差ゼロ。', en: 'Zero error.' },
   { jp: 'きれいに入った。', en: 'Landed cleanly.' },
   { jp: '問題なし。', en: 'No issues.' },
   { jp: '的確だね。', en: 'Precise.' },
   { jp: 'うん、合ってる。', en: 'Yes, that is right.' },
   { jp: '見事。', en: 'Well done.' },
-  { jp: '……少し見直した。', en: '...I am mildly impressed.' },
+  { jp: '……見直した。', en: '...I am mildly impressed.' },
   { jp: '流石だね。', en: 'Sharp as ever.' },
   { jp: 'ブレてない。', en: 'Steady and accurate.' },
   { jp: '記録更新。', en: 'Logged.' },
   { jp: 'いい返答。', en: 'Clean reply.' },
-  { jp: 'ちゃんと通じるよ。', en: 'Comes across cleanly.' },
+  { jp: 'ちゃんと通じる。', en: 'Comes across cleanly.' },
   { jp: 'その調子。', en: 'Keep that pace.' },
   { jp: '正確だね。', en: 'Exact.' },
   { jp: '予想通り。', en: 'Just as expected.' },
   { jp: 'ばっちり。', en: 'Locked in.' },
+  { jp: '仕留めたな。', en: 'Nailed it.' },
 ];
 
 export const MISS_VOICE_LINES: readonly BilingualAiriLine[] = [
-  { jp: '不正解。もう一回。', en: 'Incorrect. Once more.' },
+  { jp: '不正解。次。', en: 'Incorrect. Again.' },
   { jp: 'ん、違う。', en: 'Hmm, not quite.' },
+  { jp: '甘い。', en: 'Too soft.' },
   { jp: 'そっちじゃない。', en: 'Not that one.' },
   { jp: '惜しい、ズレた。', en: 'Close, slightly off.' },
-  { jp: '外れ。やり直し。', en: 'Miss. Try again.' },
-  { jp: '形を見て。', en: 'Check the shape.' },
-  { jp: 'ここ、見直して。', en: 'Re-check this part.' },
-  { jp: '助詞が違うよ。', en: 'Wrong particle.' },
-  { jp: '語順を確認して。', en: 'Check the word order.' },
+  { jp: '外れ。戻せ。', en: 'Miss. Reset.' },
+  { jp: '形を見ろ。', en: 'Check the shape.' },
+  { jp: 'ここ、見直せ。', en: 'Re-check this part.' },
+  { jp: '助詞が違う。', en: 'Wrong particle.' },
+  { jp: '語順を確認。', en: 'Check the word order.' },
   { jp: '焦りすぎ。', en: 'Too fast.' },
-  { jp: '誤差。すぐ直せる。', en: 'Small slip. Easy fix.' },
-  { jp: 'ううん、別だよ。', en: 'No, a different one.' },
+  { jp: '誤差。すぐ直せ。', en: 'Small slip. Fix it.' },
+  { jp: 'ううん、別。', en: 'No, a different one.' },
   { jp: 'ちょっとズレた。', en: 'Just a bit off.' },
   { jp: '落ち着いて。', en: 'Stay calm.' },
   { jp: 'もう一歩。', en: 'One step closer.' },
-  { jp: 'ヒント見ていいよ。', en: 'Check the clue if needed.' },
+  { jp: 'ヒント見ろ。', en: 'Check the clue.' },
   { jp: '惜しいね。', en: 'Almost had it.' },
   { jp: 'そこじゃない。', en: 'Not that slot.' },
-  { jp: '並びを変えて。', en: 'Swap the order.' },
-  { jp: '確認し直そう。', en: 'Let’s double-check.' },
-  { jp: 'ブレーキ。見て。', en: 'Slow down. Look.' },
-  { jp: '違うみたい。', en: 'Doesn’t fit.' },
-  { jp: '待って、逆だよ。', en: 'Wait, flipped.' },
+  { jp: '並び、変えろ。', en: 'Swap the order.' },
+  { jp: '確認し直せ。', en: 'Double-check it.' },
+  { jp: 'ブレーキ。見ろ。', en: 'Slow down. Look.' },
+  { jp: '違うみたい。', en: 'Does not fit.' },
+  { jp: '待って、逆だ。', en: 'Wait, flipped.' },
   { jp: '切り替えて、次。', en: 'Reset and retry.' },
+  { jp: '浅い。もう一回。', en: 'Shallow. Try again.' },
 ];
 
 export const SUMMARY_VOICE_LINES: readonly BilingualAiriLine[] = [
-  {
-    jp: '見事。本当に、よくやった。めったに言わないけれど、今のは、少し嬉しい。',
-    en: 'Well done. You really worked hard here. I rarely say this, but that made me a little glad.',
-  },
-  {
-    jp: 'お疲れ様。記録しておいたよ。',
-    en: 'Good work. I logged your progress.',
-  },
-  {
-    jp: '確認完了。また時間を空けて、確かめようね。',
-    en: 'Check complete. Let’s revisit this after a break to lock it in.',
-  },
+  { jp: '見事。少し嬉しい。', en: 'Well done. That made me a little glad.' },
+  { jp: 'お疲れ。記録した。', en: 'Good work. Progress logged.' },
+  { jp: '確認完了。また次。', en: 'Check complete. See you next round.' },
+  { jp: '綺麗に締めたね。', en: 'Clean finish.' },
+  { jp: '……見直したよ。', en: '...You impressed me.' },
 ];
 
 export const THINKING_VOICE_LINES: readonly BilingualAiriLine[] = [
-  {
-    jp: '……少し待って。表現を確認しているよ。',
-    en: 'Hold on a moment. Checking your wording, particles, and register...',
-  },
-  {
-    jp: '……なるほど。言い回し、見てみるね。',
-    en: 'I see. Looking closely at how your phrasing lands...',
-  },
-  {
-    jp: '……確認中。焦らなくていいよ。',
-    en: 'Checking now. No need to rush...',
-  },
+  { jp: '確認中。待って。', en: 'Checking your wording...' },
+  { jp: '言い回し、見てる。', en: 'Inspecting how your phrasing lands...' },
+  { jp: '判定中。少し待て。', en: 'Evaluating now...' },
 ];
 
+const lastLivingVoiceIdx: Record<'match' | 'miss' | 'summary', number> = {
+  match: -1,
+  miss: -1,
+  summary: -1,
+};
+
 /**
- * Speaks a short, natural Japanese kuudere reaction when Auto-Voice is enabled.
- * Always routes to AI.RI's calibrated VoiSona presets (`calm_correct` / `calm_miss` / `rare_praise`).
+ * Speaks a crisp, varied Japanese kuudere reaction when Auto-Voice is enabled,
+ * avoiding consecutive repeats and favoring shorter hits.
  */
 export function speakLivingOutcome(kind: 'match' | 'miss' | 'summary', seed = 0): void {
-  const idx = Math.abs(seed);
+  const pool =
+    kind === 'summary'
+      ? SUMMARY_VOICE_LINES
+      : kind === 'match'
+        ? MATCH_VOICE_LINES
+        : MISS_VOICE_LINES;
+  let idx = Math.abs(seed + Math.floor(Math.random() * pool.length)) % pool.length;
+  if (idx === lastLivingVoiceIdx[kind] && pool.length > 1) {
+    idx = (idx + 1) % pool.length;
+  }
+  lastLivingVoiceIdx[kind] = idx;
+  const line = pool[idx];
   if (kind === 'summary') {
-    const line = SUMMARY_VOICE_LINES[idx % SUMMARY_VOICE_LINES.length];
     speakAiriVoice(line.jp, {
       emotion: 'happy',
-      voisonaPresetId: idx % SUMMARY_VOICE_LINES.length === 0 ? 'rare_praise' : 'calm_correct',
+      voisonaPresetId: idx === 0 || idx === 4 ? 'rare_praise' : 'calm_correct',
     });
   } else if (kind === 'match') {
-    speakAiriVoice(MATCH_VOICE_LINES[idx % MATCH_VOICE_LINES.length].jp, {
+    speakAiriVoice(line.jp, {
       emotion: 'happy',
-      voisonaPresetId: 'calm_correct',
+      voisonaPresetId: idx === 16 || idx === 17 || idx === 27 ? 'rare_praise' : 'calm_correct',
     });
   } else {
-    speakAiriVoice(MISS_VOICE_LINES[idx % MISS_VOICE_LINES.length].jp, {
+    speakAiriVoice(line.jp, {
       emotion: 'normal',
-      voisonaPresetId: 'calm_miss',
+      voisonaPresetId: idx === 2 || idx === 10 || idx === 25 ? 'deadpan_tease' : 'calm_miss',
     });
   }
 }

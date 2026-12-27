@@ -1358,8 +1358,9 @@ export function LivingGrammarStudio({
               <div className="lj-grammar-card">
                 <div className="lj-gs-rule-banner">
                   <span>
-                    <strong>The #1 Rule of Japanese:</strong> The verb ALWAYS locks at the end.
-                    Every other piece carries a particle tag glued <em>behind</em> it.
+                    <strong>Core Word-Order Pattern:</strong> In standard Japanese clauses, the
+                    main verb or predicate lands at the end (casual speech occasionally inverts for
+                    emphasis), and most phrases carry a particle behind them.
                   </span>
                   <span className="lj-gs-verb-lock">
                     <Lock size={10} /> Verb-Final Engine

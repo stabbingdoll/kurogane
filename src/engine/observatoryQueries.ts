@@ -85,7 +85,7 @@ export const HONEST_MEASURABILITY_FLAGS: readonly MeasurabilityFlagEntry[] = Obj
     honestStatus:
       'Current 60 Immersion encounters are short 40-160 character micro-texts; long-form endurance activates automatically once >= 600-character passages are read.',
     requiredFutureEvidence:
-      'Multi-paragraph New Sekai essays, opinion editorials, short fiction, or imported Field Archive articles (>= 600 chars) with section pacing.',
+      'Multi-paragraph Japanese essays, opinion editorials, short fiction, or imported Field Archive articles (>= 600 chars) with section pacing.',
   },
   {
     metricId: 'oral_pitch_accent_production',

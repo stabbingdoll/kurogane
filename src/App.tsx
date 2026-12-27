@@ -56,10 +56,13 @@ import { commitSaveMutation } from './engine/profileMerge';
 import type {
   ActiveLaunchTarget,
   CommitReceipt,
+  LedgerEventV2,
   ObservatoryStudioId,
   ProfileProtectionReason,
 } from './types/lifelongProfile';
 import { ProfileVaultModal } from './components/ui/ProfileVaultModal';
+import { FeedbackStudioModal } from './components/ui/FeedbackStudioModal';
+import { QuickNoteOverlay } from './components/ui/QuickNoteOverlay';
 import { useColorMode } from './engine/colorMode';
 import { loadSavedUiSkin, saveUiSkin, UiSkinId } from './engine/uiSkin';
 import {
@@ -225,6 +228,8 @@ export default function App() {
   const [protectedReason, setProtectedReason] = useState<ProfileProtectionReason>(initial.protectedReason);
   const [commitReceipt, setCommitReceipt] = useState<CommitReceipt | null>(null);
   const [vaultOpen, setVaultOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [ledgerEvents, setLedgerEvents] = useState<LedgerEventV2[]>([]);
   const persistentRequestedRef = useRef(false);
   const [selectedStage, setSelectedStage] = useState<StageNumber>(save.lastPlayedStage);
   const [uiSkin, setUiSkin] = useState<UiSkinId>(() => loadSavedUiSkin());
@@ -250,6 +255,9 @@ export default function App() {
       setCommitReceipt(receipt);
       setStorageFull(receipt.level === 'PROTECTED_VOLATILE_HALT');
       if (receipt.level === 'PROTECTED_VOLATILE_HALT') setProtectedReason('storage_halt');
+      if (events.length) {
+        void vault.getAllLedgerEvents().then(setLedgerEvents).catch(() => undefined);
+      }
       if (events.length && !persistentRequestedRef.current) {
         persistentRequestedRef.current = true;
         void vault.requestPersistentStorage();
@@ -358,6 +366,8 @@ export default function App() {
             sessionStorage.removeItem('kurogane_pending_save_v1');
           }
         }
+        const hydratedEvents = await vault.getAllLedgerEvents().catch(() => [] as LedgerEventV2[]);
+        if (active) setLedgerEvents(hydratedEvents);
       } catch {
         if (active) {
           if (initial.protectedSave) writer.hydrate(initial.save, true);
@@ -374,6 +384,8 @@ export default function App() {
         const auth = await vault.readAuthoritativeProfile();
         if (active && auth && auth.saveRevision >= msg.saveRevision) {
           writer.receive(auth.save);
+          const refreshed = await vault.getAllLedgerEvents().catch(() => null);
+          if (active && refreshed) setLedgerEvents(refreshed);
         }
       } catch {
         // Ignore transient sibling read error
@@ -602,10 +614,19 @@ export default function App() {
 
   // Enter key on hub starts Mode 1 for selected stage
   useEffect(() => {
-    if (screen.view !== 'hub' || codexOpen || auraShowcaseOpen || historyOpen) return;
+    if (screen.view !== 'hub' || codexOpen || auraShowcaseOpen || historyOpen || feedbackOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement ||
-          (e.target instanceof Element && e.target.closest('dialog'))) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLButtonElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
+        (e.target instanceof Element &&
+          (e.target.closest('dialog') || e.target.closest('[data-testid="quicknote-window"]')))
+      ) {
+        return;
+      }
       if (e.key === 'Enter') {
         e.preventDefault();
         startMode(selectedStage, 'mode1', STAGE_METADATA[selectedStage].defaultRounds);
@@ -613,7 +634,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen.view, codexOpen, auraShowcaseOpen, historyOpen, selectedStage, startMode]);
+  }, [screen.view, codexOpen, auraShowcaseOpen, historyOpen, feedbackOpen, selectedStage, startMode]);
 
   const handleSelectAiriOutfit = useCallback((outfit: AiriOutfitId) => {
     setSave((prev) => setAiriPreferredOutfit(prev, outfit));
@@ -981,6 +1002,7 @@ export default function App() {
           writer.hydrate(res.archive.playerSave);
           setProtectedSave(false);
           setProtectedReason(null);
+          void vault.getAllLedgerEvents().then(setLedgerEvents).catch(() => undefined);
         });
         return true;
       }
@@ -999,6 +1021,7 @@ export default function App() {
     const empty = createEmptySaveData();
     if (protectedSave) writer.hydrate(save);
     setSave(empty);
+    setLedgerEvents([]);
     setProtectedSave(false);
     setProtectedReason(null);
   };
@@ -1205,6 +1228,7 @@ export default function App() {
               onOpenLiving: () => setScreen({ view: 'living', launchNonce: Date.now() }),
               onOpenObservatory: openObservatory,
               onOpenVault: () => setVaultOpen(true),
+              onOpenFeedback: () => setFeedbackOpen(true),
               onStartSpecialized: startSpecializedLesson,
               onOpenCodex: (
                 focusChar?: string | null,
@@ -1227,9 +1251,10 @@ export default function App() {
               onResetProgress: handleResetProgress,
             };
             if (uiSkin === 'reflect') return <ReflectStageHub {...hubProps} />;
-            if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} promotion={() => (
+            if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} ledgerEvents={ledgerEvents} promotion={() => (
               <ObservatoryLaunchCard
                 save={save}
+                ledgerEvents={ledgerEvents}
                 onOpenObservatory={(tab) => openObservatory(tab)}
                 onLaunchTarget={handleLaunchActiveTarget}
               />
@@ -1253,6 +1278,7 @@ export default function App() {
             onUpdateSave={setSave}
             onLaunchTarget={handleLaunchActiveTarget}
             onOpenVault={() => setVaultOpen(true)}
+            onOpenFeedback={() => setFeedbackOpen(true)}
             onClose={() => {
               setScreen({ view: 'hub' });
               window.scrollTo(0, 0);
@@ -1446,6 +1472,7 @@ export default function App() {
             results={screen.results}
             progressMap={save.progress}
             save={save}
+            ledgerEvents={ledgerEvents}
             promotion={null}
             dailyStreak={save.dailyStreak}
             strugglingCount={strugglingCount}
@@ -1589,6 +1616,15 @@ export default function App() {
         uiSkin === 'profile2_bs4' ||
         uiSkin === 'profile2_bs5') && <GlobalEffectsEditor screenLabel={activeScreenLabel} />}
       </Suspense>
+
+      {/* Global Persistent Feedback Studio Modal & Floating Draggable/Resizable QuickNote Notepad */}
+      <FeedbackStudioModal
+        open={feedbackOpen}
+        studio={screen.view}
+        screenLabel={activeScreenLabel}
+        onClose={() => setFeedbackOpen(false)}
+      />
+      <QuickNoteOverlay onOpenFeedback={() => setFeedbackOpen(true)} />
     </div>
   );
 }

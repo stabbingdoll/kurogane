@@ -39,6 +39,7 @@ import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
 import { computeMasteryPortfolio } from '../engine/portfolioEngine';
 import { evaluateDailyRituals } from '../engine/ritualEngine';
 import type { PlayerSaveData } from '../types/kanji';
+import type { LedgerEventV2 } from '../types/lifelongProfile';
 import type { ObservatoryMainTab } from './observatory/ObservatoryStudio';
 import { computeMode1SessionGrade } from '../engine/mode1SmartEngine';
 import {
@@ -74,6 +75,7 @@ interface RoundSummaryProps {
   results: RoundResultItem[];
   progressMap: Record<string, KanjiProgress>;
   save: PlayerSaveData;
+  ledgerEvents?: readonly LedgerEventV2[];
   promotion?: React.ReactNode;
   dailyStreak: number;
   strugglingCount?: number;
@@ -105,6 +107,7 @@ export function RoundSummary({
   results,
   progressMap,
   save,
+  ledgerEvents = [],
   promotion,
   dailyStreak,
   strugglingCount = 0,
@@ -128,14 +131,17 @@ export function RoundSummary({
   const perfectCount = results.filter((r) => !r.lost && r.score >= (isSpecialized ? 100 : 95)).length;
   const rescuedCount = isSpecialized ? results.filter((r) => !r.lost).length : 0;
 
+  const skippedCount = results.filter((r) => r.skipped).length;
+  const completedCount = results.length - skippedCount;
+  const allSkipped = results.length > 0 && skippedCount === results.length;
   const unaidedCount = results.filter(
     (r) => !r.lost && !r.skipped && r.wrongAttempts === 0 && r.hintsUsed === 0
   ).length;
   const unaidedPct = results.length > 0 ? Math.round((unaidedCount / results.length) * 100) : 0;
   const forgeEntriesTotal = results.reduce((sum, r) => sum + (r.forgeEntriesCount ?? 0), 0);
 
-  const dailyRituals = useMemo(() => evaluateDailyRituals(save), [save]);
-  const portfolio = useMemo(() => computeMasteryPortfolio(save), [save]);
+  const dailyRituals = useMemo(() => evaluateDailyRituals(save, ledgerEvents), [save, ledgerEvents]);
+  const portfolio = useMemo(() => computeMasteryPortfolio(save, ledgerEvents), [save, ledgerEvents]);
   const gradeReport = computeMode1SessionGrade(results);
   const cardTuning = useMemo(() => loadAura2CardTuning(), []);
   const [liveSpeech, setLiveSpeech] = useState(() => getJapaneseSpeechLiveState());
@@ -281,9 +287,23 @@ export function RoundSummary({
                 {!airiDebrief && renderSummaryVoiceTag()}
               </div>
               <h1 className="font-[var(--font-display)] text-2xl sm:text-3xl font-semibold text-white">
-                {isSpecialized ? 'Redemption Crucible Complete' : gradeReport.gradeLabel}
+                {isSpecialized
+                  ? 'Redemption Crucible Complete'
+                  : allSkipped
+                    ? 'Session Ended · Cards Skipped'
+                    : mode === 'fude_dojo' && skippedCount > 0
+                      ? `${completedCount} Written · ${skippedCount} Skipped`
+                      : gradeReport.gradeLabel}
               </h1>
               <div className="text-xs font-mono text-[#8d98ad] mt-1 flex flex-wrap items-center gap-2">
+                {skippedCount > 0 && (
+                  <span
+                    data-testid="summary-skipped-pill"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/15 text-[#cbd5e1]"
+                  >
+                    {skippedCount} skipped (not counted as completed)
+                  </span>
+                )}
                 {isSpecialized && (
                   <span
                     data-testid="specialized-saved-pill"
@@ -640,7 +660,7 @@ export function RoundSummary({
                 type="button"
                 data-testid="summary-open-observatory-btn"
                 onClick={() => onOpenObservatory('pulse')}
-                className="squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white hover:bg-[#e2e8f0] text-black whitespace-nowrap cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white hover:bg-[#e2e8f0] text-black border border-white/80 whitespace-nowrap cursor-pointer transition-colors"
               >
                 <Activity className="w-3.5 h-3.5" />
                 Open Intelligence Observatory

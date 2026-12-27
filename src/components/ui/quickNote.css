@@ -1,0 +1,152 @@
+/* ==========================================================================
+   KUROGANE · QUICKNOTE FLOATING OBSIDIAN & NEON GLASS NOTEPAD
+   Adapted faithfully from notepad.txt for global study notes across Kurogane.
+   ========================================================================== */
+
+.qn-glass-window {
+  position: fixed;
+  min-width: 264px;
+  min-height: 180px;
+  border-radius: 12px;
+  background: rgba(13, 17, 23, 0.56);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e6edf3;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
+    inset 0 0 28px 0 rgba(0, 240, 255, 0.03),
+    0 20px 48px -12px rgba(0, 0, 0, 0.65);
+  transition: background 180ms ease, box-shadow 180ms ease;
+  font-family: var(--font-sans, 'Inter', -apple-system, BlinkMacSystemFont, sans-serif);
+}
+
+.qn-glass-window.qn-dense-mode {
+  background: rgba(13, 17, 23, 0.88);
+}
+
+.qn-glass-window.qn-is-dragging {
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+    0 28px 64px -12px rgba(0, 0, 0, 0.78),
+    0 0 40px -12px rgba(0, 240, 255, 0.22);
+}
+
+.qn-glass-window.qn-minimized {
+  min-height: 0;
+}
+
+.qn-font-mono {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+}
+
+/* Highlighted text & toggleable bullet list styling */
+.qn-editor {
+  min-height: 56px;
+  word-break: break-word;
+}
+
+.qn-editor:empty::before {
+  content: attr(data-placeholder);
+  color: rgba(255, 255, 255, 0.32);
+  pointer-events: none;
+}
+
+.qn-editor .neon-highlight {
+  background: rgba(0, 240, 255, 0.22);
+  color: #ffffff;
+  padding: 0 3px;
+  border-radius: 4px;
+  box-shadow: inset 0 -1px 0 rgba(0, 240, 255, 0.45);
+}
+
+.qn-editor ul {
+  list-style-type: disc;
+  padding-left: 18px;
+  margin: 6px 0;
+}
+
+.qn-editor li {
+  margin-bottom: 3px;
+}
+
+.qn-editor li::marker {
+  color: #00f0ff;
+}
+
+.qn-editor code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 12px;
+  color: #7df9ff;
+}
+
+/* Pulsing auto-save dot */
+@keyframes qnSoftPulse {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+.qn-save-dot {
+  animation: qnSoftPulse 2.4s ease-in-out infinite;
+}
+
+/* Custom subtle scrollbar */
+.qn-note-scroll::-webkit-scrollbar {
+  width: 3px;
+}
+
+.qn-note-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.qn-note-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+/* Primary Save button with faint cyan inner sheen */
+.qn-btn-cyan-sheen {
+  background: linear-gradient(180deg, rgba(0, 240, 255, 0.22) 0%, rgba(0, 240, 255, 0.09) 100%);
+  border: 1px solid rgba(0, 240, 255, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 18px -4px rgba(0, 240, 255, 0.28);
+  color: #e6edf3;
+}
+
+.qn-btn-cyan-sheen:hover {
+  background: linear-gradient(180deg, rgba(0, 240, 255, 0.32) 0%, rgba(0, 240, 255, 0.15) 100%);
+  border-color: rgba(0, 240, 255, 0.55);
+}
+
+/* Global Toggle Launcher Pill */
+.qn-launcher-pill {
+  background: rgba(13, 17, 23, 0.78);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 10px 28px -10px rgba(0, 0, 0, 0.72);
+  color: #e6edf3;
+  transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+}
+
+.qn-launcher-pill:hover {
+  border-color: rgba(0, 240, 255, 0.45);
+  background: rgba(13, 17, 23, 0.92);
+}
+
+.qn-launcher-pill.is-open {
+  border-color: rgba(0, 240, 255, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 20px -6px rgba(0, 240, 255, 0.4);
+}

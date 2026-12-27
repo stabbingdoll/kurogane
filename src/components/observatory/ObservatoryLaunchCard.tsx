@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Activity, ArrowRight, Award, Calendar, CheckCircle2, Sparkles } from 'lucide-react';
 import type { PlayerSaveData } from '../../types/kanji';
-import type { ActiveLaunchTarget } from '../../types/lifelongProfile';
+import type { ActiveLaunchTarget, LedgerEventV2 } from '../../types/lifelongProfile';
 import { evaluateDailyRituals } from '../../engine/ritualEngine';
 import { computeMasteryPortfolio } from '../../engine/portfolioEngine';
 import { ProgressiveFluxBar } from '../ui/ProgressiveFluxBar';
@@ -10,6 +10,7 @@ import type { ObservatoryMainTab } from './ObservatoryStudio';
 
 interface ObservatoryLaunchCardProps {
   save: PlayerSaveData;
+  ledgerEvents?: readonly LedgerEventV2[];
   onOpenObservatory: (tab?: ObservatoryMainTab) => void;
   onLaunchTarget: (target: ActiveLaunchTarget) => void;
 }
@@ -21,11 +22,12 @@ interface ObservatoryLaunchCardProps {
  */
 export const ObservatoryLaunchCard: React.FC<ObservatoryLaunchCardProps> = ({
   save,
+  ledgerEvents = [],
   onOpenObservatory,
   onLaunchTarget,
 }) => {
-  const rituals = useMemo(() => evaluateDailyRituals(save), [save]);
-  const portfolio = useMemo(() => computeMasteryPortfolio(save), [save]);
+  const rituals = useMemo(() => evaluateDailyRituals(save, ledgerEvents), [save, ledgerEvents]);
+  const portfolio = useMemo(() => computeMasteryPortfolio(save, ledgerEvents), [save, ledgerEvents]);
 
   return (
     <SpotlightGlowCard

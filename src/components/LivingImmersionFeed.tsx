@@ -1095,6 +1095,7 @@ export function LivingImmersionFeed({
   const [showReading, setShowReading] = useState(false);
   const [showEnglish, setShowEnglish] = useState(false);
   const [inspected, setInspected] = useState<InspectState | null>(null);
+  const tapLookupCountRef = useRef(0);
   const [pickedOption, setPickedOption] = useState<number | null>(null);
   const [startedAt, setStartedAt] = useState(Date.now);
   const [shelfOpen, setShelfOpen] = useState(true);
@@ -1199,6 +1200,7 @@ export function LivingImmersionFeed({
     setSpeakingLineIdx(null);
     setLastHarvestedCount(0);
     setStartedAt(Date.now());
+    tapLookupCountRef.current = 0;
   }, [activeSnippetId]);
 
   const selectSnippet = useCallback((snippet: ImmersionSnippet, scrollToReader = false) => {
@@ -1234,6 +1236,14 @@ export function LivingImmersionFeed({
     setPickedOption(origIdx);
     const now = Date.now();
     const id = (save.living?.serial ?? 0) + 1;
+    const elapsedMs = Math.max(0, now - startedAt);
+    const fullJp = activeItem.snippet.lines.map((l) => l.jp).join('');
+    const jpCharCount = fullJp.replace(/\s+/g, '').length;
+    const knownKanjiRatioAtRead =
+      activeItem.allKanji.length > 0
+        ? Number((activeItem.knownKanji.length / activeItem.allKanji.length).toFixed(4))
+        : undefined;
+    const tapLookupCount = tapLookupCountRef.current;
     update((prev) =>
       recordImmersion(prev, activeItem.snippet.id, {
         id,
@@ -1241,7 +1251,16 @@ export function LivingImmersionFeed({
         correct,
         usedTranslation: showEnglish,
         usedFurigana: showReading,
-        elapsedMs: now - startedAt,
+        elapsedMs,
+        tapLookupCount,
+        readingDiagnostics: {
+          channel: activeItem.snippet.channel,
+          difficultyTier: activeItem.snippet.tier,
+          jpCharCount,
+          readingActiveMs: elapsedMs,
+          ...(typeof knownKanjiRatioAtRead === 'number' ? { knownKanjiRatioAtRead } : {}),
+          tapLookupCount,
+        },
       })
     );
     if (correct) {
@@ -1823,6 +1842,7 @@ export function LivingImmersionFeed({
                               onClick={() => {
                                 playSound('choiceSelect');
                                 speakWordOrChar(tok.word?.reading ?? tok.text, false);
+                                tapLookupCountRef.current += 1;
                                 setInspected({
                                   surface: tok.text,
                                   word: tok.word,
@@ -2403,6 +2423,7 @@ export function LivingImmersionFeed({
                               onClick={() => {
                                 playSound('choiceSelect');
                                 speakWordOrChar(term.reading || term.surface, false);
+                                tapLookupCountRef.current += 1;
                                 setInspected({
                                   surface: term.surface,
                                   word: term.word,

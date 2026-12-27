@@ -3592,7 +3592,7 @@ test('Ai.ri Mood-Synced Voice Director routes same-character VOICEVOX styles acr
   // Shop buy lines use crisp NORMAL voice (never ASMR whisper!)
   const hintQuip = pickAiriShopBuyVoiceLine('scene_clue', 1);
   assert.equal(hintQuip.emotion, 'normal');
-  assert.ok(hintQuip.text.length >= 12 && hintQuip.text.length <= 65);
+  assert.ok(hintQuip.text.length >= 4 && hintQuip.text.length <= 24);
   assert.equal(AIRI_MOOD_VOICE_MAP.explain_holo.emotion, 'normal');
   assert.equal(AIRI_MOOD_VOICE_MAP.midnight_coffee.emotion, 'whisper');
 
@@ -4777,7 +4777,7 @@ test('VoiSona Talk (Ui) 9 presets, Japanese prosody sanitizer, style mapping, an
     'Every standard session opening should introduce Ai.ri by name'
   );
   for (const item of allLiving) {
-    assert.ok(item.text.length >= 12, `Line too short to feel natural: ${item.text}`);
+    assert.ok(item.text.length >= 3 && item.text.length <= 22, `Line out of crisp range (3-22 chars): ${item.text} (${item.text.length})`);
     assert.ok(/[。？！]$/.test(item.text), `Line missing VoiSona sentence terminator: ${item.text}`);
     assert.ok(!hasEmDash(item.text), `Em-dash forbidden in Ai.ri speech: ${item.text}`);
     assert.ok(!/[<>&]/.test(item.text), `TSML disallowed char found: ${item.text}`);
@@ -4789,6 +4789,92 @@ test('VoiSona Talk (Ui) 9 presets, Japanese prosody sanitizer, style mapping, an
       !/[！]/.test(item.text) || item.voisonaPresetId === 'crucible_alert',
       `Keep ！ strictly reserved for crucible_alert warnings: ${item.text}`
     );
+  }
+
+  // Expanded Crucible, Fude Blind Exam, Kiwami & Rescue pools + all 19 expression pose banks
+  const {
+    AIRI_BLITZ_SPRINT_POOLS,
+    AIRI_CRUCIBLE_HEART_CRACKED_LINES,
+    AIRI_CRUCIBLE_HEART_RECOVERED_LINES,
+    AIRI_CRUCIBLE_LAST_HEART_LINES,
+    AIRI_FUDE_POOLS,
+    AIRI_MODE3_PHASE_POOLS,
+    AIRI_SESSION_OPEN_CRUCIBLE,
+    AIRI_SPECIALIZED_POOLS,
+    getAiriVoiceLineLead,
+    pickFreshAiriVoiceLine,
+  } = await import('./airiLivingVoices');
+  assert.ok(AIRI_SESSION_OPEN_CRUCIBLE.length >= 6);
+  assert.ok(AIRI_CRUCIBLE_HEART_CRACKED_LINES.length >= 5);
+  assert.ok(AIRI_CRUCIBLE_LAST_HEART_LINES.length >= 5);
+  assert.ok(AIRI_CRUCIBLE_HEART_RECOVERED_LINES.length >= 5);
+  for (const [k, pool] of Object.entries(AIRI_BLITZ_SPRINT_POOLS)) {
+    assert.ok(pool.length >= 5, `Blitz pool ${k} needs >=5 fierce short lines, got ${pool.length}`);
+    assert.equal(new Set(pool.map((l) => l.text)).size, pool.length, `Duplicate in Blitz pool ${k}`);
+    for (const line of pool) {
+      assert.ok(
+        line.text.length >= 3 && line.text.length <= 16,
+        `Blitz line ${k} should stay fierce & short (3-16 chars): ${line.text} (${line.text.length})`
+      );
+    }
+  }
+  for (const [k, pool] of Object.entries(AIRI_FUDE_POOLS)) {
+    assert.ok(pool.length >= 4, `Fude pool ${k} needs >=4 lines, got ${pool.length}`);
+    assert.equal(new Set(pool.map((l) => l.text)).size, pool.length, `Duplicate in Fude pool ${k}`);
+    assert.ok(getAiriVoiceLineLead(pool[0]).length >= 2, `Missing jpLead for Fude pool ${k}`);
+    for (const line of pool) {
+      assert.ok(line.text.length <= 18, `Fude line ${k} must stay crisp (<=18 chars): ${line.text} (${line.text.length})`);
+    }
+  }
+  for (const [k, pool] of Object.entries(AIRI_MODE3_PHASE_POOLS)) {
+    assert.ok(pool.length >= 4, `Mode 3 pool ${k} needs >=4 lines, got ${pool.length}`);
+    assert.equal(new Set(pool.map((l) => l.text)).size, pool.length, `Duplicate in Mode 3 pool ${k}`);
+    for (const line of pool) {
+      assert.ok(line.text.length <= 18, `Mode 3 line ${k} must stay crisp (<=18 chars): ${line.text} (${line.text.length})`);
+    }
+  }
+  for (const [k, pool] of Object.entries(AIRI_SPECIALIZED_POOLS)) {
+    assert.ok(pool.length >= 3, `Specialized pool ${k} needs >=3 lines, got ${pool.length}`);
+    assert.equal(new Set(pool.map((l) => l.text)).size, pool.length, `Duplicate in Specialized pool ${k}`);
+    for (const line of pool) {
+      assert.ok(line.text.length <= 18, `Specialized line ${k} must stay crisp (<=18 chars): ${line.text} (${line.text.length})`);
+    }
+  }
+  // Anti-repeat window: 4 consecutive draws from 6+ line pool must all be distinct!
+  const pickedSet = new Set<string>();
+  for (let i = 0; i < 4; i += 1) {
+    pickedSet.add(pickFreshAiriVoiceLine('test_anti_repeat_window', AIRI_FUDE_POOLS.examStartMeaning).text);
+  }
+  assert.equal(pickedSet.size, 4, 'Anti-repeat picker must avoid repeating recent lines');
+  // Short-first weighting: shorter lines (<=9 chars) win significantly more often than longer lines
+  const weightedPool = [
+    { text: '撃て。', emotion: 'alert' as const, voisonaPresetId: 'crucible_alert' as const },
+    { text: '斬れ。', emotion: 'alert' as const, voisonaPresetId: 'crucible_alert' as const },
+    { text: '抜け。', emotion: 'alert' as const, voisonaPresetId: 'crucible_alert' as const },
+    { text: '甘えなし、最後まで集中して撃ち抜け。', emotion: 'alert' as const, voisonaPresetId: 'crucible_alert' as const },
+    { text: '迷わずに本物だけを見極めて決めろ。', emotion: 'alert' as const, voisonaPresetId: 'crucible_alert' as const },
+    { text: '視線を研ぎ澄ませて一撃で仕留めろ。', emotion: 'alert' as const, voisonaPresetId: 'crucible_alert' as const },
+  ];
+  let shortHits = 0;
+  for (let i = 0; i < 200; i += 1) {
+    if (pickFreshAiriVoiceLine('test_short_weight', weightedPool).text.length <= 9) shortHits += 1;
+  }
+  assert.ok(shortHits > 130, `Expected short-first picker to strongly favor short lines (>130/200), got ${shortHits}`);
+  // Every one of the 19 mood pose profiles has >=6 distinct crisp VoiSona-clean lines (<=18 chars)
+  for (const [moodId, profile] of Object.entries(AIRI_MOOD_VOICE_MAP)) {
+    assert.ok(profile.poseLines.length >= 6, `Mood ${moodId} needs >=6 pose lines, got ${profile.poseLines.length}`);
+    assert.equal(new Set(profile.poseLines).size, profile.poseLines.length, `Duplicate pose line in ${moodId}`);
+    for (const line of profile.poseLines) {
+      assert.ok(line.length >= 3 && line.length <= 18, `Mood ${moodId} line must stay crisp (<=18 chars): ${line}`);
+      assert.ok(/[。？！]$/.test(line), `Mood ${moodId} missing terminator: ${line}`);
+      assert.ok(!hasEmDash(line), `Em-dash in mood ${moodId}: ${line}`);
+      assert.ok(!/[<>& \u3000\n\r]/.test(line), `Disallowed char/space in mood ${moodId}: ${line}`);
+      assert.ok(!/ー{2,}/.test(line), `Stacked ー in mood ${moodId}: ${line}`);
+      assert.ok(
+        !/[！]/.test(line) || profile.voisonaPresetId === 'crucible_alert',
+        `Keep ！ strictly reserved for crucible_alert in mood ${moodId}: ${line}`
+      );
+    }
   }
 });
 
@@ -9404,6 +9490,264 @@ test('Interrupted Sentence Forge keeps scaffolded prompts. The final drill compl
   assert.ok(raw.every(e => e.arena === 'living_route' && e.tier === 'E1_SCAFFOLDED' && e.elapsedMs === 2800));
   assert.equal(liveSnapshot(read(), raw, now).rituals.todayPrompts, drills.length);
 });
+
+test('Stability QA #1: Hub and Observatory daily commissions stay identical after 1 unaided + 1 assisted immersion answer and reload', async () => {
+  const { evaluateDailyRituals } = await import('./ritualEngine');
+  const { vault, writer, read } = liveFixture();
+  const now = Date.now();
+
+  // 1 unaided immersion answer + 1 assisted immersion answer + 1 failed guess (must NOT credit commission)
+  writer.dispatch((s) =>
+    recordImmersion(s, IMMERSION_SNIPPETS[0].id, {
+      id: 1,
+      now,
+      correct: true,
+      elapsedMs: 6500,
+      tapLookupCount: 0,
+    })
+  );
+  writer.dispatch((s) =>
+    recordImmersion(s, IMMERSION_SNIPPETS[1].id, {
+      id: 2,
+      now: now + 1000,
+      correct: true,
+      usedTranslation: true,
+      elapsedMs: 9200,
+      tapLookupCount: 2,
+    })
+  );
+  writer.dispatch((s) =>
+    recordImmersion(s, IMMERSION_SNIPPETS[2].id, {
+      id: 3,
+      now: now + 2000,
+      correct: false,
+      elapsedMs: 4000,
+      tapLookupCount: 1,
+    })
+  );
+  await writer.flush();
+
+  const rawEvents = await vault.getAllLedgerEvents();
+  const committedSave = read();
+  const reloadedSave = decodeLocalSave(encodeLocalSave(committedSave), true);
+
+  // Standard tier requires 2 immersion/harvest completions -> both unaided + assisted count (failed does not)
+  const hubSyncRituals = evaluateDailyRituals(committedSave, [], now + 3000);
+  const obsEventRituals = evaluateDailyRituals(committedSave, rawEvents, now + 3000);
+  const reloadedHubRituals = evaluateDailyRituals(reloadedSave, [], now + 3000);
+
+  assert.equal(hubSyncRituals.completedCount, 1, 'Hub rollup-backed count must match Observatory (1/3)');
+  assert.equal(obsEventRituals.completedCount, 1, 'Observatory event-backed count must be 1/3');
+  assert.equal(reloadedHubRituals.completedCount, 1, 'Post-reload Hub count must still be 1/3');
+  assert.deepEqual(
+    hubSyncRituals.commissions.map((c) => [c.id, c.current, c.completed]),
+    obsEventRituals.commissions.map((c) => [c.id, c.current, c.completed]),
+    'Hub and Observatory daily commission slots must match 100%'
+  );
+  assert.deepEqual(
+    reloadedHubRituals.commissions.map((c) => [c.id, c.current, c.completed]),
+    obsEventRituals.commissions.map((c) => [c.id, c.current, c.completed]),
+    'Reloaded Hub daily commission slots must match Observatory 100%'
+  );
+  const immSlot = obsEventRituals.commissions.find((c) => c.id === 'immersion_harvest')!;
+  assert.equal(immSlot.current, 2, 'Failed immersion guess must NOT increment commission past 2');
+});
+
+test('Stability QA #2: Studio F wires real immersion readingDiagnostics and distinguishes missing telemetry from zero', async () => {
+  const { vault, writer, read } = liveFixture();
+  const now = Date.now();
+
+  writer.dispatch((s) =>
+    recordImmersion(s, IMMERSION_SNIPPETS[0].id, {
+      id: 1,
+      now,
+      correct: true,
+      elapsedMs: 8000,
+      tapLookupCount: 0,
+    })
+  );
+  writer.dispatch((s) =>
+    recordImmersion(s, IMMERSION_SNIPPETS[1].id, {
+      id: 2,
+      now: now + 5000,
+      correct: true,
+      usedFurigana: true,
+      elapsedMs: 12000,
+      tapLookupCount: 3,
+    })
+  );
+  await writer.flush();
+
+  const rawEvents = await vault.getAllLedgerEvents();
+  assert.equal(rawEvents.length, 2);
+  assert.ok(rawEvents[0].readingDiagnostics && rawEvents[0].readingDiagnostics.jpCharCount > 10);
+  assert.equal(rawEvents[0].readingDiagnostics!.tapLookupCount, 0);
+  assert.equal(rawEvents[1].readingDiagnostics!.tapLookupCount, 3);
+
+  // Add one historical immersion event with NO readingDiagnostics to verify honest missing vs zero separation
+  const legacyNoDiag: import('../types/lifelongProfile').LedgerEventV2 = {
+    ...rawEvents[0],
+    eventUid: 'dev_old:99',
+    deviceSeq: 99,
+    readingDiagnostics: undefined,
+  };
+
+  const snap = liveSnapshot(read(), [...rawEvents, legacyNoDiag], now + 6000);
+  assert.equal(snap.studioF.paceVsAccuracy.length, 2, 'F2 must plot only real timed readings');
+  assert.equal(snap.studioF.unmeasuredPaceReadsCount, 1, 'F2 must report historical unmeasured reads without fabricating speed');
+  assert.equal(snap.studioF.unmeasuredDensityCount, 1, 'F3 must report unmeasured density reads without inventing 0.15 unknown ratio');
+  assert.equal(snap.studioF.totalMeasuredLookups, 3);
+  assert.equal(snap.studioF.lookupSampleCount, 2);
+
+  // Empty unknown-kanji bands must return null (missing), never fabricated 0% / 0 lookups
+  const emptyBand = snap.studioF.iPlusOneCurve.find((b) => b.count === 0);
+  assert.ok(emptyBand, 'At least one density band should be empty in fresh profile');
+  assert.equal(emptyBand!.accuracyPct, null, 'Empty density band accuracy must be null, not 0');
+  assert.equal(emptyBand!.lookupsPer100, null, 'Empty density band lookups must be null, not 0');
+
+  const populatedBand = snap.studioF.iPlusOneCurve.find((b) => b.count > 0);
+  assert.ok(populatedBand && populatedBand.accuracyPct !== null && populatedBand.lookupsPer100 !== null);
+});
+
+test('Stability QA #3: Fude skip wording, non-absolute grammar copy, and zero obsolete New Sekai UI/AGENTS references', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  const fudeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FudeDojoArena.tsx'), 'utf8');
+  assert.ok(fudeSrc.includes('completedCount') && fudeSrc.includes('skippedCount'), 'FudeDojoArena must separate completed vs skipped counts');
+  assert.ok(!fudeSrc.includes('{results.length} completed'), 'FudeDojoArena must not count skipped cards as completed');
+
+  const summarySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/RoundSummary.tsx'), 'utf8');
+  assert.ok(summarySrc.includes('skipped (not counted as completed)'), 'RoundSummary must clearly distinguish skipped Fude cards');
+
+  const grammarUiSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LivingGrammarStudio.tsx'), 'utf8');
+  assert.ok(!grammarUiSrc.includes('The verb ALWAYS locks at the end'), 'Grammar studio banner must avoid overly absolute ALWAYS claims');
+
+  const grammarDataSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/data/livingGrammarData.ts'), 'utf8');
+  assert.ok(!grammarDataSrc.includes('always mark the desired thing with が'));
+  assert.ok(!grammarDataSrc.includes('しか ALWAYS pairs'));
+
+  const obsESrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/observatory/ObservatoryStudiosEtoH.tsx'), 'utf8');
+  const obsQSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/engine/observatoryQueries.ts'), 'utf8');
+  const agentsSrc = fs.readFileSync(path.resolve(process.cwd(), 'AGENTS.md'), 'utf8');
+  assert.ok(!/New Sekai|KUROGANE-NEW-SEKAI/i.test(obsESrc), 'Active Observatory UI must contain zero obsolete New Sekai references');
+  assert.ok(!/New Sekai|KUROGANE-NEW-SEKAI/i.test(obsQSrc), 'Observatory measurability copy must contain zero obsolete New Sekai references');
+  assert.ok(!/New Sekai|KUROGANE-NEW-SEKAI/i.test(agentsSrc), 'AGENTS.md must remove obsolete New Sekai initiative references');
+});
+
+test('Feedback Studio: report survives reload and completes full submit -> triaged -> in_progress -> fixed -> verified workflow', async () => {
+  const {
+    createFeedbackReport,
+    deleteFeedbackReport,
+    exportFeedbackReportsMarkdown,
+    loadFeedbackReports,
+    saveFeedbackReports,
+    transitionFeedbackReport,
+  } = await import('./feedbackStudio');
+
+  const storage = createMockLocalStorage();
+  const t0 = 1_770_000_000_000;
+  const rep = createFeedbackReport(
+    {
+      title: 'Hub commissions out of sync with Observatory',
+      category: 'analytics_sync',
+      severity: 'high',
+      studio: 'hub',
+      screenLabel: 'Training Studio',
+      viewport: '1440x900',
+      theme: 'dark',
+      description: 'Hub showed 0/3 while Observatory showed 1/3.',
+      reproSteps: '1. Complete 1 unaided + 1 assisted immersion read. 2. Return to Hub.',
+    },
+    t0
+  );
+  assert.equal(rep.status, 'submitted');
+  assert.equal(saveFeedbackReports([rep], storage), true);
+
+  // Simulate full browser reload
+  let reloaded = loadFeedbackReports(storage);
+  assert.equal(reloaded.length, 1);
+  assert.equal(reloaded[0].id, rep.id);
+  assert.equal(reloaded[0].status, 'submitted');
+
+  // Complete full lifecycle: submitted -> triaged -> in_progress -> fixed -> verified
+  reloaded = transitionFeedbackReport(reloaded, rep.id, 'triaged', 'Reproduced on main', t0 + 1000);
+  reloaded = transitionFeedbackReport(reloaded, rep.id, 'in_progress', 'Adding commissionCounts', t0 + 2000);
+  reloaded = transitionFeedbackReport(reloaded, rep.id, 'fixed', 'Unified classifier deployed', t0 + 3000);
+  reloaded = transitionFeedbackReport(reloaded, rep.id, 'verified', 'Playtested before and after reload', t0 + 4000);
+  saveFeedbackReports(reloaded, storage);
+
+  const afterSecondReload = loadFeedbackReports(storage);
+  assert.equal(afterSecondReload[0].status, 'verified');
+  assert.equal(afterSecondReload[0].verificationNote, 'Playtested before and after reload');
+  assert.equal(afterSecondReload[0].history.length, 5);
+
+  const md = exportFeedbackReportsMarkdown(afterSecondReload);
+  assert.ok(md.includes('[VERIFIED]') && md.includes('Playtested before and after reload'));
+
+  assert.equal(deleteFeedbackReport(afterSecondReload, rep.id).length, 0);
+
+  // Corrupt storage resilience
+  storage.setItem('kurogane_feedback_studio_v1', '{broken-json');
+  assert.deepEqual(loadFeedbackReports(storage), []);
+});
+
+test('QuickNote Global Notepad: persists notes, tags, checklists, sanitization, and geometry across reloads', async () => {
+  const {
+    countQuickNoteWords,
+    createDefaultQuickNoteState,
+    loadQuickNoteState,
+    sanitizeQuickNoteHtml,
+    saveQuickNoteState,
+  } = await import('./quickNoteStore');
+
+  const storage = createMockLocalStorage();
+  const rawHtml =
+    'Remember <mark class="neon-highlight">駅前</mark> uses <b>で</b> for actions.<script>alert(1)</script><img src=x onerror=alert(2)>';
+  const cleanHtml = sanitizeQuickNoteHtml(rawHtml);
+  assert.ok(cleanHtml.includes('<mark class="neon-highlight">駅前</mark>'));
+  assert.ok(!/<script/i.test(cleanHtml) && !/onerror=/i.test(cleanHtml));
+
+  const state = {
+    ...createDefaultQuickNoteState(1_770_000_000_000),
+    open: true,
+    pinned: true,
+    denseMode: true,
+    x: 240,
+    y: 120,
+    width: 440,
+    height: 520,
+    fontSize: 18,
+    title: 'Particle Notes',
+    tags: ['#particles', '#living'],
+    bodyHtml: cleanHtml,
+    checklist: [
+      { id: 'c1', text: 'Drill に vs で contrast', checked: true },
+      { id: 'c2', text: 'Review 駅 Fude strokes', checked: false },
+    ],
+  };
+  assert.equal(saveQuickNoteState(state, storage), true);
+
+  const reloaded = loadQuickNoteState(storage);
+  assert.equal(reloaded.open, true);
+  assert.equal(reloaded.denseMode, true);
+  assert.equal(reloaded.x, 240);
+  assert.equal(reloaded.y, 120);
+  assert.equal(reloaded.width, 440);
+  assert.equal(reloaded.height, 520);
+  assert.equal(reloaded.fontSize, 18);
+  assert.equal(reloaded.autoSave, true);
+  assert.equal(reloaded.title, 'Particle Notes');
+  assert.deepEqual(reloaded.tags, ['#particles', '#living']);
+  assert.equal(reloaded.checklist.length, 2);
+  assert.equal(reloaded.checklist[0].checked, true);
+  assert.ok(countQuickNoteWords(reloaded.bodyHtml, reloaded.checklist) >= 10);
+
+  // Corrupt storage resilience
+  storage.setItem('kurogane_quicknote_v1', 'not valid json');
+  assert.equal(loadQuickNoteState(storage).title, 'Study Notes');
+});
+
 
 
 

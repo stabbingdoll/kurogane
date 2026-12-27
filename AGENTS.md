@@ -17,7 +17,7 @@ description: Kurogane project architecture, AI.RI central product identity & Voi
   - Dev server (isolated QA origin): `$env:PORT=3001; npm.cmd run dev` (`http://127.0.0.1:3001/`)
   - **Mandatory Verification Gate before finishing any task:**
     1. `npm.cmd run lint` (`tsc --noEmit` — must be 0 errors)
-    2. `npx.cmd tsx --test src/engine/engine.test.ts` (**116+ tests passing**, 0 failed/skipped)
+    2. `npx.cmd tsx --test src/engine/engine.test.ts` (**123+ tests passing**, 0 failed/skipped)
     3. `npm.cmd run build` (`vite build` — clean bundle, 0 chunk warnings > 900 kB)
 
 ---
@@ -31,11 +31,11 @@ description: Kurogane project architecture, AI.RI central product identity & Voi
    - **`Kuroha`, `Hina`, and `Shiori` were early prototype characters. They are permanently retired.** NEVER build new worlds, episodes, dialogues, voice packs, commissions, progression gates, or UI promotions around them.
    - **Legacy Mode 2 & Mode 2.5 (`Mode2Workspace`, `Mode25IntegratedPanel`, Mode 2 Type-Bar) are officially deprecated.** Do NOT expand, promote, or carry them forward as active experiences, and NEVER let deprecated Mode 2 metrics (`mode2FsrsStabilityDays`, `mode2_story` events, `mode2WordMemory`) inflate active proficiency estimates, Observatory readiness, Daily Commissions, or Mode 3 Kiwami prerequisites.
    - **Lossless Historical Compatibility Only:** Preserve existing `mode2WordMemory`, `mode2*` save fields, historical Mode 2-earned Heritage/Aura records, and protected `1101` classic vault skins (`OgProfile1Hub.tsx`, `Profile2BlackShader1Hub.tsx`) intact so veteran saves never lose history or break across migrations and `.kurogane-profile.json` archives.
-3. **Strict Separation of Distinct Initiatives (Sharing Phase 0's Ledger Foundation):**
+3. **Active Product Architecture (Sharing Phase 0's Ledger Foundation):**
    - **Active Core Literacy Studios:** Mode 1 Kanji/Hiragana Forge (`Golden Active Recall Forge` + `Iron Crucible`), Mode 4 Fude Calligraphy Dojo (`KanjiVG` + Blind Kanken + Pronunciation Bar), Mode 3 Kiwami Mastery Trial, and **Field Archive (`言葉の採集`)**.
-   - **Initiative I — Broader Japanese Curriculum Expansion (`Living Japanese` · 生きた日本語):** Standalone AI.RI-led N5→N3+ communicative Can-do skill graph, magnetic `KumiWordBuilder`, Grammar & Sentence Studio, sense-level vocabulary, AI.RI listening, and short-form `i+1` Immersion.
-   - **Initiative II — `New Sekai` (`KUROGANE-NEW-SEKAI`):** Separate AI.RI-led upper-intermediate / N2–N1 & fluency studio (long-form multi-paragraph reading + Field Archive `i+1` article importer, ~200–300 N2/N1 grammar & nuance contrasts, real-world collocations/synonym drills, unscripted multi-turn/paragraph output, and timed stamina/error autopsies). Zero prototype heroines.
-   - **Initiative III — Lifelong Progression, Daily/Weekly Rituals & Unified Intelligence Observatory:** Phase 0 ACID Lifelong Profile & Ledger + Stage 3 adaptive `3-of-4` Daily Commissions (`04:00 AM` configurable rollover, Rest Seals, 4-day Weekly Synthesis), Living Journey Calendar, Unified 8-Studio (54-visualization) Intelligence Observatory with AI.RI Resident Intelligence Analyst, and Seven-Facet Mastery Portfolio & Capability Waymarks (pure retirement of visible XP/LV + frozen Heritage Crests).
+   - **Living Japanese (`生きた日本語`):** Standalone AI.RI-led communicative Can-do skill graph, magnetic `KumiWordBuilder`, Grammar & Sentence Studio, sense-level vocabulary, AI.RI listening, and real-world `i+1` Immersion.
+   - **Lifelong Progression, Daily/Weekly Rituals & Unified Intelligence Observatory:** Phase 0 ACID Lifelong Profile & Ledger + Stage 3 adaptive `3-of-4` Daily Commissions (`04:00 AM` configurable rollover, Rest Seals, 4-day Weekly Synthesis), Living Journey Calendar, Unified 8-Studio (54-visualization) Intelligence Observatory with AI.RI Resident Intelligence Analyst, Seven-Facet Mastery Portfolio & Capability Waymarks (pure retirement of visible XP/LV + frozen Heritage Crests), Feedback Studio, and global QuickNote Notepad.
+   - **Cancelled Prototype / Legacy Scope:** Prototype heroines (`Kuroha`, `Hina`, `Shiori`), Legacy Mode 2/2.5 expansion, and cancelled side projects are excluded from active UI and development. AI.RI remains Kurogane's sole central character.
 4. **Git, Secrets & Quota Discipline:**
    - **If working in `kurogane-codex`:** Stay strictly on branch **`codex-exp`**. NEVER checkout `main`, merge into `main`, or push to `main`.
    - **Never push to GitHub unless explicitly asked** by the user. Never force-push.

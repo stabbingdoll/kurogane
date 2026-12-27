@@ -5,6 +5,7 @@ import { MasteryTelemetrySnapshot } from '../../engine/masteryRanks';
 import { computeHeritageCrestArchive, computeMasteryPortfolio } from '../../engine/portfolioEngine';
 import { evaluateDailyRituals } from '../../engine/ritualEngine';
 import type { PlayerSaveData } from '../../types/kanji';
+import type { LedgerEventV2 } from '../../types/lifelongProfile';
 import type { ObservatoryMainTab } from '../observatory/ObservatoryStudio';
 import GlowingEffect from './GlowingEffect';
 import { MasteryRankCrest } from './MasteryRankCrest';
@@ -16,6 +17,7 @@ interface Profile2TelemetryStripProps {
   dailyStreak: number;
   onOpenTab: (tab: TelemetryModalTab) => void;
   save?: PlayerSaveData;
+  ledgerEvents?: readonly LedgerEventV2[];
   onOpenObservatory?: (tab?: ObservatoryMainTab) => void;
 }
 
@@ -57,6 +59,7 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
   dailyStreak,
   onOpenTab,
   save,
+  ledgerEvents = [],
   onOpenObservatory,
 }) => {
   const { resolvedTheme } = useColorMode();
@@ -64,8 +67,8 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
 
   const { rankProfile } = snapshot;
   const rankAccent = isLight ? rankProfile.lightAccentHex : rankProfile.accentHex;
-  const portfolio = useMemo(() => (save ? computeMasteryPortfolio(save) : null), [save]);
-  const rituals = useMemo(() => (save ? evaluateDailyRituals(save) : null), [save]);
+  const portfolio = useMemo(() => (save ? computeMasteryPortfolio(save, ledgerEvents) : null), [save, ledgerEvents]);
+  const rituals = useMemo(() => (save ? evaluateDailyRituals(save, ledgerEvents) : null), [save, ledgerEvents]);
   const heritage = useMemo(() => (save ? computeHeritageCrestArchive(save) : null), [save]);
 
   const claimedWaymarks = portfolio?.claimedWaymarksCount ?? 0;

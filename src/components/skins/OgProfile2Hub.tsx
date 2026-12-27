@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
+  Bug,
   ChevronDown,
   ChevronUp,
   Crosshair,
@@ -44,6 +45,7 @@ import {
 import { playSound } from '../../engine/soundEngine';
 import { UiSkinId } from '../../engine/uiSkin';
 import { GameMode, PlayerSaveData, StageNumber } from '../../types/kanji';
+import type { LedgerEventV2 } from '../../types/lifelongProfile';
 import { Mode2WorkspaceTab } from '../Mode2Workspace';
 import type { ObservatoryMainTab } from '../observatory/ObservatoryStudio';
 import { SkinSwitcherBar } from '../SkinSwitcherBar';
@@ -67,6 +69,7 @@ import { TelemetryCommandModal } from '../ui/TelemetryCommandModal';
 
 interface OgProfile2HubProps {
   save: PlayerSaveData;
+  ledgerEvents?: readonly LedgerEventV2[];
   promotion?: (snapshot: ReturnType<typeof computeMasteryTelemetrySnapshot>) => React.ReactNode;
   selectedStage: StageNumber;
   onSelectStage: (stage: StageNumber) => void;
@@ -76,6 +79,7 @@ interface OgProfile2HubProps {
   onOpenFieldArchive?: () => void;
   onOpenObservatory?: (tab?: ObservatoryMainTab) => void;
   onOpenVault?: () => void;
+  onOpenFeedback?: () => void;
   onStartSpecialized: () => void;
   onOpenCodex: (focusChar?: string | null, initialTab?: 'kanji' | 'lexicon', stageFilter?: StageNumber | 0) => void;
   onOpenAuraShowcase: () => void;
@@ -90,6 +94,7 @@ interface OgProfile2HubProps {
 
 export function OgProfile2Hub({
   save,
+  ledgerEvents = [],
   promotion,
   selectedStage,
   onSelectStage,
@@ -99,6 +104,7 @@ export function OgProfile2Hub({
   onOpenFieldArchive,
   onOpenObservatory,
   onOpenVault,
+  onOpenFeedback,
   onStartSpecialized,
   onOpenCodex,
   onOpenAuraShowcase,
@@ -275,6 +281,7 @@ export function OgProfile2Hub({
         snapshot={telemetrySnapshot}
         dailyStreak={save.dailyStreak}
         save={save}
+        ledgerEvents={ledgerEvents}
         onOpenObservatory={onOpenObservatory}
         onOpenTab={(tab) => {
           playSound('modalOpen');
@@ -867,6 +874,18 @@ export function OgProfile2Hub({
                 <ChevronDown className="w-3.5 h-3.5 opacity-80" />
               ))}
           </button>
+
+          {onOpenFeedback && (
+            <button
+              type="button"
+              data-testid="hub-open-feedback-btn"
+              onClick={onOpenFeedback}
+              className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] text-[#cbd5e1] hover:text-white whitespace-nowrap cursor-pointer"
+            >
+              <Bug className="w-3.5 h-3.5 text-[#38bdf8]" />
+              Feedback Studio
+            </button>
+          )}
 
           {onOpenVault && (
             <button

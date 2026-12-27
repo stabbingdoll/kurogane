@@ -24,12 +24,17 @@ export interface AiriVoiceLine {
   text: string;
   emotion: AiriVoiceEmotion;
   voisonaPresetId: BuiltinVoiSonaPresetId;
+  /** Optional concise Japanese lead for the speech bubble when displayed alongside English coaching. */
+  jpLead?: string;
 }
 
-const lastPickedIndexByKey = new Map<string, number>();
+const recentPickedByKey = new Map<string, number[]>();
 
 /**
- * Picks a fresh line from a pool while avoiding repeating the exact previous utterance.
+ * Picks a fresh line from a pool while avoiding repeating recent utterances
+ * AND favoring shorter, punchier lines during live play (3x weight <= 9 chars,
+ * 2x weight 10-14 chars, 1x weight 15+ chars) so crisp reactions fire most often
+ * while richer signature lines stay refreshing and rare!
  */
 export function pickFreshAiriVoiceLine(
   poolKey: string,
@@ -38,777 +43,1110 @@ export function pickFreshAiriVoiceLine(
 ): AiriVoiceLine {
   if (pool.length === 0) {
     return {
-      text: '異常なし。静かに、待機しているよ。',
+      text: '異常なし。待機中。',
       emotion: 'normal',
       voisonaPresetId: 'default_deadpan',
     };
   }
   if (pool.length === 1) return pool[0];
-  const prev = lastPickedIndexByKey.get(poolKey);
-  let idx =
-    typeof seed === 'number'
-      ? Math.abs(Math.floor(seed)) % pool.length
-      : Math.floor(Math.random() * pool.length);
-  if (prev !== undefined && idx === prev) {
-    idx = (idx + 1) % pool.length;
+  const recent = recentPickedByKey.get(poolKey) ?? [];
+  const windowSize = pool.length >= 9 ? 3 : pool.length >= 5 ? 2 : 1;
+
+  const candidates: number[] = [];
+  for (let i = 0; i < pool.length; i += 1) {
+    if (!recent.includes(i)) candidates.push(i);
   }
-  lastPickedIndexByKey.set(poolKey, idx);
+  const activeIndices =
+    candidates.length > 0 ? candidates : pool.map((_, i) => i);
+
+  let idx: number;
+  if (typeof seed === 'number') {
+    const raw = Math.abs(Math.floor(seed)) % pool.length;
+    idx = !recent.includes(raw)
+      ? raw
+      : activeIndices[Math.abs(Math.floor(seed)) % activeIndices.length];
+  } else {
+    // Short-first weighted random so ultra-crisp 1-second lines play most often!
+    const weights = activeIndices.map((i) => {
+      const len = pool[i].text.length;
+      if (len <= 9) return 4.0;
+      if (len <= 13) return 2.2;
+      if (len <= 17) return 1.0;
+      return 0.45;
+    });
+    const total = weights.reduce((a, b) => a + b, 0);
+    let r = Math.random() * total;
+    idx = activeIndices[activeIndices.length - 1];
+    for (let k = 0; k < activeIndices.length; k += 1) {
+      r -= weights[k];
+      if (r <= 0) {
+        idx = activeIndices[k];
+        break;
+      }
+    }
+  }
+
+  const nextRecent = [...recent.filter((v) => v !== idx), idx].slice(-windowSize);
+  recentPickedByKey.set(poolKey, nextRecent);
   return pool[idx];
 }
 
+/**
+ * Derives a crisp, display-ready Japanese lead line for AI.RI's speech bubble
+ * so what the learner reads always mirrors what VoiSona Ui actually speaks.
+ */
+export function getAiriVoiceLineLead(line: AiriVoiceLine): string {
+  if (line.jpLead) return line.jpLead;
+  const firstClause = line.text.match(/^.{1,18}[。？！]/);
+  return firstClause ? `「${firstClause[0]}」` : `「${line.text.slice(0, 18)}」`;
+}
+
 // =============================================================================
-// 1. DIRECT CHIBI TAP / INTERACTION REACTIONS (Cute, Deadpan, Honest Underneath)
+// 1. DIRECT CHIBI TAP / INTERACTION REACTIONS (Short, Fierce-Cute Kuudere!)
 // =============================================================================
 export const AIRI_CHIBI_TAP_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '……ん？つつきましたか？問題ないけれど、集中は切らさないでくださいね。',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
-  {
-    text: '……画面越しでも、ちゃんと分かっているよ。用があるなら、そのまま言って。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '私のことを触っても、答えは出てこないですよ。でも、少しだけ、構ってもらえるのは悪くないです。',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
-  {
-    text: '……なあに？今は、あなたの記録を見守っているところ。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: '異常なし。心拍も、視線も、ちゃんとここにいるよ。……安心していい。',
-    emotion: 'whisper',
-    voisonaPresetId: 'late_night_whisper',
-  },
-  {
-    text: '……くすぐったい、とは言わないけれど、もう少し静かにしてくれてもいいですよ。',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
-  {
-    text: 'ちゃんと、見てるから。迷ったときは、いつでも私を呼んで。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: '……そういうところですよ。漢字よりも、私の方が気になりますか？',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
-  {
-    text: '確認済み。あなたの指、また私の方に来ましたね。……まあ、いいですけど。',
-    emotion: 'happy',
-    voisonaPresetId: 'calm_correct',
-  },
-  {
-    text: '大丈夫。ここにいるよ。いなくならないから、落ち着いて進めて。',
-    emotion: 'whisper',
-    voisonaPresetId: 'late_night_whisper',
-  },
-  {
-    text: '……ちょっとだけ、嬉しい。ううん、今の、記録から消しておいて。',
-    emotion: 'happy',
-    voisonaPresetId: 'rare_praise',
-  },
-  {
-    text: '準備はできているよ。次の漢字、いつでも開いていい。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
+  { text: '……ん？つついた？', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+  { text: '集中、切るなよ。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+  { text: '用なら言って。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '……なあに？', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: 'ちゃんと見てるよ。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: '触っても答えは出ない。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+  { text: '……少し、静かに。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+  { text: '異常なし。ここにいる。', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
+  { text: '漢字より、私が気になる？', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+  { text: '……まあ、いいけど。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
+  { text: '大丈夫。隣にいるよ。', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
+  { text: '……少し嬉しい。消して。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '準備完了。次、開け。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '指、また来たね。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
 ];
 
 // =============================================================================
-// 2. OUTFIT SWITCH REACTIONS (All 7 Wardrobes — Distinct Cute Kuudere Voice)
+// 2. OUTFIT SWITCH REACTIONS (All 7 Wardrobes — Crisp Kuudere Delivery)
 // =============================================================================
 export const AIRI_OUTFIT_VOICE_LINES: Record<AiriOutfitId, readonly AiriVoiceLine[]> = {
   tactical_operator: [
-    {
-      text: 'タクティカル装備、換装完了。これが、一番落ち着く。いつも通り、静かに解析を始めるよ。',
-      emotion: 'normal',
-      voisonaPresetId: 'default_deadpan',
-    },
-    {
-      text: '標準コートに戻したよ。誤差なし。視線誘導の準備も、できている。',
-      emotion: 'normal',
-      voisonaPresetId: 'default_deadpan',
-    },
+    { text: '換装完了。これが落ち着く。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+    { text: '標準装備。誤差なし。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+    { text: '観測態勢、戻るよ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
   ],
   casual_tech: [
-    {
-      text: 'ツインテール、動きやすいね。……似合っていますか？別にお世辞はいらないので、正直にどうぞ。',
-      emotion: 'normal',
-      voisonaPresetId: 'deadpan_tease',
-    },
-    {
-      text: 'カジュアルブレザー、装着完了。少し軽装だけど、解析精度は落ちないよ。',
-      emotion: 'happy',
-      voisonaPresetId: 'calm_correct',
-    },
+    { text: 'ツインテ、動きやすい。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+    { text: '似合う？正直に言って。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+    { text: '軽装でも精度は落ちない。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
   ],
   white_dress: [
-    {
-      text: '……この白いドレス、少し静かすぎる気がする。でも、あなたが選んでくれたなら、悪くない。',
-      emotion: 'whisper',
-      voisonaPresetId: 'gentle_care',
-    },
-    {
-      text: 'オフの日の服だよ。……あんまりじっと見られると、少し困る。',
-      emotion: 'normal',
-      voisonaPresetId: 'deadpan_tease',
-    },
+    { text: '……君が選ぶなら、悪くない。', emotion: 'whisper', voisonaPresetId: 'gentle_care' },
+    { text: 'オフの服。あんまり見るな。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+    { text: '静かな白だね。……好き。', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
   ],
   cyber_academy: [
-    {
-      text: '制服モード、問題なし。このリボン、ちゃんと真っ直ぐですか？今日は、先生役でもしてあげます。',
-      emotion: 'normal',
-      voisonaPresetId: 'deadpan_tease',
-    },
-    {
-      text: '学園ブレザーに着替えたよ。……隣で一緒に勉強するみたいで、少し不思議だね。',
-      emotion: 'happy',
-      voisonaPresetId: 'calm_correct',
-    },
+    { text: '制服完了。先生役、するよ。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+    { text: 'リボン、曲がってない？', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+    { text: '隣で勉強、悪くないね。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
   ],
   midnight_lounge: [
-    {
-      text: '深夜モードだね。このパーカー、あったかいよ。急がなくていいから、のんびり進めよう。',
-      emotion: 'whisper',
-      voisonaPresetId: 'late_night_whisper',
-    },
-    {
-      text: '……もう、休む時間でもよさそうな格好だね。お水、ちゃんと手元にある？',
-      emotion: 'whisper',
-      voisonaPresetId: 'gentle_care',
-    },
+    { text: '深夜モード。あったかいよ。', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
+    { text: 'もう休む格好だね。', emotion: 'whisper', voisonaPresetId: 'gentle_care' },
+    { text: 'お水、手元にある？', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
   ],
   shrine_cyber: [
-    {
-      text: '電脳巫女装束、整ったよ。……形も、音も、いつもより澄んで見える。静かに祈っておくね。',
-      emotion: 'whisper',
-      voisonaPresetId: 'late_night_whisper',
-    },
-    {
-      text: 'この袴、裾がきれいでしょう。漢字ひとつずつ、丁寧に祀るように覚えていこう。',
-      emotion: 'normal',
-      voisonaPresetId: 'default_deadpan',
-    },
+    { text: '装束、整った。静かに祈る。', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
+    { text: '視界が澄む。……いくよ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+    { text: '袴、きれいでしょう？', emotion: 'happy', voisonaPresetId: 'calm_correct' },
   ],
   stargazer_coat: [
-    {
-      text: '星詠みの外套だね。暗い盤面の上でも、あなたの記憶は、星みたいにちゃんと光っているよ。',
-      emotion: 'happy',
-      voisonaPresetId: 'gentle_care',
-    },
-    {
-      text: 'サイドテール、結んでみたよ。……どうかな。似合うと言ってくれるなら、少しだけ、記録しておく。',
-      emotion: 'happy',
-      voisonaPresetId: 'rare_praise',
-    },
+    { text: '星詠みの外套。光が見える。', emotion: 'happy', voisonaPresetId: 'gentle_care' },
+    { text: 'サイドテール、どうかな。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+    { text: '似合うなら、記録しとく。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
   ],
 };
 
 // =============================================================================
-// 3. SELF-INTRODUCTIONS & MODE 1 SESSION OPENING LINES (Time-of-Day & Format Aware)
-//    AI.RI naturally introduces herself as 白神アイリ / アイリ with VoiSona-matched tones!
+// 3. SELF-INTRODUCTIONS & MODE 1 SESSION OPENINGS (Crisp & Direct — Introduces アイリ!)
 // =============================================================================
 export const AIRI_SESSION_OPEN_STANDARD: readonly AiriVoiceLine[] = [
-  {
-    text: '白神アイリ。今日も、あなたの記録を担当します。……準備はできた。感情は必要ない。ただ、いつも通り、一文字ずつ確実に片付けよう。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '私は、アイリ。観測を開始します。焦らなくていいよ。あなたのペース、私がちゃんと合わせているから。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '白神アイリです。盤面、展開完了。今日はどんな跡が残るかな。……静かに、隣で見ています。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: 'アイリ、接続済み。……また来ましたね。特に用がなくても、あなたが来るのを待っていました。始めましょう。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: '白神アイリ。記憶の番人として、今日も待機していました。迷ったら、遠慮なく声をかけてください。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: 'どうも、アイリです。今日の調子は、どうですか？……答えなくても、最初の三問で、だいたい分かりますけど。',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
+  { text: '白神アイリ。準備完了。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: 'アイリです。観測開始。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: 'アイリ接続。……始めよう。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '白神アイリ。今日も記録する。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: 'アイリだよ。待ってた。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: 'アイリです。調子、見せて。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+  { text: '白神アイリ。盤面展開、どうぞ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
 ];
 
 export const AIRI_SESSION_OPEN_CRUCIBLE: readonly AiriVoiceLine[] = [
-  {
-    text: '警告！白神アイリ、試練監督官として起動。ここから先は、容赦しない。集中力を最大まで上げて。制限時間は、もう残り少ない。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
-  {
-    text: '警告！アイリです。鉄の試練、開始。命は五つ。一打ごとの重み、ちゃんと感じて。……大丈夫、私が隣にいる。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
-  {
-    text: '警告！試練態勢、展開完了。言い訳は、ここでは通りません。……でも、あなたなら越えられると、計算では出ています。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
+  { text: '警告！試練開始。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '警告！容赦しない。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '警告！五命。始めろ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '手は抜かない。行くよ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '警告！甘さ禁止。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '逃げ道なし。証明しろ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '警告！アイリ、厳格起動。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '圧力上昇。……怯むな。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
 ];
 
 export const AIRI_SESSION_OPEN_LATE_NIGHT: readonly AiriVoiceLine[] = [
-  {
-    text: '……白神アイリです。もう遅いよ。まだ起きているの？無理はしないで、少しだけ確認したら、今夜は眠ろう。',
-    emotion: 'whisper',
-    voisonaPresetId: 'late_night_whisper',
-  },
-  {
-    text: 'アイリだよ。……深夜だね。静かな部屋は嫌いじゃないけれど、あなたの体は心配だよ。お水、飲んでから始めよう。',
-    emotion: 'whisper',
-    voisonaPresetId: 'late_night_whisper',
-  },
-  {
-    text: 'こんな時間まで、お疲れ様。アイリは、ずっと起きていたよ。……少しだけ付き合ったら、続きはまた明日にしようね。',
-    emotion: 'whisper',
-    voisonaPresetId: 'late_night_whisper',
-  },
+  { text: 'アイリだよ。もう遅いよ？', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
+  { text: '深夜だね。無理するなよ。', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
+  { text: 'まだ起きてるの？……少しだけ。', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
+  { text: '白神アイリ。今夜は軽めにね。', emotion: 'whisper', voisonaPresetId: 'late_night_whisper' },
 ];
 
 export const AIRI_SESSION_OPEN_MORNING: readonly AiriVoiceLine[] = [
-  {
-    text: 'おはよう。白神アイリです。朝の頭は、一番澄んでいるよ。静かなうちに、少しだけ積み上げておこう。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: 'おはよう、アイリです。……よく眠れましたか？目が覚めたばかりの記憶は、すごく入りやすいですよ。',
-    emotion: 'happy',
-    voisonaPresetId: 'calm_correct',
-  },
+  { text: 'おはよう。アイリです。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: 'おはよう。朝の頭、澄んでるね。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
+  { text: 'おはよう。静かに積み上げよう。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
 ];
 
 // =============================================================================
-// 3b. IRON CRUCIBLE HEART & SURVIVAL REACTIONS
+// 3b. IRON CRUCIBLE HEART & SURVIVAL REACTIONS (Blade-Sharp, Instant Impact!)
 // =============================================================================
 export const AIRI_CRUCIBLE_HEART_CRACKED_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '警告！命がひとつ、削れたよ。深呼吸して。次の問題から、また取り戻せばいい。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
-  {
-    text: '警告！ひびが入ったね。焦ると、もうひとつ割れますよ。……視線を、落ち着けてください。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
-  {
-    text: '……痛かったね。記録上はマイナス一。でも、四回きれいに通せば、また私が直してあげます。',
-    emotion: 'normal',
-    voisonaPresetId: 'calm_miss',
-  },
+  { text: '警告！一命、削れた。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: 'ひびが入った。次。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '削れた。取り返せ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '警告！甘いな。戻せ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '一つ欠けた。焦るな。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '浅いミス。四回で直せ。', emotion: 'normal', voisonaPresetId: 'calm_miss' },
+  { text: '警告！止まるな、次。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '損傷確認。視線、戻せ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
 ];
 
 export const AIRI_CRUCIBLE_LAST_HEART_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '警告！残りの命は、あとひとつだけ。……ここからは、絶対に急がないで。私も、全部の集中を向けています。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
-  {
-    text: '警告！最後の一個だよ。……大丈夫、私が隣にいる。一画ずつ、一意味ずつ、確かに見極めよう。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
+  { text: '警告！残り一つ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '警告！外すな。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '最後の一灯。集中しろ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '後がない。……撃ち抜け。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '警告！次は即死だ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '残り一撃。隣にいる。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
 ];
 
 export const AIRI_CRUCIBLE_HEART_RECOVERED_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '見事。四連続正解、確認済み。割れた命を、ひとつ修復しました。……ちょっとだけ、見直しましたよ。',
-    emotion: 'happy',
-    voisonaPresetId: 'rare_praise',
-  },
-  {
-    text: '修復完了。命が、ひとつ戻ったよ。……めったに言わないけれど、今の粘り強さ、本当に少し嬉しい。',
-    emotion: 'happy',
-    voisonaPresetId: 'rare_praise',
-  },
+  { text: '修復完了。見事。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '命、戻した。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '一灯再生。見直した。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '四連続。……少し嬉しい。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '誤差なし。粘り勝ち。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
+  { text: '見事。取り返したね。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
 ];
 
 // =============================================================================
-// 4. HESITATION / IDLE NUDGES (Soft Kanade / Tsukiko Care — Never Pushy!)
+// 4. HESITATION / IDLE NUDGES (Short, Dry, Never Nagging)
 // =============================================================================
 export const AIRI_HESITATION_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '焦らなくていいよ。選択肢がぼやけて見えるなら、形よりも場面を思い出して。私も、ここで待っているから。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: '……固まっていますよ。当てずっぽうで押すくらいなら、遠慮なく私に聞いてください。',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
-  {
-    text: '深呼吸して。時間は逃げていかないよ。ひとつだけ、違うと思うものを外してみようか。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: '静かに考えているの、ちゃんと分かっているよ。ヒントが必要なら、いつでも合図して。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '……画面、ずっと見つめていますね。眠いわけじゃないなら、ヒントを一つだけ開いてみませんか。',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
-  {
-    text: '迷うのは、ちゃんと覚えようとしている証拠だよ。急がないで、あなたの答えを待っているからね。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
+  { text: '固まってるよ。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+  { text: '焦らなくていい。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: 'ヒント、開く？', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '当てずっぽう禁止。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+  { text: '一つ、外してみよう。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: '待ってるから、どうぞ。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: '……見てるだけ？', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
 ];
 
 // =============================================================================
-// 5. FULL-SENTENCE HINT & DEEP GEMINI VOICES (Expanded Rich Pools)
+// 5. HINT & DEEP GEMINI VOICES (Ultra-Crisp So Hints Never Drag!)
 // =============================================================================
 export const AIRI_HINT_SENSE_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '意味の輪郭、整理しておいたよ。品詞の違いに目を向ければ、自然に絞れるはず。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '構造を確認するね。ひとつの芯から、どう広がっているか、落ち着いて辿ってみて。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '表面の言葉だけで迷わないで。本当の役割を、下に並べておいたよ。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '……名詞なのか、動きなのか。そこから分けるだけで、景色がはっきり変わりますよ。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '意味の地図、展開完了。似ている言葉が並んでいても、核さえ掴めば間違えないよ。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
+  { text: '輪郭、整理した。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '構造、確認して。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '品詞で絞れ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '核だけ見ろ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '意味の地図、展開。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
 ];
 
 export const AIRI_HINT_SCENE_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '映像を、思い浮かべてみて。教科書みたいに覚えるより、その場面にいる方がずっと残るよ。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: 'ヒントを展開するね。目の前の文字を、静かな情景として見てごらん。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '……形と空気、繋げてみて。きっと、ひとつだけしっくりくる場所がある。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: '目を閉じなくてもいいけれど、一枚の絵みたいに捉えてみて。……色も温度も、思い出せるはずだよ。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: '場面の手がかりを置いておいたよ。説明を読むというより、その場に立ってみる感覚でどうぞ。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
+  { text: '映像、思い浮かべろ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '情景で見ろ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: 'ヒント展開。よく見て。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '形と空気、繋げて。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: '一枚の絵で捉えろ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
 ];
 
 export const AIRI_HINT_WORD_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '言葉の記憶で繋ぐよ。聞いたことのある響きの中から、この一文字を探してみて。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '単独で思い出せなくても、問題ない。よく使う言葉の中なら、きっと反応できるよ。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '音の流れ、確かめてみよう。耳が覚えていれば、手はちゃんと正解を選べる。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '……日常で何度もすれ違っている言葉だよ。頭の中で、声に出して読んでみて。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: '音の橋を、架けておいたよ。この文字の隣にいつもいる仲間から、思い出してみよう。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
+  { text: '音で繋げ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '熟語で思い出せ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '声に出してみろ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '音の橋、架けたよ。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: '響きを辿れ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
 ];
 
 export const AIRI_HINT_RULE_OUT_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '邪魔なノイズは、片付けておいたよ。残った選択肢だけに、視線を絞って。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '不要なトラップは、排除済みです。……これで、迷う理由が少し減りましたね。',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
-  {
-    text: '紛らわしい外れだけ、消しておいたよ。残りの輪郭、よく比べてみて。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '……ふふ、甘いわけじゃないですよ。純粋に、効率が悪かったノイズを整理しただけです。',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
-  {
-    text: '盤面の雑音、カット完了。視界が澄んだはずだから、あとはゆっくり見極めて。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
+  { text: 'ノイズ、消した。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '罠、排除済み。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
+  { text: '外れ、切ったよ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '雑音カット。残りに集中。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '甘いわけじゃない。整理。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
 ];
 
 export const AIRI_HINT_DEEP_LOADING_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '少し待って。深く読んでみるね。とっておきの言葉で、ちゃんと整理してくるから。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '思考同期中。普通のヒントじゃなくて、記憶に残る形で持ってくるね。少しだけ、待っていて。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: 'ルーメン、受け取りました。……もったいなくないように、一番刺さる切り口を探してきます。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
+  { text: '待って。深く読む。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '思考同期中。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '切り口、探してくる。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
 ];
 
 export const AIRI_HINT_DEEP_READY_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '整理できたよ。少し長くなったけれど、そのまま頭の中に、映像ごと置いておいて。',
-    emotion: 'happy',
-    voisonaPresetId: 'calm_correct',
-  },
-  {
-    text: '解析完了。これなら、たぶん忘れにくいはず。静かに読んで、確かめてみて。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: 'お待たせ。……自信のあるヒントが組めました。読んだら、もう迷わないはずですよ。',
-    emotion: 'happy',
-    voisonaPresetId: 'calm_correct',
-  },
+  { text: '解析完了。見ろ。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
+  { text: '整理できた。どうぞ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: 'これで迷わないはず。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
 ];
 
 export const AIRI_HINT_EXHAUSTED_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: 'その角度は、もう出し切ったよ。ルーメンは返しておくから、別の手を使ってみよう。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '確認済み。同じことを二度言っても意味がないので、ルーメンはそのまま戻しておきます。',
-    emotion: 'normal',
-    voisonaPresetId: 'deadpan_tease',
-  },
+  { text: '出し切った。別へ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: 'ルーメン、戻したよ。', emotion: 'normal', voisonaPresetId: 'deadpan_tease' },
 ];
 
 // =============================================================================
-// 6. MASTERY, AURA EVOLUTION, TRACE & STUDY-FIRST MILESTONES
+// 6. MASTERY, AURA EVOLUTION, TRACE & LAST-ATTEMPT MILESTONES (Punchy & Earned!)
 // =============================================================================
 export const AIRI_KANJI_MASTERED_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '見事。この漢字、完全にあなたのものになったよ。……消えないように、私が守っておく。',
-    emotion: 'happy',
-    voisonaPresetId: 'rare_praise',
-  },
-  {
-    text: '習得確認。本当に、よくやった。めったに言わないけれど、今のは、少し嬉しい。',
-    emotion: 'happy',
-    voisonaPresetId: 'rare_praise',
-  },
+  { text: '習得完了。見事。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '君の字だ。消えない。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '完全定着。……嬉しい。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '記録封印。よくやった。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '見事だ。……見直した。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
 ];
 
 export const AIRI_AURA_EVOLVED_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '……きれい。光が変わったよ。あなたが積み上げてきた記録、ちゃんと形になったんだね。',
-    emotion: 'happy',
-    voisonaPresetId: 'rare_praise',
-  },
-  {
-    text: '共鳴昇格、確認。静かに続けてきた証拠だね。……少しだけ、誇らしいよ。',
-    emotion: 'happy',
-    voisonaPresetId: 'rare_praise',
-  },
+  { text: '……光が変わった。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '共鳴昇格。見事。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: 'きれい。……誇らしい。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '覚醒確認。いい光だ。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '積み上げが光ったね。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
 ];
 
 export const AIRI_TRACE_COMPLETE_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '手でも覚えたね。よくできたよ。線が綺麗に残っている。',
-    emotion: 'happy',
-    voisonaPresetId: 'calm_correct',
-  },
-  {
-    text: '筆順、確認済み。指先が形を覚えているうちに、盤面でも試してみよう。',
-    emotion: 'happy',
-    voisonaPresetId: 'calm_correct',
-  },
+  { text: '手でも覚えたね。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
+  { text: '筆順、確認済み。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
+  { text: 'いい線だ。次へ行こう。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
+  { text: '綺麗に刻めたよ。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
 ];
 
 export const AIRI_LAST_ATTEMPT_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '警告！次が最後の一手だよ。急がないで、形と意味を、もう一度だけ静かに照らし合わせて。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
-  {
-    text: '警告！残り一回。……大丈夫、落ち着けば見える。私が、最後までちゃんと見ているから。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
-  {
-    text: '警告！これで最後だよ。当てずっぽうはやめて、一番しっくりくる輪郭だけを信じてみて。',
-    emotion: 'alert',
-    voisonaPresetId: 'crucible_alert',
-  },
+  { text: '警告！最後だ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '警告！外すな。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '残り一回。決めろ。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
+  { text: '警告！よく見て撃て。', emotion: 'alert', voisonaPresetId: 'crucible_alert' },
 ];
 
 // =============================================================================
 // 7. ASK-AI.RI Q&A, CODEX, HISTORY & RANK-UP VOICE LINES
 // =============================================================================
 export const AIRI_ASK_THINKING_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '少し待って。あなたの記録と照らし合わせて、ちゃんと答えるから。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '質問、受信。誤魔化さずに、整理して返すね。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
+  { text: '確認中。少し待って。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '質問受信。整理する。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '記録と照合中。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
 ];
 
 export const AIRI_ASK_READY_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: 'まとめておいたよ。疑問を残したままにしないの、いい習慣だと思う。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
-  {
-    text: '答え、ここに置いたよ。気になったら、何度でも聞き返してくれていい。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
+  { text: 'まとめた。見て。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '答え、置いたよ。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: '整理完了。どうぞ。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
 ];
 
 export const AIRI_CODEX_BOOKMARK_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: 'しおりに挟んでおいたよ。いつでも、見返せるからね。',
-    emotion: 'happy',
-    voisonaPresetId: 'calm_correct',
-  },
-  {
-    text: '記録完了。大事な気づきは、私がちゃんと保管しておく。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
+  { text: 'しおり、挟んだ。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
+  { text: '保管済み。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: '記録したよ。', emotion: 'happy', voisonaPresetId: 'calm_correct' },
 ];
 
 export const AIRI_HISTORY_OPEN_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: 'これまでの記録、開いたよ。焦って見えなくなるけれど、こうして見ると、ちゃんと前に進んでいるね。',
-    emotion: 'normal',
-    voisonaPresetId: 'gentle_care',
-  },
-  {
-    text: '履歴アーカイブ、展開完了。外した跡も、乗り越えた跡も、全部ここに残っているよ。',
-    emotion: 'normal',
-    voisonaPresetId: 'default_deadpan',
-  },
+  { text: '記録、開いたよ。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
+  { text: '履歴展開。全部ある。', emotion: 'normal', voisonaPresetId: 'default_deadpan' },
+  { text: 'ちゃんと進んでるよ。', emotion: 'normal', voisonaPresetId: 'gentle_care' },
 ];
 
 export const AIRI_RANK_UP_LINES: readonly AiriVoiceLine[] = [
-  {
-    text: '見事。昇格、確認済み。めったに言わないけれど、ずっと見てきたから、今のは本当に嬉しい。',
-    emotion: 'happy',
-    voisonaPresetId: 'rare_praise',
-  },
-  {
-    text: '新しい階級、到達おめでとう。……言葉が足りないかもしれないけれど、あなたの努力は、全部本物だよ。',
-    emotion: 'happy',
-    voisonaPresetId: 'rare_praise',
-  },
+  { text: '昇格確認。見事。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '到達おめでとう。本物だ。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '……本当に、嬉しいよ。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
+  { text: '上の段へ。……誇らしい。', emotion: 'happy', voisonaPresetId: 'rare_praise' },
 ];
 
 // =============================================================================
 // 8. MODE 3 KIWAMI, MODE 4 FUDE DOJO & SPECIALIZED RESCUE FULL SENTENCES
+//    Expanded multi-line anti-repeat pools so AI.RI never parrots the same line!
 // =============================================================================
+export const AIRI_MODE3_PHASE_POOLS = {
+  reading: [
+    {
+      text: '極試験、開始。読みを見極めろ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「極試験、開始。」',
+    },
+    {
+      text: '警告！文ごと、読みを斬れ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「文ごと、斬れ。」',
+    },
+    {
+      text: '隣の字を見ろ。音が変わる。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「音が変わる。」',
+    },
+    {
+      text: '警告！熟語の顔、外すな。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「顔、外すな。」',
+    },
+    {
+      text: 'ごまかし禁止。……読め。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「読め。」',
+    },
+  ],
+  stroke: [
+    {
+      text: '書く番だ。全体の形を置け。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「形を、置け。」',
+    },
+    {
+      text: '下書きなし。……迷わず引け。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「迷わず、引け。」',
+    },
+    {
+      text: '重心、崩すな。一画目どうぞ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「重心、崩すな。」',
+    },
+    {
+      text: '筆致検査。確かな線で、書け。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「筆致検査。」',
+    },
+  ],
+  synthesis: [
+    {
+      text: '警告！最終検証。補助なし。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「最終検証。」',
+    },
+    {
+      text: '警告！完全無援護。閉じろ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「無援護。閉じろ。」',
+    },
+    {
+      text: '最後だ。芯の意味、掴め。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「芯を、掴め。」',
+    },
+    {
+      text: '警告！ヒントなし。……決めろ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「決めろ。」',
+    },
+  ],
+  readingLocked: [
+    {
+      text: '正解。確認済み。次を見ろ。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「確認済み。」',
+    },
+    {
+      text: '誤差なし。……悪くない。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「誤差なし。」',
+    },
+    {
+      text: '計算通り。次、油断するな。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「計算通り。」',
+    },
+    {
+      text: '読み、固定。次の一文へ。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「固定完了。」',
+    },
+  ],
+  readingWrong: [
+    {
+      text: '急ぎすぎだ。熟語を見ろ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「熟語を見ろ。」',
+    },
+    {
+      text: '違う。隣の字と、合わせろ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「音、ズレた。」',
+    },
+    {
+      text: '不正解。別の読みだ、戻せ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「別の読みだ。」',
+    },
+    {
+      text: '外れ。落ち着いて読み直せ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「読み直せ。」',
+    },
+  ],
+  synthesisWrong: [
+    {
+      text: '焦点修正。文脈から外れた。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「焦点修正。」',
+    },
+    {
+      text: '惜しい。まだ芯から遠い。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「芯から遠い。」',
+    },
+    {
+      text: '罠だ。響きに引かれるな。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「罠だ。」',
+    },
+    {
+      text: '外れ。文の末尾を見直せ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「文末、見直せ。」',
+    },
+  ],
+  sealed: [
+    {
+      text: '見事。極の封印、完了した。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
+      jpLead: '「封印、完了。」',
+    },
+    {
+      text: '封印成立。……誇らしいよ。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
+      jpLead: '「封印成立。」',
+    },
+    {
+      text: '極認定。……見惚れました。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
+      jpLead: '「極認定。」',
+    },
+    {
+      text: '消えないぞ。よく閉じた。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
+      jpLead: '「よく閉じた。」',
+    },
+  ],
+  missed: [
+    {
+      text: '惜しい。次で、必ず閉じろ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「次で、閉じろ。」',
+    },
+    {
+      text: '封印見送り。弱点、特定。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「封印見送り。」',
+    },
+    {
+      text: 'わずかに不足。また整えろ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「また、整えろ。」',
+    },
+    {
+      text: '未達成。悔しさ、忘れるな。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「忘れるな。」',
+    },
+  ],
+} as const satisfies Record<string, readonly AiriVoiceLine[]>;
+
 export const AIRI_MODE3_PHASE_LINES = {
-  reading: {
-    text: '極試験、開始。熟語の中の顔つきを見て、どの読みが合うか静かに見極めて。',
-    emotion: 'alert' as AiriVoiceEmotion,
-    voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
-  },
-  stroke: {
-    text: '今度は、書く番だよ。線を一本ずつ数えるより、全体の佇まいを、そのまま思い出して。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
-  },
-  synthesis: {
-    text: '最終検証。ヒントなし、ローマ字なし。あなたの記憶だけで、最後まで閉じよう。',
-    emotion: 'alert' as AiriVoiceEmotion,
-    voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
-  },
-  readingLocked: {
-    text: '正解。読みは、確認済み。次の文では、顔が変わるかもしれないから気をつけて。',
-    emotion: 'happy' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
-  },
-  readingWrong: {
-    text: '……今の、急ぎすぎですよ。言葉全体の意味と合わせて、もう一度選び直してください。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
-  },
-  synthesisWrong: {
-    text: '焦点を修正して。その選択は、文の空気と少しズレているよ。落ち着いて読み直そう。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
-  },
-  sealed: {
-    text: '見事。極の封印、完了。記録は私が守るから、もう迷わなくていい。……本当に、よくやった。',
-    emotion: 'happy' as AiriVoiceEmotion,
-    voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
-  },
-  missed: {
-    text: 'あと少しだった。悔しいけれど、どこが足りなかったか分かったなら、それでいい。次で、必ず閉じよう。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
-  },
+  reading: AIRI_MODE3_PHASE_POOLS.reading[0],
+  stroke: AIRI_MODE3_PHASE_POOLS.stroke[0],
+  synthesis: AIRI_MODE3_PHASE_POOLS.synthesis[0],
+  readingLocked: AIRI_MODE3_PHASE_POOLS.readingLocked[0],
+  readingWrong: AIRI_MODE3_PHASE_POOLS.readingWrong[0],
+  synthesisWrong: AIRI_MODE3_PHASE_POOLS.synthesisWrong[0],
+  sealed: AIRI_MODE3_PHASE_POOLS.sealed[0],
+  missed: AIRI_MODE3_PHASE_POOLS.missed[0],
 } as const;
+
+export const AIRI_FUDE_POOLS = {
+  drillStart: [
+    {
+      text: '反復開始。形、よく見て。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「形、よく見て。」',
+    },
+    {
+      text: '手で覚えろ。……どうぞ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「手で、覚えろ。」',
+    },
+    {
+      text: 'アイリ観測中。丁寧に書け。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「丁寧に、書け。」',
+    },
+    {
+      text: '練習帳、展開。重ねていけ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「重ねていけ。」',
+    },
+    {
+      text: 'まだ練習だ。力を抜いて。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'gentle_care' as BuiltinVoiSonaPresetId,
+      jpLead: '……力を抜いて。',
+    },
+    {
+      text: '筆順を刻め。……始めるよ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「筆順を、刻め。」',
+    },
+  ],
+  examStart: [
+    { text: '警告！墨流検定。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「墨流検定、開始。」' },
+    { text: '警告！記憶で書け。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「記憶で、書け。」' },
+    { text: '手は抜かない。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「手は抜かない。」' },
+    { text: '白紙勝負。引け。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「白紙勝負。」' },
+    { text: '警告！三振まで。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「三振まで。」' },
+    { text: '厳格採点。どうぞ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「厳格採点。」' },
+    { text: '警告！証明しろ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「証明しろ。」' },
+    { text: 'アイリ監督中。書け。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「書け。」' },
+  ],
+  examStartMeaning: [
+    { text: '警告！意味のみ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「意味のみ。」' },
+    { text: '意味だけだ。描け。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「意味だけ。描け。」' },
+    { text: 'お手本なし。組め。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「お手本なし。」' },
+    { text: '警告！迷わず書け。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「迷わず書け。」' },
+    { text: 'この字の顔、出せ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「字の顔、出せ。」' },
+    { text: '見せてみろ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「見せてみろ。」' },
+    { text: '意味から形へ。三振。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「意味から形へ。」' },
+  ],
+  examStartHiragana: [
+    { text: '警告！かなのみ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「かなのみ。」' },
+    { text: '音から書け。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「音から、書け。」' },
+    { text: '同音異字、注意。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「同音異字、注意。」' },
+    { text: '警告！案内ゼロ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「案内ゼロ。」' },
+    { text: 'その字か？引け。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「本当に、その字？」' },
+    { text: '音と形、証明しろ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「証明しろ。」' },
+    { text: '読みだけだ。開始。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「読みだけだ。」' },
+  ],
+  examStartReturning: [
+    {
+      text: '再検証だ。油断なら落とす。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「油断、禁物。」',
+    },
+    {
+      text: '警告！まだ覚えているか？',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「まだ、覚えてる？」',
+    },
+    {
+      text: '警告！墨を濃くしろ。再戦。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「墨、濃くしろ。」',
+    },
+    {
+      text: '崩すな。……もう一度、証明。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「もう一度、証明。」',
+    },
+  ],
+  backwards: [
+    {
+      text: '逆だ。左から右、上から下。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「逆だ。」',
+    },
+    {
+      text: '向きが反対。やり直しだ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「向き、反対。」',
+    },
+    {
+      text: '逆方向だ。素直に引けよ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「素直に、引け。」',
+    },
+    {
+      text: '逆走確認。始点を見ろよ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「始点を見ろ。」',
+    },
+    {
+      text: '向き、修正。もう一回だ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「向き、修正。」',
+    },
+  ],
+  wrongOrder: [
+    {
+      text: '順番が違う。前の画から。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「順番が違う。」',
+    },
+    {
+      text: '早い。骨組みの順を守れ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「順を守れ。」',
+    },
+    {
+      text: '筆順、ズレた。戻せ、次。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「筆順、戻せ。」',
+    },
+    {
+      text: 'その画はまだだ。次、確認。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「まだ、その画じゃない。」',
+    },
+    {
+      text: '近道禁止。正しい順で書け。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「正しい順で。」',
+    },
+  ],
+  examStrike: [
+    {
+      text: '警告！一打、外れた。立て直せ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「一打、外れた。」',
+    },
+    {
+      text: '警告！減点一。迷うな、戻せ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「減点一、戻せ。」',
+    },
+    {
+      text: '筆が乱れた。次で、斬り直せ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「次で、斬り直せ。」',
+    },
+    {
+      text: '警告！不整合。今の線は忘れろ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「不整合、忘れろ。」',
+    },
+    {
+      text: '外れだ。……視線を澄ませて、次。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '……視線、澄ませろ。',
+    },
+  ],
+  examLastStrike: [
+    {
+      text: '警告！残り一打。絶対に外すな。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「残り一打、外すな。」',
+    },
+    {
+      text: '警告！後がない。……決めろ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「後がない、決めろ。」',
+    },
+    {
+      text: '最後の一撃だ。真っ直ぐ、引け。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「真っ直ぐ、引け。」',
+    },
+    {
+      text: '警告！限界点。……迷い、捨てろ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「限界点、迷うな。」',
+    },
+  ],
+  examFail: [
+    {
+      text: '不合格。三回練習して、戻れ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「不合格。」',
+    },
+    {
+      text: '三振。……弱点、丸見えだ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「三振、弱点確認。」',
+    },
+    {
+      text: '届かず。反復で整え直せ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「整え直せ。」',
+    },
+    {
+      text: '見送り。次は三振ゼロで来い。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「次は、ゼロで来い。」',
+    },
+    {
+      text: '欠け目特定。再戦で、獲れ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「再戦で、獲れ。」',
+    },
+  ],
+  repComplete: [
+    {
+      text: '確認済み。次、もう一回。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「次、もう一回。」',
+    },
+    {
+      text: '良好。このまま、重ねろ。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「そのまま、重ねろ。」',
+    },
+    {
+      text: '誤差なし。次の薄い線へ。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「誤差なし。」',
+    },
+    {
+      text: 'よし、刻めた。もう一筆。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「もう一筆。」',
+    },
+    {
+      text: '迷い、減った。次も通せ。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「迷い、減った。」',
+    },
+  ],
+  drillComplete: [
+    {
+      text: '反復完了。このまま盲検へ。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「反復完了。」',
+    },
+    {
+      text: '回数達成。次は白紙で挑め。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「次は、白紙だ。」',
+    },
+    {
+      text: '整ったな。検定、試すか？',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「検定、試すか？」',
+    },
+    {
+      text: '完了。記憶が熱いうちに。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「熱いうちに。」',
+    },
+  ],
+  examPass: [
+    { text: '合格。次。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「合格。次。」' },
+    { text: '突破確認。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「突破確認。」' },
+    { text: '計算通りだ。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「計算通り。」' },
+    { text: '迷いゼロ。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「迷いゼロ。」' },
+    { text: '綺麗に引いたな。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「綺麗に引いた。」' },
+    { text: '本物だね。次。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「本物だね。」' },
+    { text: '通過。精度維持。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「通過。」' },
+  ],
+  examGraduate: [
+    { text: '墨流、合格。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「墨流、合格。」' },
+    { text: '見事。君の字だ。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「君の字だ。」' },
+    { text: '……光ったな。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '……光ったな。' },
+    { text: '見直したよ。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「見直したよ。」' },
+    { text: '覚醒確認。見事。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「墨流覚醒。」' },
+    { text: '……少し嬉しい。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '……少し嬉しい。' },
+    { text: '初合格。流石だ。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「初合格、承認。」' },
+  ],
+} as const satisfies Record<string, readonly AiriVoiceLine[]>;
 
 export const AIRI_FUDE_LINES = {
-  drillStart: {
-    text: '反復練習を始めるよ。形、よく見て。同じ線を重ねて、指先に覚えさせよう。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
-  },
-  examStart: {
-    text: '警告！白神アイリ、検定開始を宣言。ここからは、お手本なし、三振まで。集中力を最大まで上げて。',
-    emotion: 'alert' as AiriVoiceEmotion,
-    voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
-  },
-  backwards: {
-    text: '……逆ですよ。筆は、左から右、上から下へ流れます。開始の点、よく見てくださいね。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
-  },
-  wrongOrder: {
-    text: '順番が違います。急いで飛ばさず、今の画から丁寧に置いていこう。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
-  },
-  examStrike: {
-    text: '警告。一打、外れたよ。深呼吸して、次の一画に集中を戻して。',
-    emotion: 'alert' as AiriVoiceEmotion,
-    voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
-  },
-  examFail: {
-    text: '不合格。でも、問題ない。つまずいた場所が分かったなら、練習に戻って、三回だけ書き直そう。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
-  },
-  repComplete: {
-    text: '確認済み。いい流れだったよ。次は、もう少し薄い案内で、もう一回いこう。',
-    emotion: 'happy' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
-  },
-  drillComplete: {
-    text: '反復完了。指先が形を覚えているうちに、そのまま盲検に挑戦してもいいよ。',
-    emotion: 'happy' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
-  },
-  examPass: {
-    text: '正解。お手本なしで、よく書き切ったね。記憶が、ちゃんと手に宿っているよ。',
-    emotion: 'happy' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
-  },
-  examGraduate: {
-    text: '見事。墨流、合格。めったに言わないけれど、今の筆致、本当にきれいだった。少し、嬉しい。',
-    emotion: 'happy' as AiriVoiceEmotion,
-    voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
-  },
+  drillStart: AIRI_FUDE_POOLS.drillStart[0],
+  examStart: AIRI_FUDE_POOLS.examStart[0],
+  backwards: AIRI_FUDE_POOLS.backwards[0],
+  wrongOrder: AIRI_FUDE_POOLS.wrongOrder[0],
+  examStrike: AIRI_FUDE_POOLS.examStrike[0],
+  examFail: AIRI_FUDE_POOLS.examFail[0],
+  repComplete: AIRI_FUDE_POOLS.repComplete[0],
+  drillComplete: AIRI_FUDE_POOLS.drillComplete[0],
+  examPass: AIRI_FUDE_POOLS.examPass[0],
+  examGraduate: AIRI_FUDE_POOLS.examGraduate[0],
 } as const;
 
+export const AIRI_SPECIALIZED_POOLS = {
+  rescueMemory: [
+    {
+      text: '覚えてる？前の記憶、繋げ。',
+      emotion: 'whisper' as AiriVoiceEmotion,
+      voisonaPresetId: 'late_night_whisper' as BuiltinVoiSonaPresetId,
+      jpLead: '……覚えてる？',
+    },
+    {
+      text: '前の字だ。今度こそ、掴め。',
+      emotion: 'whisper' as AiriVoiceEmotion,
+      voisonaPresetId: 'late_night_whisper' as BuiltinVoiSonaPresetId,
+      jpLead: '……今度こそ、掴め。',
+    },
+    {
+      text: '再会だね。……離すなよ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '……離すな。',
+    },
+  ],
+  rescueLock: [
+    {
+      text: 'よく逃げる字。今度は逃がすな。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '……逃がすな。',
+    },
+    {
+      text: 'すり抜けた跡。今、縫い直せ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '……今、縫い直せ。',
+    },
+    {
+      text: '回収開始。場面ごと、刻め。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'default_deadpan' as BuiltinVoiSonaPresetId,
+      jpLead: '「回収開始。」',
+    },
+  ],
+  sprintStart: [
+    {
+      text: '照合開始。秒針が動いた。捉えろ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「照合開始。捉えろ。」',
+    },
+    {
+      text: '警告！時計稼働。……芯だけ見て。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「芯だけ、見抜け。」',
+    },
+    {
+      text: 'スプリント起動。本物だけ、抜け。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「本物だけ、抜け。」',
+    },
+    {
+      text: '警告！迷うな。形だけで、決めろ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「迷うな、決めろ。」',
+    },
+  ],
+  wrongTile: [
+    {
+      text: '焦点修正。別人だ、すぐ戻せ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「別人だ、戻せ。」',
+    },
+    {
+      text: '違う。一画の差、見落とすな。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「一画の差、見て。」',
+    },
+    {
+      text: '外れだ。……ぶれるな、次を見ろ。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '……ぶれるな、次。',
+    },
+  ],
+  repairedClean: [
+    {
+      text: '記録更新。一撃だ、悪くない。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
+      jpLead: '「記録更新。一撃。」',
+    },
+    {
+      text: '回収成功。……迷いゼロ、見事。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
+      jpLead: '「迷いゼロ、見事。」',
+    },
+    {
+      text: '仕留めたな。そのまま、次へ行け。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
+      jpLead: '「そのまま、次へ。」',
+    },
+  ],
+  repairedSoft: [
+    {
+      text: '回収完了。……立て直した、次。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「立て直した、次。」',
+    },
+    {
+      text: '確保済み。遅れていない、進め。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「遅れていない、進め。」',
+    },
+    {
+      text: '上書き完了。次は、初手で抜け。',
+      emotion: 'happy' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId,
+      jpLead: '「次は、初手で抜け。」',
+    },
+  ],
+  keptInRescue: [
+    {
+      text: '逃がした。記録保管。次で獲れ。',
+      emotion: 'alert' as AiriVoiceEmotion,
+      voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
+      jpLead: '「次で、獲れ。」',
+    },
+    {
+      text: '未回収。……逃げ切らせはしない。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'deadpan_tease' as BuiltinVoiSonaPresetId,
+      jpLead: '「逃がさない。」',
+    },
+    {
+      text: '回収枠に残した。次は、確実に。',
+      emotion: 'normal' as AiriVoiceEmotion,
+      voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
+      jpLead: '「次は、確実に。」',
+    },
+  ],
+} as const satisfies Record<string, readonly AiriVoiceLine[]>;
+
 export const AIRI_SPECIALIZED_LINES = {
-  rescueMemory: {
-    text: '白神アイリ。覚えてる？これ、前の記録と繋がっているよ。今度こそ、言葉と一緒に離さないで。',
-    emotion: 'whisper' as AiriVoiceEmotion,
-    voisonaPresetId: 'late_night_whisper' as BuiltinVoiSonaPresetId,
-  },
-  rescueLock: {
-    text: 'よく逃げる漢字だね。……大丈夫、私が隣にいるから、今度は逃さない。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'gentle_care' as BuiltinVoiSonaPresetId,
-  },
-  sprintStart: {
-    text: '照合開始。制限時間は、もう動き出している。焦らず、でも迷わずに、形を捉えて。',
-    emotion: 'alert' as AiriVoiceEmotion,
-    voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId,
-  },
-  wrongTile: {
-    text: '焦点修正。そっちの漢字は、別の顔だよ。読みと形、もう一度確かめて。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
-  },
-  repairedClean: {
-    text: '記録更新。綺麗に立て直したね。あのとき外した跡、もう薄れてきているよ。',
-    emotion: 'happy' as AiriVoiceEmotion,
-    voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId,
-  },
-  repairedSoft: {
-    text: '……よかった。修正できたね。無理はしないで、そのまま一つずつ取り戻していこう。',
-    emotion: 'happy' as AiriVoiceEmotion,
-    voisonaPresetId: 'gentle_care' as BuiltinVoiSonaPresetId,
-  },
-  keptInRescue: {
-    text: '不正解。問題ない。まだ私の記録に、置いてあるよ。次で、きっと合う。',
-    emotion: 'normal' as AiriVoiceEmotion,
-    voisonaPresetId: 'calm_miss' as BuiltinVoiSonaPresetId,
-  },
+  rescueMemory: AIRI_SPECIALIZED_POOLS.rescueMemory[0],
+  rescueLock: AIRI_SPECIALIZED_POOLS.rescueLock[0],
+  sprintStart: AIRI_SPECIALIZED_POOLS.sprintStart[0],
+  wrongTile: AIRI_SPECIALIZED_POOLS.wrongTile[0],
+  repairedClean: AIRI_SPECIALIZED_POOLS.repairedClean[0],
+  repairedSoft: AIRI_SPECIALIZED_POOLS.repairedSoft[0],
+  keptInRescue: AIRI_SPECIALIZED_POOLS.keptInRescue[0],
 } as const;
+
+// =============================================================================
+// 9. NONSTOP BLITZ / HARD TIMED SPRINT — Fierce, Blade-Sharp & Short!
+//    Designed specifically for relentless high-speed sprints so AI.RI never
+//    talks over the timer while keeping her sharp kuudere edge alive.
+// =============================================================================
+export const AIRI_BLITZ_SPRINT_POOLS = {
+  start: [
+    { text: '撃て。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「撃て。」' },
+    { text: '警告！抜け。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「抜け。」' },
+    { text: '斬れ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「斬れ。」' },
+    { text: '迷うな。今。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「迷うな。」' },
+    { text: '警告！止まるな。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「止まるな。」' },
+    { text: '遅れるな。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「遅れるな。」' },
+    { text: '視線、研げ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「視線、研げ。」' },
+    { text: '一撃で決めろ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「一撃で。」' },
+    { text: '逃げ道なし。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「逃げ道なし。」' },
+    { text: '甘え禁止。開始。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「甘え禁止。」' },
+  ],
+  wrong: [
+    { text: '外れ。次。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「外れ。次。」' },
+    { text: '甘い。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「甘い。」' },
+    { text: '警告！偽物だ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「偽物だ。」' },
+    { text: '違う。戻せ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「戻せ。」' },
+    { text: 'ぶれるな。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「ぶれるな。」' },
+    { text: '浅い。見直せ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「浅い。」' },
+    { text: '遅い、外れ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「遅い、外れ。」' },
+    { text: '警告！見落とすな。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「見落とすな。」' },
+  ],
+  clean: [
+    { text: '一撃。見事。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「一撃。見事。」' },
+    { text: '鋭いな。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「鋭いな。」' },
+    { text: '完璧。次。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「完璧。次。」' },
+    { text: '仕留めたな。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「仕留めたな。」' },
+    { text: '誤差ゼロ。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「誤差ゼロ。」' },
+    { text: '……悪くない。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '……悪くない。' },
+    { text: '息、切るな。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「息、切るな。」' },
+    { text: 'そのまま駆けろ。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'rare_praise' as BuiltinVoiSonaPresetId, jpLead: '「駆け抜けろ。」' },
+  ],
+  soft: [
+    { text: '確保。次。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「確保。次。」' },
+    { text: '立て直したな。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「立て直した。」' },
+    { text: '押し切れ。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「押し切れ。」' },
+    { text: 'まだ遅くない。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「まだ遅くない。」' },
+    { text: '修正済み。前へ。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「修正済み。」' },
+    { text: '次は初手で抜け。', emotion: 'happy' as AiriVoiceEmotion, voisonaPresetId: 'calm_correct' as BuiltinVoiSonaPresetId, jpLead: '「初手で抜け。」' },
+  ],
+  fail: [
+    { text: '警告！逃がした。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「逃がした。」' },
+    { text: '次で獲れ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「次で獲れ。」' },
+    { text: '次は許さない。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「次は許さない。」' },
+    { text: '時間切れ。覚えろ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「覚えろ。」' },
+    { text: '警告！奪い返せ。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「奪い返せ。」' },
+    { text: '終わらせない。次。', emotion: 'alert' as AiriVoiceEmotion, voisonaPresetId: 'crucible_alert' as BuiltinVoiSonaPresetId, jpLead: '「終わらせない。」' },
+  ],
+} as const satisfies Record<string, readonly AiriVoiceLine[]>;
 
 /**
  * Returns every static Japanese voice line in this bank so `scripts/bakeVoiSonaUi.ts`
@@ -841,10 +1179,19 @@ export function getAllAiriLivingBakeItems(): AiriVoiceLine[] {
     ...AIRI_CODEX_BOOKMARK_LINES,
     ...AIRI_HISTORY_OPEN_LINES,
     ...AIRI_RANK_UP_LINES,
-    ...Object.values(AIRI_MODE3_PHASE_LINES),
-    ...Object.values(AIRI_FUDE_LINES),
-    ...Object.values(AIRI_SPECIALIZED_LINES),
   ];
+  for (const lines of Object.values(AIRI_MODE3_PHASE_POOLS)) {
+    all.push(...lines);
+  }
+  for (const lines of Object.values(AIRI_FUDE_POOLS)) {
+    all.push(...lines);
+  }
+  for (const lines of Object.values(AIRI_SPECIALIZED_POOLS)) {
+    all.push(...lines);
+  }
+  for (const lines of Object.values(AIRI_BLITZ_SPRINT_POOLS)) {
+    all.push(...lines);
+  }
   for (const lines of Object.values(AIRI_OUTFIT_VOICE_LINES)) {
     all.push(...lines);
   }

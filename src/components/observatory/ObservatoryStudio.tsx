@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Award,
   BarChart3,
+  Bug,
   Calendar,
   Database,
   Shield,
@@ -65,6 +66,7 @@ interface ObservatoryStudioProps {
   onUpdateSave: (updater: (prev: PlayerSaveData) => PlayerSaveData) => void;
   onLaunchTarget: (target: ActiveLaunchTarget) => void;
   onOpenVault: () => void;
+  onOpenFeedback?: () => void;
   onClose: () => void;
 }
 
@@ -76,6 +78,7 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
   onUpdateSave,
   onLaunchTarget,
   onOpenVault,
+  onOpenFeedback,
   onClose,
 }) => {
   const [mainTab, setMainTab] = useState<ObservatoryMainTab>(initialTab);
@@ -175,6 +178,16 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenFeedback && (
+              <button
+                type="button"
+                data-testid="obs-open-feedback-btn"
+                onClick={onOpenFeedback}
+                className="obs-pill-tab !text-xs"
+              >
+                <Bug className="w-3.5 h-3.5 text-[#38bdf8]" /> Feedback
+              </button>
+            )}
             <button
               type="button"
               data-testid="obs-open-vault-btn"

@@ -34,7 +34,11 @@ import {
   DEFAULT_ROLLOVER_HOUR,
   getLocalTzOffsetMin,
 } from './hlcClock';
-import { isDeprecatedLegacyArena, resolveActiveKanjiStability } from './learningLedger';
+import {
+  classifyLedgerEventCommissionSlots,
+  isDeprecatedLegacyArena,
+  resolveActiveKanjiStability,
+} from './learningLedger';
 import { getTopGrammarWeaknesses, modelText, recommend } from './livingJapanese';
 import { getStrugglingKanji } from './scheduler';
 
@@ -238,6 +242,7 @@ export function evaluateDailyRituals(
   );
 
   // Measure live daily progress across the 4 complementary active-studio slots
+  // using ONE authoritative ledger-backed classifier shared with ingestLedgerEvent.
   let dueProgress = 0;
   let remedyProgress = 0;
   let outputProgress = 0;
@@ -245,42 +250,19 @@ export function evaluateDailyRituals(
 
   if (todayEvents.length > 0) {
     for (const ev of todayEvents) {
-      if (ev.tier === 'E0_EXPOSURE') continue;
-      if (
-        ev.arena === 'mode1_forge' ||
-        ev.arena === 'mode1_golden_recall' ||
-        ev.arena === 'field_archive' ||
-        ev.tier === 'E4_DELAYED_RECALL'
-      ) {
-        dueProgress += 1;
-      }
-      if (
-        ev.arena === 'mode4_fude' ||
-        ev.arena === 'specialized_rescue' ||
-        ev.arena === 'living_grammar' ||
-        ev.outcome === 'recovered'
-      ) {
-        remedyProgress += 1;
-      }
-      if (
-        ev.arena === 'living_route' ||
-        ev.arena === 'living_vocab' ||
-        ev.arena === 'mode1_golden_recall' ||
-        ev.arena === 'mode3_kiwami' ||
-        ev.arena === 'new_sekai' ||
-        ev.modality === 'kumi_tiles' ||
-        ev.modality === 'typed_kana' ||
-        ev.modality === 'typed_kanji_jp' ||
-        ev.modality === 'free_response'
-      ) {
-        outputProgress += 1;
-      }
-      if (ev.arena === 'living_immersion' || ev.arena === 'field_archive') {
-        immersionProgress += 1;
-      }
+      const slot = classifyLedgerEventCommissionSlots(ev);
+      dueProgress += slot.due;
+      remedyProgress += slot.remedy;
+      outputProgress += slot.output;
+      immersionProgress += slot.immersion;
     }
+  } else if (todayRollup?.commissionCounts) {
+    dueProgress = todayRollup.commissionCounts.due;
+    remedyProgress = todayRollup.commissionCounts.remedy;
+    outputProgress = todayRollup.commissionCounts.output;
+    immersionProgress = todayRollup.commissionCounts.immersion;
   } else if (todayRollup) {
-    // Pure rollup fallback when raw IDB event list is not yet hydrated in sync UI renders
+    // Legacy pre-update rollup fallback when neither raw events nor commissionCounts exist yet
     dueProgress =
       todayRollup.facetCleanCounts.retention +
       todayRollup.facetCleanCounts.reading +

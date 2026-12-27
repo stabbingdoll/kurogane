@@ -53,8 +53,10 @@ import {
   saveFudeDojoPrefs,
 } from '../engine/fudeDojoEngine';
 import {
-  AIRI_FUDE_LINES,
+  AIRI_FUDE_POOLS,
   type AiriVoiceLine,
+  getAiriVoiceLineLead,
+  pickFreshAiriVoiceLine,
 } from '../engine/airiLivingVoices';
 import { StrokeStrictness } from '../engine/kanjiStrokeEngine';
 import { playAuraUnlockSound, playSound } from '../engine/soundEngine';
@@ -222,6 +224,7 @@ export function FudeDojoArena({
   const activeOutfit = airiMemory?.preferredOutfit ?? localOutfit;
   const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket | null>(null);
   const [airiNonce, setAiriNonce] = useState<number>(0);
+  const [airiVoiceMeta, setAiriVoiceMeta] = useState<{ text: string; presetId: string } | null>(null);
 
   const cardTuning = useMemo(() => loadAura2CardTuning(), []);
 
@@ -229,6 +232,14 @@ export function FudeDojoArena({
     (packet: AiriSpeechPacket, opts?: { skipVoice?: boolean; voiceLine?: AiriVoiceLine }) => {
       setAiriSpeech(packet);
       setAiriNonce((n) => n + 1);
+      if (opts?.voiceLine) {
+        setAiriVoiceMeta({
+          text: opts.voiceLine.text,
+          presetId: opts.voiceLine.voisonaPresetId,
+        });
+      } else {
+        setAiriVoiceMeta(null);
+      }
       if (!opts?.skipVoice) {
         if (opts?.voiceLine) {
           speakAiriVoice(opts.voiceLine.text, {
@@ -334,31 +345,42 @@ export function FudeDojoArena({
         promptT === 'hiragana'
           ? 'Hiragana reading only'
           : 'English meaning only';
+      const examPool =
+        passedBefore > 0 && index % 2 === 1
+          ? AIRI_FUDE_POOLS.examStartReturning
+          : promptT === 'hiragana'
+            ? [...AIRI_FUDE_POOLS.examStartHiragana, ...AIRI_FUDE_POOLS.examStart]
+            : [...AIRI_FUDE_POOLS.examStartMeaning, ...AIRI_FUDE_POOLS.examStart];
+      const openLine = pickFreshAiriVoiceLine(
+        passedBefore > 0 && index % 2 === 1 ? 'fude_exam_ret' : `fude_exam_${promptT}`,
+        examPool
+      );
       pushAiri({
         mood: 'crucible_stance',
         archetype: 'origami',
         tag: `Blind Exam · ${cueLabel}`,
         contextClass: 'steady_climb',
-        jpLead: '「墨流検定、開始。」',
+        jpLead: getAiriVoiceLineLead(openLine),
         enBody: `No blueprint, no Play Order, ${EXAM_STRIKE_LIMIT} brush strikes max. Write the kanji from ${cueLabel.toLowerCase()}. ${
           passedBefore > 0
             ? `Already graduated ${passedBefore} time${passedBefore === 1 ? '' : 's'}. Clean execution advances Sumi.`
             : 'Pass this blind test to graduate this kanji and awaken Sumi Aura.'
         }`,
-      }, { voiceLine: AIRI_FUDE_LINES.examStart });
+      }, { voiceLine: openLine });
     } else {
       const reps = p?.writingDrillReps ?? 0;
       const graduated = isKanjiWritingGraduated(p);
+      const drillLine = pickFreshAiriVoiceLine('fude_drill_start', AIRI_FUDE_POOLS.drillStart);
       pushAiri({
         mood: reps === 0 ? 'explain_holo' : 'idle_deadpan',
         archetype: 'mashiro',
         tag: `Drill ${config.repsPerKanji}× · ${currentKanji.strokes} strokes`,
         contextClass: 'steady_climb',
-        jpLead: reps === 0 ? '……形、よく見て。' : '……反復するよ。',
+        jpLead: getAiriVoiceLineLead(drillLine),
         enBody: graduated
           ? `Maintenance drill on 「${currentKanji.char}」 (${currentKanji.meaning}). Keep your hand steady across ${config.repsPerKanji} rep${config.repsPerKanji === 1 ? '' : 's'}.`
           : `Repeat 「${currentKanji.char}」 (${currentKanji.meaning}) ${config.repsPerKanji} time${config.repsPerKanji === 1 ? '' : 's'} to burn its stroke order into memory. Practice builds readiness; Sumi Aura awakens in the Blind Exam.`,
-      }, { voiceLine: AIRI_FUDE_LINES.drillStart });
+      }, { voiceLine: drillLine });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, index, currentKanji?.char, activeDojoMode]);
@@ -451,56 +473,63 @@ export function FudeDojoArena({
               detailNote: `Blind exam (${examPromptType}) failed at 3 strikes`,
             },
           ]);
+          const failLine = pickFreshAiriVoiceLine('fude_exam_fail', AIRI_FUDE_POOLS.examFail);
           pushAiri({
             mood: 'quiet_sigh',
             archetype: 'kanade',
             tag: 'Exam Failed · 0 ♥',
             contextClass: 'steady_climb',
-            jpLead: '「不合格。」',
+            jpLead: getAiriVoiceLineLead(failLine),
             enBody: `Three strikes reached on 「${currentKanji.char}」 (${currentKanji.meaning}). Your hand hesitated on stroke #${ev.strokeIndex + 1}. Send it back to Drill Practice for 3 reps, then re-test blind.`,
-          }, { voiceLine: AIRI_FUDE_LINES.examFail });
+          }, { voiceLine: failLine });
           return;
         }
 
         const left = EXAM_STRIKE_LIMIT - nextStrikes;
+        const strikeLine =
+          left === 1
+            ? pickFreshAiriVoiceLine('fude_exam_last_strike', AIRI_FUDE_POOLS.examLastStrike)
+            : pickFreshAiriVoiceLine('fude_exam_strike', AIRI_FUDE_POOLS.examStrike);
         pushAiri({
           mood: 'tactical_alert',
           archetype: 'origami',
           tag: `Strike ${nextStrikes}/${EXAM_STRIKE_LIMIT} · ${left} ♥ left`,
           contextClass: 'steady_climb',
-          jpLead: ev.status === 'backwards' ? '……逆です。' : '順番が違います。',
+          jpLead: getAiriVoiceLineLead(strikeLine),
           enBody:
             ev.status === 'backwards'
               ? `Stroke #${ev.strokeIndex + 1} went backwards. ${left} strike${left === 1 ? '' : 's'} remaining. Steady your hand.`
               : typeof ev.matchedLaterStrokeNum === 'number'
                 ? `That was stroke #${ev.matchedLaterStrokeNum}, out of sequence. Draw stroke #${ev.strokeIndex + 1} first. ${left} strike${left === 1 ? '' : 's'} left.`
                 : `Stroke #${ev.strokeIndex + 1} missed. ${left} strike${left === 1 ? '' : 's'} left before failure.`,
-        }, { voiceLine: AIRI_FUDE_LINES.examStrike });
+        }, { voiceLine: strikeLine });
         return;
       }
 
       // Practice Drill gentle stroke coaching
       if (ev.status === 'backwards') {
+        const backLine = pickFreshAiriVoiceLine('fude_backwards', AIRI_FUDE_POOLS.backwards);
         pushAiri({
           mood: 'deadpan_tease',
           archetype: 'tsukiko',
           tag: 'Direction Check',
           contextClass: 'steady_climb',
-          jpLead: '……逆です。',
+          jpLead: getAiriVoiceLineLead(backLine),
           enBody: `Stroke #${ev.strokeIndex + 1} ran backwards. Japanese brush flow pulls left to right and top to bottom. Follow the start dot.`,
-        }, { voiceLine: AIRI_FUDE_LINES.backwards });
+        }, { voiceLine: backLine });
       } else if (ev.status === 'wrong_order') {
+        const orderLine = pickFreshAiriVoiceLine('fude_wrong_order', AIRI_FUDE_POOLS.wrongOrder);
         pushAiri({
           mood: 'tactical_alert',
           archetype: 'origami',
           tag: 'Order Check',
           contextClass: 'steady_climb',
-          jpLead: '順番が違います。',
+          jpLead: getAiriVoiceLineLead(orderLine),
           enBody:
             typeof ev.matchedLaterStrokeNum === 'number'
               ? `You drew stroke #${ev.matchedLaterStrokeNum} early. Lock stroke #${ev.strokeIndex + 1} first so repetition encodes true order.`
               : `Out of order. Draw stroke #${ev.strokeIndex + 1} first.`,
-        }, { voiceLine: AIRI_FUDE_LINES.wrongOrder });
+        }, { voiceLine: orderLine });
       }
     },
     [
@@ -576,17 +605,20 @@ export function FudeDojoArena({
           },
         ]);
 
+        const passLine = isFirstGrad
+          ? pickFreshAiriVoiceLine('fude_exam_graduate', AIRI_FUDE_POOLS.examGraduate)
+          : pickFreshAiriVoiceLine('fude_exam_pass', AIRI_FUDE_POOLS.examPass);
         pushAiri({
           mood: summary.mistakes === 0 && nextCombo >= 3 ? 'reluctant_praise' : 'quiet_approve',
           archetype: 'origami',
           tag: isFirstGrad ? 'Graduated · Sumi Awakened' : `Blind Pass · ${summary.avgAccuracy}%`,
           contextClass: 'steady_climb',
-          jpLead: isFirstGrad ? '「墨流、合格。」' : '「確認済み。」',
+          jpLead: getAiriVoiceLineLead(passLine),
           enBody: isFirstGrad
             ? `Graduated 「${currentKanji.char}」 (${currentKanji.meaning}) totally blind from ${examPromptType === 'hiragana' ? 'hiragana' : 'meaning'} at ${summary.avgAccuracy}%. Sumi Aura is now awake on this kanji.`
             : `Passed blind ${examPromptType === 'hiragana' ? 'hiragana' : 'meaning'} exam on 「${currentKanji.char}」 at ${summary.avgAccuracy}%${summary.mistakes === 0 ? ' with zero strikes' : ''}. Your memory held without crutches.`,
           earnedSmile: summary.mistakes === 0 && nextCombo >= 3,
-        }, { voiceLine: isFirstGrad ? AIRI_FUDE_LINES.examGraduate : AIRI_FUDE_LINES.examPass });
+        }, { voiceLine: passLine });
         return;
       }
 
@@ -645,16 +677,19 @@ export function FudeDojoArena({
         ]);
       }
 
+      const repLine = finishedAllReps
+        ? pickFreshAiriVoiceLine('fude_drill_complete', AIRI_FUDE_POOLS.drillComplete)
+        : pickFreshAiriVoiceLine('fude_rep_complete', AIRI_FUDE_POOLS.repComplete);
       pushAiri({
         mood: 'quiet_approve',
         archetype: 'mashiro',
         tag: `Rep ${nextStamps.length}/${config.repsPerKanji} · ${summary.avgAccuracy}%`,
         contextClass: 'steady_climb',
-        jpLead: finishedAllReps ? '……反復完了。' : '……次、もう一回。',
+        jpLead: getAiriVoiceLineLead(repLine),
         enBody: finishedAllReps
           ? `Completed ${nextStamps.length} drill rep${nextStamps.length === 1 ? '' : 's'} on 「${currentKanji.char}」. Challenge the Blind Exam now while the muscle memory is fresh, or advance to the next kanji.`
           : `Rep ${nextStamps.length} of ${config.repsPerKanji} locked at ${summary.avgAccuracy}%. Tap Next Rep to write 「${currentKanji.char}」 again with lighter guides.`,
-      }, { voiceLine: finishedAllReps ? AIRI_FUDE_LINES.drillComplete : AIRI_FUDE_LINES.repComplete });
+      }, { voiceLine: repLine });
     },
     [
       activeStrictness,
@@ -1393,9 +1428,18 @@ export function FudeDojoArena({
               {combo} Clean
             </span>
           )}
-          <span className="px-2.5 py-1 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/30 text-[#7dd3fc]">
-            {results.length} completed
-          </span>
+          {(() => {
+            const completedCount = results.filter((r) => !r.skipped).length;
+            const skippedCount = results.length - completedCount;
+            return (
+              <span
+                data-testid="fude-dojo-progress-pill"
+                className="px-2.5 py-1 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/30 text-[#7dd3fc]"
+              >
+                {completedCount} completed{skippedCount > 0 ? ` · ${skippedCount} skipped` : ''}
+              </span>
+            );
+          })()}
           {(results.length > 0 || (!isBlindExam && config.endless)) && (
             <button
               type="button"
@@ -1901,6 +1945,8 @@ export function FudeDojoArena({
             }}
             speech={airiSpeech}
             reactionNonce={airiNonce}
+            repeatSpeechJp={airiVoiceMeta?.text}
+            repeatSpeechPresetId={airiVoiceMeta?.presetId}
             knowledgeBadge={
               isBlindExam
                 ? `墨流検定 · ${examPromptType === 'hiragana' ? 'かな' : '意味'}`

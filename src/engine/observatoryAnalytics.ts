@@ -233,8 +233,18 @@ export interface ObservatoryFullSnapshot {
       wilson: WilsonInterval;
       chanceBaselinePct: number;
     }>;
-    paceVsAccuracy: Array<{ label: string; charsPerMin: number; accuracyPct: number; channel: string }>;
-    iPlusOneCurve: Array<{ unknownBand: string; accuracyPct: number; count: number; lookupsPer100: number }>;
+    paceVsAccuracy: Array<{ label: string; charsPerMin: number; accuracyPct: number; channel: string; assisted: boolean }>;
+    unmeasuredPaceReadsCount: number;
+    iPlusOneCurve: Array<{
+      unknownBand: string;
+      accuracyPct: number | null;
+      count: number;
+      lookupsPer100: number | null;
+      lookupSampleCount: number;
+    }>;
+    unmeasuredDensityCount: number;
+    totalMeasuredLookups: number;
+    lookupSampleCount: number;
     unaidedVsAssisted: { unaided: number; assisted: number; totalRead: number };
     f5Subskills: { unlocked: boolean; subskills: Array<{ name: string; wilson: WilsonInterval }>; note: string };
     f6Endurance: { unlocked: boolean; longPassagesCount: number; note: string };
@@ -935,30 +945,56 @@ export function buildObservatoryFullSnapshot(
 
   const paceVsAccuracy: ObservatoryFullSnapshot['studioF']['paceVsAccuracy'] = [];
   const iPlusBuckets = [
-    { band: '0-10% unk', pass: 0, total: 0, lookups: 0 },
-    { band: '10-25% unk', pass: 0, total: 0, lookups: 0 },
-    { band: '25%+ unk', pass: 0, total: 0, lookups: 0 },
+    { band: '0-10% unk', pass: 0, total: 0, lookupsSum: 0, lookupSamples: 0 },
+    { band: '10-25% unk', pass: 0, total: 0, lookupsSum: 0, lookupSamples: 0 },
+    { band: '25%+ unk', pass: 0, total: 0, lookupsSum: 0, lookupSamples: 0 },
   ];
   const subskillAcc = new Map<string, { pass: number; total: number }>();
   let longPassagesCount = 0;
+  let unmeasuredPaceReadsCount = 0;
+  let unmeasuredDensityCount = 0;
+  let totalMeasuredLookups = 0;
+  let lookupSampleCount = 0;
 
   for (const ev of activeEvents) {
     const rd = ev.readingDiagnostics;
-    if (!rd) continue;
-    if (rd.readingActiveMs > 1000 && rd.jpCharCount > 0) {
+    if (!rd) {
+      if (ev.arena === 'living_immersion' && ev.tier !== 'E0_EXPOSURE') {
+        unmeasuredPaceReadsCount += 1;
+        unmeasuredDensityCount += 1;
+      }
+      continue;
+    }
+    if (rd.readingActiveMs >= 500 && rd.jpCharCount > 0) {
       const cpm = Math.round((rd.jpCharCount / rd.readingActiveMs) * 60_000);
       paceVsAccuracy.push({
-        label: ev.primaryUri.slice(-10),
-        charsPerMin: Math.min(900, cpm),
+        label: ev.primaryUri.replace(/^living:immersion:/, '').slice(0, 14),
+        charsPerMin: Math.min(1200, cpm),
         accuracyPct: ev.outcome === 'clean' ? 100 : ev.outcome === 'assisted' ? 60 : 0,
         channel: rd.channel ?? 'news',
+        assisted: ev.outcome === 'assisted',
       });
+    } else if (ev.arena === 'living_immersion') {
+      unmeasuredPaceReadsCount += 1;
     }
-    const unk = typeof rd.knownKanjiRatioAtRead === 'number' ? 1 - rd.knownKanjiRatioAtRead : 0.15;
-    const bi = unk < 0.1 ? 0 : unk < 0.25 ? 1 : 2;
-    iPlusBuckets[bi].total += 1;
-    if (ev.outcome === 'clean') iPlusBuckets[bi].pass += 1;
-    iPlusBuckets[bi].lookups += rd.jpCharCount > 0 ? ((rd.tapLookupCount ?? 0) / rd.jpCharCount) * 100 : 0;
+
+    if (typeof rd.tapLookupCount === 'number' && Number.isFinite(rd.tapLookupCount)) {
+      totalMeasuredLookups += Math.max(0, Math.floor(rd.tapLookupCount));
+      lookupSampleCount += 1;
+    }
+
+    if (typeof rd.knownKanjiRatioAtRead === 'number' && Number.isFinite(rd.knownKanjiRatioAtRead)) {
+      const unk = Math.max(0, Math.min(1, 1 - rd.knownKanjiRatioAtRead));
+      const bi = unk < 0.1 ? 0 : unk < 0.25 ? 1 : 2;
+      iPlusBuckets[bi].total += 1;
+      if (ev.outcome === 'clean') iPlusBuckets[bi].pass += 1;
+      if (typeof rd.tapLookupCount === 'number' && Number.isFinite(rd.tapLookupCount) && rd.jpCharCount > 0) {
+        iPlusBuckets[bi].lookupsSum += (Math.max(0, rd.tapLookupCount) / rd.jpCharCount) * 100;
+        iPlusBuckets[bi].lookupSamples += 1;
+      }
+    } else if (ev.arena === 'living_immersion') {
+      unmeasuredDensityCount += 1;
+    }
 
     if (rd.comprehensionSubskill && (ev.choiceSpace?.k ?? 3) >= 4) {
       const rec = subskillAcc.get(rd.comprehensionSubskill) ?? { pass: 0, total: 0 };
@@ -1375,12 +1411,17 @@ export function buildObservatoryFullSnapshot(
     studioF: {
       byChannel,
       paceVsAccuracy: paceVsAccuracy.slice(-30),
+      unmeasuredPaceReadsCount,
       iPlusOneCurve: iPlusBuckets.map((b) => ({
         unknownBand: b.band,
-        accuracyPct: b.total > 0 ? Math.round((b.pass / b.total) * 100) : 0,
+        accuracyPct: b.total > 0 ? Math.round((b.pass / b.total) * 100) : null,
         count: b.total,
-        lookupsPer100: b.total > 0 ? Number((b.lookups / b.total).toFixed(1)) : 0,
+        lookupsPer100: b.lookupSamples > 0 ? Number((b.lookupsSum / b.lookupSamples).toFixed(1)) : null,
+        lookupSampleCount: b.lookupSamples,
       })),
+      unmeasuredDensityCount,
+      totalMeasuredLookups,
+      lookupSampleCount,
       unaidedVsAssisted: { unaided: immUnaided, assisted: immAssisted, totalRead: immUnaided + immAssisted },
       f5Subskills: {
         unlocked: subskillAcc.size > 0,

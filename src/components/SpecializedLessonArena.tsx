@@ -18,8 +18,11 @@ import { ALL_KANJI } from '../data/kanjiCatalog';
 import { getUnifiedReadings } from '../data/sentenceEngine';
 import { type AiriSpeechPacket } from '../engine/airiFormula';
 import {
-  AIRI_SPECIALIZED_LINES,
+  AIRI_BLITZ_SPRINT_POOLS,
+  AIRI_SPECIALIZED_POOLS,
   type AiriVoiceLine,
+  getAiriVoiceLineLead,
+  pickFreshAiriVoiceLine,
 } from '../engine/airiLivingVoices';
 import {
   getAiriMoodVoiceEmotion,
@@ -150,17 +153,23 @@ export function SpecializedLessonArena({
   const activeOutfit = airiMemory?.preferredOutfit ?? localOutfit;
   const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket | null>(null);
   const [airiNonce, setAiriNonce] = useState(0);
+  const [airiVoiceMeta, setAiriVoiceMeta] = useState<{ text: string; presetId: string } | null>(null);
 
   const pushAiri = useCallback((packet: AiriSpeechPacket, voiceLine?: AiriVoiceLine) => {
     setAiriSpeech(packet);
     setAiriNonce((n) => n + 1);
     if (voiceLine) {
+      setAiriVoiceMeta({
+        text: voiceLine.text,
+        presetId: voiceLine.voisonaPresetId,
+      });
       speakAiriVoice(voiceLine.text, {
         emotion: voiceLine.emotion,
         voisonaPresetId: voiceLine.voisonaPresetId,
       });
       return;
     }
+    setAiriVoiceMeta(null);
     const cleanLead = sanitizeJpLeadForSpeech(packet.jpLead);
     if (cleanLead) {
       speakAiriVoice(cleanLead, {
@@ -280,12 +289,15 @@ export function SpecializedLessonArena({
             ? 'Shiori'
             : 'Hina'
         : null;
+      const rescueLine = castMatch
+        ? pickFreshAiriVoiceLine('spec_rescue_mem', AIRI_SPECIALIZED_POOLS.rescueMemory)
+        : pickFreshAiriVoiceLine('spec_rescue_lock', AIRI_SPECIALIZED_POOLS.rescueLock);
       pushAiri({
         mood: castMatch ? 'shared_memory' : 'solemn_vow',
         archetype: castMatch ? 'rei' : 'kanade',
         tag: `Rescue Lock-In · ${posInfo.tags.join(' / ')}`,
         contextClass: castMatch ? 'mode2_word_seen' : 'recurring_leech',
-        jpLead: castMatch ? '……覚えてる。' : '……今度は逃さない。',
+        jpLead: getAiriVoiceLineLead(rescueLine),
         enBody: `「${activeSituateKanji.char}」 (${activeSituateKanji.meaning}) keeps slipping in your logs. Anchor it straight to 「${activeSituateAnchor.featuredWord}」 (${activeSituateAnchor.featuredReading}, "${activeSituateAnchor.featuredMeaning}").${
           castLabel ? ` You already ran into it with ${castLabel} in Mode 2.` : ''
         }`,
@@ -293,16 +305,20 @@ export function SpecializedLessonArena({
           word: activeSituateAnchor.featuredWord,
           reading: activeSituateAnchor.featuredReading,
         },
-      }, castMatch ? AIRI_SPECIALIZED_LINES.rescueMemory : AIRI_SPECIALIZED_LINES.rescueLock);
+      }, rescueLine);
     } else if (phase === 'sprint' && activeSprintKanji && activeSprintAnchor) {
+      const isBlitz = config.difficulty === 'blitz';
+      const sprintLine = isBlitz
+        ? pickFreshAiriVoiceLine('blitz_sprint_start', AIRI_BLITZ_SPRINT_POOLS.start)
+        : pickFreshAiriVoiceLine('spec_sprint_start', AIRI_SPECIALIZED_POOLS.sprintStart);
       pushAiri({
         mood: 'crucible_stance',
         archetype: 'origami',
-        tag: `Rescue Sprint · ${sprintIdx + 1}/${activeQueue.length}`,
+        tag: `${isBlitz ? 'BLITZ Sprint' : 'Rescue Sprint'} · ${sprintIdx + 1}/${activeQueue.length}`,
         contextClass: 'recurring_leech',
-        jpLead: '「照合開始。」',
+        jpLead: getAiriVoiceLineLead(sprintLine),
         enBody: `Locate 「${activeSprintKanji.meaning}」 for 「${activeSprintAnchor.featuredReading}」 before the clock expires. Scan the shape cleanly instead of rushing.`,
-      }, AIRI_SPECIALIZED_LINES.sprintStart);
+      }, sprintLine);
     }
   }, [
     phase,
@@ -313,6 +329,7 @@ export function SpecializedLessonArena({
     activeQueue.length,
     activeSituateAnchor,
     activeSprintAnchor,
+    config.difficulty,
     mode2WordMemory,
     pushAiri,
   ]);
@@ -400,6 +417,18 @@ export function SpecializedLessonArena({
         xpEarned: evaluation.xpEarned,
       });
 
+      const isBlitz = config.difficulty === 'blitz';
+      const endLine = evaluation.lost
+        ? isBlitz
+          ? pickFreshAiriVoiceLine('blitz_fail', AIRI_BLITZ_SPRINT_POOLS.fail)
+          : pickFreshAiriVoiceLine('spec_kept', AIRI_SPECIALIZED_POOLS.keptInRescue)
+        : params.wrongs === 0
+          ? isBlitz
+            ? pickFreshAiriVoiceLine('blitz_clean', AIRI_BLITZ_SPRINT_POOLS.clean)
+            : pickFreshAiriVoiceLine('spec_clean', AIRI_SPECIALIZED_POOLS.repairedClean)
+          : isBlitz
+            ? pickFreshAiriVoiceLine('blitz_soft', AIRI_BLITZ_SPRINT_POOLS.soft)
+            : pickFreshAiriVoiceLine('spec_soft', AIRI_SPECIALIZED_POOLS.repairedSoft);
       pushAiri({
         mood: evaluation.lost
           ? 'solemn_vow'
@@ -409,11 +438,7 @@ export function SpecializedLessonArena({
         archetype: evaluation.lost ? 'rei' : params.wrongs === 0 ? 'origami' : 'kanade',
         tag: evaluation.lost ? 'Kept in Rescue' : 'Leech Repaired',
         contextClass: evaluation.lost ? 'recurring_leech' : 'steady_climb',
-        jpLead: evaluation.lost
-          ? '……次で取り戻す。'
-          : params.wrongs === 0
-            ? '記録更新。……悪くない。'
-            : '……よかった。修正できた。',
+        jpLead: getAiriVoiceLineLead(endLine),
         enBody: evaluation.lost
           ? `${params.timedOut ? 'Clock ran out' : 'Attempts ran out'} on 「${activeSprintKanji.char}」 (${activeSprintKanji.meaning}). Keep the scene word 「${activeSprintAnchor.featuredWord}」 (${activeSprintAnchor.featuredReading}) in view and ask me below if you want a memory anchor.`
           : `Repaired 「${activeSprintKanji.char}」 (${activeSprintKanji.meaning}) inside 「${activeSprintAnchor.featuredWord}」.${
@@ -424,7 +449,7 @@ export function SpecializedLessonArena({
           word: activeSprintAnchor.featuredWord,
           reading: activeSprintAnchor.featuredReading,
         },
-      }, evaluation.lost ? AIRI_SPECIALIZED_LINES.keptInRescue : params.wrongs === 0 ? AIRI_SPECIALIZED_LINES.repairedClean : AIRI_SPECIALIZED_LINES.repairedSoft);
+      }, endLine);
 
       const nextResultItem: RoundResultItem = {
         kanji: activeSprintKanji,
@@ -524,15 +549,19 @@ export function SpecializedLessonArena({
       }
 
       playSound('wrong');
+      const wrongLine =
+        config.difficulty === 'blitz'
+          ? pickFreshAiriVoiceLine('blitz_wrong', AIRI_BLITZ_SPRINT_POOLS.wrong)
+          : pickFreshAiriVoiceLine('spec_wrong_tile', AIRI_SPECIALIZED_POOLS.wrongTile);
       pushAiri({
         mood: 'tactical_alert',
         archetype: 'origami',
         tag: 'Wrong Kanji Tile',
         contextClass: 'fast_slip_repeat',
-        jpLead: '焦点修正。',
+        jpLead: getAiriVoiceLineLead(wrongLine),
         enBody: `「${kanji.char}」 means "${kanji.meaning}", not "${activeSprintKanji.meaning}". Match the reading 「${activeSprintAnchor?.featuredReading ?? ''}」 on the board.`,
         reactionOutcome: 'wrong',
-      }, AIRI_SPECIALIZED_LINES.wrongTile);
+      }, wrongLine);
     }
   };
 
@@ -1520,6 +1549,8 @@ export function SpecializedLessonArena({
             }}
             speech={airiSpeech}
             reactionNonce={airiNonce}
+            repeatSpeechJp={airiVoiceMeta?.text}
+            repeatSpeechPresetId={airiVoiceMeta?.presetId}
             knowledgeBadge={
               phase === 'situate'
                 ? `Anchor ${situateIdx + 1}/${activeQueue.length}`

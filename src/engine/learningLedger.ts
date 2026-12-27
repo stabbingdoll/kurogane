@@ -17,6 +17,7 @@ import {
   CURRENT_ENGINE_VERSION,
   CURRENT_HYPOTHESIS_VERSION,
   PORTFOLIO_FACET_IDS,
+  type DailyCommissionSlotCounts,
   type DailyLedgerRollupV2,
   type EpistemicTier,
   type ExpansionEvidencePayloadV1,
@@ -431,6 +432,52 @@ export function normalizeProfileMeta(
   };
 }
 
+/**
+ * Canonical single-source-of-truth classifier mapping one LedgerEventV2 to its
+ * earned daily commission slot increments. Shared by `ingestLedgerEvent` (rollup storage)
+ * and `evaluateDailyRituals` (live event evaluation) so Hub and Observatory never diverge.
+ * Excludes deprecated Mode 2 arenas, passive `E0_EXPOSURE` forfeits, and failed guesses.
+ */
+export function classifyLedgerEventCommissionSlots(ev: LedgerEventV2): DailyCommissionSlotCounts {
+  if (
+    isDeprecatedLegacyArena(ev.arena) ||
+    ev.tier === 'E0_EXPOSURE' ||
+    ev.outcome === 'failed' ||
+    ev.outcome === 'exposed'
+  ) {
+    return { due: 0, remedy: 0, output: 0, immersion: 0 };
+  }
+  return {
+    due:
+      ev.arena === 'mode1_forge' ||
+      ev.arena === 'mode1_golden_recall' ||
+      ev.arena === 'field_archive' ||
+      ev.tier === 'E4_DELAYED_RECALL'
+        ? 1
+        : 0,
+    remedy:
+      ev.arena === 'mode4_fude' ||
+      ev.arena === 'specialized_rescue' ||
+      ev.arena === 'living_grammar' ||
+      ev.outcome === 'recovered'
+        ? 1
+        : 0,
+    output:
+      ev.arena === 'living_route' ||
+      ev.arena === 'living_vocab' ||
+      ev.arena === 'mode1_golden_recall' ||
+      ev.arena === 'mode3_kiwami' ||
+      ev.arena === 'new_sekai' ||
+      ev.modality === 'kumi_tiles' ||
+      ev.modality === 'typed_kana' ||
+      ev.modality === 'typed_kanji_jp' ||
+      ev.modality === 'free_response'
+        ? 1
+        : 0,
+    immersion: ev.arena === 'living_immersion' || ev.arena === 'field_archive' ? 1 : 0,
+  };
+}
+
 export function normalizeLedgerState(raw?: Partial<LearningLedgerStateV1>): LearningLedgerStateV1 {
   const base = createEmptyLedgerState();
   if (!raw || typeof raw !== 'object') return base;
@@ -480,6 +527,16 @@ export function normalizeLedgerState(raw?: Partial<LearningLedgerStateV1>): Lear
             : [0, 0, 0, 0],
         arenasMask: typeof entry.arenasMask === 'number' ? entry.arenasMask : 0,
         facetCleanCounts: facetCounts,
+        ...(entry.commissionCounts && typeof entry.commissionCounts === 'object'
+          ? {
+              commissionCounts: {
+                due: Math.max(0, Math.floor(Number(entry.commissionCounts.due) || 0)),
+                remedy: Math.max(0, Math.floor(Number(entry.commissionCounts.remedy) || 0)),
+                output: Math.max(0, Math.floor(Number(entry.commissionCounts.output) || 0)),
+                immersion: Math.max(0, Math.floor(Number(entry.commissionCounts.immersion) || 0)),
+              },
+            }
+          : {}),
         delayedRecalls:
           Array.isArray(entry.delayedRecalls) && entry.delayedRecalls.length === 4
             ? [
@@ -875,6 +932,9 @@ export function ingestLedgerEvent(
         byTier: [...prevRollup.byTier] as DailyLedgerRollupV2['byTier'],
         outcomes: [...prevRollup.outcomes] as DailyLedgerRollupV2['outcomes'],
         facetCleanCounts: { ...prevRollup.facetCleanCounts },
+        ...(prevRollup.commissionCounts
+          ? { commissionCounts: { ...prevRollup.commissionCounts } }
+          : {}),
         delayedRecalls: [...prevRollup.delayedRecalls] as DailyLedgerRollupV2['delayedRecalls'],
         delayedAttempts: [...prevRollup.delayedAttempts] as DailyLedgerRollupV2['delayedAttempts'],
         activeSecByArena: { ...(prevRollup.activeSecByArena ?? {}) },
@@ -893,12 +953,21 @@ export function ingestLedgerEvent(
     rollup.sessionsCount += 1;
   }
 
-  // 2. Epistemic tier & outcome counters
+  // 2. Epistemic tier, outcome & authoritative daily commission counters
   rollup.byTier[TIER_INDEX[event.tier]] += 1;
   if (event.outcome === 'clean') rollup.outcomes[0] += 1;
   else if (event.outcome === 'assisted') rollup.outcomes[1] += 1;
   else if (event.outcome === 'failed') rollup.outcomes[2] += 1;
   else if (event.outcome === 'recovered') rollup.outcomes[3] += 1;
+
+  const commDelta = classifyLedgerEventCommissionSlots(event);
+  const prevComm = rollup.commissionCounts ?? { due: 0, remedy: 0, output: 0, immersion: 0 };
+  rollup.commissionCounts = {
+    due: prevComm.due + commDelta.due,
+    remedy: prevComm.remedy + commDelta.remedy,
+    output: prevComm.output + commDelta.output,
+    immersion: prevComm.immersion + commDelta.immersion,
+  };
 
   // 3. Per-facet clean competence counts (STRICTLY active arenas & E2..E5 clean/recovered — NEVER E0/E1 or deprecated mode2_story!)
   const nextExposureClocks = { ...prevLedger.facetExposureClocks };

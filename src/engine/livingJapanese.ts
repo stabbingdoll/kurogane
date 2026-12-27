@@ -12,7 +12,7 @@ import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiv
 import { attachLedgerDrafts } from './learningLedger';
 import { computeEngagedActiveMs } from './hlcClock';
 import { grammarUri, immersionUri, kanjiUri, routeUri, wordUri } from './skillUriRegistry';
-import type { EpistemicTier, ResponseModality } from '../types/lifelongProfile';
+import type { EpistemicTier, LedgerReadingDiagnostics, ResponseModality } from '../types/lifelongProfile';
 
 export const steps = ['build','listen','change','reply','transfer','return'] as const;
 export type Step = typeof steps[number];
@@ -848,18 +848,76 @@ export function recordWord(save:PlayerSaveData,wordKey:string,sub:Attempt) {
 export function recordImmersion(
   save: PlayerSaveData,
   snippetId: string,
-  sub: { id: number; now: number; correct: boolean; usedTranslation?: boolean; usedFurigana?: boolean; elapsedMs: number }
+  sub: {
+    id: number;
+    now: number;
+    correct: boolean;
+    usedTranslation?: boolean;
+    usedFurigana?: boolean;
+    elapsedMs: number;
+    tapLookupCount?: number;
+    readingDiagnostics?: Partial<LedgerReadingDiagnostics>;
+  }
 ): PlayerSaveData {
-  if (!IMMERSION_SNIPPETS.some((s) => s.id === snippetId)) return save;
+  const snippet = IMMERSION_SNIPPETS.find((s) => s.id === snippetId);
+  if (!snippet) return save;
   const aids: Aid[] = [];
   if (sub.usedTranslation) aids.push('translation');
   if (sub.usedFurigana) aids.push('coach');
+
+  const fullJp = snippet.lines.map((l) => l.jp).join('');
+  const computedCharCount = fullJp.replace(/\s+/g, '').length;
+  const uniqueKanji = indexChars(fullJp);
+  let computedKnownRatio: number | undefined;
+  if (uniqueKanji.length > 0) {
+    let known = 0;
+    for (const ch of uniqueKanji) {
+      const p = save.progress[ch];
+      if (p && (p.correctCount >= 2 || p.mastered)) known += 1;
+    }
+    computedKnownRatio = Number((known / uniqueKanji.length).toFixed(4));
+  }
+
+  const provided = sub.readingDiagnostics;
+  const rawTapLookups =
+    typeof provided?.tapLookupCount === 'number' && Number.isFinite(provided.tapLookupCount)
+      ? Math.max(0, Math.floor(provided.tapLookupCount))
+      : typeof sub.tapLookupCount === 'number' && Number.isFinite(sub.tapLookupCount)
+        ? Math.max(0, Math.floor(sub.tapLookupCount))
+        : undefined;
+  const readingActiveMs =
+    typeof provided?.readingActiveMs === 'number' && Number.isFinite(provided.readingActiveMs)
+      ? Math.max(0, Math.round(provided.readingActiveMs))
+      : Math.max(0, Math.round(sub.elapsedMs));
+  const jpCharCount =
+    typeof provided?.jpCharCount === 'number' && Number.isFinite(provided.jpCharCount) && provided.jpCharCount > 0
+      ? Math.round(provided.jpCharCount)
+      : computedCharCount;
+  const knownKanjiRatioAtRead =
+    typeof provided?.knownKanjiRatioAtRead === 'number' && Number.isFinite(provided.knownKanjiRatioAtRead)
+      ? Math.max(0, Math.min(1, provided.knownKanjiRatioAtRead))
+      : computedKnownRatio;
+
+  const readingDiagnostics: LedgerReadingDiagnostics = {
+    channel: provided?.channel ?? snippet.channel,
+    difficultyTier: provided?.difficultyTier ?? snippet.tier,
+    jpCharCount,
+    readingActiveMs,
+    ...(typeof knownKanjiRatioAtRead === 'number' ? { knownKanjiRatioAtRead } : {}),
+    ...(typeof rawTapLookups === 'number' ? { tapLookupCount: rawTapLookups } : {}),
+    ...(provided?.comprehensionSubskill ? { comprehensionSubskill: provided.comprehensionSubskill } : {}),
+  };
+
   return applyEvidence(
     save,
     { id: sub.id, now: sub.now, answer: sub.correct ? 'ok' : 'miss', aids, elapsedMs: sub.elapsedMs },
     `${snippetId}/immersion`,
     'immersion',
-    sub.correct ? 'match' : 'miss'
+    sub.correct ? 'match' : 'miss',
+    undefined,
+    undefined,
+    0,
+    { readingDiagnostics }
   );
 }
 
@@ -1006,7 +1064,7 @@ function syncLivingToExistingProgress(
 // Both activities use one serial, one award per stable ID and the same bounded journal.
 function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:EvidenceEvent['activity'],
   verdict:ReturnType<typeof evaluateLine>['verdict'],choice?:0|1,current?:string,lastPractice=0,
-  meta?:{ route?: Route; note?: string }):PlayerSaveData {
+  meta?:{ route?: Route; note?: string; readingDiagnostics?: LedgerReadingDiagnostics }):PlayerSaveData {
   const record=save.living??blank();
   const {id}=sub;
   const old=record.items[itemId];
@@ -1265,6 +1323,7 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
     timingProvenance: engaged.timingProvenance,
     ...(clockSkewMs > 0 ? { clockSkewMs } : {}),
     ...(trap ? { errorDiagnostics: { trapTag: trap.tag, confusionKind: 'particle_role' } } : {}),
+    ...(meta?.readingDiagnostics ? { readingDiagnostics: meta.readingDiagnostics } : {}),
     grammarDiagnostics:
       step !== 'immersion' && step !== 'vocab'
         ? {

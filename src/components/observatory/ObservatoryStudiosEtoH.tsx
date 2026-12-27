@@ -360,9 +360,16 @@ export const ObservatoryStudiosEtoH: React.FC<StudiosEtoHProps> = ({
               studio: 'F',
               vizId: 'F2',
               title: 'Reading Pace (Chars/Min) vs Comprehension Accuracy',
-              summaryMetrics: { MeasuredReads: f.paceVsAccuracy.length },
+              summaryMetrics: {
+                MeasuredReads: f.paceVsAccuracy.length,
+                UnmeasuredHistorical: f.unmeasuredPaceReadsCount,
+              },
               sampleSize: f.paceVsAccuracy.length,
               provenance: 'recorded',
+              confidenceNote:
+                f.paceVsAccuracy.length === 0
+                  ? 'No timed immersion readings recorded yet. Historical reads without timing are not fabricated.'
+                  : 'Derived from real foreground immersion reading durations (>= 0.5s).',
             })
           }
         >
@@ -373,20 +380,31 @@ export const ObservatoryStudiosEtoH: React.FC<StudiosEtoHProps> = ({
             </div>
             <span className="obs-viz-badge tier-m2">M2</span>
           </div>
-          <ScatterPlotSvg
-            points={f.paceVsAccuracy.map((p) => ({
-              x: p.charsPerMin,
-              y: p.accuracyPct,
-              label: p.label,
-              color: p.accuracyPct >= 80 ? '#34d399' : '#f59e0b',
-            }))}
-            xLabel="Chars / Engaged Min"
-            yLabel="Acc %"
-            xMax={600}
-            yMax={100}
-            midX={220}
-            midY={70}
-          />
+          {f.paceVsAccuracy.length > 0 ? (
+            <ScatterPlotSvg
+              points={f.paceVsAccuracy.map((p) => ({
+                x: p.charsPerMin,
+                y: p.accuracyPct,
+                label: p.label,
+                color: p.accuracyPct >= 80 ? '#34d399' : p.assisted ? '#f59e0b' : '#fb7185',
+              }))}
+              xLabel="Chars / Engaged Min"
+              yLabel="Acc %"
+              xMax={600}
+              yMax={100}
+              midX={220}
+              midY={70}
+            />
+          ) : (
+            <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] p-4 text-xs obs-muted">
+              No timed reading telemetry recorded yet. Complete an Immersion encounter to plot real chars/min vs comprehension.
+            </div>
+          )}
+          {f.unmeasuredPaceReadsCount > 0 && (
+            <p className="text-[10px] font-mono obs-muted mt-2">
+              {f.unmeasuredPaceReadsCount} prior read{f.unmeasuredPaceReadsCount === 1 ? '' : 's'} lacked timing diagnostics (excluded, not estimated).
+            </p>
+          )}
         </article>
 
         {/* F3 & F4: i+1 Density Curve + Japanese-Only vs Assisted Trend */}
@@ -401,6 +419,7 @@ export const ObservatoryStudiosEtoH: React.FC<StudiosEtoHProps> = ({
               summaryMetrics: {
                 UnaidedReads: f.unaidedVsAssisted.unaided,
                 AssistedReads: f.unaidedVsAssisted.assisted,
+                MeasuredLookups: f.lookupSampleCount > 0 ? f.totalMeasuredLookups : 'No data',
               },
               sampleSize: f.unaidedVsAssisted.totalRead,
               provenance: 'recorded',
@@ -410,17 +429,29 @@ export const ObservatoryStudiosEtoH: React.FC<StudiosEtoHProps> = ({
           <div className="obs-viz-header">
             <div>
               <h3 className="text-sm font-semibold">F3 · i+1 Density &amp; F4 · Unaided Ratio</h3>
-              <p className="text-[11px] obs-muted">Accuracy by unknown kanji % + Japanese-only independence</p>
+              <p className="text-[11px] obs-muted">Accuracy by unknown kanji % + tap-lookup density + Japanese-only ratio</p>
             </div>
             <span className="obs-viz-badge tier-m2">M1 + M2</span>
           </div>
           <div className="space-y-2 text-xs font-mono">
             {f.iPlusOneCurve.map((b) => (
-              <div key={b.unknownBand} className="flex justify-between bg-white/[0.03] px-3 py-1.5 rounded-lg">
+              <div key={b.unknownBand} className="flex justify-between gap-2 bg-white/[0.03] px-3 py-1.5 rounded-lg">
                 <span>{b.unknownBand}</span>
-                <span>{b.accuracyPct}% acc · {b.lookupsPer100} lookups/100c (n={b.count})</span>
+                {b.count === 0 ? (
+                  <span className="obs-muted">No data (n=0)</span>
+                ) : (
+                  <span>
+                    {b.accuracyPct !== null ? `${b.accuracyPct}% unaided` : 'No data'} ·{' '}
+                    {b.lookupsPer100 !== null ? `${b.lookupsPer100} lookups/100c` : 'lookups unrecorded'} (n={b.count})
+                  </span>
+                )}
               </div>
             ))}
+            {f.unmeasuredDensityCount > 0 && (
+              <div className="text-[10px] obs-muted px-1">
+                {f.unmeasuredDensityCount} read{f.unmeasuredDensityCount === 1 ? '' : 's'} without kanji-density telemetry (not guessed).
+              </div>
+            )}
             <div className="pt-2 border-t border-white/[0.07] flex justify-between">
               <span className="text-emerald-300">Japanese-Only: {f.unaidedVsAssisted.unaided}</span>
               <span className="text-amber-300">Furigana / EN Assisted: {f.unaidedVsAssisted.assisted}</span>
@@ -487,7 +518,7 @@ export const ObservatoryStudiosEtoH: React.FC<StudiosEtoHProps> = ({
           <div className="rounded-xl bg-amber-500/8 border border-amber-500/25 p-3 text-xs text-amber-200/90 space-y-1">
             <div className="font-semibold flex items-center gap-1.5">
               <ShieldAlert className="w-3.5 h-3.5" />
-              {f.f6Endurance.unlocked ? `${f.f6Endurance.longPassagesCount} Long Passages Recorded` : 'Awaiting ≥ 600-Char New Sekai Passages'}
+              {f.f6Endurance.unlocked ? `${f.f6Endurance.longPassagesCount} Long Passages Recorded` : 'Awaiting ≥ 600-Char Long-Form Passages'}
             </div>
             <p className="text-[11px] opacity-90">{f.f6Endurance.note}</p>
           </div>

@@ -93,13 +93,13 @@ export const SLOT_ROLE_META: Record<
     label: 'Describe',
     jp: '形',
     color: '#a78bfa',
-    hint: 'Describers ALWAYS go right BEFORE the noun they paint (冷たい紅茶).',
+    hint: 'Modifiers normally go right BEFORE the noun they describe (冷たい紅茶), or act as the predicate at the end.',
   },
   verb: {
     label: 'Action / State',
     jp: '動詞',
     color: '#fb923c',
-    hint: 'The engine ALWAYS lands at the end of the clause, carrying tense and politeness.',
+    hint: 'In standard clauses, the verb or predicate lands at the end, carrying tense and politeness.',
   },
   end: {
     label: 'Ending',
@@ -583,7 +583,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
       after: '欲しい。',
       options: ['が', 'を', 'で'],
       answer: 'が',
-      explain: 'Wants and needs (欲しい / 必要) always mark the desired thing with が.',
+      explain: 'Wants and needs (欲しい / 必要) typically mark the desired thing with が (or は when contrasting).',
     },
   },
   {
@@ -1008,7 +1008,7 @@ export const WORD_CLASS_BLOCKS: BuildingBlockGuide[] = [
     name: 'Verbs & Endings',
     jp: '動詞',
     color: '#fb923c',
-    rule: 'Always go LAST. Swap only the tail to shift casual ↔ polite ↔ request ↔ “let’s”:',
+    rule: 'Typically land at the end of a standard clause. Swap the ending to shift casual ↔ polite ↔ request ↔ “let’s”:',
     examples: [
       { jp: '待つ → 待ちます', reading: 'まつ → まちます', en: 'casual → polite “wait”' },
       { jp: '連絡して / 連絡する', reading: 'れんらくして / れんらくする', en: 'ask them / promise yourself' },
@@ -1303,7 +1303,7 @@ export const CONJUGATION_DRILLS: ConjugationEntry[] = [
     meaning: 'understand (る-godan)',
     kind: 'Godan Verb',
     forms: {
-      plain: { stem: '分か', tail: 'る', reading: 'わかる', en: 'understand', tip: 'Always pairs with subject particle が (意味が分かる).' },
+      plain: { stem: '分か', tail: 'る', reading: 'わかる', en: 'understand', tip: 'Typically pairs with subject particle が (意味が分かる), or は for contrast.' },
       polite: { stem: '分か', tail: 'ります', reading: 'わかります', en: 'understand (polite)', tip: 'る -> り + ます.' },
       negative: { stem: '分か', tail: 'らない', reading: 'わからない', en: 'don’t understand', tip: '分からなければ聞いてね.' },
       past: { stem: '分か', tail: 'った', reading: 'わかった', en: 'got it / understood', tip: '分かった! = “Got it!” (polite: 分かりました).' },
@@ -1712,7 +1712,7 @@ export const SANDBOX_PUZZLES: SandboxPuzzle[] = [
       { text: 'は', reading: 'は', role: 'particle', sense: 'topic spotlight' },
       { text: '袋', reading: 'ふくろ', role: 'noun', sense: 'bag' },
     ],
-    explanation: 'Mark the bag with topic particle は (never を!) and end cleanly with polite negative いりません.',
+    explanation: 'Mark the bag with topic particle は (いる/いりません is intransitive here, so avoid を) and end cleanly with polite negative いりません.',
     trapTag: 'particle_wa_ga',
   },
   {
@@ -1756,7 +1756,7 @@ export const SANDBOX_PUZZLES: SandboxPuzzle[] = [
       { text: '現金', reading: 'げんきん', role: 'noun', sense: 'cash' },
       { text: 'しか', reading: 'しか', role: 'particle', sense: 'nothing except' },
     ],
-    explanation: 'しか ALWAYS pairs with a negative ending (使えません) to express “only cash.”',
+    explanation: 'しか pairs with a negative ending (使えません) to express “nothing except cash / only cash.”',
     trapTag: 'dake_vs_shika',
   },
   {
@@ -2102,7 +2102,7 @@ export const PARTICLE_VERB_CONTRASTS: readonly ParticleVerbContrastGroup[] = [
         fullJp: '駅に着く',
         fullReading: 'えきにつく',
         fullEn: 'Arrive at the station.',
-        whyShort: '着く lands on a destination pin, so it always takes に.',
+        whyShort: '着く lands on a destination pin, so standard phrasing pairs it with に.',
         acceptedFull: ['駅に着く', 'えきにつく', '駅につく'],
       },
     ],
@@ -2205,7 +2205,7 @@ export const PARTICLE_VERB_CONTRASTS: readonly ParticleVerbContrastGroup[] = [
         fullJp: 'カードで払う',
         fullReading: 'かーどではらう',
         fullEn: 'Pay by card.',
-        whyShort: 'Tools, languages, and payment methods always take で (“by means of”).',
+        whyShort: 'Tools, languages, and payment methods typically take で (“by means of”).',
         acceptedFull: ['カードで払う', 'かーどではらう', 'カードではらう'],
       },
       {

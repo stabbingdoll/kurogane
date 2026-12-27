@@ -310,6 +310,13 @@ export type LedgerEventDraft = Omit<
   skillUris?: string[];
 };
 
+export interface DailyCommissionSlotCounts {
+  due: number;
+  remedy: number;
+  output: number;
+  immersion: number;
+}
+
 export interface DailyLedgerRollupV2 {
   day: string;
   provenance: 'recorded' | 'backfilled_estimate' | 'mixed';
@@ -323,6 +330,8 @@ export interface DailyLedgerRollupV2 {
   outcomes: [number, number, number, number];
   arenasMask: number;
   facetCleanCounts: Record<PortfolioFacetId, number>;
+  /** Authoritative per-slot daily commission credits maintained identically by ingestLedgerEvent & ritualEngine. */
+  commissionCounts?: DailyCommissionSlotCounts;
   /** Passed delayed recalls in buckets: [>=18h, >=7d, >=30d, >=90d] */
   delayedRecalls: [number, number, number, number];
   /** Total delayed recall attempts (pass + fail) in buckets: [>=18h, >=7d, >=30d, >=90d] */
