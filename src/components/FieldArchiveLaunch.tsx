@@ -33,7 +33,7 @@ export function FieldArchiveLaunch({ save, open }: { save: PlayerSaveData; open:
           Field Archive <span lang="ja">言葉の採集</span>
         </strong>
         <span>
-          Collect real Japanese words and kanji from headlines, X posts, and reading. Study them with FSRS memory, AI.RI, and Ui.
+          Collect real Japanese words and kanji from headlines, X posts, and reading. Study them with FSRS memory and AI.RI.
         </span>
       </span>
       <span className="fa-cta">

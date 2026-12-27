@@ -10,6 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useColorMode } from '../../engine/colorMode';
+import { FluxVolumeSlider } from './FluxVolumeSlider';
 import {
   clearCustomSoundOverride,
   hasCustomSoundLoaded,
@@ -215,22 +216,20 @@ export const SoundLabPanel: React.FC = () => {
               isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0b0b0f] border-white/[0.08]'
             }`}
           >
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="inline-flex items-center gap-1 font-medium">
-                <Sliders className="w-3 h-3 opacity-60" />
-                {ctrl.label}
-              </span>
-              <span className="font-mono tabular-nums text-[#38bdf8]">{ctrl.display}</span>
+            <div className="lui-scope">
+              <FluxVolumeSlider
+                label={ctrl.label}
+                value={ctrl.value}
+                min={ctrl.min}
+                max={ctrl.max}
+                step={ctrl.step}
+                size="sm"
+                showScale={false}
+                showBoostBadge={false}
+                formatValue={() => ctrl.display}
+                onChange={(next) => updateSoundPrefs({ [ctrl.key]: next })}
+              />
             </div>
-            <input
-              type="range"
-              min={ctrl.min}
-              max={ctrl.max}
-              step={ctrl.step}
-              value={ctrl.value}
-              onChange={(e) => updateSoundPrefs({ [ctrl.key]: Number(e.target.value) })}
-              className="w-full accent-[#38bdf8] h-1.5 rounded-lg cursor-pointer"
-            />
           </label>
         ))}
       </div>

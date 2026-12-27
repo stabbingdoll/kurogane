@@ -1,0 +1,1181 @@
+/* =============================================================================
+   KUROGANE × KUMI · Definitive Magnetic Japanese Word Inventory & Sentence Rail
+   12-Class Context-Aware Taxonomy · Category Filter Chips · Dynamic Reflow ·
+   Bounded Scroll · Tactile Interlocking Magnetic Connectors · Dark & Light Themes
+   ============================================================================= */
+
+/* Shared tokens on BOTH .kumi-shell and portaled .kumi-drag-ghost */
+.kumi-shell,
+.kumi-drag-ghost {
+  --kumi-scale: 1;
+  --kumi-rail-bg: var(--lj-pitch-bg, #050506);
+  --kumi-panel: var(--lj-surface-1, #0a0a0c);
+  --kumi-edge: var(--lj-hairline, rgba(255, 255, 255, 0.08));
+  --kumi-fg: #f4f4f5;
+  --kumi-sub: #a1a1aa;
+
+  /* 1. Nouns (名詞) · Luminous Emerald */
+  --kumi-noun-bg: linear-gradient(180deg, rgba(16, 185, 129, 0.22), rgba(6, 78, 59, 0.34));
+  --kumi-noun-tab: #103d31;
+  --kumi-noun-border: rgba(52, 211, 153, 0.58);
+  --kumi-noun-text: #a7f3d0;
+  --kumi-noun-glow: rgba(16, 185, 129, 0.42);
+  --kumi-noun-accent: #34d399;
+
+  /* 2. Time (時間) · Crisp Teal */
+  --kumi-time-bg: linear-gradient(180deg, rgba(20, 184, 166, 0.22), rgba(17, 94, 89, 0.34));
+  --kumi-time-tab: #114040;
+  --kumi-time-border: rgba(45, 212, 191, 0.58);
+  --kumi-time-text: #99f6e4;
+  --kumi-time-glow: rgba(20, 184, 166, 0.42);
+  --kumi-time-accent: #2dd4bf;
+
+  /* 3. Pronouns & Demonstratives (代名詞) · Electric Cyan */
+  --kumi-pronoun-bg: linear-gradient(180deg, rgba(14, 165, 233, 0.23), rgba(7, 89, 133, 0.35));
+  --kumi-pronoun-tab: #0f3852;
+  --kumi-pronoun-border: rgba(56, 189, 248, 0.62);
+  --kumi-pronoun-text: #bae6fd;
+  --kumi-pronoun-glow: rgba(56, 189, 248, 0.44);
+  --kumi-pronoun-accent: #38bdf8;
+
+  /* 4. Question Words (疑問詞) · Vivid Indigo */
+  --kumi-interrogative-bg: linear-gradient(180deg, rgba(99, 102, 241, 0.24), rgba(55, 48, 163, 0.36));
+  --kumi-interrogative-tab: #27275e;
+  --kumi-interrogative-border: rgba(129, 140, 248, 0.62);
+  --kumi-interrogative-text: #c7d2fe;
+  --kumi-interrogative-glow: rgba(129, 140, 248, 0.45);
+  --kumi-interrogative-accent: #818cf8;
+
+  /* 5. Particles (助詞) · Warm Amber Gold */
+  --kumi-particle-bg: linear-gradient(180deg, rgba(245, 158, 11, 0.23), rgba(120, 53, 15, 0.36));
+  --kumi-particle-tab: #472c10;
+  --kumi-particle-border: rgba(251, 191, 36, 0.62);
+  --kumi-particle-text: #fde68a;
+  --kumi-particle-glow: rgba(245, 158, 11, 0.46);
+  --kumi-particle-accent: #fbbf24;
+
+  /* 6. Verbs (動詞) · Radiant Rose */
+  --kumi-verb-bg: linear-gradient(180deg, rgba(244, 63, 94, 0.23), rgba(136, 19, 55, 0.35));
+  --kumi-verb-tab: #4d192b;
+  --kumi-verb-border: rgba(251, 113, 133, 0.6);
+  --kumi-verb-text: #fecdd3;
+  --kumi-verb-glow: rgba(244, 63, 94, 0.44);
+  --kumi-verb-accent: #fb7185;
+
+  /* 7. Adjectives (形容詞) · Soft Violet */
+  --kumi-adjective-bg: linear-gradient(180deg, rgba(139, 92, 246, 0.23), rgba(76, 29, 149, 0.35));
+  --kumi-adjective-tab: #341e5b;
+  --kumi-adjective-border: rgba(167, 139, 250, 0.6);
+  --kumi-adjective-text: #ddd6fe;
+  --kumi-adjective-glow: rgba(139, 92, 246, 0.44);
+  --kumi-adjective-accent: #a78bfa;
+
+  /* 8. Adverbs (副詞) · Clear Cobalt Blue */
+  --kumi-adverb-bg: linear-gradient(180deg, rgba(59, 130, 246, 0.22), rgba(30, 58, 138, 0.35));
+  --kumi-adverb-tab: #1b2f5e;
+  --kumi-adverb-border: rgba(96, 165, 250, 0.6);
+  --kumi-adverb-text: #bfdbfe;
+  --kumi-adverb-glow: rgba(59, 130, 246, 0.42);
+  --kumi-adverb-accent: #60a5fa;
+
+  /* 9. Conjunctions (接続) · Fresh Lime */
+  --kumi-conjunction-bg: linear-gradient(180deg, rgba(132, 204, 22, 0.21), rgba(54, 83, 20, 0.34));
+  --kumi-conjunction-tab: #293c14;
+  --kumi-conjunction-border: rgba(163, 230, 53, 0.58);
+  --kumi-conjunction-text: #d9f99d;
+  --kumi-conjunction-glow: rgba(132, 204, 22, 0.4);
+  --kumi-conjunction-accent: #a3e635;
+
+  /* 10. Copulas & Auxiliaries (助動詞) · Orchid Fuchsia */
+  --kumi-copula_aux-bg: linear-gradient(180deg, rgba(217, 70, 239, 0.22), rgba(112, 26, 117, 0.35));
+  --kumi-copula_aux-tab: #47194b;
+  --kumi-copula_aux-border: rgba(232, 121, 249, 0.6);
+  --kumi-copula_aux-text: #f5d0fe;
+  --kumi-copula_aux-glow: rgba(217, 70, 239, 0.44);
+  --kumi-copula_aux-accent: #e879f9;
+
+  /* 11. Fixed Expressions (定型表現) · Sunset Coral */
+  --kumi-expression-bg: linear-gradient(180deg, rgba(249, 115, 22, 0.22), rgba(124, 45, 18, 0.35));
+  --kumi-expression-tab: #4c2414;
+  --kumi-expression-border: rgba(251, 146, 60, 0.6);
+  --kumi-expression-text: #fed7aa;
+  --kumi-expression-glow: rgba(249, 115, 22, 0.42);
+  --kumi-expression-accent: #fb923c;
+
+  /* 12. Counters (助数詞) · Solar Yellow */
+  --kumi-counter-bg: linear-gradient(180deg, rgba(234, 179, 8, 0.22), rgba(113, 63, 18, 0.35));
+  --kumi-counter-tab: #463212;
+  --kumi-counter-border: rgba(250, 204, 21, 0.6);
+  --kumi-counter-text: #fef08a;
+  --kumi-counter-glow: rgba(234, 179, 8, 0.42);
+  --kumi-counter-accent: #facc15;
+}
+
+.kumi-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 8px;
+}
+
+/* Neutral Blind-Color Mode (Drill 5 Fluency Lock / zero color-crutch challenge!) */
+.kumi-shell[data-blind-colors='true'],
+.kumi-drag-ghost[data-blind-colors='true'] {
+  --kumi-noun-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(20, 20, 24, 0.92));
+  --kumi-noun-tab: #1f1f24;
+  --kumi-noun-border: rgba(255, 255, 255, 0.22);
+  --kumi-noun-text: #e4e4e7;
+  --kumi-noun-glow: rgba(255, 255, 255, 0.14);
+  --kumi-noun-accent: #a1a1aa;
+  --kumi-time-bg: var(--kumi-noun-bg);
+  --kumi-time-tab: var(--kumi-noun-tab);
+  --kumi-time-border: var(--kumi-noun-border);
+  --kumi-time-text: var(--kumi-noun-text);
+  --kumi-time-glow: var(--kumi-noun-glow);
+  --kumi-time-accent: var(--kumi-noun-accent);
+  --kumi-pronoun-bg: var(--kumi-noun-bg);
+  --kumi-pronoun-tab: var(--kumi-noun-tab);
+  --kumi-pronoun-border: var(--kumi-noun-border);
+  --kumi-pronoun-text: var(--kumi-noun-text);
+  --kumi-pronoun-glow: var(--kumi-noun-glow);
+  --kumi-pronoun-accent: var(--kumi-noun-accent);
+  --kumi-interrogative-bg: var(--kumi-noun-bg);
+  --kumi-interrogative-tab: var(--kumi-noun-tab);
+  --kumi-interrogative-border: var(--kumi-noun-border);
+  --kumi-interrogative-text: var(--kumi-noun-text);
+  --kumi-interrogative-glow: var(--kumi-noun-glow);
+  --kumi-interrogative-accent: var(--kumi-noun-accent);
+  --kumi-particle-bg: var(--kumi-noun-bg);
+  --kumi-particle-tab: var(--kumi-noun-tab);
+  --kumi-particle-border: var(--kumi-noun-border);
+  --kumi-particle-text: var(--kumi-noun-text);
+  --kumi-particle-glow: var(--kumi-noun-glow);
+  --kumi-particle-accent: var(--kumi-noun-accent);
+  --kumi-verb-bg: var(--kumi-noun-bg);
+  --kumi-verb-tab: var(--kumi-noun-tab);
+  --kumi-verb-border: var(--kumi-noun-border);
+  --kumi-verb-text: var(--kumi-noun-text);
+  --kumi-verb-glow: var(--kumi-noun-glow);
+  --kumi-verb-accent: var(--kumi-noun-accent);
+  --kumi-adjective-bg: var(--kumi-noun-bg);
+  --kumi-adjective-tab: var(--kumi-noun-tab);
+  --kumi-adjective-border: var(--kumi-noun-border);
+  --kumi-adjective-text: var(--kumi-noun-text);
+  --kumi-adjective-glow: var(--kumi-noun-glow);
+  --kumi-adjective-accent: var(--kumi-noun-accent);
+  --kumi-adverb-bg: var(--kumi-noun-bg);
+  --kumi-adverb-tab: var(--kumi-noun-tab);
+  --kumi-adverb-border: var(--kumi-noun-border);
+  --kumi-adverb-text: var(--kumi-noun-text);
+  --kumi-adverb-glow: var(--kumi-noun-glow);
+  --kumi-adverb-accent: var(--kumi-noun-accent);
+  --kumi-conjunction-bg: var(--kumi-noun-bg);
+  --kumi-conjunction-tab: var(--kumi-noun-tab);
+  --kumi-conjunction-border: var(--kumi-noun-border);
+  --kumi-conjunction-text: var(--kumi-noun-text);
+  --kumi-conjunction-glow: var(--kumi-noun-glow);
+  --kumi-conjunction-accent: var(--kumi-noun-accent);
+  --kumi-copula_aux-bg: var(--kumi-noun-bg);
+  --kumi-copula_aux-tab: var(--kumi-noun-tab);
+  --kumi-copula_aux-border: var(--kumi-noun-border);
+  --kumi-copula_aux-text: var(--kumi-noun-text);
+  --kumi-copula_aux-glow: var(--kumi-noun-glow);
+  --kumi-copula_aux-accent: var(--kumi-noun-accent);
+  --kumi-expression-bg: var(--kumi-noun-bg);
+  --kumi-expression-tab: var(--kumi-noun-tab);
+  --kumi-expression-border: var(--kumi-noun-border);
+  --kumi-expression-text: var(--kumi-noun-text);
+  --kumi-expression-glow: var(--kumi-noun-glow);
+  --kumi-expression-accent: var(--kumi-noun-accent);
+  --kumi-counter-bg: var(--kumi-noun-bg);
+  --kumi-counter-tab: var(--kumi-noun-tab);
+  --kumi-counter-border: var(--kumi-noun-border);
+  --kumi-counter-text: var(--kumi-noun-text);
+  --kumi-counter-glow: var(--kumi-noun-glow);
+  --kumi-counter-accent: var(--kumi-noun-accent);
+}
+
+[data-theme='light'] .kumi-shell,
+[data-theme='light'] .kumi-drag-ghost {
+  --kumi-rail-bg: #f1f5f9;
+  --kumi-panel: #ffffff;
+  --kumi-edge: #cbd5e1;
+  --kumi-fg: #0f172a;
+  --kumi-sub: #475569;
+
+  --kumi-noun-bg: #ebf7f1;
+  --kumi-noun-tab: #dff2e8;
+  --kumi-noun-border: #86c9a5;
+  --kumi-noun-text: #0f4c32;
+  --kumi-noun-glow: rgba(16, 185, 129, 0.22);
+
+  --kumi-time-bg: #e6f7f5;
+  --kumi-time-tab: #d7f1ee;
+  --kumi-time-border: #5eead4;
+  --kumi-time-text: #115e59;
+  --kumi-time-glow: rgba(20, 184, 166, 0.22);
+
+  --kumi-pronoun-bg: #e8f5fe;
+  --kumi-pronoun-tab: #d8eeff;
+  --kumi-pronoun-border: #7dd3fc;
+  --kumi-pronoun-text: #0c4a6e;
+  --kumi-pronoun-glow: rgba(14, 165, 233, 0.22);
+
+  --kumi-interrogative-bg: #eef2ff;
+  --kumi-interrogative-tab: #e0e7ff;
+  --kumi-interrogative-border: #a5b4fc;
+  --kumi-interrogative-text: #312e81;
+  --kumi-interrogative-glow: rgba(99, 102, 241, 0.22);
+
+  --kumi-particle-bg: #fef5e7;
+  --kumi-particle-tab: #fdebd0;
+  --kumi-particle-border: #e5b777;
+  --kumi-particle-text: #78350f;
+  --kumi-particle-glow: rgba(245, 158, 11, 0.24);
+
+  --kumi-verb-bg: #fdf0f3;
+  --kumi-verb-tab: #fae1e7;
+  --kumi-verb-border: #f1a7b5;
+  --kumi-verb-text: #881337;
+  --kumi-verb-glow: rgba(244, 63, 94, 0.22);
+
+  --kumi-adjective-bg: #f3efff;
+  --kumi-adjective-tab: #e9e0ff;
+  --kumi-adjective-border: #c4b5fd;
+  --kumi-adjective-text: #4c1d95;
+  --kumi-adjective-glow: rgba(139, 92, 246, 0.22);
+
+  --kumi-adverb-bg: #eff6ff;
+  --kumi-adverb-tab: #dbeafe;
+  --kumi-adverb-border: #93c5fd;
+  --kumi-adverb-text: #1e3a8a;
+  --kumi-adverb-glow: rgba(59, 130, 246, 0.22);
+
+  --kumi-conjunction-bg: #f4fce8;
+  --kumi-conjunction-tab: #e8f8cf;
+  --kumi-conjunction-border: #bef264;
+  --kumi-conjunction-text: #365314;
+  --kumi-conjunction-glow: rgba(132, 204, 22, 0.22);
+
+  --kumi-copula_aux-bg: #fdf2fe;
+  --kumi-copula_aux-tab: #fae3fd;
+  --kumi-copula_aux-border: #f0abfc;
+  --kumi-copula_aux-text: #701a75;
+  --kumi-copula_aux-glow: rgba(217, 70, 239, 0.22);
+
+  --kumi-expression-bg: #fff3ea;
+  --kumi-expression-tab: #ffe5d1;
+  --kumi-expression-border: #fdba74;
+  --kumi-expression-text: #7c2d12;
+  --kumi-expression-glow: rgba(249, 115, 22, 0.22);
+
+  --kumi-counter-bg: #fefbe8;
+  --kumi-counter-tab: #fef3c7;
+  --kumi-counter-border: #fde047;
+  --kumi-counter-text: #713f12;
+  --kumi-counter-glow: rgba(234, 179, 8, 0.22);
+}
+
+/* Light Mode Blind-Color Neutral Override (wins cleanly over light category colors) */
+[data-theme='light'] .kumi-shell[data-blind-colors='true'],
+[data-theme='light'] .kumi-drag-ghost[data-blind-colors='true'] {
+  --kumi-noun-bg: linear-gradient(180deg, #f8fafc, #e2e8f0);
+  --kumi-noun-tab: #e2e8f0;
+  --kumi-noun-border: #94a3b8;
+  --kumi-noun-text: #1e293b;
+  --kumi-noun-glow: rgba(100, 116, 139, 0.2);
+  --kumi-noun-accent: #64748b;
+  --kumi-time-bg: var(--kumi-noun-bg);
+  --kumi-time-tab: var(--kumi-noun-tab);
+  --kumi-time-border: var(--kumi-noun-border);
+  --kumi-time-text: var(--kumi-noun-text);
+  --kumi-time-glow: var(--kumi-noun-glow);
+  --kumi-time-accent: var(--kumi-noun-accent);
+  --kumi-pronoun-bg: var(--kumi-noun-bg);
+  --kumi-pronoun-tab: var(--kumi-noun-tab);
+  --kumi-pronoun-border: var(--kumi-noun-border);
+  --kumi-pronoun-text: var(--kumi-noun-text);
+  --kumi-pronoun-glow: var(--kumi-noun-glow);
+  --kumi-pronoun-accent: var(--kumi-noun-accent);
+  --kumi-interrogative-bg: var(--kumi-noun-bg);
+  --kumi-interrogative-tab: var(--kumi-noun-tab);
+  --kumi-interrogative-border: var(--kumi-noun-border);
+  --kumi-interrogative-text: var(--kumi-noun-text);
+  --kumi-interrogative-glow: var(--kumi-noun-glow);
+  --kumi-interrogative-accent: var(--kumi-noun-accent);
+  --kumi-particle-bg: var(--kumi-noun-bg);
+  --kumi-particle-tab: var(--kumi-noun-tab);
+  --kumi-particle-border: var(--kumi-noun-border);
+  --kumi-particle-text: var(--kumi-noun-text);
+  --kumi-particle-glow: var(--kumi-noun-glow);
+  --kumi-particle-accent: var(--kumi-noun-accent);
+  --kumi-verb-bg: var(--kumi-noun-bg);
+  --kumi-verb-tab: var(--kumi-noun-tab);
+  --kumi-verb-border: var(--kumi-noun-border);
+  --kumi-verb-text: var(--kumi-noun-text);
+  --kumi-verb-glow: var(--kumi-noun-glow);
+  --kumi-verb-accent: var(--kumi-noun-accent);
+  --kumi-adjective-bg: var(--kumi-noun-bg);
+  --kumi-adjective-tab: var(--kumi-noun-tab);
+  --kumi-adjective-border: var(--kumi-noun-border);
+  --kumi-adjective-text: var(--kumi-noun-text);
+  --kumi-adjective-glow: var(--kumi-noun-glow);
+  --kumi-adjective-accent: var(--kumi-noun-accent);
+  --kumi-adverb-bg: var(--kumi-noun-bg);
+  --kumi-adverb-tab: var(--kumi-noun-tab);
+  --kumi-adverb-border: var(--kumi-noun-border);
+  --kumi-adverb-text: var(--kumi-noun-text);
+  --kumi-adverb-glow: var(--kumi-noun-glow);
+  --kumi-adverb-accent: var(--kumi-noun-accent);
+  --kumi-conjunction-bg: var(--kumi-noun-bg);
+  --kumi-conjunction-tab: var(--kumi-noun-tab);
+  --kumi-conjunction-border: var(--kumi-noun-border);
+  --kumi-conjunction-text: var(--kumi-noun-text);
+  --kumi-conjunction-glow: var(--kumi-noun-glow);
+  --kumi-conjunction-accent: var(--kumi-noun-accent);
+  --kumi-copula_aux-bg: var(--kumi-noun-bg);
+  --kumi-copula_aux-tab: var(--kumi-noun-tab);
+  --kumi-copula_aux-border: var(--kumi-noun-border);
+  --kumi-copula_aux-text: var(--kumi-noun-text);
+  --kumi-copula_aux-glow: var(--kumi-noun-glow);
+  --kumi-copula_aux-accent: var(--kumi-noun-accent);
+  --kumi-expression-bg: var(--kumi-noun-bg);
+  --kumi-expression-tab: var(--kumi-noun-tab);
+  --kumi-expression-border: var(--kumi-noun-border);
+  --kumi-expression-text: var(--kumi-noun-text);
+  --kumi-expression-glow: var(--kumi-noun-glow);
+  --kumi-expression-accent: var(--kumi-noun-accent);
+  --kumi-counter-bg: var(--kumi-noun-bg);
+  --kumi-counter-tab: var(--kumi-noun-tab);
+  --kumi-counter-border: var(--kumi-noun-border);
+  --kumi-counter-text: var(--kumi-noun-text);
+  --kumi-counter-glow: var(--kumi-noun-glow);
+  --kumi-counter-accent: var(--kumi-noun-accent);
+}
+
+/* Header Toolbar (Title + Block Count + Zoom + Reading Mode + Color Toggle + Undo/Reset) */
+.kumi-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kumi-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kumi-badge-glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(168, 85, 247, 0.24));
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  color: #e0f2fe;
+  box-shadow: 0 0 14px -4px rgba(56, 189, 248, 0.65);
+}
+
+[data-theme='light'] .kumi-badge-glyph {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #7dd3fc;
+  box-shadow: none;
+}
+
+.kumi-title-text {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--kumi-fg);
+}
+
+.kumi-rail-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #7dd3fc;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+[data-theme='light'] .kumi-rail-count {
+  color: #0369a1;
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+}
+
+.kumi-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.lj-screen button.kumi-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  min-height: 28px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--kumi-edge);
+  background: var(--kumi-panel);
+  color: var(--kumi-fg);
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+}
+
+.lj-screen button.kumi-ctrl-btn:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 14px -4px rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+[data-theme='light'] .lj-screen button.kumi-ctrl-btn:hover:not(:disabled) {
+  color: #0369a1;
+  border-color: #0284c7;
+}
+
+.lj-screen button.kumi-ctrl-btn.is-zoomed,
+.lj-screen button.kumi-ctrl-btn.is-active-toggle {
+  border-color: rgba(168, 85, 247, 0.65);
+  background: rgba(168, 85, 247, 0.16);
+  color: #e9d5ff;
+  box-shadow: 0 0 14px -4px rgba(168, 85, 247, 0.55);
+}
+
+[data-theme='light'] .lj-screen button.kumi-ctrl-btn.is-zoomed,
+[data-theme='light'] .lj-screen button.kumi-ctrl-btn.is-active-toggle {
+  background: #f3e8ff;
+  color: #6b21a8;
+  border-color: #a855f7;
+}
+
+/* =============================================================================
+   PROMINENT MAGNETIC SENTENCE ASSEMBLY CANVAS (Recessed Tactile Rail)
+   ============================================================================= */
+.kumi-rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kumi-rail-wrap {
+  position: relative;
+  border-radius: var(--lj-radius, 16px);
+  padding: calc(13px * var(--kumi-scale)) calc(15px * var(--kumi-scale));
+  min-height: calc(88px * var(--kumi-scale));
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    var(--kumi-rail-bg);
+  background-size: 18px 18px, auto;
+  border: 1px solid var(--lj-hairline-strong, rgba(255, 255, 255, 0.14));
+  box-shadow: inset 0 2px 14px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: calc(10px * var(--kumi-scale));
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+[data-theme='light'] .kumi-rail-wrap {
+  background:
+    radial-gradient(rgba(15, 23, 42, 0.06) 1px, transparent 1px),
+    var(--kumi-rail-bg);
+  background-size: 18px 18px, auto;
+  box-shadow: inset 0 2px 6px rgba(15, 23, 42, 0.06);
+  border-color: #cbd5e1;
+}
+
+.kumi-rail-wrap.is-drop-active {
+  border-color: rgba(56, 189, 248, 0.85);
+  box-shadow:
+    inset 0 2px 14px rgba(0, 0, 0, 0.55),
+    0 0 28px -4px rgba(56, 189, 248, 0.62);
+}
+
+.kumi-rail-empty {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 4px;
+  color: var(--kumi-sub);
+  font-size: 13px;
+  text-align: center;
+}
+
+.kumi-rail-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 0;
+  font-size: 12px;
+  color: var(--kumi-sub);
+}
+
+.kumi-rail-preview-jp {
+  font-family: var(--font-jp, sans-serif);
+  font-size: calc(14.5px * var(--kumi-scale));
+  font-weight: 600;
+  color: var(--kumi-fg);
+}
+
+.kumi-rail-preview-romaji {
+  font-family: ui-monospace, 'DM Mono', monospace;
+  font-size: calc(11.5px * var(--kumi-scale));
+  letter-spacing: 0.02em;
+  color: var(--kumi-sub);
+}
+
+/* =============================================================================
+   TACTILE MAGNETIC TILE (Width Driven STRICTLY by Japanese Word · Zero Escape)
+   ============================================================================= */
+.kumi-tile {
+  position: relative;
+  box-sizing: border-box;
+  width: fit-content;
+  min-width: calc(var(--kumi-tile-w, 64px) * var(--kumi-scale));
+  max-width: 100%;
+  min-height: calc(66px * var(--kumi-scale));
+  height: auto;
+  flex: 0 0 auto;
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
+  gap: calc(2px * var(--kumi-scale));
+  padding: calc(6px * var(--kumi-scale)) calc(8px * var(--kumi-scale));
+  border-radius: 11px;
+  border: 1.5px solid var(--tile-border);
+  background: var(--tile-bg);
+  color: var(--tile-text);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: grab;
+  box-shadow:
+    0 3px 0 rgba(0, 0, 0, 0.5),
+    0 4px 14px -5px var(--tile-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition:
+    transform 150ms cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 150ms ease,
+    opacity 150ms ease;
+}
+
+.kumi-tile[data-long-jp='true'] {
+  padding: calc(7px * var(--kumi-scale)) calc(12px * var(--kumi-scale));
+}
+
+[data-theme='light'] .kumi-tile {
+  box-shadow:
+    0 2px 0 rgba(15, 23, 42, 0.14),
+    0 4px 10px -4px var(--tile-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+/* 12-Category Color Bindings */
+.kumi-tile[data-cat='noun'] {
+  --tile-bg: var(--kumi-noun-bg);
+  --tile-tab: var(--kumi-noun-tab);
+  --tile-border: var(--kumi-noun-border);
+  --tile-text: var(--kumi-noun-text);
+  --tile-glow: var(--kumi-noun-glow);
+}
+.kumi-tile[data-cat='time'] {
+  --tile-bg: var(--kumi-time-bg);
+  --tile-tab: var(--kumi-time-tab);
+  --tile-border: var(--kumi-time-border);
+  --tile-text: var(--kumi-time-text);
+  --tile-glow: var(--kumi-time-glow);
+}
+.kumi-tile[data-cat='pronoun'] {
+  --tile-bg: var(--kumi-pronoun-bg);
+  --tile-tab: var(--kumi-pronoun-tab);
+  --tile-border: var(--kumi-pronoun-border);
+  --tile-text: var(--kumi-pronoun-text);
+  --tile-glow: var(--kumi-pronoun-glow);
+}
+.kumi-tile[data-cat='interrogative'] {
+  --tile-bg: var(--kumi-interrogative-bg);
+  --tile-tab: var(--kumi-interrogative-tab);
+  --tile-border: var(--kumi-interrogative-border);
+  --tile-text: var(--kumi-interrogative-text);
+  --tile-glow: var(--kumi-interrogative-glow);
+}
+.kumi-tile[data-cat='particle'] {
+  --tile-bg: var(--kumi-particle-bg);
+  --tile-tab: var(--kumi-particle-tab);
+  --tile-border: var(--kumi-particle-border);
+  --tile-text: var(--kumi-particle-text);
+  --tile-glow: var(--kumi-particle-glow);
+}
+.kumi-tile[data-cat='verb'] {
+  --tile-bg: var(--kumi-verb-bg);
+  --tile-tab: var(--kumi-verb-tab);
+  --tile-border: var(--kumi-verb-border);
+  --tile-text: var(--kumi-verb-text);
+  --tile-glow: var(--kumi-verb-glow);
+}
+.kumi-tile[data-cat='adjective'] {
+  --tile-bg: var(--kumi-adjective-bg);
+  --tile-tab: var(--kumi-adjective-tab);
+  --tile-border: var(--kumi-adjective-border);
+  --tile-text: var(--kumi-adjective-text);
+  --tile-glow: var(--kumi-adjective-glow);
+}
+.kumi-tile[data-cat='adverb'] {
+  --tile-bg: var(--kumi-adverb-bg);
+  --tile-tab: var(--kumi-adverb-tab);
+  --tile-border: var(--kumi-adverb-border);
+  --tile-text: var(--kumi-adverb-text);
+  --tile-glow: var(--kumi-adverb-glow);
+}
+.kumi-tile[data-cat='conjunction'] {
+  --tile-bg: var(--kumi-conjunction-bg);
+  --tile-tab: var(--kumi-conjunction-tab);
+  --tile-border: var(--kumi-conjunction-border);
+  --tile-text: var(--kumi-conjunction-text);
+  --tile-glow: var(--kumi-conjunction-glow);
+}
+.kumi-tile[data-cat='copula_aux'] {
+  --tile-bg: var(--kumi-copula_aux-bg);
+  --tile-tab: var(--kumi-copula_aux-tab);
+  --tile-border: var(--kumi-copula_aux-border);
+  --tile-text: var(--kumi-copula_aux-text);
+  --tile-glow: var(--kumi-copula_aux-glow);
+}
+.kumi-tile[data-cat='expression'] {
+  --tile-bg: var(--kumi-expression-bg);
+  --tile-tab: var(--kumi-expression-tab);
+  --tile-border: var(--kumi-expression-border);
+  --tile-text: var(--kumi-expression-text);
+  --tile-glow: var(--kumi-expression-glow);
+}
+.kumi-tile[data-cat='counter'] {
+  --tile-bg: var(--kumi-counter-bg);
+  --tile-tab: var(--kumi-counter-tab);
+  --tile-border: var(--kumi-counter-border);
+  --tile-text: var(--kumi-counter-text);
+  --tile-glow: var(--kumi-counter-glow);
+}
+
+.kumi-tile:hover:not(.is-used):not(.is-dimmed) {
+  transform: translateY(-2.5px) scale(1.02);
+  box-shadow:
+    0 5px 0 rgba(0, 0, 0, 0.56),
+    0 0 24px -2px var(--tile-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  z-index: 4;
+}
+
+.kumi-tile:active:not(.is-used):not(.is-dimmed) {
+  cursor: grabbing;
+  transform: translateY(0px) scale(0.98);
+}
+
+.kumi-tile.is-dragging-source {
+  opacity: 0.24;
+}
+
+.kumi-tile.is-dimmed {
+  opacity: 0.3;
+  filter: grayscale(0.45);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.kumi-tile.is-spotlight {
+  border-color: #38bdf8;
+  box-shadow:
+    0 0 0 2px rgba(56, 189, 248, 0.55),
+    0 0 26px rgba(56, 189, 248, 0.65);
+  transform: translateY(-2px);
+  z-index: 6;
+}
+
+/* Tile Typography · Furigana & Romaji contribute 0px intrinsic width; JP word NEVER exits box */
+.kumi-tile-furi {
+  font-family: var(--font-jp, sans-serif);
+  font-size: calc(10.5px * var(--kumi-scale));
+  line-height: 1.15;
+  opacity: 0.86;
+  letter-spacing: 0.01em;
+  width: 0;
+  min-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.kumi-tile-jp {
+  font-family: var(--font-jp, sans-serif);
+  font-size: calc(18.5px * var(--kumi-scale));
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  max-width: 100%;
+  text-align: center;
+}
+
+.kumi-tile[data-long-jp='true'] .kumi-tile-jp {
+  font-size: calc(16px * var(--kumi-scale));
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.kumi-tile-romaji {
+  font-family: ui-monospace, 'DM Mono', monospace;
+  font-size: calc(10.5px * var(--kumi-scale));
+  line-height: 1.15;
+  opacity: 0.82;
+  letter-spacing: 0.015em;
+  width: 0;
+  min-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.kumi-tile-romaji[data-compact='true'] {
+  font-size: calc(8.8px * var(--kumi-scale));
+  letter-spacing: -0.02em;
+}
+
+/* =============================================================================
+   ICONIC KUMI MAGNETIC INTERLOCKING PUZZLE-TAB RAIL SEAMS
+   ============================================================================= */
+.kumi-rail-tile {
+  border-radius: 11px;
+  min-width: calc((var(--kumi-tile-w, 64px) + 8px) * var(--kumi-scale));
+  min-height: calc(66px * var(--kumi-scale));
+  padding-inline: calc(12px * var(--kumi-scale));
+}
+
+.kumi-rail-tile:hover {
+  z-index: 6;
+}
+
+.kumi-rail-tile + .kumi-rail-tile {
+  margin-left: -1px;
+}
+
+.kumi-rail-tile::before,
+.kumi-rail-tile::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.kumi-rail-tile::before {
+  left: -1.5px;
+  width: 8px;
+  height: 20px;
+  border-radius: 0 6px 6px 0;
+  background: rgba(5, 5, 6, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-left: none;
+  z-index: 1;
+}
+
+[data-theme='light'] .kumi-rail-tile::before {
+  background: rgba(15, 23, 42, 0.12);
+  border-color: rgba(15, 23, 42, 0.18);
+}
+
+.kumi-rail-tile::after {
+  right: -7px;
+  width: 8px;
+  height: 18px;
+  border-radius: 0 6px 6px 0;
+  background: var(--tile-tab);
+  border: 1.5px solid var(--tile-border);
+  border-left: none;
+  box-shadow: 2px 0 10px -1px var(--tile-glow);
+  z-index: 4;
+}
+
+.kumi-rail-tile:first-child::before {
+  opacity: 0;
+}
+
+.kumi-rail-tile:last-child::after {
+  opacity: 0;
+}
+
+@keyframes kumiMagneticSnap {
+  0% {
+    transform: scale(0.9) translateY(-6px);
+    opacity: 0.72;
+  }
+  60% {
+    transform: scale(1.05) translateY(1px);
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.kumi-snap-pop {
+  animation: kumiMagneticSnap 280ms cubic-bezier(0.22, 1.28, 0.36, 1);
+}
+
+/* Glowing Magnetic Insertion Caret */
+@keyframes kumiCaretPulse {
+  0%, 100% {
+    box-shadow: 0 0 12px 1px rgba(56, 189, 248, 0.72);
+    opacity: 0.92;
+  }
+  50% {
+    box-shadow: 0 0 20px 3px rgba(125, 211, 252, 0.98);
+    opacity: 1;
+  }
+}
+
+.kumi-insertion-caret {
+  width: 3.5px;
+  min-height: calc(54px * var(--kumi-scale));
+  margin: 0 8px;
+  border-radius: 9999px;
+  position: relative;
+  background: #38bdf8;
+  box-shadow: 0 0 14px 2px rgba(56, 189, 248, 0.85);
+  animation: kumiCaretPulse 1.1s ease-in-out infinite;
+}
+
+.kumi-insertion-caret::before,
+.kumi-insertion-caret::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  background: #7dd3fc;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.9);
+  transform: translateX(-50%);
+}
+
+.kumi-insertion-caret::before {
+  top: -4px;
+}
+
+.kumi-insertion-caret::after {
+  bottom: -4px;
+}
+
+/* Floating Glowing Drag Ghost (Retains 100% Category Color + Glow!) */
+.kumi-drag-ghost {
+  position: fixed;
+  pointer-events: none;
+  z-index: 9500;
+  transform: translate(-50%, -50%) scale(1.07) rotate(-1.5deg);
+  backdrop-filter: blur(8px);
+  box-shadow:
+    0 18px 36px rgba(0, 0, 0, 0.62),
+    0 4px 0 rgba(0, 0, 0, 0.5),
+    0 0 32px var(--tile-glow) !important;
+}
+
+/* Recessed Empty Socket when Forge block is snapped onto rail */
+.kumi-tile.is-used {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(17, 17, 20, 0.45);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  cursor: default;
+}
+
+.kumi-tile.is-used > * {
+  visibility: hidden;
+}
+
+[data-theme='light'] .kumi-tile.is-used {
+  background: rgba(226, 232, 240, 0.45);
+  border-color: #cbd5e1;
+  box-shadow: none;
+}
+
+/* =============================================================================
+   DYNAMIC WORD INVENTORY · Category Filter Chips + Flexible Reflowing Sections
+   + Bounded Scroll Region (Scales Gracefully from 2 to 12 Categories!)
+   ============================================================================= */
+.kumi-inventory-card {
+  position: relative;
+  border-radius: var(--lj-radius, 16px);
+  padding: 12px 14px;
+  background: var(--kumi-panel);
+  border: 1px solid var(--kumi-edge);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Compact Category Filter Chip Bar */
+.kumi-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--lj-hairline, rgba(255, 255, 255, 0.08));
+}
+
+[data-theme='light'] .kumi-filter-bar {
+  border-bottom-color: #e2e8f0;
+}
+
+.lj-screen button.kumi-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  min-height: 27px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--lj-hairline, rgba(255, 255, 255, 0.08));
+  background: var(--lj-surface-2, #111114);
+  color: var(--kumi-sub);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.lj-screen button.kumi-filter-chip:hover {
+  border-color: var(--lj-hairline-strong, rgba(255, 255, 255, 0.16));
+  color: var(--kumi-fg);
+}
+
+.lj-screen button.kumi-filter-chip.is-active {
+  border-color: var(--chip-accent, var(--lj-accent, #7dd3fc));
+  background: color-mix(in srgb, var(--chip-accent, var(--lj-accent, #7dd3fc)) 14%, var(--lj-surface-2, #111114));
+  color: #f4f4f5;
+}
+
+[data-theme='light'] .lj-screen button.kumi-filter-chip {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+[data-theme='light'] .lj-screen button.kumi-filter-chip.is-active {
+  background: color-mix(in srgb, var(--chip-accent, #0284c7) 14%, #ffffff);
+  color: #0f172a;
+}
+
+.kumi-filter-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: 0 0 7px currentColor;
+}
+
+.kumi-filter-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+/* Bounded Scroll Region (keeps Check Answer below & AI.RI sidebar rock-solid!) */
+.kumi-inventory-scroll {
+  max-height: clamp(230px, 37vh, 380px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 4px 4px 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
+}
+
+.kumi-inventory-card.lj-walkthrough-mode .kumi-inventory-scroll {
+  max-height: none;
+  overflow: visible;
+  padding-top: 34px;
+}
+
+/* Dynamic Flexible Reflowing Token Groups (NO fixed columns, NO empty slots!) */
+.kumi-inventory-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.kumi-group-section {
+  flex: 0 1 auto;
+  min-width: min(100%, 118px);
+  max-width: 100%;
+  border-radius: 13px;
+  padding: 9px 10px 10px;
+  background: var(--lj-surface-2, #111114);
+  border: 1px solid var(--lj-hairline, rgba(255, 255, 255, 0.08));
+  border-top: 2px solid var(--grp-accent, rgba(255, 255, 255, 0.24));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+.kumi-inventory-card.is-filtered .kumi-group-section {
+  flex: 1 1 100%;
+}
+
+[data-theme='light'] .kumi-group-section {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  border-top-color: var(--grp-accent, #94a3b8);
+}
+
+.kumi-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font: 700 10px ui-monospace, monospace;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--kumi-sub);
+  min-width: 0;
+}
+
+.kumi-group-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kumi-group-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 7px;
+  min-width: 0;
+}
+
+.kumi-group-tiles > .lj-tile-wrap {
+  max-width: 100%;
+  min-width: 0;
+  display: inline-flex;
+}
+
+/* Side-Docked Lexicon Popover Accent Glow & Grammatical Context Box */
+.kurogane-lex-popover[data-docked='side'] {
+  border-color: var(--lj-hairline-strong, rgba(255, 255, 255, 0.16));
+  box-shadow: 0 22px 52px -14px rgba(0, 0, 0, 0.88);
+}
+
+.kurogane-lex-grammar-ctx {
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--lj-surface-2, #111114);
+  border: 1px solid color-mix(in srgb, var(--lex-gram-accent, var(--lj-accent, #7dd3fc)) 36%, var(--lj-hairline, rgba(255, 255, 255, 0.1)));
+  margin-bottom: 8px;
+  display: grid;
+  gap: 3px;
+}
+
+.kurogane-lex-grammar-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.kurogane-lex-grammar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--lex-gram-accent, #38bdf8);
+  box-shadow: 0 0 8px var(--lex-gram-accent, #38bdf8);
+  flex-shrink: 0;
+}
+
+.kurogane-lex-grammar-title {
+  color: var(--lex-gram-accent, #7dd3fc);
+}
+
+.kurogane-lex-grammar-jp {
+  opacity: 0.76;
+  font-weight: 500;
+}
+
+.kurogane-lex-grammar-sub {
+  opacity: 0.82;
+  font-weight: 500;
+}
+
+.kurogane-lex-grammar-fn {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.kurogane-lex-frame {
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+[data-theme='light'] .kurogane-lex-grammar-ctx {
+  background: #f8fafc;
+  border-color: color-mix(in srgb, var(--lex-gram-accent, #0284c7) 48%, #cbd5e1);
+}
+
+[data-theme='light'] .kurogane-lex-grammar-title {
+  color: color-mix(in srgb, var(--lex-gram-accent, #0284c7) 68%, #0f172a);
+}
+
+[data-theme='light'] .kurogane-lex-grammar-fn {
+  color: #334155;
+}
+
+[data-theme='light'] .kurogane-lex-frame {
+  background: #f0f9ff;
+  border-color: #bae6fd;
+  color: #0c4a6e;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kumi-tile,
+  .kumi-snap-pop,
+  .kumi-insertion-caret {
+    animation: none !important;
+    transition: none !important;
+  }
+}

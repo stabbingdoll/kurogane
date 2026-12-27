@@ -66,6 +66,7 @@ import {
   useProfile2Effects,
 } from '../../engine/profile2EffectsStore';
 import { FlameButton } from './FlameButton';
+import { FluxVolumeSlider } from './FluxVolumeSlider';
 import {
   DEFAULT_SHADER_TUNING,
   SHADER_TUNING_PRESETS,
@@ -1290,25 +1291,22 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                     fmt: (v: number) => `${Math.round(v * 100)}%`,
                   },
                 ].map((s) => (
-                  <label key={s.key} className="block space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[#d4d4d8]">{s.label}</span>
-                      <span className="font-mono tabular-nums text-white">{s.fmt(activeGlow[s.key])}</span>
-                    </div>
-                    <input
-                      type="range"
+                  <div key={s.key} className="lui-scope">
+                    <FluxVolumeSlider
+                      label={s.label}
+                      value={activeGlow[s.key]}
                       min={s.min}
                       max={s.max}
                       step={s.step}
-                      value={activeGlow[s.key]}
-                      onChange={(e) =>
-                        handleGlowMotionChange({
-                          [s.key]: Number(e.target.value),
-                        })
+                      size="xs"
+                      showScale={false}
+                      showBoostBadge={false}
+                      formatValue={s.fmt}
+                      onChange={(next) =>
+                        handleGlowMotionChange({ [s.key]: next })
                       }
-                      className="w-full accent-white h-1.5 rounded-lg cursor-pointer"
                     />
-                  </label>
+                  </div>
                 ))}
               </div>
             </div>
@@ -1611,25 +1609,24 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                     fmt: (v: number) => `${v}px`,
                   },
                 ].map((s) => (
-                  <label key={s.key} className="block space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[#d4d4d8]">{s.label}</span>
-                      <span className="font-mono tabular-nums text-white">{s.fmt(activeFlame[s.key])}</span>
-                    </div>
-                    <input
-                      type="range"
+                  <div key={s.key} className="lui-scope">
+                    <FluxVolumeSlider
+                      label={s.label}
+                      value={activeFlame[s.key]}
                       min={s.min}
                       max={s.max}
                       step={s.step}
-                      value={activeFlame[s.key]}
-                      onChange={(e) =>
-                        handleFlameMotionChange({
-                          [s.key]: Number(e.target.value),
-                        })
+                      size="xs"
+                      showScale={false}
+                      showBoostBadge={false}
+                      fluxFrom="#ea580c"
+                      fluxTo="#fde68a"
+                      formatValue={s.fmt}
+                      onChange={(next) =>
+                        handleFlameMotionChange({ [s.key]: next })
                       }
-                      className="w-full accent-white h-1.5 rounded-lg cursor-pointer"
                     />
-                  </label>
+                  </div>
                 ))}
               </div>
             </div>
@@ -1722,30 +1719,29 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                   </label>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-2 lui-scope">
                   {[
-                    { label: 'R', key: 'colorR' as const, accent: '#f87171' },
-                    { label: 'G', key: 'colorG' as const, accent: '#4ade80' },
-                    { label: 'B', key: 'colorB' as const, accent: '#60a5fa' },
+                    { label: 'R', key: 'colorR' as const, from: '#b91c1c', to: '#fca5a5' },
+                    { label: 'G', key: 'colorG' as const, from: '#15803d', to: '#86efac' },
+                    { label: 'B', key: 'colorB' as const, from: '#1d4ed8', to: '#93c5fd' },
                   ].map((ch) => (
-                    <label key={ch.key} className="block space-y-0.5">
-                      <div className="flex items-center justify-between text-[10px] font-mono">
-                        <span style={{ color: ch.accent }}>{ch.label}</span>
-                        <span className="text-white tabular-nums">{activeShader[ch.key].toFixed(2)}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={2.0}
-                        step={0.05}
-                        value={activeShader[ch.key]}
-                        onChange={(e) =>
-                          updateShaderForTheme(activeTheme, { [ch.key]: Number(e.target.value) })
-                        }
-                        className="w-full h-1.5 rounded-lg cursor-pointer"
-                        style={{ accentColor: ch.accent }}
-                      />
-                    </label>
+                    <FluxVolumeSlider
+                      key={ch.key}
+                      label={ch.label}
+                      value={activeShader[ch.key]}
+                      min={0}
+                      max={2.0}
+                      step={0.05}
+                      size="xs"
+                      showScale={false}
+                      showBoostBadge={false}
+                      fluxFrom={ch.from}
+                      fluxTo={ch.to}
+                      formatValue={(v) => v.toFixed(2)}
+                      onChange={(next) =>
+                        updateShaderForTheme(activeTheme, { [ch.key]: next })
+                      }
+                    />
                   ))}
                 </div>
               </div>
@@ -1826,23 +1822,24 @@ export const GlobalEffectsEditor: React.FC<GlobalEffectsEditorProps> = ({
                   { label: 'Opacity', key: 'opacity' as const, min: 0.1, max: 1.0, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%` },
                   { label: 'Burst Duration', key: 'durationMs' as const, min: 600, max: 5000, step: 100, fmt: (v: number) => `${(v / 1000).toFixed(1)}s` },
                 ].map((s) => (
-                  <label key={s.key} className="block space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[#d4d4d8]">{s.label}</span>
-                      <span className="font-mono tabular-nums text-white">{s.fmt(activeShader[s.key])}</span>
-                    </div>
-                    <input
-                      type="range"
+                  <div key={s.key} className="lui-scope">
+                    <FluxVolumeSlider
+                      label={s.label}
+                      value={activeShader[s.key]}
                       min={s.min}
                       max={s.max}
                       step={s.step}
-                      value={activeShader[s.key]}
-                      onChange={(e) =>
-                        handleShaderMotionChange({ [s.key]: Number(e.target.value) })
+                      size="xs"
+                      showScale={false}
+                      showBoostBadge={false}
+                      fluxFrom="#6366f1"
+                      fluxTo="#74e1ff"
+                      formatValue={s.fmt}
+                      onChange={(next) =>
+                        handleShaderMotionChange({ [s.key]: next })
                       }
-                      className="w-full accent-white h-1.5 rounded-lg cursor-pointer"
                     />
-                  </label>
+                  </div>
                 ))}
               </div>
 

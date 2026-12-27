@@ -47,9 +47,168 @@ import { recordClock } from './retrieval';
 import { restoreFieldArchive } from './fieldArchiveEngine';
 import { restoreLiving } from './livingJapanese';
 import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiveEngine';
+import {
+  CURRENT_SAVE_VERSION,
+  MIN_COMPATIBLE_READER_VERSION,
+  type ProfileProtectionReason,
+} from '../types/lifelongProfile';
+import {
+  attachLedgerDrafts,
+  attachOverflowAiriNotes,
+  backfillLedgerFromLegacySaveV5,
+  createEmptyLedgerState,
+  createInitialProfileMeta,
+  getAttachedOverflowAiriNotes,
+  normalizeLedgerState,
+  normalizeProfileMeta,
+  partitionHotAndOverflowAiriNotes,
+} from './learningLedger';
+import { computeEngagedActiveMs } from './hlcClock';
+import { fsrsRetrievability } from './fsrs45';
+import { areVisualTwinKanji, kanjiUri, readingUri, wordUri } from './skillUriRegistry';
 
 export const STORAGE_KEY = 'kurogane_kanji_save_v1';
 const MAX_VITERBI_HISTORY = 32;
+
+const KNOWN_SAVE_KEYS = new Set<string>([
+  'version',
+  'minCompatibleReaderVersion',
+  'profileMeta',
+  'ledger',
+  'rituals',
+  'waymarks',
+  'observatory',
+  'unknownExtensions',
+  'living',
+  'fieldArchive',
+  'career',
+  'progress',
+  'packedProgress',
+  'sessions',
+  'totalSessionsCompleted',
+  'lastPlayedStage',
+  'totalXp',
+  'dailyStreak',
+  'lastActiveDate',
+  'discoveredWordIds',
+  'roundCounter',
+  'mode2WordMemory',
+  'airiMemory',
+  'crucibleBadges',
+  'survivalRuns',
+  'survivalClears',
+  'savedAiriNotes',
+]);
+
+const KNOWN_KANJI_PROGRESS_KEYS = new Set<string>([
+  'char',
+  'seenCount',
+  'correctCount',
+  'wrongCount',
+  'skipCount',
+  'hintUsedCount',
+  'totalScore',
+  'bestScore',
+  'recentScores',
+  'streak',
+  'lastSeenAt',
+  'mode2Attempts',
+  'mode2Correct',
+  'mode2TotalScore',
+  'mode2BestScore',
+  'solvedSentenceIds',
+  'mode3Attempts',
+  'mode3BestScore',
+  'mastered',
+  'masteredAt',
+  'consecutiveFailures',
+  'historicalStrugglePeak',
+  'specializedCompletions',
+  'fastSolveCount',
+  'noAidCleanCount',
+  'lastStruggleClearedAt',
+  'kanjiXp',
+  'masteredMeanings',
+  'typedReadings',
+  'typedWordIds',
+  'forgeTriggerCount',
+  'forgePerfectEntries',
+  'lastForgeRound',
+  'lastForgeAt',
+  'sameDayRepeatCount',
+  'sameDayRepeatDate',
+  'mode2AdaptiveTier',
+  'mode2RecentHistory',
+  'mode2MasteryStage',
+  'mode2StageXp',
+  'mode2PromotionUnlocked',
+  'mode2LastPromotionAt',
+  'mode2LossCount',
+  'mode2GiveUpCount',
+  'mode2ConsecutiveLosses',
+  'mode2FirstTryCorrect',
+  'mode2BetaAlpha',
+  'mode2BetaBeta',
+  'mode2EwmaMisses',
+  'mode2EwmaPaceRatio',
+  'retrievalV1',
+  'mode2FsrsStabilityDays',
+  'mode2FsrsDifficulty',
+  'mode2LastLossAt',
+  'mode1LossCount',
+  'mode1GiveUpCount',
+  'mode1ConsecutiveLosses',
+  'mode1FirstTryCorrect',
+  'mode1BetaAlpha',
+  'mode1BetaBeta',
+  'mode1EwmaMisses',
+  'mode1EwmaPaceRatio',
+  'mode1FsrsStabilityDays',
+  'mode1FsrsDifficulty',
+  'mode1LastLossAt',
+  'viterbiHistory',
+  'missedMeanings',
+  'masteredReadings',
+  'missedReadings',
+  'masteredHiraganaWords',
+  'readingSeenCount',
+  'readingCorrectCount',
+  'readingWrongCount',
+  'writingSeenCount',
+  'writingDrillReps',
+  'writingCleanSolves',
+  'writingBlindSolves',
+  'writingBlindExamAttempts',
+  'writingBlindExamPasses',
+  'writingBlindFlawlessPasses',
+  'writingBlindMeaningPasses',
+  'writingBlindKanaPasses',
+  'writingBlindBestAccuracy',
+  'writingBestAccuracy',
+  'writingMistakeCount',
+  'writingLastAt',
+  'livingRoutesCompleted',
+  'livingImmersionReads',
+  'livingVocabIndependent',
+  'lastExposedByFacet',
+  'unknownExtensions',
+]);
+
+function extractUnknownFields(
+  obj: Record<string, unknown>,
+  knownKeys: ReadonlySet<string>,
+  existingBag?: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  const bag: Record<string, unknown> = existingBag && typeof existingBag === 'object' ? { ...existingBag } : {};
+  let hasAny = Object.keys(bag).length > 0;
+  for (const [k, v] of Object.entries(obj)) {
+    if (!knownKeys.has(k) && v !== undefined) {
+      bag[k] = v;
+      hasAny = true;
+    }
+  }
+  return hasAny ? bag : undefined;
+}
 
 function appendViterbiObs(
   prev: KanjiProgress,
@@ -171,7 +330,10 @@ export function normalizeAiriMemory(
 
 export function createEmptySaveData(): PlayerSaveData {
   return {
-    version: 5,
+    version: CURRENT_SAVE_VERSION,
+    minCompatibleReaderVersion: MIN_COMPATIBLE_READER_VERSION,
+    profileMeta: createInitialProfileMeta(),
+    ledger: createEmptyLedgerState(),
     career: newCareer(),
     progress: {},
     sessions: [],
@@ -314,12 +476,13 @@ function sanitizeClocks(raw: Partial<KanjiProgress>): KanjiProgress['retrievalV1
   for (const key of ['meaning','reading','context','reverse'] as const) {
     const c = raw.retrievalV1?.[key];
     if (c && Number.isFinite(c.tested) && Number.isFinite(c.seen) && c.seen >= c.tested &&
-        c.tested >= 0 && Number.isFinite(c.stability) && c.stability > 0 && c.stability <= 365) clocks[key] = c;
+        c.tested >= 0 && Number.isFinite(c.stability) && c.stability > 0 && c.stability <= 1825) clocks[key] = c;
   }
   if (Object.keys(clocks).length) return clocks;
-  // Freeze the legacy timestamp before any later, unrelated exposure.
+  // Freeze the legacy Mode 1 timestamp before any later, unrelated exposure.
   if (raw.lastSeenAt && raw.seenCount) clocks.meaning = {
     seen: raw.lastSeenAt, tested: 0, stability: raw.mode1FsrsStabilityDays || 1 };
+  // Preserve legacy Mode 2 context timestamp strictly with tested=0 only when mode2Attempts existed
   if (raw.lastSeenAt && raw.mode2Attempts) clocks.context = {
     seen: raw.lastSeenAt, tested: 0, stability: raw.mode2FsrsStabilityDays || 1 };
   return Object.keys(clocks).length ? clocks : undefined;
@@ -499,6 +662,17 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
       typeof raw.livingImmersionReads === 'number' ? Math.max(0, raw.livingImmersionReads) : 0,
     livingVocabIndependent:
       typeof raw.livingVocabIndependent === 'number' ? Math.max(0, raw.livingVocabIndependent) : 0,
+    ...(raw.lastExposedByFacet && typeof raw.lastExposedByFacet === 'object'
+      ? { lastExposedByFacet: { ...raw.lastExposedByFacet } }
+      : {}),
+    ...(() => {
+      const ext = extractUnknownFields(
+        raw as Record<string, unknown>,
+        KNOWN_KANJI_PROGRESS_KEYS,
+        raw.unknownExtensions
+      );
+      return ext ? { unknownExtensions: ext } : {};
+    })(),
   };
 }
 
@@ -552,11 +726,57 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
     }
   }
 
-  return {
-    version: 5,
+  const rawVersion = typeof parsed.version === 'number' && Number.isFinite(parsed.version) ? parsed.version : 0;
+  const preservedVersion = Math.max(CURRENT_SAVE_VERSION, rawVersion);
+  const minReader =
+    typeof parsed.minCompatibleReaderVersion === 'number' && Number.isFinite(parsed.minCompatibleReaderVersion)
+      ? Math.max(MIN_COMPATIBLE_READER_VERSION, parsed.minCompatibleReaderVersion)
+      : MIN_COMPATIBLE_READER_VERSION;
+  const restoredCareer = restoreCareer(
+    parsed.career,
+    typeof parsed.totalXp === 'number' ? parsed.totalXp : inferredXp
+  );
+  const nowMs = Date.now();
+  const isLegacyMigration = rawVersion > 0 && rawVersion < CURRENT_SAVE_VERSION;
+  const unknownExtensions = extractUnknownFields(
+    parsed as Record<string, unknown>,
+    KNOWN_SAVE_KEYS,
+    parsed.unknownExtensions
+  );
+  const restoredNotes = Array.isArray(parsed.savedAiriNotes)
+    ? parsed.savedAiriNotes.filter(
+        (n): n is SavedAiriNote =>
+          Boolean(
+            n &&
+              typeof n === 'object' &&
+              typeof n.id === 'string' &&
+              typeof n.char === 'string' &&
+              typeof n.text === 'string'
+          )
+      )
+    : [];
+
+  const profileMeta = normalizeProfileMeta(parsed.profileMeta, {
+    nowMs,
+    ...(isLegacyMigration
+      ? {
+          migratedFromVersion: rawVersion,
+          heritageSnapshot: {
+            highestLegacyRank: restoredCareer.legacy,
+            highestCareerRank: restoredCareer.rank,
+            capturedAt: nowMs,
+          },
+        }
+      : {}),
+  });
+
+  const baseSave: PlayerSaveData = {
+    version: preservedVersion,
+    minCompatibleReaderVersion: minReader,
+    profileMeta,
     living: restoreLiving(parsed.living),
     fieldArchive: restoreFieldArchive(parsed.fieldArchive),
-    career: restoreCareer(parsed.career, typeof parsed.totalXp === 'number' ? parsed.totalXp : inferredXp),
+    career: restoredCareer,
     progress: normalizedProgress,
     sessions: Array.isArray(parsed.sessions) ? parsed.sessions.slice(0, 120) : [],
     totalSessionsCompleted:
@@ -588,21 +808,83 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
       : [],
     survivalRuns: typeof parsed.survivalRuns === 'number' ? parsed.survivalRuns : 0,
     survivalClears: typeof parsed.survivalClears === 'number' ? parsed.survivalClears : 0,
-    savedAiriNotes: Array.isArray(parsed.savedAiriNotes)
-      ? parsed.savedAiriNotes
-          .filter(
-            (n): n is SavedAiriNote =>
-              Boolean(
-                n &&
-                  typeof n === 'object' &&
-                  typeof n.id === 'string' &&
-                  typeof n.char === 'string' &&
-                  typeof n.text === 'string'
-              )
-          )
-          .slice(0, 300)
-      : [],
+    savedAiriNotes: restoredNotes,
+    ...(parsed.rituals && typeof parsed.rituals === 'object' && parsed.rituals.schema === 1
+      ? {
+          rituals: {
+            schema: 1 as const,
+            workloadTier:
+              parsed.rituals.workloadTier === 'light' || parsed.rituals.workloadTier === 'deep'
+                ? parsed.rituals.workloadTier
+                : 'standard',
+            restSeals: Math.max(0, Math.min(3, Math.floor(Number(parsed.rituals.restSeals) || 0))),
+            restSealDays: Array.isArray(parsed.rituals.restSealDays)
+              ? Array.from(new Set(parsed.rituals.restSealDays.filter((d): d is string => typeof d === 'string'))).sort()
+              : [],
+            restSealAwardedWeeks: Array.isArray(parsed.rituals.restSealAwardedWeeks)
+              ? Array.from(new Set(parsed.rituals.restSealAwardedWeeks.filter((w): w is string => typeof w === 'string'))).sort()
+              : [],
+            sealedDays: Array.isArray(parsed.rituals.sealedDays)
+              ? Array.from(new Set(parsed.rituals.sealedDays.filter((d): d is string => typeof d === 'string'))).sort()
+              : [],
+            dailyHistory:
+              parsed.rituals.dailyHistory && typeof parsed.rituals.dailyHistory === 'object'
+                ? { ...parsed.rituals.dailyHistory }
+                : {},
+            weeklySynthesis:
+              parsed.rituals.weeklySynthesis && typeof parsed.rituals.weeklySynthesis === 'object'
+                ? { ...parsed.rituals.weeklySynthesis }
+                : {},
+          },
+        }
+      : {}),
+    ...(parsed.waymarks && typeof parsed.waymarks === 'object' && parsed.waymarks.schema === 1
+      ? {
+          waymarks: {
+            schema: 1 as const,
+            claimed:
+              parsed.waymarks.claimed && typeof parsed.waymarks.claimed === 'object'
+                ? { ...parsed.waymarks.claimed }
+                : {},
+            breakthroughMemories: Array.isArray(parsed.waymarks.breakthroughMemories)
+              ? parsed.waymarks.breakthroughMemories
+              : [],
+            ...(typeof parsed.waymarks.equippedHeritageCrestRank === 'number'
+              ? { equippedHeritageCrestRank: parsed.waymarks.equippedHeritageCrestRank }
+              : {}),
+          },
+        }
+      : {}),
+    ...(parsed.observatory && typeof parsed.observatory === 'object' && parsed.observatory.schema === 1
+      ? {
+          observatory: {
+            schema: 1 as const,
+            pinnedMetrics: Array.isArray(parsed.observatory.pinnedMetrics)
+              ? parsed.observatory.pinnedMetrics.filter((m): m is string => typeof m === 'string')
+              : [],
+            defaultHorizon:
+              parsed.observatory.defaultHorizon === '7D' ||
+              parsed.observatory.defaultHorizon === '30D' ||
+              parsed.observatory.defaultHorizon === '90D' ||
+              parsed.observatory.defaultHorizon === '1Y' ||
+              parsed.observatory.defaultHorizon === 'ALL'
+                ? parsed.observatory.defaultHorizon
+                : '30D',
+            stabilityAxisMode:
+              parsed.observatory.stabilityAxisMode === 'half_life_50' ? 'half_life_50' : 's90',
+          },
+        }
+      : {}),
+    ...(unknownExtensions ? { unknownExtensions } : {}),
   };
+
+  baseSave.ledger = parsed.ledger
+    ? normalizeLedgerState(parsed.ledger)
+    : isLegacyMigration
+      ? backfillLedgerFromLegacySaveV5(baseSave, profileMeta.rolloverHour, nowMs)
+      : createEmptyLedgerState();
+
+  return baseSave;
 }
 
 // Local saves can contain 2,227 full progress objects and up to 32 observations
@@ -617,8 +899,128 @@ interface PackedProgress {
   words?: Record<string, PackedRow>;
 }
 
+// Compact tuple codec for multi-year DailyLedgerRollupV2 persistence in localStorage
+// Compresses 1,825 active days (5 full years) from ~643 KB verbose JSON down to ~185 KB!
+type PackedRollupTuple = [
+  0 | 1 | 2, // provenance: 0=recorded, 1=backfilled_estimate, 2=mixed
+  number, // activeSec
+  number, // sessionsCount
+  number, // promptsTotal
+  number, // arenasMask
+  [number, number, number, number, number, number], // byTier
+  [number, number, number, number], // outcomes
+  [number, number, number, number, number, number, number], // facetCleanCounts
+  [number, number, number, number], // delayedRecalls
+  [number, number, number, number], // delayedAttempts
+  Record<string, unknown>?, // optional extras (brier, kintsugi, fude, topTraps, activeSecByArena)
+];
+
+function packLedgerRollups(
+  rollups: Record<string, import('../types/lifelongProfile').DailyLedgerRollupV2>
+): Record<string, PackedRollupTuple> {
+  const out: Record<string, PackedRollupTuple> = {};
+  for (const [day, r] of Object.entries(rollups)) {
+    const provCode: 0 | 1 | 2 =
+      r.provenance === 'backfilled_estimate' ? 1 : r.provenance === 'mixed' ? 2 : 0;
+    const fc = r.facetCleanCounts;
+    const extras: Record<string, unknown> = {};
+    if (r.activeSecByArena && Object.keys(r.activeSecByArena).length) extras.a = r.activeSecByArena;
+    if (r.brierCount) {
+      extras.bs = r.brierSumSq;
+      extras.bb = r.brierBiasSum;
+      extras.bc = r.brierCount;
+    }
+    if (r.kintsugiRecoveries) extras.kr = r.kintsugiRecoveries;
+    if (r.fudeBlindGraduations) extras.fg = r.fudeBlindGraduations;
+    if (r.topTraps?.length) extras.tt = r.topTraps;
+    if (typeof r.dayResidualSum === 'number') extras.dr = r.dayResidualSum;
+    const tuple: PackedRollupTuple = [
+      provCode,
+      r.activeSec,
+      r.sessionsCount,
+      r.promptsTotal,
+      r.arenasMask,
+      r.byTier,
+      r.outcomes,
+      [
+        fc.orthography,
+        fc.reading,
+        fc.vocabulary,
+        fc.grammar,
+        fc.comprehension,
+        fc.transfer,
+        fc.retention,
+      ],
+      r.delayedRecalls,
+      r.delayedAttempts,
+    ];
+    if (Object.keys(extras).length > 0) tuple.push(extras);
+    out[day] = tuple;
+  }
+  return out;
+}
+
+function unpackLedgerRollups(
+  packed: Record<string, PackedRollupTuple>
+): Record<string, import('../types/lifelongProfile').DailyLedgerRollupV2> {
+  const out: Record<string, import('../types/lifelongProfile').DailyLedgerRollupV2> = {};
+  for (const [day, t] of Object.entries(packed)) {
+    if (!Array.isArray(t) || t.length < 10) continue;
+    const [provCode, activeSec, sessionsCount, promptsTotal, arenasMask, byTier, outcomes, fc, delayedRecalls, delayedAttempts, extras] = t;
+    const provenance: 'recorded' | 'backfilled_estimate' | 'mixed' =
+      provCode === 1 ? 'backfilled_estimate' : provCode === 2 ? 'mixed' : 'recorded';
+    out[day] = {
+      day,
+      provenance,
+      activeSec,
+      sessionsCount,
+      promptsTotal,
+      arenasMask,
+      byTier,
+      outcomes,
+      facetCleanCounts: {
+        orthography: fc[0] ?? 0,
+        reading: fc[1] ?? 0,
+        vocabulary: fc[2] ?? 0,
+        grammar: fc[3] ?? 0,
+        comprehension: fc[4] ?? 0,
+        transfer: fc[5] ?? 0,
+        retention: fc[6] ?? 0,
+      },
+      delayedRecalls,
+      delayedAttempts,
+      ...(extras?.a ? { activeSecByArena: extras.a as Record<string, number> } : {}),
+      ...(typeof extras?.bc === 'number'
+        ? {
+            brierSumSq: extras.bs as number,
+            brierBiasSum: extras.bb as number,
+            brierCount: extras.bc as number,
+          }
+        : {}),
+      ...(typeof extras?.kr === 'number' ? { kintsugiRecoveries: extras.kr } : {}),
+      ...(typeof extras?.fg === 'number' ? { fudeBlindGraduations: extras.fg } : {}),
+      ...(Array.isArray(extras?.tt) ? { topTraps: extras.tt as string[] } : {}),
+      ...(typeof extras?.dr === 'number' ? { dayResidualSum: extras.dr } : {}),
+    };
+  }
+  return out;
+}
+
 export function encodeLocalSave(data: PlayerSaveData): string {
-  if (Object.keys(data.progress).length < 300) return JSON.stringify(data);
+  // Re-emit forward-compatible unknownExtensions at top-level so future readers see native keys
+  const { unknownExtensions, ...coreData } = data;
+  // Compact-pack multi-year ledger rollups whenever > 30 active days exist (5-year ledger < 220 KB!)
+  const rollupCount = Object.keys(coreData.ledger?.rollups ?? {}).length;
+  const packedLedger =
+    coreData.ledger && rollupCount > 30
+      ? { ...coreData.ledger, rollups: undefined, packedRollups: packLedgerRollups(coreData.ledger.rollups) }
+      : coreData.ledger;
+  const serializable: Record<string, unknown> = {
+    ...(unknownExtensions ?? {}),
+    ...coreData,
+    ...(packedLedger !== undefined ? { ledger: packedLedger } : {}),
+  };
+  if (Object.keys(data.progress).length < 300) return JSON.stringify(serializable);
   const fields: string[] = [];
   const ids = new Map<string, number>();
   const rows: Record<string, PackedRow> = {};
@@ -644,18 +1046,60 @@ export function encodeLocalSave(data: PlayerSaveData): string {
     }
     return row;
   }
-  for (const [char, p] of Object.entries(data.progress)) rows[char] = pack(p, createEmptyKanjiProgress(char));
+  for (const [char, p] of Object.entries(data.progress)) {
+    const { unknownExtensions: kExt, ...kCore } = p;
+    rows[char] = pack({ ...(kExt ?? {}), ...kCore }, createEmptyKanjiProgress(char));
+  }
   const words = Object.create(null) as Record<string,PackedRow>;
   for (const [key, memory] of Object.entries(data.mode2WordMemory ?? {})) words[key] = pack(memory,{wordKey:key});
-  return JSON.stringify({ ...data, progress: undefined, mode2WordMemory: undefined, packedProgress: { fields, rows, patterns, words } });
+  return JSON.stringify({ ...serializable, progress: undefined, mode2WordMemory: undefined, packedProgress: { fields, rows, patterns, words } });
+}
+
+export class SaveVersionIncompatibleError extends Error {
+  readonly code = 'NEWER_VERSION' as const;
+  readonly minReaderVersion: number;
+  constructor(minReaderVersion: number) {
+    super(`Save requires newer Kurogane reader version (${minReaderVersion})`);
+    this.minReaderVersion = minReaderVersion;
+  }
 }
 
 export function decodeLocalSave(raw: string, requireProgress = false): PlayerSaveData {
-  const parsed = JSON.parse(raw) as Partial<PlayerSaveData> & { packedProgress?: PackedProgress };
-  if (requireProgress && (!parsed || typeof parsed !== 'object' || (parsed.version ?? 0) > 5 ||
+  const parsed = JSON.parse(raw) as Partial<PlayerSaveData> & {
+    packedProgress?: PackedProgress;
+    ledger?: Partial<NonNullable<PlayerSaveData['ledger']>> & {
+      packedRollups?: Record<string, PackedRollupTuple>;
+    };
+  };
+  if (parsed?.ledger?.packedRollups && typeof parsed.ledger.packedRollups === 'object') {
+    parsed.ledger = {
+      ...parsed.ledger,
+      rollups: unpackLedgerRollups(parsed.ledger.packedRollups),
+    };
+    delete parsed.ledger.packedRollups;
+  }
+  if (requireProgress) {
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Unsupported or damaged save');
+    }
+    // Check explicit minCompatibleReaderVersion first so additive future schemas (e.g. v7 New Sekai
+    // with minCompatibleReaderVersion: 6) load cleanly while breaking schemas quarantine safely!
+    const effectiveMinReader =
+      typeof parsed.minCompatibleReaderVersion === 'number'
+        ? parsed.minCompatibleReaderVersion
+        : typeof parsed.version === 'number' && parsed.version > CURRENT_SAVE_VERSION
+          ? parsed.version
+          : 0;
+    if (effectiveMinReader > CURRENT_SAVE_VERSION) {
+      throw new SaveVersionIncompatibleError(effectiveMinReader);
+    }
+    if (
       (parsed.living != null && parsed.living.version !== 1) ||
-      (!parsed.packedProgress && (!parsed.progress || typeof parsed.progress !== 'object' || Array.isArray(parsed.progress))))) {
-    throw new Error('Unsupported or damaged save');
+      (!parsed.packedProgress &&
+        (!parsed.progress || typeof parsed.progress !== 'object' || Array.isArray(parsed.progress)))
+    ) {
+      throw new Error('Unsupported or damaged save');
+    }
   }
   if (parsed?.packedProgress) {
     const { fields, rows, patterns, words } = parsed.packedProgress;
@@ -698,12 +1142,30 @@ export function decodeLocalSave(raw: string, requireProgress = false): PlayerSav
 }
 
 // A failed load must never autosave a fresh profile over the original bytes.
-export function readPlayerSave(read = () => window.localStorage.getItem(STORAGE_KEY)) {
+export function readPlayerSave(read = () => window.localStorage.getItem(STORAGE_KEY)): {
+  save: PlayerSaveData;
+  protectedSave: boolean;
+  protectedReason: ProfileProtectionReason;
+  rawBytes?: string;
+} {
+  let raw: string | null = null;
   try {
-    const raw = read();
-    return { save: raw === null ? createEmptySaveData() : decodeLocalSave(raw, true), protectedSave: false };
-  } catch {
-    return { save:createEmptySaveData(), protectedSave:true };
+    raw = read();
+    return {
+      save: raw === null ? createEmptySaveData() : decodeLocalSave(raw, true),
+      protectedSave: false,
+      protectedReason: null,
+      ...(raw !== null ? { rawBytes: raw } : {}),
+    };
+  } catch (err) {
+    const protectedReason: ProfileProtectionReason =
+      err instanceof SaveVersionIncompatibleError ? 'newer_version' : 'corrupt';
+    return {
+      save: createEmptySaveData(),
+      protectedSave: true,
+      protectedReason,
+      ...(raw !== null ? { rawBytes: raw } : {}),
+    };
   }
 }
 
@@ -942,7 +1404,7 @@ export function applyMode1Outcome(
     }),
   };
 
-  return {
+  const nextSave: PlayerSaveData = {
     ...save,
     career: observe(save, params.char, now, {
       meaning: qualified && !isHiraganaPrompt,
@@ -957,6 +1419,107 @@ export function applyMode1Outcome(
       [params.char]: updated,
     },
   };
+
+  // Phase 0 LedgerEventDraft emission (facet-isolated: English meaning vs Hiragana reading)
+  const prevClock = prev.retrievalV1?.[facet];
+  const prevStability = prevClock?.stability ?? prev.mode1FsrsStabilityDays ?? 1.0;
+  const elapsedDaysLast =
+    prevClock?.tested && now >= prevClock.tested
+      ? Number(((now - prevClock.tested) / 86_400_000).toFixed(4))
+      : undefined;
+  const priorR =
+    typeof elapsedDaysLast === 'number'
+      ? Number(fsrsRetrievability(elapsedDaysLast, prevStability).toFixed(4))
+      : undefined;
+  const isSelectAll = (params.lockedCorrectTargets?.length ?? 0) >= 2 || (params.testedMeanings?.length ?? 0) >= 2;
+  const modality = params.studied
+    ? 'passive_inspect'
+    : isSelectAll
+      ? 'select_all_k_m'
+      : 'mcq_k';
+  const engaged = computeEngagedActiveMs({
+    rawElapsedMs: params.elapsedMs ?? 4000,
+    modality,
+  });
+  const isDelayed = typeof elapsedDaysLast === 'number' && elapsedDaysLast >= 0.75;
+  const tier = params.studied
+    ? 'E0_EXPOSURE'
+    : params.hintsUsed > 0
+      ? 'E1_SCAFFOLDED'
+      : isDelayed && !params.skipped
+        ? 'E4_DELAYED_RECALL'
+        : 'E2_RECOGNITION';
+  const ledgerOutcome = params.studied
+    ? 'exposed'
+    : isLost || params.skipped
+      ? 'failed'
+      : params.hintsUsed > 0
+        ? 'assisted'
+        : params.wrongAttempts > 0
+          ? 'recovered'
+          : 'clean';
+  const targetFacet = isHiraganaPrompt ? 'reading' : 'vocabulary';
+  const primary = kanjiUri(params.char);
+  const readingUris = isHiraganaPrompt
+    ? (params.lockedCorrectTargets ?? []).map((r) => readingUri(params.char, 'kun', r))
+    : [];
+  const firstMissed = params.missedTargets?.[0];
+  const twinConfused =
+    firstMissed && firstMissed.length === 1 && areVisualTwinKanji(params.char, firstMissed)
+      ? kanjiUri(firstMissed)
+      : undefined;
+
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `m1_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: updated.seenCount,
+    ts: now,
+    arena: 'mode1_forge',
+    contentRevision: 1,
+    modality,
+    choiceSpace: {
+      k: params.choiceCount ?? 8,
+      ...(isSelectAll ? { m: Math.max(2, params.testedMeanings?.length ?? 2) } : {}),
+    },
+    tier,
+    outcome: ledgerOutcome,
+    fsrsRating: isLost ? 'again' : params.wrongAttempts > 0 || params.hintsUsed > 0 ? 'hard' : 'good',
+    wrongAttempts: params.wrongAttempts,
+    aidsUsed: [
+      ...(params.hintsUsed > 0 ? ['shop_hint'] : []),
+      ...(params.studied ? ['study_first'] : []),
+    ],
+    primaryUri: primary,
+    skillUris: [primary, ...readingUris, ...(twinConfused ? [twinConfused] : [])],
+    facets: [
+      {
+        facet: targetFacet,
+        uri: primary,
+        elapsedDaysSinceLastTest: elapsedDaysLast,
+        priorPredictedR: priorR,
+        stabilityBefore: prevStability,
+        stabilityAfter: psychoNext.stabilityDays,
+      },
+      ...(isDelayed
+        ? [
+            {
+              facet: 'retention' as const,
+              uri: primary,
+              elapsedDaysSinceLastTest: elapsedDaysLast,
+              priorPredictedR: priorR,
+              stabilityBefore: prevStability,
+              stabilityAfter: psychoNext.stabilityDays,
+            },
+          ]
+        : []),
+    ],
+    activeMs: engaged.activeMs,
+    elapsedMs: params.elapsedMs ?? 4000,
+    timingProvenance: engaged.timingProvenance,
+    ...(twinConfused
+      ? { errorDiagnostics: { chosenDistractorUri: twinConfused, confusionKind: 'visual_twin' } }
+      : {}),
+  });
 }
 
 /**
@@ -1037,7 +1600,7 @@ export function applyForgeEntryOutcome(
     }),
   };
 
-  return {
+  const nextSave: PlayerSaveData = {
     ...save,
     career: observe(save, params.char, now, { production: params.isPerfectScript }),
     totalXp: save.totalXp + xpDelta,
@@ -1049,6 +1612,30 @@ export function applyForgeEntryOutcome(
       [params.char]: updated,
     },
   };
+  const engaged = computeEngagedActiveMs({ rawElapsedMs: 4200, modality: 'typed_kana' });
+  const primary = params.kind === 'word' && params.canonicalId ? wordUri(params.canonicalId) : kanjiUri(params.char);
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `forge_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: updated.forgePerfectEntries + 1,
+    ts: now,
+    arena: 'mode1_golden_recall',
+    contentRevision: 1,
+    modality: 'typed_kana',
+    tier: 'E3_PRODUCTION',
+    outcome: 'clean',
+    wrongAttempts: 0,
+    aidsUsed: [],
+    primaryUri: primary,
+    skillUris: [primary, kanjiUri(params.char)],
+    facets: [
+      { facet: 'reading', uri: kanjiUri(params.char) },
+      { facet: 'vocabulary', uri: primary },
+    ],
+    activeMs: engaged.activeMs,
+    elapsedMs: 4200,
+    timingProvenance: engaged.timingProvenance,
+  });
 }
 
 /** Marks a Golden Typing Bar event as triggered for anti-farming cooldown tracking. */
@@ -1292,7 +1879,7 @@ export function applySpecializedOutcome(
     }),
   };
 
-  return {
+  const nextSave: PlayerSaveData = {
     ...save,
     career: observe(save, params.char, now, { miss: isLost }),
     totalXp: save.totalXp + xpDelta,
@@ -1303,6 +1890,28 @@ export function applySpecializedOutcome(
       [params.char]: updated,
     },
   };
+  const engaged = computeEngagedActiveMs({ rawElapsedMs: 3600, modality: 'mcq_k' });
+  const primary = kanjiUri(params.char);
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `rescue_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: updated.specializedCompletions + 1,
+    ts: now,
+    arena: 'specialized_rescue',
+    contentRevision: 1,
+    modality: 'mcq_k',
+    choiceSpace: { k: 6 },
+    tier: 'E2_RECOGNITION',
+    outcome: isLost ? 'failed' : redeemed ? 'recovered' : 'clean',
+    fsrsRating: isLost ? 'again' : 'good',
+    wrongAttempts: params.wrongTaps,
+    aidsUsed: [],
+    primaryUri: primary,
+    facets: [{ facet: 'retention', uri: primary }],
+    activeMs: engaged.activeMs,
+    elapsedMs: 3600,
+    timingProvenance: engaged.timingProvenance,
+  });
 }
 
 export function applyMode3Outcome(
@@ -1354,11 +1963,15 @@ export function applyMode3Outcome(
       paceRatio: params.score >= 92 ? 0.65 : 0.9,
       choiceCount: 64,
       isHardCrucible: true,
-      stabilityDaysSnapshot: Math.max(prev.mode1FsrsStabilityDays ?? 1, prev.mode2FsrsStabilityDays ?? 1),
+      stabilityDaysSnapshot: Math.max(
+        prev.retrievalV1?.meaning?.stability ?? 0,
+        prev.retrievalV1?.reading?.stability ?? 0,
+        prev.mode1FsrsStabilityDays ?? 1
+      ),
     }),
   };
 
-  return {
+  const nextSave: PlayerSaveData = {
     ...save,
     career: observe(save, params.char, now, { seal: firstTimeMastered }),
     totalXp: save.totalXp + xpDelta,
@@ -1369,6 +1982,30 @@ export function applyMode3Outcome(
       [params.char]: updated,
     },
   };
+  const engaged = computeEngagedActiveMs({ rawElapsedMs: 9000, modality: 'typed_kanji_jp' });
+  const primary = kanjiUri(params.char);
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `kiwami_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: updated.mode3Attempts,
+    ts: now,
+    arena: 'mode3_kiwami',
+    contentRevision: 1,
+    modality: 'typed_kanji_jp',
+    tier: params.masteryEarned ? 'E5_FAR_TRANSFER' : 'E3_PRODUCTION',
+    outcome: params.masteryEarned ? 'clean' : 'failed',
+    fsrsRating: params.masteryEarned ? 'good' : 'again',
+    wrongAttempts: params.masteryEarned ? 0 : 2,
+    aidsUsed: [],
+    primaryUri: primary,
+    facets: [
+      { facet: 'transfer', uri: primary },
+      { facet: 'retention', uri: primary },
+    ],
+    activeMs: engaged.activeMs,
+    elapsedMs: 9000,
+    timingProvenance: engaged.timingProvenance,
+  });
 }
 
 export function applySessionCompletion(
@@ -1505,10 +2142,16 @@ export function toggleSavedAiriNote(
     ...(note.sourceLabel ? { sourceLabel: note.sourceLabel } : {}),
     savedAt: note.savedAt ?? Date.now(),
   };
-  return {
+  const priorOverflow = getAttachedOverflowAiriNotes(save);
+  const allNotes = [created, ...existing, ...priorOverflow];
+  const deduped = Array.from(new Map(allNotes.map((n) => [n.id, n])).values());
+  const { hot, overflow } = partitionHotAndOverflowAiriNotes(deduped);
+  const nextSave: PlayerSaveData = {
     ...save,
-    savedAiriNotes: [created, ...existing].slice(0, 300),
+    // Keep hot notes in PlayerSaveData while archiving overflow uncapped in IndexedDB
+    savedAiriNotes: overflow.length > 0 ? hot : deduped,
   };
+  return overflow.length > 0 ? attachOverflowAiriNotes(nextSave, overflow) : nextSave;
 }
 
 export function removeSavedAiriNote(save: PlayerSaveData, noteId: string): PlayerSaveData {
@@ -2320,6 +2963,13 @@ export function applyWritingDojoOutcome(
     sessionKind?: 'practice_drill' | 'blind_exam';
     examPromptType?: 'meaning' | 'hiragana';
     examPassed?: boolean;
+    totalStrokes?: number;
+    strokeErrorCounts?: {
+      backwards?: number;
+      wrongOrder?: number;
+      wrongShape?: number;
+      failedIndices?: number[];
+    };
     nowMs?: number;
   }
 ): PlayerSaveData {
@@ -2388,7 +3038,7 @@ export function applyWritingDojoOutcome(
     }),
   };
 
-  return {
+  const nextSave: PlayerSaveData = {
     ...save,
     career: observe(save, params.char, now, { production: isFlawlessBlindExam, miss: failedBlindExam }),
     totalXp: save.totalXp + xpDelta,
@@ -2399,4 +3049,34 @@ export function applyWritingDojoOutcome(
       [params.char]: updated,
     },
   };
+  const engaged = computeEngagedActiveMs({ rawElapsedMs: 12_000, modality: 'handwriting_svg' });
+  const primary = kanjiUri(params.char);
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `fude_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: updated.writingSeenCount ?? 1,
+    ts: now,
+    arena: 'mode4_fude',
+    contentRevision: 1,
+    modality: 'handwriting_svg',
+    tier: usedGuide ? 'E1_SCAFFOLDED' : passedBlindExam ? 'E4_DELAYED_RECALL' : 'E3_PRODUCTION',
+    outcome: failedBlindExam ? 'failed' : usedGuide ? 'assisted' : safeMistakes > 0 ? 'recovered' : 'clean',
+    fsrsRating: failedBlindExam ? 'again' : safeMistakes > 0 ? 'hard' : 'good',
+    wrongAttempts: safeMistakes,
+    aidsUsed: usedGuide ? ['stroke_guide'] : [],
+    primaryUri: primary,
+    facets: [{ facet: 'orthography', uri: primary }],
+    activeMs: engaged.activeMs,
+    elapsedMs: 12_000,
+    timingProvenance: engaged.timingProvenance,
+    strokeDiagnostics: {
+      strictness: params.strictness,
+      totalStrokes: params.totalStrokes ?? 1,
+      failedStrokeIndices: params.strokeErrorCounts?.failedIndices ?? [],
+      backwardsCount: params.strokeErrorCounts?.backwards ?? 0,
+      wrongOrderCount: params.strokeErrorCounts?.wrongOrder ?? 0,
+      wrongShapeCount: params.strokeErrorCounts?.wrongShape ?? safeMistakes,
+      meanGeometricAccuracy: cleanAccuracy,
+    },
+  });
 }

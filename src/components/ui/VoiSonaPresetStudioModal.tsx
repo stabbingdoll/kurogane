@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { FluxVolumeSlider } from './FluxVolumeSlider';
 import {
   BUILTIN_VOISONA_PRESET_ORDER,
   createDefaultVoiSonaPresetStore,
@@ -508,25 +509,25 @@ export function VoiSonaPresetStudioModal({
                           key={styleKey}
                           className="rounded-[10px] bg-black/40 border border-white/[0.06] p-2.5 space-y-1.5"
                         >
-                          <div className="flex items-center justify-between text-[11px] font-mono">
-                            <span className="text-[#e2e8f0] font-semibold">{styleKey}</span>
-                            <span className="text-white tabular-nums">{val.toFixed(2)}</span>
+                          <div className="lui-scope">
+                            <FluxVolumeSlider
+                              label={styleKey}
+                              value={val}
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              size="xs"
+                              showScale={false}
+                              showBoostBadge={false}
+                              formatValue={(v) => v.toFixed(2)}
+                              onChange={(next) => {
+                                patchActivePreset((p) => ({
+                                  ...p,
+                                  styles: { ...p.styles, [styleKey]: next },
+                                }));
+                              }}
+                            />
                           </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.05}
-                            value={val}
-                            onChange={(e) => {
-                              const next = Number(e.target.value);
-                              patchActivePreset((p) => ({
-                                ...p,
-                                styles: { ...p.styles, [styleKey]: next },
-                              }));
-                            }}
-                            className={`w-full cursor-pointer ${STYLE_COLORS[styleKey]}`}
-                          />
                         </div>
                       );
                     })}
@@ -544,25 +545,19 @@ export function VoiSonaPresetStudioModal({
                       return (
                         <div
                           key={spec.key}
-                          className="rounded-[10px] bg-black/40 border border-white/[0.06] p-2.5 space-y-1"
+                          className="rounded-[10px] bg-black/40 border border-white/[0.06] p-2.5 lui-scope"
                         >
-                          <div className="flex items-center justify-between text-[11px] font-mono">
-                            <span className="text-[#cbd5e1]">
-                              <span className="text-[#7dd3fc] font-bold">{spec.short}</span>{' '}
-                              <span className="text-[10px] text-[#8b96ad]">{spec.label}</span>
-                            </span>
-                            <span className="text-white tabular-nums">
-                              {spec.key === 'pitch' ? val.toFixed(0) : val.toFixed(2)}
-                            </span>
-                          </div>
-                          <input
-                            type="range"
+                          <FluxVolumeSlider
+                            label={`${spec.short} · ${spec.label}`}
+                            value={val}
                             min={spec.min}
                             max={spec.max}
                             step={spec.step}
-                            value={val}
-                            onChange={(e) => {
-                              const next = Number(e.target.value);
+                            size="xs"
+                            showScale={false}
+                            showBoostBadge={false}
+                            formatValue={(v) => (spec.key === 'pitch' ? v.toFixed(0) : v.toFixed(2))}
+                            onChange={(next) => {
                               patchActivePreset((p) => ({
                                 ...p,
                                 global_parameters: {
@@ -571,7 +566,6 @@ export function VoiSonaPresetStudioModal({
                                 },
                               }));
                             }}
-                            className="w-full accent-[#38bdf8] cursor-pointer"
                           />
                         </div>
                       );

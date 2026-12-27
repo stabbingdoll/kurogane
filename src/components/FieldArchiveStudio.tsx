@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import {
+  Activity,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -49,6 +50,7 @@ import { romajiToHiragana, katakanaToHiragana } from '../utils/japanese';
 import { speakAiriVoice, stopJapaneseSpeech } from '../utils/japaneseSpeech';
 import type { AiriSpeechPacket } from '../engine/airiFormula';
 import type { PlayerSaveData } from '../types/kanji';
+import type { ObservatoryMainTab } from './observatory/ObservatoryStudio';
 import { AiriCompanion } from './ui/AiriCompanion';
 import { DisplayTweakerToggle } from './ui/DisplayTweakerToggle';
 import GlowingEffect from './ui/GlowingEffect';
@@ -69,6 +71,8 @@ interface FieldArchiveStudioProps {
   close: () => void;
   openCodex: (char: string) => void;
   openLiving?: (target: { routeId?: string; snippetId?: string }) => void;
+  openObservatory?: (tab?: ObservatoryMainTab) => void;
+  initialTab?: 'collection' | 'intake' | 'study';
 }
 
 function InteractiveSentenceLine({
@@ -147,8 +151,19 @@ export function FieldArchiveStudio({
   close,
   openCodex,
   openLiving,
+  openObservatory,
+  initialTab,
 }: FieldArchiveStudioProps) {
-  const [tab, setTab] = useState<ArchiveTab>('collection');
+  const [tab, setTab] = useState<ArchiveTab>(() => {
+    if (initialTab === 'intake') return 'intake';
+    if (initialTab === 'study') {
+      const hasDue = (save.fieldArchive?.entries ?? []).some(
+        (e) => e.srs.state === 'new' || e.srs.dueAt <= Date.now()
+      );
+      return hasDue ? 'study' : 'collection';
+    }
+    return 'collection';
+  });
   const [filter, setFilter] = useState<CollectionFilter>('all');
   const [sourceFilter, setSourceFilter] = useState<FieldArchiveSourceTag | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -168,7 +183,13 @@ export function FieldArchiveStudio({
   >({});
 
   // Guided Study session state
-  const [studyQueueIds, setStudyQueueIds] = useState<string[]>([]);
+  const [studyQueueIds, setStudyQueueIds] = useState<string[]>(() => {
+    if (initialTab !== 'study') return [];
+    const nowTs = Date.now();
+    return (save.fieldArchive?.entries ?? [])
+      .filter((e) => e.srs.state === 'new' || e.srs.dueAt <= nowTs)
+      .map((e) => e.id);
+  });
   const [studyCursor, setStudyCursor] = useState(0);
   const [studyPhase, setStudyPhase] = useState<StudyPhase>('deconstruct');
   const [recallUnlocked, setRecallUnlocked] = useState(false);
@@ -690,7 +711,18 @@ export function FieldArchiveStudio({
           </span>
         </div>
         <div className="fa-settings">
-          <span className="fa-kicker">{save.totalXp.toLocaleString()} XP</span>
+          {openObservatory && (
+            <button
+              type="button"
+              data-testid="field-open-observatory-btn"
+              className="fa-mini-btn"
+              onClick={() => openObservatory('pulse')}
+              title="Open Unified Intelligence Observatory"
+            >
+              <Activity size={13} /> Observatory
+            </button>
+          )}
+          <span className="fa-kicker">{stats.due} FSRS due</span>
           <VoiceCastToggle popoverDirection="down" popoverAlign="right" />
           <DisplayTweakerToggle popoverDirection="down" popoverAlign="right" />
           <SoundToggle />
@@ -796,7 +828,7 @@ export function FieldArchiveStudio({
                     : 'Your Field Archive is caught up.'}
               </h1>
               <p className="fa-muted">
-                Paste headlines from NHK, posts from X, lines from novels, or specific kanji. Kurogane deconstructs them offline against 13,651 words and 2,227 kanji, bridges your Mode 1 Auras, voices them in Ui, and schedules true spaced repetition.
+                Paste headlines from NHK, posts from X, lines from novels, or specific kanji. Kurogane deconstructs them offline against 13,651 words and 2,227 kanji, bridges your Mode 1 Auras, voices them with AI.RI, and schedules true spaced repetition.
               </p>
               <div className="fa-hero-actions">
                 <button
@@ -975,7 +1007,7 @@ export function FieldArchiveStudio({
                             type="button"
                             data-sfx="custom"
                             className="fa-spec-jp-btn"
-                            title={`Hear Ui pronounce ${entry.surface}`}
+                            title={`Hear AI.RI pronounce ${entry.surface}`}
                             onClick={() =>
                               speakAiriVoice(entry.reading || entry.surface, {
                                 emotion: 'normal',
@@ -1254,7 +1286,7 @@ export function FieldArchiveStudio({
                     Extracted Specimens ({selectedCandidateCount}/{extractedCandidates.length} selected)
                   </div>
                   <small className="fa-muted">
-                    Tap any word to hear Ui pronounce it. Edit any reading, meaning, or personal note before saving.
+                    Tap any word to hear AI.RI pronounce it. Edit any reading, meaning, or personal note before saving.
                   </small>
                 </div>
                 <div className="fa-hero-actions">
@@ -1512,7 +1544,7 @@ export function FieldArchiveStudio({
                             type="button"
                             data-sfx="custom"
                             className="fa-bridge-glyph"
-                            title={`Hear Ui pronounce ${kd.char} (${compoundOn || kd.primaryReading})`}
+                            title={`Hear AI.RI pronounce ${kd.char} (${compoundOn || kd.primaryReading})`}
                             onClick={() =>
                               speakAiriVoice(
                                 `${kd.char}。読み方は、${(isCompound && compoundOn) || kd.primaryReading || kd.char}。`,
@@ -1959,8 +1991,8 @@ export function FieldArchiveStudio({
           </p>
           <div className="fa-recap-stats">
             <div className="fa-stat-box">
-              <strong>+{Math.max(0, save.totalXp - runXpStart)}</strong>
-              <span>Mastery XP</span>
+              <strong>{stats.mastered}</strong>
+              <span>Mastered Total</span>
             </div>
             <div className="fa-stat-box">
               <strong>{reviewedCountThisRun}</strong>
@@ -1997,6 +2029,11 @@ export function FieldArchiveStudio({
             <button type="button" className="fa-secondary" onClick={() => setTab('intake')}>
               <Plus size={15} /> Collect More Text
             </button>
+            {openObservatory && (
+              <button type="button" className="fa-secondary" onClick={() => openObservatory('pulse')}>
+                <Activity size={15} /> Observatory
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -23,6 +23,8 @@ export default defineConfig(() => {
               { name: 'data-kanji', test: /src[\\/]data[\\/](joyo|stage\d|kanjiCatalog|expansionKanji|airiKanjiPersonaDb)/, priority: 18 },
               { name: 'data-living', test: /src[\\/]data[\\/]living/, priority: 20 },
               { name: 'living-engine', test: /src[\\/]engine[\\/]living/, priority: 18 },
+              { name: 'observatory-engine', test: /src[\\/]engine[\\/](observatory|ritual|portfolio|airiAnalyst)/, priority: 18 },
+              { name: 'observatory-studio', test: /src[\\/]components[\\/]observatory[\\/]/, priority: 16 },
               { name: 'living-studio', test: /src[\\/]components[\\/]Living/, priority: 15 },
             ],
           },
@@ -69,6 +71,8 @@ export default defineConfig(() => {
                 const parsed = JSON.parse(rawBody) as {
                   effectsState?: Record<string, unknown>;
                   aura2Tuning?: Record<string, unknown> | null;
+                  livingDesignPrefs?: Record<string, unknown> | null;
+                  livingSpotlightPrefs?: Record<string, unknown> | null;
                 };
 
                 if (!parsed || typeof parsed !== 'object' || !parsed.effectsState || typeof parsed.effectsState !== 'object') {
@@ -102,6 +106,14 @@ export default defineConfig(() => {
                   parsed.aura2Tuning && typeof parsed.aura2Tuning === 'object'
                     ? JSON.stringify(parsed.aura2Tuning, null, 2)
                     : 'null';
+                const livingDesignJson =
+                  parsed.livingDesignPrefs && typeof parsed.livingDesignPrefs === 'object'
+                    ? JSON.stringify(parsed.livingDesignPrefs, null, 2)
+                    : 'null';
+                const livingSpotlightJson =
+                  parsed.livingSpotlightPrefs && typeof parsed.livingSpotlightPrefs === 'object'
+                    ? JSON.stringify(parsed.livingSpotlightPrefs, null, 2)
+                    : 'null';
 
                 const fileContent = [
                   '/**',
@@ -117,6 +129,10 @@ export default defineConfig(() => {
                   `export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = ${JSON.stringify(parsed.effectsState, null, 2)};`,
                   '',
                   `export const BAKED_AURA2_CARD_TUNING: Partial<PrototypeCardTuning> | null = ${auraJson};`,
+                  '',
+                  `export const BAKED_LIVING_DESIGN_PREFS: Record<string, unknown> | null = ${livingDesignJson};`,
+                  '',
+                  `export const BAKED_LIVING_SPOTLIGHT_PREFS: Record<string, unknown> | null = ${livingSpotlightJson};`,
                   '',
                 ].join('\n');
 

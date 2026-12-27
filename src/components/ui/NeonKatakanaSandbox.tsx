@@ -14,6 +14,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import { FluxVolumeSlider } from './FluxVolumeSlider';
 import { ALL_KANJI, getKanjiByChar } from '../../data/kanjiCatalog';
 import { ALL_LEXICON_ENTRIES, LEXICON_TOTAL_COUNT } from '../../data/lexiconIndex';
 import { CONDENSED_ESSENCE_ORDER } from '../../engine/auraEssencePrototype';
@@ -876,53 +877,46 @@ export const NeonKatakanaBottomEditor: React.FC = () => {
             Speed, Size &amp; Playback
           </div>
 
-          <label className="block space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[#d4d4d8]">Load Speed</span>
-              <span className="font-mono tabular-nums text-white">{(config.durationMs / 1000).toFixed(1)}s</span>
-            </div>
-            <input
-              type="range"
+          <div className="lui-scope space-y-2.5">
+            <FluxVolumeSlider
+              label="Load Speed"
+              value={config.durationMs}
               min={800}
               max={8000}
               step={200}
-              value={config.durationMs}
-              onChange={(e) => updateNeonConfig({ durationMs: Number(e.target.value) })}
-              className="w-full accent-white h-1.5 rounded-lg cursor-pointer"
+              size="xs"
+              showScale={false}
+              showBoostBadge={false}
+              formatValue={(v) => `${(v / 1000).toFixed(1)}s`}
+              onChange={(next) => updateNeonConfig({ durationMs: next })}
             />
-          </label>
 
-          <label className="block space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[#d4d4d8]">Data Rain Density</span>
-              <span className="font-mono tabular-nums text-white">{config.density.toFixed(1)}×</span>
-            </div>
-            <input
-              type="range"
+            <FluxVolumeSlider
+              label="Data Rain Density"
+              value={config.density}
               min={0}
               max={2}
               step={0.1}
-              value={config.density}
-              onChange={(e) => updateNeonConfig({ density: Number(e.target.value) })}
-              className="w-full accent-white h-1.5 rounded-lg cursor-pointer"
+              size="xs"
+              showScale={false}
+              showBoostBadge={false}
+              formatValue={(v) => `${v.toFixed(1)}×`}
+              onChange={(next) => updateNeonConfig({ density: next })}
             />
-          </label>
 
-          <label className="block space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[#d4d4d8]">Banner Height</span>
-              <span className="font-mono tabular-nums text-white">{config.heightPx}px</span>
-            </div>
-            <input
-              type="range"
+            <FluxVolumeSlider
+              label="Banner Height"
+              value={config.heightPx}
               min={180}
               max={520}
               step={10}
-              value={config.heightPx}
-              onChange={(e) => updateNeonConfig({ heightPx: Number(e.target.value) })}
-              className="w-full accent-white h-1.5 rounded-lg cursor-pointer"
+              size="xs"
+              showScale={false}
+              showBoostBadge={false}
+              formatValue={(v) => `${Math.round(v)}px`}
+              onChange={(next) => updateNeonConfig({ heightPx: next })}
             />
-          </label>
+          </div>
 
           <div className="space-y-1.5 pt-0.5 text-[11px]">
             <button

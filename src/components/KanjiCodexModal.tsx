@@ -953,7 +953,7 @@ export function KanjiCodexModal({
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-mono bg-[#38bdf8]/12 hover:bg-[#38bdf8]/24 border border-[#38bdf8]/35 text-[#7dd3fc] cursor-pointer"
                     >
                       <Volume2 className="w-3 h-3" />
-                      <span>Hear Ui</span>
+                      <span>Hear AI.RI</span>
                     </button>
                   )}
                 </div>
@@ -1155,7 +1155,7 @@ export function KanjiCodexModal({
                                       speechKind: 'isolated_vocab',
                                     })
                                   }
-                                  title={`Hear Ui pronounce ${w.word} (${w.reading})`}
+                                  title={`Hear AI.RI pronounce ${w.word} (${w.reading})`}
                                   className="p-0.5 rounded hover:bg-white/10 text-[#7dd3fc]/80 hover:text-white cursor-pointer shrink-0"
                                 >
                                   <Volume2 className="w-3 h-3" />
@@ -1242,7 +1242,7 @@ export function KanjiCodexModal({
                                 }
                               )
                             }
-                            title="Hear Ui read this sentence"
+                            title="Hear AI.RI read this sentence"
                             className="p-1.5 rounded-lg bg-[#38bdf8]/10 hover:bg-[#38bdf8]/22 border border-[#38bdf8]/30 text-[#7dd3fc] cursor-pointer shrink-0"
                           >
                             <Volume2 className="w-3.5 h-3.5" />

@@ -1930,6 +1930,77 @@ async function startServer() {
     }
   });
 
+  app.post('/api/observatory/analyze', async (req, res) => {
+    const clientAbort = new AbortController();
+    const onClientClose = () => clientAbort.abort();
+    res.on('close', onClientClose);
+
+    try {
+      const cfg = resolveAiriGeminiConfig();
+      if (!cfg.apiKey) {
+        res.json({ ok: false, fallback: true, reason: 'no_api_key' });
+        return;
+      }
+      const packet = req.body?.packet;
+      if (!packet || typeof packet !== 'object') {
+        res.status(400).json({ ok: false, error: 'Missing AnalystFocusPacket.' });
+        return;
+      }
+
+      const { GoogleGenAI } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+      const allConfigured = [...new Set([...cfg.fallbackList, cfg.primaryModel])].filter(Boolean);
+      const plan = AIRI_MODEL_ROUTER.resolvePlan(
+        allConfigured[0] ?? cfg.primaryModel,
+        allConfigured.slice(1)
+      );
+      const candidates = plan.orderedModels.length > 0 ? plan.orderedModels : allConfigured;
+
+      const sysInstruction = [
+        'You are AI.RI (白神 アイリ / 愛理), Kurogane Resident Intelligence Analyst (主任解析官).',
+        'Analyze ONLY the exact observed metrics inside the JSON AnalystFocusPacket.',
+        'Return strict JSON with exact keys: {"jpLead":"1 natural Japanese sentence with 、 and 。 for VoiSona Ui voice","enMeaning":"2 concise sentences interpreting the exact observed numbers","enUncertainty":"1 concise sentence stating exact sample size, prior status, or limitation"}',
+        'STRICT RULES:',
+        '- NEVER use em-dashes (—).',
+        '- NEVER invent statistics not present in the packet.',
+        '- NEVER claim JLPT readiness or guaranteed fluency.',
+        '- Maintain calm, observant, restrained kuudere tone (zero cheerleader fluff).',
+      ].join('\n');
+
+      for (const candidateModel of candidates) {
+        if (clientAbort.signal.aborted) return;
+        try {
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: JSON.stringify(packet).slice(0, 3200),
+            config: {
+              systemInstruction: sysInstruction,
+              responseMimeType: 'application/json',
+              maxOutputTokens: 1024,
+            },
+          });
+          if (clientAbort.signal.aborted) return;
+          const rawText = response.text?.trim() ?? '';
+          const parsed = JSON.parse(rawText) as {
+            jpLead?: string;
+            enMeaning?: string;
+            enUncertainty?: string;
+          };
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+          res.json({ ok: true, model: candidateModel, analysis: parsed });
+          return;
+        } catch (err) {
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, classifyGeminiError(err));
+        }
+      }
+      res.json({ ok: false, fallback: true, reason: 'all_models_unavailable' });
+    } catch {
+      if (!res.headersSent) res.json({ ok: false, fallback: true, reason: 'unexpected_error' });
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
   // VoiSona Talk custom mood preset studio endpoints (local-only, saved to gitignored .kurogane-voisona-presets.json)
   app.get('/api/tts/voisona/presets', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');

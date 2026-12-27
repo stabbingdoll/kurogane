@@ -1,7 +1,11 @@
-import React from 'react';
-import { ArrowUpRight, Flame, Sparkles, Zap } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Activity, ArrowUpRight, Award, Flame, Sparkles } from 'lucide-react';
 import { useColorMode } from '../../engine/colorMode';
 import { MasteryTelemetrySnapshot } from '../../engine/masteryRanks';
+import { computeHeritageCrestArchive, computeMasteryPortfolio } from '../../engine/portfolioEngine';
+import { evaluateDailyRituals } from '../../engine/ritualEngine';
+import type { PlayerSaveData } from '../../types/kanji';
+import type { ObservatoryMainTab } from '../observatory/ObservatoryStudio';
 import GlowingEffect from './GlowingEffect';
 import { MasteryRankCrest } from './MasteryRankCrest';
 
@@ -11,6 +15,8 @@ interface Profile2TelemetryStripProps {
   snapshot: MasteryTelemetrySnapshot;
   dailyStreak: number;
   onOpenTab: (tab: TelemetryModalTab) => void;
+  save?: PlayerSaveData;
+  onOpenObservatory?: (tab?: ObservatoryMainTab) => void;
 }
 
 const GRADE_STYLE: Record<string, { dark: string; light: string }> = {
@@ -50,12 +56,37 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
   snapshot,
   dailyStreak,
   onOpenTab,
+  save,
+  onOpenObservatory,
 }) => {
   const { resolvedTheme } = useColorMode();
   const isLight = resolvedTheme === 'light';
 
-  const { rankInfo, rankProfile, nextRankProfile } = snapshot;
+  const { rankProfile } = snapshot;
   const rankAccent = isLight ? rankProfile.lightAccentHex : rankProfile.accentHex;
+  const portfolio = useMemo(() => (save ? computeMasteryPortfolio(save) : null), [save]);
+  const rituals = useMemo(() => (save ? evaluateDailyRituals(save) : null), [save]);
+  const heritage = useMemo(() => (save ? computeHeritageCrestArchive(save) : null), [save]);
+
+  const claimedWaymarks = portfolio?.claimedWaymarksCount ?? 0;
+  const totalWaymarks = portfolio?.waymarks.length ?? 15;
+  const unclaimedWaymarks = portfolio?.unclaimedWaymarksCount ?? 0;
+  const avgFacetReadiness = portfolio
+    ? Math.round(
+        portfolio.facets.reduce((sum, f) => sum + f.estimatedReadiness, 0) /
+          Math.max(1, portfolio.facets.length)
+      )
+    : 0;
+  const portfolioFillPct =
+    claimedWaymarks > 0
+      ? Math.round((claimedWaymarks / Math.max(1, totalWaymarks)) * 100)
+      : avgFacetReadiness;
+  const activeCadenceDays = rituals?.cadenceStreakDays ?? dailyStreak;
+  const restSeals = rituals?.restSeals ?? 0;
+  const equippedCrestProfile = heritage
+    ? heritage.legacyProfiles.find((p) => p.rankNumber === heritage.equippedCrestRank) ??
+      heritage.earnedProfiles[heritage.earnedProfiles.length - 1]
+    : null;
 
   // Dual-ring SVG metrics for Kanji Atlas card
   const ringR1 = 18;
@@ -77,28 +108,28 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
       : Math.min(1, snapshot.topReadinessPct / 100);
   const kiwamiDash = Math.max(kiwamiFillRatio > 0 ? 4 : 0, kiwamiC * kiwamiFillRatio);
 
-  // 12-segment plasma bar calculation for Mastery Rank
+  // 12-segment plasma bar calculation for Capability Portfolio
   const totalSegments = 12;
-  const exactFilledSegments = (rankInfo.progressPct / 100) * totalSegments;
+  const exactFilledSegments = (portfolioFillPct / 100) * totalSegments;
 
   return (
     <section
       data-testid="profile2-telemetry-strip"
-      aria-label="Mastery rank and training telemetry"
+      aria-label="Mastery portfolio and training telemetry"
       className="grid grid-cols-1 lg:grid-cols-12 gap-3 my-5"
     >
       {/* ================================================================= */}
-      {/* CARD 1: MASTERY RANK COMMAND CARD (Clickable -> Ranks & Perks)    */}
+      {/* CARD 1: CAPABILITY PORTFOLIO & HERITAGE CREST (Zero Visible XP)   */}
       {/* ================================================================= */}
       <button
         type="button"
         data-testid="mastery-rank-card"
-        onClick={() => onOpenTab('ranks')}
+        onClick={() => (onOpenObservatory ? onOpenObservatory('portfolio') : onOpenTab('ranks'))}
         className="group relative lg:col-span-5 squircle-card squircle-card-interactive px-4 py-3.5 text-left flex flex-col justify-between gap-3 cursor-pointer overflow-visible"
       >
-        <GlowingEffect targetId="mastery-rank" targetLabel="Mastery Rank" />
+        <GlowingEffect targetId="mastery-rank" targetLabel="Mastery Portfolio" />
 
-        {/* Subtle Rank-Colored Neon Top Accent Hairline */}
+        {/* Subtle Accent Hairline */}
         <span
           aria-hidden="true"
           className="pointer-events-none absolute top-0 left-4 right-4 h-[1.5px] opacity-75 group-hover:opacity-100 transition-opacity"
@@ -107,27 +138,28 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
           }}
         />
 
-        {/* Upper Row: Procedural Crest + Identity + XP/Streak */}
+        {/* Upper Row: Frozen Heritage Crest + Capability Portfolio + Waymarks/Cadence */}
         <div className="relative z-10 flex items-center gap-3.5">
           <MasteryRankCrest profile={rankProfile} size="md" />
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 flex-wrap">
               <span
-                className="text-[10px] font-mono uppercase tracking-[0.14em] font-semibold"
+                className="text-[10px] font-mono uppercase tracking-[0.14em] font-semibold inline-flex items-center gap-1"
                 style={{ color: rankAccent }}
               >
-                Rank {String(rankProfile.rankNumber).padStart(2, '0')} / 12
+                <Activity className="w-2.5 h-2.5" />
+                Mastery Portfolio
               </span>
               <span
-                className={`inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full text-[9px] font-mono font-semibold border ${
+                className={`inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full text-[9px] font-mono font-semibold border ${
                   isLight
                     ? 'bg-slate-100 border-slate-200 text-slate-700'
                     : 'bg-white/[0.06] border-white/[0.12] text-[#e4e4e7]'
                 }`}
               >
-                <Zap className="w-2.5 h-2.5" style={{ color: rankAccent }} />
-                LV {snapshot.career.level}
+                <Award className="w-2.5 h-2.5" style={{ color: rankAccent }} />
+                {equippedCrestProfile?.japaneseTitle ?? rankProfile.japaneseTitle}
               </span>
             </div>
 
@@ -137,7 +169,7 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
                   isLight ? 'text-slate-900' : 'text-white'
                 }`}
               >
-                {rankProfile.title}
+                7-Facet Capability
               </span>
               <span
                 className={`font-[var(--font-jp)] text-[11px] shrink-0 px-1.5 py-[1px] rounded border ${
@@ -147,7 +179,7 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
                 }`}
                 lang="ja"
               >
-                {rankProfile.japaneseTitle}
+                道標
               </span>
             </div>
           </div>
@@ -156,11 +188,17 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
             <div className="inline-flex items-center gap-1">
               <span
                 className={`font-mono tabular-nums text-sm sm:text-base font-bold ${
-                  isLight ? 'text-amber-600' : 'text-[#f5d076]'
+                  unclaimedWaymarks > 0
+                    ? isLight
+                      ? 'text-emerald-700'
+                      : 'text-[#34d399]'
+                    : isLight
+                      ? 'text-amber-600'
+                      : 'text-[#f5d076]'
                 }`}
               >
-                {rankInfo.currentXp.toLocaleString()}
-                <span className="text-[10px] font-semibold ml-0.5 opacity-80">XP</span>
+                {claimedWaymarks}/{totalWaymarks}
+                <span className="text-[10px] font-semibold ml-1 opacity-85">Waymarks</span>
               </span>
               <ArrowUpRight
                 className={`w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 ${
@@ -171,7 +209,7 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
 
             <div
               className={`mt-0.5 inline-flex items-center gap-1 text-[10px] font-mono tabular-nums ${
-                dailyStreak >= 2
+                activeCadenceDays >= 2
                   ? isLight
                     ? 'text-orange-600 font-semibold'
                     : 'text-[#fb923c]'
@@ -181,18 +219,18 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
               }`}
             >
               <Flame className="w-2.5 h-2.5" />
-              <span>{dailyStreak > 0 ? `${dailyStreak}d streak` : 'Day 1'}</span>
-              {snapshot.streakBonusPct > 0 && <span>(+{snapshot.streakBonusPct}%)</span>}
+              <span>{activeCadenceDays > 0 ? `${activeCadenceDays}d cadence` : 'Ready'}</span>
+              <span className="opacity-80">· 休 {restSeals}</span>
             </div>
           </div>
         </div>
 
-        {/* Lower Row: 12-Segment Cyberpunk Plasma Progress Bar */}
+        {/* Lower Row: 12-Segment Capability Portfolio Plasma Bar */}
         <div className="relative z-10 space-y-1.5">
           <div className="grid grid-cols-12 gap-1 h-2">
             {Array.from({ length: totalSegments }, (_, i) => {
               const segFill = Math.max(0, Math.min(1, exactFilledSegments - i));
-              const showSpark = i === 0 && rankInfo.progressPct > 0 && segFill < 0.25;
+              const showSpark = i === 0 && portfolioFillPct > 0 && segFill < 0.25;
               const widthPct = showSpark ? 28 : Math.round(segFill * 100);
               return (
                 <div
@@ -222,27 +260,25 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
             }`}
           >
             <span className="truncate">
-              {nextRankProfile ? (
-                <>
-                  <span className="font-semibold" style={{ color: rankAccent }}>
-                    {rankInfo.progressPct}%
-                  </span>{' '}
-                  → {nextRankProfile.title}
-                </>
+              {rituals ? (
+                rituals.daySealed ? (
+                  <span className="font-semibold text-[#34d399]">Daily Seal Complete ✓</span>
+                ) : (
+                  <>
+                    <span className="font-semibold" style={{ color: rankAccent }}>
+                      {rituals.completedCount}/3
+                    </span>{' '}
+                    Daily Commissions
+                  </>
+                )
               ) : (
-                <span className="font-semibold" style={{ color: rankAccent }}>
-                  APEX RANK MASTERED
-                </span>
+                <>7-Facet Portfolio · Heritage Preserved</>
               )}
             </span>
             <span className="shrink-0">
-              {nextRankProfile ? (
-                <>
-                  {snapshot.career.ready ? (snapshot.career.trial ? 'Trial ready' : 'Claim ready') : 'View goals'}
-                </>
-              ) : (
-                'Click for Perks'
-              )}
+              {unclaimedWaymarks > 0
+                ? `${unclaimedWaymarks} Waymark ready`
+                : 'Open Observatory →'}
             </span>
           </div>
         </div>

@@ -374,25 +374,44 @@ export function isKanjiAcquainted(p?: KanjiProgress): boolean {
   return Boolean(p && p.correctCount >= 2);
 }
 
-/** Prerequisite for Mode 3 (Mastery Trial). */
+/** Active AI.RI-led contextual & production evidence count (decoupled from deprecated Legacy Mode 2). */
+export function getActiveContextualEvidenceCount(p?: KanjiProgress): number {
+  if (!p) return 0;
+  return (
+    (p.livingRoutesCompleted ?? 0) +
+    (p.livingImmersionReads ?? 0) +
+    (p.livingVocabIndependent ?? 0) +
+    (p.typedWordIds?.length ?? 0) +
+    (p.masteredHiraganaWords?.length ?? 0) +
+    (p.writingBlindExamPasses ?? 0)
+  );
+}
+
+/**
+ * Prerequisite for Mode 3 (Kiwami Mastery Trial).
+ * Decoupled from deprecated Legacy Mode 2: requires strong Mode 1 mastery (>= 3 correct, >= 85% avg)
+ * PLUS either >= 2 active AI.RI-led contextual/production units (Living Japanese, Field Archive,
+ * Hiragana/Forge words, or Blind Fude) OR preserved historical Mode 2 qualification on veteran saves.
+ */
 export function isKanjiMode3Eligible(p?: KanjiProgress): boolean {
   if (!p) return false;
   const m1Avg = getMode1Average(p);
+  if (p.correctCount < 3 || m1Avg < 85) return false;
+
+  // Active AI.RI-led contextual & production path (no deprecated Mode 2 play required!)
+  if (getActiveContextualEvidenceCount(p) >= 2) return true;
+
+  // Preserved historical compatibility for veteran saves that already qualified via Legacy Mode 2
   const m2Avg = getMode2Average(p);
-  return (
-    p.correctCount >= 3 &&
-    m1Avg >= 85 &&
-    p.mode2Correct >= 2 &&
-    m2Avg >= 80 &&
-    p.solvedSentenceIds.length >= 2
-  );
+  return p.mode2Correct >= 2 && m2Avg >= 80 && p.solvedSentenceIds.length >= 2;
 }
 
 /** Calculates a 0-100 readiness bar toward unlocking Mode 3 for a single kanji. */
 export function getMode3ReadinessPercent(p?: KanjiProgress): number {
   if (!p) return 0;
   const m1Progress = Math.min(1, p.correctCount / 3) * 0.25 + Math.min(1, getMode1Average(p) / 85) * 0.25;
-  const m2Progress =
+  const activeContextProgress = Math.min(1, getActiveContextualEvidenceCount(p) / 2) * 0.5;
+  const legacyM2Progress =
     Math.min(1, p.solvedSentenceIds.length / 2) * 0.25 + Math.min(1, getMode2Average(p) / 80) * 0.25;
-  return Math.round((m1Progress + m2Progress) * 100);
+  return Math.round((m1Progress + Math.max(activeContextProgress, legacyM2Progress)) * 100);
 }

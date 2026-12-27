@@ -5,9 +5,12 @@ import {
   inspectJapaneseWord,
   type InspectedWordLexicon,
 } from '../../engine/lexiconInspector';
+import { KUMI_CATEGORY_META } from '../../engine/kumiClassifier';
 import { speakAiriVoice } from '../../utils/japaneseSpeech';
 import type { PlayerSaveData } from '../../types/kanji';
 import { PitchAccentBadge } from './PitchAccentBadge';
+
+export type LexiconDockMode = 'auto' | 'side' | 'inline';
 
 interface InteractiveLexiconTokenProps {
   surface: string;
@@ -17,6 +20,8 @@ interface InteractiveLexiconTokenProps {
   romajiOverride?: string;
   save?: PlayerSaveData;
   className?: string;
+  /** 'side' docks cleanly off to the side margin so clickable answers are never covered */
+  dockMode?: LexiconDockMode;
   /** Optional click hook (e.g., to append word in Word Bank or notify AI.RI) */
   onWordClick?: (info: InspectedWordLexicon) => void;
   /** Optional hook to jump straight to a kanji inside Codex */
@@ -27,13 +32,365 @@ interface InteractiveLexiconTokenProps {
   children?: React.ReactNode;
 }
 
+export interface ComputedDockPosition {
+  top: number;
+  left: number;
+  placeAbove: boolean;
+  docked: 'side' | 'inline';
+}
+
 /**
- * Interactive Japanese Word / Kanji Token with Hover + Click Lexicon & Live Aura 2.0 Popover.
- *
- * - Hovering any word inside Living Japanese or Mode 1 sentences opens a crisp floating
- *   Lexicon & Kanji Aura card showing full meaning, reading, Mode 1 mastery, and live Aura tiers.
- * - Clicking speaks the word via VoiSona `Ui` (`dictionary_crisp`) and invokes optional `onWordClick`.
- * - Clicking any component kanji chip inside the popover has `Ui` / AI.RI pronounce and introduce that kanji!
+ * Computes non-overlapping placement for the Lexicon + Aura 2.0 + Pitch Accent card.
+ * In `'side'` mode, prioritizes open left/right side margins beside the exercise/word-bank
+ * panel so clickable Japanese word chips are NEVER covered!
+ */
+export function computeLexiconCardPosition(
+  anchorRect: DOMRect,
+  avoidRect: DOMRect | null,
+  dockMode: LexiconDockMode = 'auto',
+  viewportW: number = typeof window !== 'undefined' ? window.innerWidth : 1440,
+  viewportH: number = typeof window !== 'undefined' ? window.innerHeight : 900
+): ComputedDockPosition {
+  const cardWidth = 312;
+  const estCardHeight = 330;
+  const pad = 16;
+
+  if (dockMode === 'side' && avoidRect) {
+    const clampedTop = Math.max(
+      16,
+      Math.min(viewportH - estCardHeight - pad, anchorRect.top - 14)
+    );
+
+    // 1. Prefer wide open LEFT margin beside the stage/card (zero overlap with anything!)
+    if (avoidRect.left >= cardWidth + pad + 8) {
+      return {
+        top: clampedTop,
+        left: Math.max(pad, avoidRect.left - cardWidth - 16),
+        placeAbove: false,
+        docked: 'side',
+      };
+    }
+
+    // 2. Next prefer RIGHT side beside the word bank / exercise card (never covers clickable chips!)
+    if (viewportW - avoidRect.right >= cardWidth + pad + 8) {
+      return {
+        top: clampedTop,
+        left: Math.min(viewportW - cardWidth - pad, avoidRect.right + 16),
+        placeAbove: false,
+        docked: 'side',
+      };
+    }
+
+    // 3. Narrow desktop/tablet fallback: dock cleanly BELOW the whole answer container
+    const belowTop = avoidRect.bottom + 10;
+    if (belowTop + 180 <= viewportH) {
+      return {
+        top: belowTop,
+        left: Math.max(
+          pad,
+          Math.min(viewportW - cardWidth - pad, avoidRect.left + (avoidRect.width - cardWidth) / 2)
+        ),
+        placeAbove: false,
+        docked: 'side',
+      };
+    }
+  }
+
+  // Standard inline above/below placement (e.g. Mode 1 / Codex / mobile)
+  const clampedLeft = Math.max(
+    12,
+    Math.min(viewportW - cardWidth - 12, anchorRect.left + anchorRect.width / 2 - cardWidth / 2)
+  );
+  const placeAbove = anchorRect.top > 260;
+  return {
+    top: placeAbove ? anchorRect.top - 10 : anchorRect.bottom + 10,
+    left: clampedLeft,
+    placeAbove,
+    docked: 'inline',
+  };
+}
+
+export interface LexiconGrammarBadge {
+  categoryTitle: string;
+  categoryJp: string;
+  dotColor: string;
+  subcategory?: string;
+  contextualFunction?: string;
+  contextNote?: string;
+}
+
+interface LexiconHoverPortalCardProps {
+  info: InspectedWordLexicon;
+  anchorRect: DOMRect;
+  avoidRect?: DOMRect | null;
+  dockMode?: LexiconDockMode;
+  grammarBadge?: LexiconGrammarBadge;
+  onOpenKanji?: (char: string) => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
+  onClose?: () => void;
+  cardRef?: React.RefObject<HTMLDivElement | null>;
+}
+
+/**
+ * Reusable portal-rendered Lexicon + Pitch Accent + Mode 1 Aura 2.0 + AI.RI inspector card.
+ * Used both by InteractiveLexiconToken and KumiWordBuilder magnetic tiles.
+ */
+export function LexiconHoverPortalCard({
+  info,
+  anchorRect,
+  avoidRect = null,
+  dockMode = 'side',
+  grammarBadge,
+  onOpenKanji,
+  onMouseEnter,
+  onMouseLeave,
+  onClose,
+  cardRef,
+}: LexiconHoverPortalCardProps) {
+  if (typeof document === 'undefined') return null;
+
+  const pos = computeLexiconCardPosition(anchorRect, avoidRect, dockMode);
+  const resolvedBadge: LexiconGrammarBadge | undefined =
+    grammarBadge ??
+    (info.grammarCategory && KUMI_CATEGORY_META[info.grammarCategory]
+      ? {
+          categoryTitle: KUMI_CATEGORY_META[info.grammarCategory].title,
+          categoryJp: KUMI_CATEGORY_META[info.grammarCategory].jp,
+          dotColor: KUMI_CATEGORY_META[info.grammarCategory].dotColor,
+          subcategory: info.grammarSubcategory,
+          contextualFunction: info.contextualFunction,
+          contextNote: info.contextNote,
+        }
+      : undefined);
+
+  return createPortal(
+    <div
+      ref={cardRef}
+      role="tooltip"
+      data-testid="lexicon-word-popover"
+      data-docked={pos.docked}
+      className="kurogane-lex-popover"
+      style={{
+        position: 'fixed',
+        top: pos.top,
+        left: pos.left,
+        maxHeight: 'calc(100vh - 32px)',
+        overflowY: 'auto',
+        transform: pos.placeAbove ? 'translateY(-100%)' : 'none',
+        zIndex: 9999,
+      }}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+    >
+      <div className="kurogane-lex-head" style={{ flexWrap: 'wrap', rowGap: '6px' }}>
+        <div
+          className="kurogane-lex-word-block"
+          style={{ flex: '1 1 auto', minWidth: 'max-content', maxWidth: '100%' }}
+        >
+          <span
+            className="kurogane-lex-jp"
+            lang="ja"
+            style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+          >
+            {info.surface}
+          </span>
+          {info.reading && info.reading !== info.surface && (
+            <span className="kurogane-lex-kana" lang="ja" style={{ whiteSpace: 'nowrap' }}>
+              {info.reading}
+            </span>
+          )}
+          {info.romaji && (
+            <span className="kurogane-lex-romaji" style={{ whiteSpace: 'nowrap' }}>
+              {info.romaji}
+            </span>
+          )}
+        </div>
+        <div
+          className="kurogane-lex-head-actions"
+          style={{
+            flexShrink: 1,
+            maxWidth: '100%',
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+            marginLeft: 'auto',
+          }}
+        >
+          <span
+            className="kurogane-lex-role"
+            style={{ maxWidth: '100%', whiteSpace: 'normal', lineHeight: 1.25 }}
+          >
+            {info.roleLabel}
+          </span>
+          <button
+            type="button"
+            data-sfx="custom"
+            className="kurogane-lex-audio-btn"
+            title={`Hear AI.RI pronounce ${info.surface}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              speakAiriVoice(info.spokenJp, {
+                emotion: 'normal',
+                voisonaPresetId: 'dictionary_crisp',
+                speechKind: 'isolated_vocab',
+                force: true,
+              });
+            }}
+          >
+            <Volume2 size={13} />
+          </button>
+        </div>
+      </div>
+
+      <div className="kurogane-lex-meaning">{info.meaning}</div>
+
+      {resolvedBadge && (
+        <div
+          data-testid="lexicon-grammar-context"
+          className="kurogane-lex-grammar-ctx"
+          style={{ ['--lex-gram-accent' as string]: resolvedBadge.dotColor }}
+        >
+          <div className="kurogane-lex-grammar-head">
+            <span className="kurogane-lex-grammar-dot" aria-hidden="true" />
+            <span className="kurogane-lex-grammar-title">{resolvedBadge.categoryTitle}</span>
+            <span lang="ja" className="kurogane-lex-grammar-jp">{resolvedBadge.categoryJp}</span>
+            {resolvedBadge.subcategory && (
+              <span className="kurogane-lex-grammar-sub">· {resolvedBadge.subcategory}</span>
+            )}
+          </div>
+          {(resolvedBadge.contextualFunction || resolvedBadge.contextNote) && (
+            <div className="kurogane-lex-grammar-fn">
+              {resolvedBadge.contextualFunction || resolvedBadge.contextNote}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div style={{ marginBottom: 8 }}>
+        <PitchAccentBadge word={info.surface} reading={info.reading} compact />
+      </div>
+
+      {info.exampleFrame && (
+        <div className="kurogane-lex-frame">
+          <span lang="ja" style={{ opacity: 0.92 }}>
+            例: {info.exampleFrame}
+          </span>
+          <button
+            type="button"
+            data-sfx="custom"
+            className="kurogane-lex-audio-btn"
+            title="Hear natural usage frame"
+            onClick={(e) => {
+              e.stopPropagation();
+              speakAiriVoice(info.exampleFrame!, {
+                emotion: 'normal',
+                voisonaPresetId: 'dictionary_crisp',
+                speechKind: 'sentence',
+                force: true,
+              });
+            }}
+          >
+            <Volume2 size={11} />
+          </button>
+        </div>
+      )}
+
+      {info.kanjiDetails.length > 0 && (
+        <div className="kurogane-lex-kanji-list">
+          {info.kanjiDetails.map((kd) => (
+            <div key={kd.char} className="kurogane-lex-kanji-row">
+              <button
+                type="button"
+                data-sfx="custom"
+                data-testid={`lexicon-kanji-chip-${kd.char}`}
+                className="kurogane-lex-kanji-glyph"
+                title={`Click to hear AI.RI speak 「${kd.char}」 (${kd.primaryReading})`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  speakAiriVoice(
+                    `${kd.char}。読み方は、${kd.primaryReading || kd.char}。`,
+                    {
+                      emotion: 'normal',
+                      voisonaPresetId: 'dictionary_crisp',
+                      speechKind: 'sentence',
+                      force: true,
+                    }
+                  );
+                }}
+              >
+                <span lang="ja">{kd.char}</span>
+              </button>
+              <div className="kurogane-lex-kanji-meta">
+                <div className="kurogane-lex-kanji-top">
+                  <strong>{kd.meaning}</strong>
+                  <span className="kurogane-lex-jlpt">{kd.jlpt}</span>
+                  <span
+                    className={`kurogane-lex-status ${
+                      kd.masteredInMode1
+                        ? 'is-mastered'
+                        : kd.seenInMode1
+                          ? 'is-practiced'
+                          : 'is-unseen'
+                    }`}
+                  >
+                    {kd.masteredInMode1
+                      ? 'Mode 1 Mastered'
+                      : kd.seenInMode1
+                        ? `Mode 1 · ${kd.mode1AccuracyPct}%`
+                        : 'Unseen'}
+                  </span>
+                </div>
+                <div className="kurogane-lex-auras">
+                  {kd.topAuras.length > 0 ? (
+                    kd.topAuras.map((a) => (
+                      <span
+                        key={a.type}
+                        className="kurogane-lex-aura-pill"
+                        style={{
+                          borderColor: `${a.primaryHex}88`,
+                          color: a.secondaryHex,
+                          background: `${a.primaryHex}1f`,
+                        }}
+                      >
+                        <Sparkles size={9} /> {a.name} T{a.tier}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="kurogane-lex-aura-dim">
+                      {kd.primaryReading ? `Reading: ${kd.primaryReading}` : 'No Aura yet'}
+                    </span>
+                  )}
+                  {onOpenKanji && (
+                    <button
+                      type="button"
+                      className="kurogane-lex-codex-link"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClose?.();
+                        onOpenKanji(kd.char);
+                      }}
+                    >
+                      <BookOpen size={10} /> Codex
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="kurogane-lex-airi-note">
+        <span className="kurogane-lex-airi-tag">AI.RI</span>
+        <span>{info.airiNote}</span>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+/**
+ * Interactive Japanese Word / Kanji Token with Side-Docked Hover + Click Lexicon & Live Aura 2.0 Popover.
  */
 const LEX_POPOVER_OPEN_EVENT = 'kurogane:lex-popover-open';
 let nextLexPopoverId = 1;
@@ -46,6 +403,7 @@ export function InteractiveLexiconToken({
   romajiOverride,
   save,
   className = 'lj-ruby-speak',
+  dockMode = 'auto',
   onWordClick,
   onOpenKanji,
   disablePopover = false,
@@ -59,11 +417,9 @@ export function InteractiveLexiconToken({
     instanceIdRef.current = nextLexPopoverId++;
   }
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; placeAbove: boolean }>({
-    top: 0,
-    left: 0,
-    placeAbove: true,
-  });
+  const [rects, setRects] = useState<{ anchor: DOMRect; avoid: DOMRect | null; resolvedDock: LexiconDockMode } | null>(
+    null
+  );
 
   const info = useMemo(
     () => (open ? inspectJapaneseWord(surface, reading, save) : null),
@@ -77,21 +433,20 @@ export function InteractiveLexiconToken({
     }
   };
 
-  const updatePosition = () => {
+  const captureRects = () => {
     const el = triggerRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const cardWidth = 310;
-    const vw = window.innerWidth;
-    const clampedLeft = Math.max(
-      12,
-      Math.min(vw - cardWidth - 12, rect.left + rect.width / 2 - cardWidth / 2)
-    );
-    const placeAbove = rect.top > 260;
-    setPos({
-      top: placeAbove ? rect.top - 10 : rect.bottom + 10,
-      left: clampedLeft,
-      placeAbove,
+    const anchor = el.getBoundingClientRect();
+    const avoidContainer = el.closest(
+      '.kumi-shell, .lj-scaffold-bar, .lj-card, .fa-study-main'
+    ) as HTMLElement | null;
+    const inLivingOrField = Boolean(el.closest('.lj-screen, .fa-screen'));
+    const resolvedDock: LexiconDockMode =
+      dockMode === 'auto' ? (inLivingOrField ? 'side' : 'inline') : dockMode;
+    setRects({
+      anchor,
+      avoid: avoidContainer ? avoidContainer.getBoundingClientRect() : null,
+      resolvedDock,
     });
   };
 
@@ -101,7 +456,7 @@ export function InteractiveLexiconToken({
     window.dispatchEvent(
       new CustomEvent<number>(LEX_POPOVER_OPEN_EVENT, { detail: instanceIdRef.current })
     );
-    updatePosition();
+    captureRects();
     setOpen(true);
   };
 
@@ -126,7 +481,7 @@ export function InteractiveLexiconToken({
 
   useEffect(() => {
     if (!open) return;
-    const onScrollOrResize = () => updatePosition();
+    const onScrollOrResize = () => captureRects();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
@@ -160,7 +515,6 @@ export function InteractiveLexiconToken({
       force: true,
     });
     if (onWordClick) {
-      // Close popover after click-to-insert / action so neighboring Word Bank chips stay 100% unobstructed!
       clearCloseTimer();
       setOpen(false);
       onWordClick(resolved);
@@ -170,7 +524,7 @@ export function InteractiveLexiconToken({
       window.dispatchEvent(
         new CustomEvent<number>(LEX_POPOVER_OPEN_EVENT, { detail: instanceIdRef.current })
       );
-      updatePosition();
+      captureRects();
       setOpen(true);
     }
   };
@@ -209,198 +563,19 @@ export function InteractiveLexiconToken({
         )}
       </button>
 
-      {open &&
-        info &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={popoverRef}
-            role="tooltip"
-            data-testid="lexicon-word-popover"
-            className="kurogane-lex-popover"
-            style={{
-              position: 'fixed',
-              top: pos.top,
-              left: pos.left,
-              transform: pos.placeAbove ? 'translateY(-100%)' : 'none',
-              zIndex: 9999,
-            }}
-            onMouseEnter={clearCloseTimer}
-            onMouseLeave={scheduleClose}
-          >
-            <div className="kurogane-lex-head">
-              <div className="kurogane-lex-word-block">
-                <span className="kurogane-lex-jp" lang="ja">
-                  {info.surface}
-                </span>
-                {info.reading && info.reading !== info.surface && (
-                  <span className="kurogane-lex-kana" lang="ja">
-                    {info.reading}
-                  </span>
-                )}
-                {info.romaji && (
-                  <span className="kurogane-lex-romaji">{info.romaji}</span>
-                )}
-              </div>
-              <div className="kurogane-lex-head-actions">
-                <span className="kurogane-lex-role">{info.roleLabel}</span>
-                <button
-                  type="button"
-                  data-sfx="custom"
-                  className="kurogane-lex-audio-btn"
-                  title={`Hear Ui pronounce ${info.surface}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    speakAiriVoice(info.spokenJp, {
-                      emotion: 'normal',
-                      voisonaPresetId: 'dictionary_crisp',
-                      speechKind: 'isolated_vocab',
-                      force: true,
-                    });
-                  }}
-                >
-                  <Volume2 size={13} />
-                </button>
-              </div>
-            </div>
-
-            <div className="kurogane-lex-meaning">{info.meaning}</div>
-
-            <div style={{ marginBottom: 8 }}>
-              <PitchAccentBadge word={info.surface} reading={info.reading} compact />
-            </div>
-
-            {info.exampleFrame && (
-              <div
-                className="kurogane-lex-frame"
-                style={{
-                  fontSize: '12px',
-                  padding: '5px 8px',
-                  borderRadius: '8px',
-                  background: 'rgba(56, 189, 248, 0.08)',
-                  border: '1px solid rgba(56, 189, 248, 0.2)',
-                  marginBottom: '8px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '6px',
-                }}
-              >
-                <span lang="ja" style={{ opacity: 0.92 }}>
-                  例: {info.exampleFrame}
-                </span>
-                <button
-                  type="button"
-                  data-sfx="custom"
-                  className="kurogane-lex-audio-btn"
-                  title="Hear natural usage frame"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    speakAiriVoice(info.exampleFrame!, {
-                      emotion: 'normal',
-                      voisonaPresetId: 'dictionary_crisp',
-                      speechKind: 'sentence',
-                      force: true,
-                    });
-                  }}
-                >
-                  <Volume2 size={11} />
-                </button>
-              </div>
-            )}
-
-            {info.kanjiDetails.length > 0 && (
-              <div className="kurogane-lex-kanji-list">
-                {info.kanjiDetails.map((kd) => (
-                  <div key={kd.char} className="kurogane-lex-kanji-row">
-                    <button
-                      type="button"
-                      data-sfx="custom"
-                      data-testid={`lexicon-kanji-chip-${kd.char}`}
-                      className="kurogane-lex-kanji-glyph"
-                      title={`Click to hear AI.RI / Ui speak 「${kd.char}」 (${kd.primaryReading})`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        speakAiriVoice(
-                          `${kd.char}。読み方は、${kd.primaryReading || kd.char}。`,
-                          {
-                            emotion: 'normal',
-                            voisonaPresetId: 'dictionary_crisp',
-                            speechKind: 'sentence',
-                            force: true,
-                          }
-                        );
-                      }}
-                    >
-                      <span lang="ja">{kd.char}</span>
-                    </button>
-                    <div className="kurogane-lex-kanji-meta">
-                      <div className="kurogane-lex-kanji-top">
-                        <strong>{kd.meaning}</strong>
-                        <span className="kurogane-lex-jlpt">{kd.jlpt}</span>
-                        <span
-                          className={`kurogane-lex-status ${
-                            kd.masteredInMode1
-                              ? 'is-mastered'
-                              : kd.seenInMode1
-                                ? 'is-practiced'
-                                : 'is-unseen'
-                          }`}
-                        >
-                          {kd.masteredInMode1
-                            ? 'Mode 1 Mastered'
-                            : kd.seenInMode1
-                              ? `Mode 1 · ${kd.mode1AccuracyPct}%`
-                              : 'Unseen'}
-                        </span>
-                      </div>
-                      <div className="kurogane-lex-auras">
-                        {kd.topAuras.length > 0 ? (
-                          kd.topAuras.map((a) => (
-                            <span
-                              key={a.type}
-                              className="kurogane-lex-aura-pill"
-                              style={{
-                                borderColor: `${a.primaryHex}88`,
-                                color: a.secondaryHex,
-                                background: `${a.primaryHex}1f`,
-                              }}
-                            >
-                              <Sparkles size={9} /> {a.name} T{a.tier}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="kurogane-lex-aura-dim">
-                            {kd.primaryReading ? `Reading: ${kd.primaryReading}` : 'No Aura yet'}
-                          </span>
-                        )}
-                        {onOpenKanji && (
-                          <button
-                            type="button"
-                            className="kurogane-lex-codex-link"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setOpen(false);
-                              onOpenKanji(kd.char);
-                            }}
-                          >
-                            <BookOpen size={10} /> Codex
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="kurogane-lex-airi-note">
-              <span className="kurogane-lex-airi-tag">AI.RI</span>
-              <span>{info.airiNote}</span>
-            </div>
-          </div>,
-          document.body
-        )}
+      {open && info && rects && (
+        <LexiconHoverPortalCard
+          info={info}
+          anchorRect={rects.anchor}
+          avoidRect={rects.avoid}
+          dockMode={rects.resolvedDock}
+          onOpenKanji={onOpenKanji}
+          onMouseEnter={clearCloseTimer}
+          onMouseLeave={scheduleClose}
+          onClose={() => setOpen(false)}
+          cardRef={popoverRef}
+        />
+      )}
     </>
   );
 }

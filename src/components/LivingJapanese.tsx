@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, Bookmark, BookOpen, Check, Clock3, Compass, Eye, EyeOff, Flame, HelpCircle, Layers, Library, MapPin, MessagesSquare, Network, Newspaper, Plus, RotateCcw, Sparkles, Undo2, ChevronRight, Volume2 } from 'lucide-react';
+import { Activity, ArrowDown, ArrowLeft, ArrowRight, Bookmark, BookOpen, Check, Clock3, Compass, Eye, EyeOff, Flame, HelpCircle, Layers, Library, MapPin, MessagesSquare, Network, Newspaper, Plus, RotateCcw, Sparkles, ChevronRight, Volume2 } from 'lucide-react';
 import { HiraganaKeyboard } from './HiraganaKeyboard';
 import { applyHiraganaModifier } from '../utils/japanese';
 import { instructions, allRoutes as routes, senses, type Route } from '../data/livingPlans';
@@ -14,6 +14,7 @@ import {
   buildDrillScopedCoachTip,
   buildDrillWalkthrough,
   buildLessonBriefing,
+  evaluateBuildForgeAssembly,
   getDrillNewWordBriefings,
   getKnownLivingWords,
   getRouteDifficultyTier,
@@ -32,9 +33,19 @@ import {
 } from '../engine/livingSmartGrader';
 import { arcs, episodes } from '../data/livingWorlds';
 import { indexChars, routeKanji, wordBank, wordId, type Word } from '../engine/livingIndex';
+import type { ObservatoryMainTab } from './observatory/ObservatoryStudio';
 import { LivingIndex, FocusRow, WordPractice, useWordPreviews } from './LivingIndex';
 import { LivingImmersionFeed } from './LivingImmersionFeed';
 import { LivingGrammarStudio, type GrammarStudioTab } from './LivingGrammarStudio';
+import { LivingSkillGraph } from './LivingSkillGraph';
+import {
+  KumiWordBuilder,
+  classifyKumiToken,
+  KUMI_CATEGORY_META,
+  KUMI_CATEGORY_ORDER,
+  type KumiCategory,
+  type KumiToken,
+} from './KumiWordBuilder';
 import { PARTICLE_LESSONS, SANDBOX_PUZZLES, SLOT_ROLE_META } from '../data/livingGrammarData';
 import {
   Audio,
@@ -48,11 +59,29 @@ import {
   type LivingProps as Props,
 } from './LivingCompanion';
 import { DisplayTweakerToggle } from './ui/DisplayTweakerToggle';
-import GlowingEffect from './ui/GlowingEffect';
 import { InteractiveLexiconToken } from './ui/LexiconWordPopover';
+import {
+  LIVING_DESIGN_ACCENT_MAP,
+  LivingDesignStudio,
+  useLivingDesignPrefs,
+} from './ui/LivingDesignStudio';
 import { VoiceCastToggle } from './ui/VoiceCastToggle';
 import { SoundToggle } from './ui/SoundToggle';
 import { ThemeModeToggle } from './ui/ThemeModeToggle';
+import { GlassFolderCard, type ArtPreset, type FolderFile } from './ui/GlassFolderCard';
+import { ProgressiveFluxBar } from './ui/ProgressiveFluxBar';
+import { SpotlightGlowCard } from './ui/SpotlightGlowCard';
+import { PeakMasteryChart, type PeakMasterySeries } from './ui/PeakMasteryChart';
+import {
+  DailyCadenceStrip,
+  GrammarAllocationBar,
+  OdometerCounter,
+  RetentionSemicircleGauge,
+  SegmentedPillTabs,
+  StudyHeatmap,
+  type DailyCadencePoint,
+  type StudyHeatmapCell,
+} from './ui/LivingBentoWidgets';
 import type { InspectedWordLexicon } from '../engine/lexiconInspector';
 import type { PlayerSaveData } from '../types/kanji';
 import { playSound } from '../engine/soundEngine';
@@ -90,6 +119,7 @@ function FuriganaText({
             reading={tok.reading}
             showFurigana={show}
             save={save}
+            dockMode="side"
             className="lj-ruby-speak"
             onWordClick={onInspectWord}
           />
@@ -115,110 +145,26 @@ function SenseList({ save, update, ids }: Props & { ids: string[] }) {
   })}</div>;
 }
 
-// Tier-based clean progression map covering ALL 60 routes with zero horizontal overlap.
-// Tiers with > 11 routes split cleanly into 2 staggered sub-rows so every node keeps >= 44px spacing.
 const routeTierIndex = (r: Route) => getRouteDifficultyTier(r).tier - 1;
-const nodes: Record<string, [number, number]> = {};
-const SKILL_MAP_W = 580;
-let skillMapCursorY = 38;
-for (let tierIdx = 0; tierIdx < 4; tierIdx++) {
-  const tierRoutes = routes.filter((r) => routeTierIndex(r) === tierIdx);
-  const subRows = tierRoutes.length > 11 ? 2 : 1;
-  const perRow = Math.ceil(tierRoutes.length / subRows);
-  for (let sr = 0; sr < subRows; sr++) {
-    const slice = tierRoutes.slice(sr * perRow, (sr + 1) * perRow);
-    const count = Math.max(1, slice.length);
-    const padX = sr === 1 ? 48 : 32;
-    slice.forEach((r, idx) => {
-      const x =
-        count === 1
-          ? Math.round(SKILL_MAP_W / 2)
-          : Math.round(padX + (idx / (count - 1)) * (SKILL_MAP_W - padX * 2));
-      nodes[r.id] = [x, skillMapCursorY];
-    });
-    skillMapCursorY += sr === 0 && subRows === 2 ? 52 : 76;
-  }
-}
-const SKILL_MAP_H = Math.max(364, skillMapCursorY - 24);
-function SkillMap({save,selected,now,select}:{
-  save:PlayerSaveData;selected:Route;now:number;select:(r:Route)=>void;
-}) {
-  return <div className="lj-map" style={{ aspectRatio: `${SKILL_MAP_W} / ${SKILL_MAP_H}` }}>
-    <svg viewBox={`0 0 ${SKILL_MAP_W} ${SKILL_MAP_H}`} aria-hidden="true">
-      {routes.flatMap(r => r.requires.map(id => {
-        const startPos = nodes[id];
-        const endPos = nodes[r.id];
-        if (!startPos || !endPos) return null;
-        const [x,y]=startPos, [end,bottom]=endPos;
-        const midY = (y + bottom) / 2;
-        const path = 'M'+x+' '+y+' C'+x+' '+midY+' '+end+' '+midY+' '+end+' '+bottom;
-        return <path key={id+r.id} d={path} fill="none" strokeWidth={1.6}
-          stroke={selected.id===id || selected===r ? 'var(--mint)' : 'var(--edge)'}/>;
-      }))}
-    </svg>
-    {routes.map(r=>{
-      const pos = nodes[r.id];
-      if (!pos) return null;
-      const [x,y] = pos;
-      const status=progressFor(save,r,now);
-      return <button key={r.id} aria-label={'Inspect '+r.title} title={r.title}
-        style={{left:x/SKILL_MAP_W*100+'%',top:y/SKILL_MAP_H*100+'%'}} data-active={status.started}
-        aria-pressed={r===selected} onClick={()=>select(r)}>{order(r)}</button>;
-    })}
-  </div>;
+
+function localDateKey(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
-function Graph({ save, now, choose }: { save: PlayerSaveData; now: number; choose: (r:Route, replayRecall?:boolean) => void }) {
-  const [selected,setSelected] = useState(() => recommend(save,now));
-  const status = progressFor(save,selected,now);
-  const advice = recommend(save,now);
-  return <div className="lj-graph">
-    <div>
-      <h2>Skill graph</h2>
-      <SkillMap {...{save,selected,now}} select={setSelected}/>
-      <p className="lj-muted">Follow the tiers from top to bottom (Tier 1 to Tier 4). Select a node or lesson to see what it builds on.</p>
-      <div className="lj-rail">{routes.map(r => {
-        const state = progressFor(save,r,now);
-        return <button key={r.id} aria-pressed={selected === r} onClick={() => setSelected(r)}>
-          <span>{order(r)}</span><span>{r.title}<small>{r.band} {r.requires.length ? ' · after ' + r.requires.map(id => order(find(id))).join(' + ') : ' · start here'}</small></span>
-          <strong>{state.next === 'return' && state.ready ? 'Due' : state.done + '/6'}</strong>
-        </button>;
-      })}</div>
-    </div>
-    <div key={selected.id} className="lj-card squircle-panel">
-      <GlowingEffect targetId="living-graph-detail" targetLabel="Living Japanese · Skill Detail" />
-      <Scene routeId={selected.id} title={selected.title} register={selected.register} />
-      <div className="lj-kicker">{selected === advice ? 'AI.RI’s pick · ' : ''}Can-do {order(selected)}</div>
-      <h2>{selected.title}</h2>
-      <p className="lj-muted">{formatPartnerRole(selected)} · {selected.register}</p>
-      <button className="lj-primary" onClick={() => choose(selected)}>{status.ready && status.next ? 'Continue' : 'Practice again'} <ArrowRight size={16}/></button>
-      {!status.next && <div className="lj-inline">
-        <button onClick={()=>choose(selected,true)}>Revisit recall</button>
-        <small>Same situation. {now < status.lastPractice + interval
-          ? 'Unaided practice counts again after ' + stamp(status.lastPractice + interval) + '.'
-          : 'An unaided answer can update your practice record.'}</small>
-      </div>}
-      {!status.ready && <small>Repeating this route resets the {formatRecallInterval(status.scheduledInterval)} recall check. Choose another stop to keep your time.</small>}
-      <p className="lj-jp" lang="ja">{modelText(selected)} <Audio text={modelText(selected)}/></p>
-      <p>{selected.gloss}</p>
-      <p className="lj-muted">{sanitizeLivingCopy(selected.tip)}</p>
-      {selected.requires.length > 0 && <div className="lj-inline">Builds on {selected.requires.map(id =>
-        <button key={id} onClick={() => setSelected(find(id))}>{status.missing.includes(id) ? '○' : '✓'} {find(id).title}</button>)}</div>}
-      <div className="lj-log">{steps.map(step => {
-        const item = skill(save,selected,step);
-        return <div key={step}><span>{labels[step]}</span><span>{item ? item.outcome + ' · ' + item.attempts + (item.attempts===1?' try':' tries') :
-          step === 'return' && status.due ? status.ready ? 'Ready' : stamp(status.due) : 'Unseen'}</span></div>;
-      })}</div>
-      <p>{status.independent} unaided · {status.done} explored</p>
-    </div>
-  </div>;
+function shortDayLabel(d: Date): string {
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-function Journal({save,update}: Props) {
+function Journal({save,update,accentHex}:{save:PlayerSaveData;update:Props['update'];accentHex:string}) {
   const [query,setQuery] = useState('');
-  const vocab=Object.entries(save.living?.items??{}).filter(([key])=>wordBank.has(key));
+  const [selectedGrammarCat, setSelectedGrammarCat] = useState<KumiCategory | null>(null);
+  const now = Date.now();
+  const vocab = Object.entries(save.living?.items ?? {}).filter(([key]) => wordBank.has(key));
   const topWeaknesses = getTopGrammarWeaknesses(save, 6);
-  const ids = Object.keys(senses).filter(id => senses[id].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
 
   // 6-Axis Can-do Proficiency Portfolio (honest Practice provenance)
   const immersionItems = IMMERSION_SNIPPETS.map((s) => save.living?.items[`${s.id}/immersion`]);
@@ -282,70 +228,527 @@ function Journal({save,update}: Props) {
     };
   });
 
-  return <div className="lj-graph">
-    <div>
-      <div className="lj-kicker-row" style={{ marginBottom: 6 }}>
-        <h2 style={{ margin: 0 }}>Can-do Proficiency Portfolio</h2>
-        <span className="lj-pass-pill" title="Self-paced practice evidence; not an official JLPT/CEFR certificate">
+  // Real telemetry aggregates for Bento Analytics Dashboard (ZERO fabricated demo data!)
+  const bentoAnalytics = useMemo(() => {
+    const completedRoutesCount = routes.filter((r) => Boolean(skill(save, r, 'transfer')?.complete)).length;
+    const allLivingItems = Object.values(save.living?.items ?? {});
+    const attemptedItems = allLivingItems.length;
+    const unaidedItems = allLivingItems.filter((it) => it.lastIndependent > 0).length;
+    const livingUnaidedPct = attemptedItems > 0 ? Math.round((unaidedItems / attemptedItems) * 100) : 0;
+
+    // FSRS recall readiness across scheduled routes
+    let scheduledRecallRoutes = 0;
+    let dueRecallRoutes = 0;
+    for (const r of routes) {
+      const st = progressFor(save, r, now);
+      if (st.due > 0) {
+        scheduledRecallRoutes += 1;
+        if (st.next === 'return' && st.ready) dueRecallRoutes += 1;
+      }
+    }
+    const fsrsStabilityPct =
+      scheduledRecallRoutes > 0
+        ? Math.round(((scheduledRecallRoutes - dueRecallRoutes) / scheduledRecallRoutes) * 100)
+        : 0;
+
+    // Kanji Forge real accuracy across save.progress
+    const kanjiEntries = Object.values(save.progress ?? {});
+    const seenKanjiCount = kanjiEntries.filter((k) => k.seenCount > 0).length;
+    const masteredKanjiCount = kanjiEntries.filter((k) => k.mastered).length;
+    const totalKanjiSeen = kanjiEntries.reduce((s, k) => s + (k.seenCount ?? 0), 0);
+    const totalKanjiCorrect = kanjiEntries.reduce((s, k) => s + (k.correctCount ?? 0), 0);
+    const kanjiAccPct =
+      totalKanjiSeen > 0 ? Math.round((totalKanjiCorrect / totalKanjiSeen) * 100) : 0;
+
+    // Bucket real timestamped events by calendar day
+    const dayBuckets = new Map<string, { reps: number; xp: number; ok: number; evaluated: number }>();
+    const bumpDay = (ts: number, reps: number, xp: number, ok: number, evaluated: number) => {
+      if (!Number.isFinite(ts) || ts <= 0) return;
+      const key = localDateKey(ts);
+      const cur = dayBuckets.get(key) ?? { reps: 0, xp: 0, ok: 0, evaluated: 0 };
+      cur.reps += reps;
+      cur.xp += xp;
+      cur.ok += ok;
+      cur.evaluated += evaluated;
+      dayBuckets.set(key, cur);
+    };
+
+    for (const ev of save.living?.history ?? []) {
+      const passed =
+        ev.outcome === 'independent' || ev.outcome === 'recovered' || ev.outcome === 'assisted';
+      bumpDay(ev.timestamp, 1, ev.xp ?? 0, passed ? 1 : 0, 1);
+    }
+    for (const sess of save.sessions ?? []) {
+      const reps = Math.max(1, sess.rounds ?? 1);
+      const okEst = Math.round((Math.max(0, Math.min(100, sess.averageScore ?? 0)) / 100) * reps);
+      bumpDay(sess.timestamp, reps, sess.xpEarned ?? 0, okEst, reps);
+    }
+    for (const ts of Object.values(save.living?.learnedWords ?? {})) {
+      bumpDay(ts, 1, 0, 1, 0);
+    }
+
+    // 30-day DailyCadenceStrip (oldest -> today)
+    const todayStart = new Date(now);
+    todayStart.setHours(0, 0, 0, 0);
+    const cadenceDays: DailyCadencePoint[] = [];
+    let total30dReps = 0;
+    let total30dXp = 0;
+    for (let offset = 29; offset >= 0; offset--) {
+      const d = new Date(todayStart.getTime() - offset * 86_400_000);
+      const key = localDateKey(d.getTime());
+      const b = dayBuckets.get(key);
+      const count = b?.reps ?? 0;
+      total30dReps += count;
+      total30dXp += b?.xp ?? 0;
+      cadenceDays.push({
+        dateLabel: shortDayLabel(d),
+        count,
+        accuracy:
+          b && b.evaluated > 0 ? Math.round((b.ok / b.evaluated) * 100) : undefined,
+      });
+    }
+
+    // 12-week Mon..Sun aligned StudyHeatmap (84 cells)
+    const jsDay = todayStart.getDay(); // 0=Sun..6=Sat
+    const mondayOffset = jsDay === 0 ? 6 : jsDay - 1;
+    const currentWeekMonday = new Date(todayStart.getTime() - mondayOffset * 86_400_000);
+    const heatmapStart = new Date(currentWeekMonday.getTime() - 11 * 7 * 86_400_000);
+    const heatmapCells: StudyHeatmapCell[] = [];
+    for (let i = 0; i < 84; i++) {
+      const d = new Date(heatmapStart.getTime() + i * 86_400_000);
+      const key = localDateKey(d.getTime());
+      const b = dayBuckets.get(key);
+      heatmapCells.push({
+        date: key,
+        label: shortDayLabel(d),
+        count: b?.reps ?? 0,
+      });
+    }
+
+    // PeakMasteryChart real multi-period series (All / 30D / 7D)
+    const totalExploredAxes = portfolioAxes.reduce((s, a) => s + a.explored, 0);
+    const totalPossibleAxes = portfolioAxes.reduce((s, a) => s + a.total, 0);
+    const totalUnaidedAxes = portfolioAxes.reduce((s, a) => s + a.unaided, 0);
+    const overallMasteryPct =
+      totalPossibleAxes > 0 ? Math.round((totalExploredAxes / totalPossibleAxes) * 100) : 0;
+
+    const last7 = cadenceDays.slice(-7);
+    const total7dReps = last7.reduce((s, d) => s + d.count, 0);
+
+    // 10 rolling 3-day buckets across 30 days of active reps
+    const repBuckets30d: number[] = [];
+    const repLabels30d: string[] = [];
+    let runningReps = 0;
+    for (let bIdx = 0; bIdx < 10; bIdx++) {
+      let chunkReps = 0;
+      const startOff = 29 - bIdx * 3;
+      const endOff = Math.max(0, startOff - 2);
+      for (let off = startOff; off >= endOff; off--) {
+        const d = new Date(todayStart.getTime() - off * 86_400_000);
+        chunkReps += dayBuckets.get(localDateKey(d.getTime()))?.reps ?? 0;
+      }
+      runningReps += chunkReps;
+      const endDate = new Date(todayStart.getTime() - endOff * 86_400_000);
+      repBuckets30d.push(runningReps);
+      repLabels30d.push(shortDayLabel(endDate));
+    }
+
+    const peakSeriesByPeriod: Record<string, PeakMasterySeries> = {
+      All: {
+        data: portfolioAxes.map((ax) =>
+          Math.round((ax.explored / Math.max(1, ax.total)) * 100)
+        ),
+        labels: portfolioAxes.map((ax) => ax.title.split(' ')[0]),
+        value: overallMasteryPct,
+        valueSuffix: '%',
+        caption: `${completedRoutesCount}/${routes.length} routes cleared · ${totalUnaidedAxes} unaided steps`,
+      },
+      '30D': {
+        data: repBuckets30d,
+        labels: repLabels30d,
+        value: total30dReps,
+        valueSuffix: ' reps',
+        caption:
+          total30dReps > 0
+            ? `Cumulative active reps across ${cadenceDays.filter((d) => d.count > 0).length} active days`
+            : 'Complete Living lessons or Forge sessions to chart 30-day cadence',
+      },
+      '7D': {
+        data: last7.map((d) => d.count),
+        labels: last7.map((d) => d.dateLabel),
+        value: total7dReps,
+        valueSuffix: ' reps',
+        caption:
+          total7dReps > 0
+            ? 'Daily Japanese recall & production reps (7d)'
+            : 'Complete your first drill to chart 7-day cadence',
+      },
+    };
+
+    // 12-Class Grammatical Mastery Allocation (strictly real acquired words!)
+    const acquiredTokens = new Set<string>(Object.keys(save.living?.learnedWords ?? {}));
+    for (const r of routes) {
+      if (skill(save, r, 'build')?.complete) {
+        for (const part of modelParts(r)) {
+          const surface = part[0]?.trim();
+          if (surface) acquiredTokens.add(surface);
+        }
+      }
+    }
+    for (const [key] of vocab) {
+      const w = wordBank.get(key)?.word;
+      if (w) acquiredTokens.add(w);
+    }
+
+    const catCounts = new Map<KumiCategory, number>();
+    for (const cat of KUMI_CATEGORY_ORDER) catCounts.set(cat, 0);
+    for (const tok of acquiredTokens) {
+      const cls = classifyKumiToken(tok);
+      catCounts.set(cls.category, (catCounts.get(cls.category) ?? 0) + 1);
+    }
+    const grammarAllocationItems = KUMI_CATEGORY_ORDER.map((cat) => ({
+      category: cat,
+      count: catCounts.get(cat) ?? 0,
+    }));
+
+    const totalLivingXp = allLivingItems.reduce((sum, it) => sum + (it.xp ?? 0), 0);
+
+    return {
+      completedRoutesCount,
+      attemptedItems,
+      unaidedItems,
+      livingUnaidedPct,
+      scheduledRecallRoutes,
+      dueRecallRoutes,
+      fsrsStabilityPct,
+      seenKanjiCount,
+      masteredKanjiCount,
+      kanjiAccPct,
+      cadenceDays,
+      total30dReps,
+      heatmapCells,
+      peakSeriesByPeriod,
+      grammarAllocationItems,
+      acquiredWordCount: acquiredTokens.size,
+      totalLivingXp,
+    };
+  }, [save, now, portfolioAxes, vocab]);
+
+  const ids = useMemo(() => {
+    const q = query.toLowerCase().trim();
+    return Object.keys(senses).filter((id) => {
+      const entry = senses[id];
+      if (q && !entry.join(' ').toLowerCase().includes(q)) return false;
+      if (selectedGrammarCat) {
+        const cls = classifyKumiToken(entry[0], entry[2]);
+        if (cls.category !== selectedGrammarCat) return false;
+      }
+      return true;
+    });
+  }, [query, selectedGrammarCat]);
+
+  return (
+    <div className="lj-journal-bento" data-testid="living-journal-bento">
+      {/* Header + Honest Provenance Badge */}
+      <div className="lj-journal-header">
+        <div>
+          <div className="lj-kicker">Living Japanese · Telemetry &amp; Skill Analytics</div>
+          <h1>Can-do Proficiency &amp; Mastery Studio</h1>
+        </div>
+        <span
+          className="lj-pass-pill"
+          title="Self-paced practice evidence; not an official JLPT/CEFR certificate"
+        >
           Practice · Self-Paced ({routes.length} routes)
         </span>
       </div>
-      <p className="lj-muted">Explored includes studied examples. Unaided counts first answers without help, including independent retries after each route’s FSRS recall interval.</p>
-      {topWeaknesses.length > 0 && (
-        <div className="lj-card squircle-panel" style={{ marginBottom: 14, padding: 14 }}>
-          <strong style={{ fontSize: 13 }}>Tracked Grammar &amp; Particle Traps</strong>
-          <div className="lj-inline" style={{ marginTop: 8, gap: 6 }}>
-            {topWeaknesses.map((w) => (
-              <span key={w.tag} className="lj-kicker" title={w.tip} style={{ border: '1px solid rgba(245,158,11,0.4)', borderRadius: 999, padding: '3px 9px' }}>
-                {w.label} · {w.misses - w.recoveries} active
-              </span>
-            ))}
+
+      {/* Top Real-Data KPI Ribbon with Rolling Odometer Counters */}
+      <div className="lj-journal-kpis" data-testid="journal-kpi-strip">
+        <SpotlightGlowCard glowColor="blue" intensity="subtle" padding="sm">
+          <div className="lj-journal-kpi-body">
+            <span className="lj-journal-kpi-label">Routes Cleared</span>
+            <strong className="lj-journal-kpi-val">
+              <OdometerCounter
+                value={bentoAnalytics.completedRoutesCount}
+                suffix={`/${routes.length}`}
+              />
+            </strong>
+            <span className="lj-journal-kpi-sub">
+              {tierPortfolio.reduce((s, t) => s + t.independent, 0)} unaided transfers
+            </span>
           </div>
-          <small className="lj-muted" style={{ display: 'block', marginTop: 6 }}>
-            {topWeaknesses[0].tip}
-          </small>
-        </div>
-      )}
-      <div data-testid="living-cando-portfolio">
-        {portfolioAxes.map((ax) => (
-          <div className="lj-meter" key={ax.title}>
-            <strong>{ax.title}</strong>
-            <small>
-              {ax.explored}/{ax.total} explored · {ax.unaided} unaided · {ax.attempts} {ax.attempts === 1 ? 'try' : 'tries'} ({ax.subtitle})
-            </small>
-            <div>
-              <i style={{ width: `${Math.min(100, (ax.explored / Math.max(1, ax.total)) * 100)}%` }} />
-              <b style={{ width: `${Math.min(100, (ax.unaided / Math.max(1, ax.total)) * 100)}%` }} />
-            </div>
+        </SpotlightGlowCard>
+
+        <SpotlightGlowCard glowColor="emerald" intensity="subtle" padding="sm">
+          <div className="lj-journal-kpi-body">
+            <span className="lj-journal-kpi-label">Unaided Precision</span>
+            <strong className="lj-journal-kpi-val">
+              <OdometerCounter value={bentoAnalytics.livingUnaidedPct} suffix="%" />
+            </strong>
+            <span className="lj-journal-kpi-sub">
+              {bentoAnalytics.unaidedItems}/{bentoAnalytics.attemptedItems} attempted skills
+            </span>
           </div>
-        ))}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, margin: '14px 0' }}>
-          {tierPortfolio.map((tp) => (
-            <div key={tp.tier} className="lj-card squircle-panel" style={{ padding: '10px 12px' }}>
-              <span className="lj-kicker">{tp.label}</span>
-              <strong style={{ display: 'block', fontSize: 17, marginTop: 4 }}>
-                {tp.completed}/{tp.total} <small className="lj-muted" style={{ fontSize: 11 }}>cleared</small>
-              </strong>
-              <small className="lj-muted">{tp.independent} unaided transfer</small>
-            </div>
-          ))}
+        </SpotlightGlowCard>
+
+        <SpotlightGlowCard glowColor="purple" intensity="subtle" padding="sm">
+          <div className="lj-journal-kpi-body">
+            <span className="lj-journal-kpi-label">Words Acquired</span>
+            <strong className="lj-journal-kpi-val">
+              <OdometerCounter value={bentoAnalytics.acquiredWordCount} />
+            </strong>
+            <span className="lj-journal-kpi-sub">
+              {vocab.length} recalled · {save.living?.focus?.length ?? 0} kanji focus
+            </span>
+          </div>
+        </SpotlightGlowCard>
+
+        <SpotlightGlowCard glowColor="amber" intensity="subtle" padding="sm">
+          <div className="lj-journal-kpi-body">
+            <span className="lj-journal-kpi-label">30-Day Active Reps</span>
+            <strong className="lj-journal-kpi-val">
+              <OdometerCounter value={bentoAnalytics.total30dReps} />
+            </strong>
+            <span className="lj-journal-kpi-sub">
+              {bentoAnalytics.cadenceDays.filter((d) => d.count > 0).length} active days · {bentoAnalytics.unaidedItems} unaided
+            </span>
+          </div>
+        </SpotlightGlowCard>
+      </div>
+
+      {/* Bento Row 1: PeakMasteryChart + RetentionSemicircleGauge & DailyCadenceStrip */}
+      <div className="lj-bento-hero-row">
+        <PeakMasteryChart
+          data-testid="journal-peak-mastery-chart"
+          title="Living Mastery Trajectory"
+          updatedText="Live FSRS & Living telemetry"
+          seriesByPeriod={bentoAnalytics.peakSeriesByPeriod}
+          periods={['All', '30D', '7D']}
+          defaultPeriod="All"
+          trend={bentoAnalytics.attemptedItems > 0 ? 'up' : 'none'}
+          accent={accentHex}
+          aspect="balanced"
+          maxWidth={430}
+        />
+
+        <div className="lj-bento-hero-right">
+          <RetentionSemicircleGauge
+            data-testid="journal-retention-gauge"
+            title="Recall Readiness"
+            subtitle="Switch between Living unaided recall, FSRS stability, and Kanji Forge accuracy"
+            kicker="FSRS · RETENTION"
+            value={bentoAnalytics.livingUnaidedPct}
+            modes={[
+              {
+                id: 'living',
+                label: 'Living',
+                value: bentoAnalytics.livingUnaidedPct,
+                footnote: `${bentoAnalytics.unaidedItems}/${bentoAnalytics.attemptedItems} attempted Living skills unaided`,
+              },
+              {
+                id: 'fsrs',
+                label: 'FSRS',
+                value: bentoAnalytics.fsrsStabilityPct,
+                footnote:
+                  bentoAnalytics.scheduledRecallRoutes > 0
+                    ? `${bentoAnalytics.scheduledRecallRoutes - bentoAnalytics.dueRecallRoutes}/${bentoAnalytics.scheduledRecallRoutes} recalls stable · ${bentoAnalytics.dueRecallRoutes} due`
+                    : 'Finish a route transfer to schedule FSRS recall',
+              },
+              {
+                id: 'kanji',
+                label: 'Kanji',
+                value: bentoAnalytics.kanjiAccPct,
+                footnote: `${bentoAnalytics.masteredKanjiCount} mastered · ${bentoAnalytics.seenKanjiCount} kanji seen`,
+              },
+            ]}
+          />
+
+          <DailyCadenceStrip
+            data-testid="journal-daily-cadence"
+            days={bentoAnalytics.cadenceDays}
+            title="30-Day Study Cadence"
+            subtitle="Real daily Living drills, recalls, and Forge rounds"
+            kicker="CADENCE"
+            headlineValue={bentoAnalytics.total30dReps}
+            headlineSuffix=" reps"
+            unitLabel="reps"
+            accentColor="#38bdf8"
+          />
         </div>
       </div>
-      <h3>Reverse recall</h3>
-      <p>{vocab.length} {vocab.length===1?'word':'words'} tried · {vocab.filter(([,s])=>s.lastIndependent).length} unaided · {save.living?.focus?.length??0} kanji selected</p>
-      <h3>Recent attempts</h3>
-      <div className="lj-log">{save.living?.history.slice(-8).reverse().map(event =>
-        <div key={event.id}><span>{event.activity==='vocab'? 'Recall · '+wordBank.get(event.itemId)?.word : event.activity==='immersion' ? 'Immersion · '+(IMMERSION_SNIPPETS.find(s=>event.itemId===s.id+'/immersion')?.title ?? 'Snippet') : find(event.itemId.split('/')[0]).title+' · '+labels[event.activity]}<small>{stamp(event.timestamp)} · Try {event.attemptCount}
-            {event.aids.length > 0 && ' · ' + event.aids.join(', ')}</small></span>
-          <span>{event.outcome}<small>+{event.xp} XP</small></span></div>)}</div>
-      {!save.living?.serial && <p>Your first exercise will appear here.</p>}
+
+      {/* Bento Row 2: 12-Class Grammar Allocation + 12-Week Study Heatmap */}
+      <div className="lj-bento-mid-row">
+        <GrammarAllocationBar
+          data-testid="journal-grammar-allocation"
+          items={bentoAnalytics.grammarAllocationItems}
+          title="12-Class Japanese Grammar Mastery"
+          subtitle="Click any class to filter expressions below"
+          kicker="12-CLASS TAXONOMY"
+          totalLabel="unique tokens"
+          showZeroCategories
+          selectedCategory={selectedGrammarCat}
+          onSelectCategory={(cat) =>
+            setSelectedGrammarCat((prev) => (prev === cat ? null : cat))
+          }
+        />
+
+        <StudyHeatmap
+          data-testid="journal-study-heatmap"
+          cells={bentoAnalytics.heatmapCells}
+          weeks={12}
+          title="12-Week Activity Heatmap"
+          subtitle="Real practice intensity across Living Japanese & Kanji Forge"
+          kicker="CONSISTENCY"
+          unitLabel="reps"
+          accent="cyan"
+        />
+      </div>
+
+      {/* Bento Row 3: Can-do Proficiency Portfolio + Interactive Words in Use */}
+      <div className="lj-journal-lower">
+        <SpotlightGlowCard glowColor="blue" intensity="subtle" padding="md" className="lj-spot-panel">
+          <div className="lj-kicker-row" style={{ marginBottom: 6 }}>
+            <h2 style={{ margin: 0 }}>Can-do Proficiency Portfolio</h2>
+            <span className="lj-muted" style={{ fontSize: 12 }}>
+              6 learning axes
+            </span>
+          </div>
+          <p className="lj-muted" style={{ marginTop: 4 }}>
+            Explored includes studied examples. Unaided counts first answers without help, including independent retries after each route’s FSRS recall interval.
+          </p>
+          {topWeaknesses.length > 0 && (
+            <div className="lj-card squircle-panel" style={{ marginBottom: 14, padding: 14 }}>
+              <strong style={{ fontSize: 13 }}>Tracked Grammar &amp; Particle Traps</strong>
+              <div className="lj-inline" style={{ marginTop: 8, gap: 6 }}>
+                {topWeaknesses.map((w) => (
+                  <span
+                    key={w.tag}
+                    className="lj-kicker"
+                    title={w.tip}
+                    style={{
+                      border: '1px solid rgba(245,158,11,0.4)',
+                      borderRadius: 999,
+                      padding: '3px 9px',
+                    }}
+                  >
+                    {w.label} · {w.misses - w.recoveries} active
+                  </span>
+                ))}
+              </div>
+              <small className="lj-muted" style={{ display: 'block', marginTop: 6 }}>
+                {topWeaknesses[0].tip}
+              </small>
+            </div>
+          )}
+          <div data-testid="living-cando-portfolio">
+            {portfolioAxes.map((ax) => (
+              <div className="lj-meter" key={ax.title}>
+                <strong>{ax.title}</strong>
+                <small>
+                  {ax.explored}/{ax.total} explored · {ax.unaided} unaided · {ax.attempts}{' '}
+                  {ax.attempts === 1 ? 'try' : 'tries'} ({ax.subtitle})
+                </small>
+                <div>
+                  <i style={{ width: `${Math.min(100, (ax.explored / Math.max(1, ax.total)) * 100)}%` }} />
+                  <b style={{ width: `${Math.min(100, (ax.unaided / Math.max(1, ax.total)) * 100)}%` }} />
+                </div>
+              </div>
+            ))}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                gap: 8,
+                margin: '14px 0',
+              }}
+            >
+              {tierPortfolio.map((tp) => (
+                <div key={tp.tier} className="lj-card squircle-panel" style={{ padding: '10px 12px' }}>
+                  <span className="lj-kicker">{tp.label}</span>
+                  <strong style={{ display: 'block', fontSize: 17, marginTop: 4 }}>
+                    {tp.completed}/{tp.total}{' '}
+                    <small className="lj-muted" style={{ fontSize: 11 }}>
+                      cleared
+                    </small>
+                  </strong>
+                  <small className="lj-muted">{tp.independent} unaided transfer</small>
+                </div>
+              ))}
+            </div>
+          </div>
+          <h3>Reverse recall</h3>
+          <p>
+            {vocab.length} {vocab.length === 1 ? 'word' : 'words'} tried ·{' '}
+            {vocab.filter(([, s]) => s.lastIndependent).length} unaided ·{' '}
+            {save.living?.focus?.length ?? 0} kanji selected
+          </p>
+          <h3>Recent attempts</h3>
+          <div className="lj-log">
+            {save.living?.history.slice(-8).reverse().map((event) => (
+              <div key={event.id}>
+                <span>
+                  {event.activity === 'vocab'
+                    ? 'Recall · ' + wordBank.get(event.itemId)?.word
+                    : event.activity === 'immersion'
+                      ? 'Immersion · ' +
+                        (IMMERSION_SNIPPETS.find((s) => event.itemId === s.id + '/immersion')
+                          ?.title ?? 'Snippet')
+                      : find(event.itemId.split('/')[0]).title + ' · ' + labels[event.activity]}
+                  <small>
+                    {stamp(event.timestamp)} · Try {event.attemptCount}
+                    {event.aids.length > 0 && ' · ' + event.aids.join(', ')}
+                  </small>
+                </span>
+                <span>
+                  {event.outcome}
+                  <small>{event.aids.length === 0 ? 'unaided' : 'assisted'}</small>
+                </span>
+              </div>
+            ))}
+          </div>
+          {!save.living?.serial && <p className="lj-muted">Your first exercise will appear here.</p>}
+        </SpotlightGlowCard>
+
+        <SpotlightGlowCard glowColor="purple" intensity="subtle" padding="md" className="lj-spot-panel">
+          <div className="lj-kicker-row">
+            <h2 style={{ margin: 0 }}>Words in use</h2>
+            <span className="lj-muted" style={{ fontSize: 12 }}>
+              {ids.length} expressions
+            </span>
+          </div>
+          <input
+            type="search"
+            aria-label="Search expressions"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Try 駅, えき or station"
+          />
+          {selectedGrammarCat && (
+            <div className="lj-journal-cat-banner">
+              <span>
+                Filtered by{' '}
+                <strong>
+                  {KUMI_CATEGORY_META[selectedGrammarCat].title} (
+                  {KUMI_CATEGORY_META[selectedGrammarCat].jp})
+                </strong>
+              </span>
+              <button
+                type="button"
+                className="lj-mini-btn"
+                onClick={() => setSelectedGrammarCat(null)}
+              >
+                Clear
+              </button>
+            </div>
+          )}
+          <SenseList ids={ids} {...{ save, update }} />
+          {!ids.length && <p className="lj-muted">No matching expressions found.</p>}
+        </SpotlightGlowCard>
+      </div>
     </div>
-    <div className="lj-card squircle-panel"><h2>Words in use</h2>
-      <input type="search" aria-label="Search expressions" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Try 駅, えき or station"/>
-      <SenseList ids={ids} {...{save,update}}/>
-      {!ids.length && <p>No matches in this route.</p>}
-    </div>
-  </div>;
+  );
 }
 
 function shuffled(length: number) {
@@ -363,10 +766,11 @@ type ExerciseProps = Props & {
   step: Step;
   advance: () => void;
   openGrammar: (tab?: GrammarStudioTab) => void;
+  openCodex?: (char: string) => void;
   previous?: string;
   remember: (s: string) => void;
 };
-function Exercise({save,update,route:r,step,advance,openGrammar,previous,remember}: ExerciseProps) {
+function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previous,remember}: ExerciseProps) {
   const build = step === 'build';
   const listen = step === 'listen';
   const [rawIncoming, rawGoal] = prompt(r, step, save);
@@ -425,9 +829,35 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
     return orderIdx.map((idx) => stepWordBank[idx]).filter(Boolean);
   }, [r.id, step, stepWordBank]);
   const [inspectedWord, setInspectedWord] = useState<InspectedWordLexicon | null>(null);
+  const [replyRailIds, setReplyRailIds] = useState<string[]>([]);
   useEffect(() => {
     setInspectedWord(null);
+    setReplyRailIds([]);
   }, [r.id, step]);
+
+  // Context-aware 12-class Japanese grammatical tokens for Reply / Adapt / Transfer / Return
+  const replyKumiTokens: KumiToken[] = useMemo(() => {
+    const sentenceTokens = stepWordBank.map((w) => w.word);
+    const stepLine = step !== 'build' && step !== 'listen' ? prompt(r, step, save) : undefined;
+    const primaryTarget = stepLine?.[2];
+    return shuffledWordBank.map((w, idx) => {
+      const cls = classifyKumiToken(w.word, w.meaning, undefined, {
+        sentenceTokens,
+        targetSentence: primaryTarget,
+        routeId: r.id,
+      });
+      return {
+        id: `rw_${idx}_${w.word}`,
+        jp: w.word,
+        reading: w.reading || w.word,
+        gloss: w.meaning,
+        cat: cls.category,
+        subcategory: cls.subcategory,
+        contextualFunction: cls.contextualFunction,
+        contextNote: cls.contextNote,
+      };
+    });
+  }, [shuffledWordBank, stepWordBank, r, step, save]);
   // Default Furigana ON for Tier 1-2 beginners so unstudied kanji walls never overwhelm!
   const [showPromptFurigana, setShowPromptFurigana] = useState<boolean>(
     () => briefing.difficultyTier <= 2
@@ -445,6 +875,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
   const [drillRoundSet, setDrillRoundSet] = useState(1);
   const [drillCompletedCount, setDrillCompletedCount] = useState(0);
   const [drillError, setDrillError] = useState<string | null>(null);
+  const [drillSuccessNote, setDrillSuccessNote] = useState<string | null>(null);
   const [drillPassedCurrent, setDrillPassedCurrent] = useState(false);
   const [placedTileIds, setPlacedTileIds] = useState<string[]>([]);
   // Per-drill walkthrough toggle: Drill 1 defaults ON, Drills 2-5 default OFF (1-tap ON anytime!)
@@ -452,7 +883,6 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
   // Session-local learned words (merged with save.living.learnedWords + completed routes + Mode 1/2)
   const [sessionLearnedWords, setSessionLearnedWords] = useState<string[]>([]);
   const activeDrill = briefing.drills[drillIdx] ?? briefing.drills[0];
-  const [showDrillReadings, setShowDrillReadings] = useState(true);
   const [shuffledDrillOrder, setShuffledDrillOrder] = useState<number[]>(() =>
     shuffled((briefing.drills[0]?.bankTiles.length ?? 1))
   );
@@ -528,7 +958,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
   }, [build, buildPhase, r.id, dossier.spokenIntroJp]);
 
   // Step-by-step AI.RI voiceover during active walkthrough: speaks over each highlighted word!
-  // On Step 0 speaks immediately; on Steps 1..N waits 720ms so the clicked tile's Ui pronunciation finishes cleanly first.
+  // On Step 0 speaks immediately; on Steps 1..N waits 720ms so the clicked tile's pronunciation finishes cleanly first.
   const lastSpokenStepRef = useRef<string>('');
   useEffect(() => {
     if (!walkthroughActive || !activeWalkthrough) return;
@@ -576,13 +1006,13 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
     });
   }, [inForge, walkthroughActive, drillPassedCurrent, activeDrill, drillIdx, activeNewWords, r.id, drillRoundSet]);
 
-  // Sync furigana visibility, audio-first peek, scroll position & reshuffle cleanly whenever moving to a new Build drill
+  // Sync audio-first peek, scroll position & reshuffle cleanly whenever moving to a new Build drill
   useEffect(() => {
     if (!build || !activeDrill) return;
-    setShowDrillReadings(!activeDrill.hideFuriganaByDefault);
     setShuffledDrillOrder(shuffled(activeDrill.bankTiles.length));
     setPlacedTileIds([]);
     setDrillError(null);
+    setDrillSuccessNote(null);
     setDrillPassedCurrent(false);
     setAudioDrillPeek(false);
     if (buildPhase === 'forge') {
@@ -596,7 +1026,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
     }
   }, [build, buildPhase, drillIdx, drillRoundSet, activeDrill]);
 
-  const [wordBankOpen, setWordBankOpen] = useState<boolean>(() => !build && !listen);
+  const [wordBankOpen] = useState<boolean>(() => !build && !listen);
   const [indices] = useState(()=>shuffled(listen ? 3 : modelParts(r).length));
   const [feedback,setFeedback] = useState<LivingSmartEvalResult & {studied:boolean}>();
   const [evaluating,setEvaluating] = useState(false);
@@ -629,13 +1059,12 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
 
   function checkCurrentBuildDrill() {
     if (!activeDrill || drillPassedCurrent) return;
-    const expectedText = activeDrill.correctTiles.map((t) => t.text).join('');
-    const userText = placedTiles.map((t) => t.text).join('');
-    const pickedDecoy = placedTiles.find((t) => t.isDecoy);
+    const evalRes = evaluateBuildForgeAssembly(r, activeDrill, placedTiles);
 
-    if (userText === expectedText) {
+    if (evalRes.ok) {
       playSound(drillIdx === briefing.drills.length - 1 ? 'perfect' : 'correct');
       setDrillError(null);
+      setDrillSuccessNote(evalRes.matchKind !== 'exact' ? (evalRes.feedbackEn ?? null) : null);
       setDrillPassedCurrent(true);
       const nextDone = drillCompletedCount + 1;
       setDrillCompletedCount(nextDone);
@@ -643,14 +1072,14 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
       const learnedNow = activeDrill.correctTiles.map((t) => t.text);
       setSessionLearnedWords((prev) => [...new Set([...prev, ...learnedNow])]);
       update((prev) => recordLivingLearnedWords(prev, learnedNow));
-      // Speak the completed natural Japanese sentence in Ui's dictionary_crisp voice!
-      speakAiriVoice(activeDrill.targetSentence, {
+      // Speak the completed natural Japanese sentence in AI.RI's dictionary_crisp voice!
+      speakAiriVoice(evalRes.assembledSentence, {
         emotion: 'normal',
         voisonaPresetId: 'dictionary_crisp',
         force: true,
       });
 
-      // Completing Drill 3 (last drill of set 1) marks the Build step complete in save!
+      // Completing the last drill of set 1 marks the Build step complete in save!
       if (drillIdx >= briefing.drills.length - 1 && !finished) {
         const now = Date.now();
         const evaluated = evaluateLivingTier1(r, 'build', modelText(r), save);
@@ -671,19 +1100,11 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
     }
 
     playSound('wrong');
-    if (pickedDecoy) {
-      setDrillError(
-        `Watch out for the decoy tile 「${pickedDecoy.text}」 (${pickedDecoy.gloss}). Swap it out for the right particle or ending.`
-      );
-    } else if (placedTiles.length !== activeDrill.correctTiles.length) {
-      setDrillError(
-        `This sentence needs ${activeDrill.correctTiles.length} phrase tiles (you placed ${placedTiles.length}).`
-      );
-    } else {
-      setDrillError(
+    setDrillSuccessNote(null);
+    setDrillError(
+      evalRes.feedbackEn ??
         `Almost there, check the phrase order against the pattern 「${briefing.patternSkeleton}」.`
-      );
-    }
+    );
     speakLivingOutcome('miss', drillIdx + placedTiles.length);
   }
 
@@ -722,7 +1143,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
       } else {
         setEvaluating(true);
         playSound('uiClick');
-        // Speak AI.RI's thinking line aloud in Ui's calm default_deadpan voice!
+        // Speak AI.RI's thinking line aloud in AI.RI's calm default_deadpan voice!
         const thinkLine =
           THINKING_VOICE_LINES[(save.living?.serial ?? 0) % THINKING_VOICE_LINES.length];
         speakAiriVoice(thinkLine.jp, {
@@ -818,7 +1239,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
       ? {
           target: 'start_forge',
           jpLead: '……まずは例文から見てみよう。',
-          enText: `1) Study the color-coded pattern slots and tap Hear on each example. 2) Tap any word chip to hear Ui. 3) Press Start ${briefing.drills.length}-Round Sentence Forge below.`,
+          enText: `1) Study the color-coded pattern slots and tap Hear on each example. 2) Tap any word chip to hear AI.RI. 3) Press Start ${briefing.drills.length}-Round Sentence Forge below.`,
         }
       : drillPassedCurrent
         ? {
@@ -834,7 +1255,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
               jpLead: '……下の単語をタップして並べてみて。',
               enText: activeDrill.audioFirst
                 ? 'Press Hear target audio first, then tap the Japanese phrase tiles below in order.'
-                : 'Tap the Japanese phrase tiles below in order (remember: the verb goes LAST). Ui reads each word aloud as you tap it.',
+                : 'Tap the Japanese phrase tiles below in order (remember: the verb goes LAST). AI.RI reads each word aloud as you tap it.',
             }
           : {
               target: 'check_drill',
@@ -846,7 +1267,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
         ? {
             target: 'listen_play',
             jpLead: '……まずは音を聴いてみよう。',
-            enText: 'Press Play message to hear Ui speak the Japanese line before picking the answer.',
+            enText: 'Press Play message to hear AI.RI speak the Japanese line before picking the answer.',
           }
         : finished
           ? {
@@ -863,23 +1284,27 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
         ? {
             target: 'next_step',
             jpLead: '……記録完了。次へ進もう。',
-            enText: 'Read the target phrasing on the left (or click it to hear Ui), then press Continue to move forward.',
+            enText: 'Read the target phrasing on the left (or click it to hear AI.RI), then press Continue to move forward.',
           }
         : draft.trim().length === 0
           ? {
               target: 'wordbank',
               jpLead: '……単語バンクの＋を押せば入るよ。',
-              enText: 'Need a word? Tap a Word Bank chip to hear Ui read it, or tap its + button to insert it straight into your reply box (and hear it too!).',
+              enText: 'Need a word? Tap or drag any magnetic block to hear AI.RI read it and snap it straight into your reply rail.',
             }
           : {
               target: 'check_answer',
               jpLead: '……準備ができたら送ってみて。',
-              enText: 'Press Check answer right under me (or hit Enter). AI.RI grades meaning, grammar, naturalness, and politeness; any natural Japanese works.',
+              enText: 'Press Check answer directly below the builder (or hit Enter). AI.RI grades meaning, grammar, naturalness, and politeness; any natural Japanese works.',
             };
 
   return <div className="lj-stage lj-exercise">
-    <div className="lj-card squircle-panel">
-      <GlowingEffect targetId="living-exercise-card" targetLabel="Living Japanese · Exercise Card" />
+    <SpotlightGlowCard
+      glowColor={build ? 'blue' : listen ? 'emerald' : 'purple'}
+      intensity="subtle"
+      padding="md"
+      className="lj-exercise-spot"
+    >
       <div className="lj-kicker-row">
         <div className="lj-kicker">
           {build
@@ -941,22 +1366,6 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
                 <Sparkles size={13} />
                 {dossier.scenarioCode}
               </span>
-              <button
-                type="button"
-                data-sfx="custom"
-                data-testid="living-repeat-intro-btn"
-                className="lj-mini-btn lj-repeat-intro-btn"
-                onClick={() =>
-                  speakAiriVoice(dossier.spokenIntroJp, {
-                    emotion: 'normal',
-                    voisonaPresetId: 'default_deadpan',
-                    force: true,
-                  })
-                }
-              >
-                <Volume2 size={13} />
-                <span>Repeat Intro</span>
-              </button>
             </div>
 
             <div className="lj-dossier-title-row">
@@ -964,7 +1373,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
                 type="button"
                 data-sfx="custom"
                 className="lj-speak-title-btn"
-                title="Click to hear Ui pronounce the Japanese scenario title"
+                title="Click to hear AI.RI pronounce the Japanese scenario title"
                 onClick={() =>
                   speakAiriVoice(dossier.jpTitleReading || dossier.jpTitle, {
                     emotion: 'normal',
@@ -1066,7 +1475,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
           </div>
 
           <div className="lj-wordbank-block">
-            <div className="lj-native-label">Key Words &amp; Particles in This Lesson (tap to hear Ui)</div>
+            <div className="lj-native-label">Key Words &amp; Particles in This Lesson (tap to hear AI.RI)</div>
             <div className="lj-word-chips">
               {briefing.keyWords.map((w) => (
                 <button
@@ -1091,7 +1500,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
             </div>
           </div>
 
-          <div className={`lj-inline lj-actions ${guideOpen && guidePlan.target === 'start_forge' ? 'lj-guide-focus' : ''}`}>
+          <div className={`lj-builder-action-bar ${guideOpen && guidePlan.target === 'start_forge' ? 'lj-guide-focus' : ''}`}>
             {guideOpen && guidePlan.target === 'start_forge' && (
               <span className="lj-guide-pointer" aria-hidden="true">
                 <ArrowDown size={13} /> Click here first
@@ -1116,6 +1525,23 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
         </div>
       ) : build ? (
         <div className="lj-forge-grind" data-testid="living-forge-grind">
+          <div className="lj-forge-flux-wrap">
+            <ProgressiveFluxBar
+              data-testid="living-forge-flux-bar"
+              progress={Math.round(
+                ((drillIdx + (drillPassedCurrent ? 1 : 0)) / Math.max(1, briefing.drills.length)) * 100
+              )}
+              size="sm"
+              tone={drillPassedCurrent && drillIdx >= briefing.drills.length - 1 ? 'emerald' : 'flux'}
+              label={
+                drillPassedCurrent
+                  ? `Drill ${drillIdx + 1}/${briefing.drills.length} locked · ${activeDrill.label.split(' · ')[1] ?? 'Complete'}`
+                  : `Sentence Forge · ${activeDrill.label}`
+              }
+              sublabel={`${drillIdx + (drillPassedCurrent ? 1 : 0)}/${briefing.drills.length}`}
+              ariaLabel="Sentence Forge drill progress"
+            />
+          </div>
           <div className="lj-drill-strip">
             {briefing.drills.map((d, i) => (
               <span
@@ -1171,14 +1597,6 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
                   </span>
                 </button>
               )}
-              <button
-                type="button"
-                className="lj-mini-btn"
-                onClick={() => setShowDrillReadings((v) => !v)}
-              >
-                {showDrillReadings ? <EyeOff size={13} /> : <Eye size={13} />}
-                <span>{showDrillReadings ? 'Hide readings' : 'Show readings'}</span>
-              </button>
               <button
                 type="button"
                 className="lj-mini-btn"
@@ -1355,20 +1773,6 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
                       <Volume2 size={13} />
                     </button>
                     <span className="lj-wt-equals">= &ldquo;{activeWalkthroughStep.meaningLabel}&rdquo;</span>
-                    <button
-                      type="button"
-                      data-sfx="custom"
-                      className="lj-mini-btn lj-wt-cue-btn"
-                      onClick={() =>
-                        speakAiriVoice(activeWalkthroughStep.spokenCueJp, {
-                          emotion: 'normal',
-                          voisonaPresetId: 'default_deadpan',
-                          force: true,
-                        })
-                      }
-                    >
-                      <Volume2 size={12} /> Hear AI.RI explain
-                    </button>
                   </div>
                   <p className="lj-wt-explain" data-testid="living-wt-explanation">
                     {renderWithBoostedKanji(activeWalkthroughStep.explanationEn)}
@@ -1384,128 +1788,73 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
             </div>
           )}
 
-          <div className="lj-line" lang="ja">
-            {placedTiles.length ? (
-              placedTiles.map((tile) => (
-                <button
-                  key={tile.id}
-                  data-sfx="custom"
-                  disabled={drillPassedCurrent}
-                  onClick={() => {
-                    playSound('uiClick');
-                    setDrillError(null);
-                    setPlacedTileIds((ids) => ids.filter((id) => id !== tile.id));
-                  }}
-                >
-                  {tile.text}
-                </button>
-              ))
-            ) : (
-              <span>
-                {walkthroughActive && activeWalkthroughStep
-                  ? `Follow AI.RI's bubble and tap 「${activeWalkthroughStep.tile.text}」 below to place piece 1 of ${activeWalkthroughStep.total}.`
-                  : 'Tap phrase tiles in order to build the Japanese sentence (Ui speaks each word!)'}
-              </span>
-            )}
-          </div>
-
-          <div
-            className={`lj-inline lj-bank ${walkthroughActive ? 'lj-walkthrough-mode' : ''} ${guideOpen && guidePlan.target === 'tile_bank' ? 'lj-guide-focus' : ''}`}
-            data-testid="living-forge-bank"
-            lang="ja"
-          >
-            {guideOpen && guidePlan.target === 'tile_bank' && !walkthroughActive && (
-              <span className="lj-guide-pointer" aria-hidden="true">
-                <ArrowDown size={13} /> Tap tiles in order
-              </span>
-            )}
-            {shuffledDrillOrder.map((tileIndex) => {
-              const tile = activeDrill.bankTiles[tileIndex];
-              if (!tile) return null;
-              const used = placedTileIds.includes(tile.id);
-              const isSpotlight = Boolean(
-                walkthroughActive && activeWalkthroughStep && spotlightTileId === tile.id
-              );
-              const isDimmedByTutorial = Boolean(
-                walkthroughActive && !used && !isSpotlight
-              );
-              const slotColor = SLOT_ROLE_META[tile.slotRole].color;
-              return (
-                <div
-                  key={tile.id}
-                  className={`lj-tile-wrap ${isSpotlight ? 'is-spotlight' : ''} ${isDimmedByTutorial ? 'is-dimmed' : ''}`}
-                  style={{ ['--wt-color' as string]: slotColor }}
-                >
-                  {isSpotlight && activeWalkthroughStep && (
-                    <div
-                      className="lj-tile-bubble"
-                      data-testid="living-walkthrough-arrow"
-                      aria-hidden="true"
-                    >
-                      <span className="lj-tile-bubble-head">
-                        {activeWalkthroughStep.pointerLabel}
-                      </span>
-                      <span className="lj-tile-bubble-why">
-                        {activeWalkthroughStep.whyBubbleText}
-                      </span>
-                      <span className="lj-tile-bubble-caret">
-                        <ArrowDown size={12} />
-                      </span>
-                    </div>
-                  )}
-                  <button
-                    data-sfx="custom"
-                    data-testid={`forge-tile-${tile.id}`}
-                    data-spotlight={isSpotlight ? 'true' : 'false'}
-                    data-dimmed={isDimmedByTutorial ? 'true' : 'false'}
-                    className={isSpotlight ? 'lj-tile-spotlight-btn' : isDimmedByTutorial ? 'lj-tile-dimmed-btn' : ''}
-                    disabled={used || drillPassedCurrent || isDimmedByTutorial}
-                    onClick={() => {
-                      // Speak each clicked tile aloud in Ui's crisp dictionary voice!
-                      speakAiriVoice(tile.reading || tile.text, {
-                        emotion: 'normal',
-                        voisonaPresetId: 'dictionary_crisp',
-                        speechKind: 'isolated_vocab',
-                        force: true,
-                      });
-                      setDrillError(null);
-                      setPlacedTileIds((ids) => [...ids, tile.id]);
-                    }}
-                  >
-                    <ruby>
-                      {tile.text}
-                      <rt>{showDrillReadings && tile.text !== tile.reading ? tile.reading : ''}</rt>
-                    </ruby>
-                  </button>
-                </div>
-              );
-            })}
-            <button
-              aria-label="Undo last phrase"
-              className={walkthroughActive && !placedTileIds.length ? 'lj-tile-dimmed-btn' : ''}
-              disabled={!placedTileIds.length || drillPassedCurrent}
-              onClick={() => {
-                setDrillError(null);
-                setPlacedTileIds((ids) => ids.slice(0, -1));
-              }}
-            >
-              <Undo2 size={18} />
-            </button>
-            <button
-              type="button"
-              aria-label="Reset phrase tiles"
-              data-testid="living-forge-reset-btn"
-              className={walkthroughActive && !placedTileIds.length ? 'lj-tile-dimmed-btn' : ''}
-              disabled={!placedTileIds.length || drillPassedCurrent}
-              onClick={() => {
-                playSound('uiClick');
-                setDrillError(null);
-                setPlacedTileIds([]);
-              }}
-            >
-              <RotateCcw size={16} />
-            </button>
-          </div>
+          <KumiWordBuilder
+            mode="forge"
+            title={`Magnetic Sentence Rail · Drill ${drillIdx + 1}/${briefing.drills.length}`}
+            tokens={(() => {
+              const correctSeq = activeDrill.correctTiles.map((t) => t.text);
+              return shuffledDrillOrder
+                .map((tileIndex) => activeDrill.bankTiles[tileIndex])
+                .filter((t): t is ForgeTile => Boolean(t))
+                .map((t) => {
+                  const posInCorrect = correctSeq.indexOf(t.text);
+                  const cls = classifyKumiToken(t.text, t.gloss, t.slotRole, {
+                    prevWord: posInCorrect > 0 ? correctSeq[posInCorrect - 1] : undefined,
+                    nextWord:
+                      posInCorrect >= 0 && posInCorrect + 1 < correctSeq.length
+                        ? correctSeq[posInCorrect + 1]
+                        : undefined,
+                    sentenceTokens: correctSeq,
+                    targetSentence: activeDrill.targetSentence,
+                    routeId: r.id,
+                  });
+                  return {
+                    id: t.id,
+                    jp: t.text,
+                    reading: t.reading || t.text,
+                    gloss: t.gloss,
+                    cat: cls.category,
+                    subcategory: cls.subcategory,
+                    contextualFunction: cls.contextualFunction,
+                    contextNote: cls.contextNote,
+                    slotRole: t.slotRole,
+                    isDecoy: t.isDecoy,
+                  };
+                });
+            })()}
+            railIds={placedTileIds}
+            onChangeRailIds={(nextIds) => {
+              setDrillError(null);
+              setPlacedTileIds(nextIds);
+            }}
+            initialReadingMode={activeDrill.hideFuriganaByDefault ? 'kanji' : 'both'}
+            blindColorsByDefault={activeDrill.hideFuriganaByDefault}
+            save={save}
+            onInspectWord={setInspectedWord}
+            onOpenKanji={openCodex}
+            disabled={drillPassedCurrent}
+            inventoryTestId="living-forge-bank"
+            resetTestId="living-forge-reset-btn"
+            bankGuideClass={`${walkthroughActive ? 'lj-walkthrough-mode' : ''} ${
+              guideOpen && guidePlan.target === 'tile_bank' ? 'lj-guide-focus' : ''
+            }`.trim()}
+            guidePointerText={
+              guideOpen && guidePlan.target === 'tile_bank' && !walkthroughActive
+                ? 'Tap or drag glowing blocks into the rail'
+                : null
+            }
+            walkthrough={
+              walkthroughActive && activeWalkthroughStep
+                ? {
+                    active: true,
+                    spotlightTileId: spotlightTileId ?? null,
+                    pointerLabel: activeWalkthroughStep.pointerLabel,
+                    whyBubbleText: activeWalkthroughStep.whyBubbleText,
+                    emptyPrompt: `Follow AI.RI's bubble and tap 「${activeWalkthroughStep.tile.text}」 below to snap piece 1 of ${activeWalkthroughStep.total}.`,
+                  }
+                : undefined
+            }
+          />
 
           {drillError && (
             <div className="lj-drill-error" role="alert">
@@ -1515,11 +1864,11 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
 
           {!drillPassedCurrent ? (
             <div
-              className={`lj-inline lj-actions ${(guideOpen && guidePlan.target === 'check_drill') || walkthroughReadyToCheck ? 'lj-guide-focus lj-wt-check-spotlight' : ''}`}
+              className={`lj-builder-action-bar ${(guideOpen && guidePlan.target === 'check_drill') || walkthroughReadyToCheck ? 'lj-guide-focus lj-wt-check-spotlight' : ''}`}
             >
               {walkthroughReadyToCheck ? (
                 <span className="lj-guide-pointer lj-wt-check-arrow" data-testid="living-walkthrough-check-arrow" aria-hidden="true">
-                  <ArrowDown size={13} /> Tap to verify &amp; hear Ui!
+                  <ArrowDown size={13} /> Tap to verify &amp; hear AI.RI!
                 </span>
               ) : (
                 guideOpen && guidePlan.target === 'check_drill' && (
@@ -1555,40 +1904,37 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
               <div lang="ja" className="lj-jp">
                 {activeDrill.targetSentence} <Audio text={activeDrill.targetSentence} />
               </div>
-              <div className={`lj-inline ${guideOpen && guidePlan.target === 'next_drill' ? 'lj-guide-focus' : ''}`}>
-                {drillIdx + 1 < briefing.drills.length ? (
+              {drillSuccessNote && (
+                <div className="lj-alt-order-note" data-testid="living-alt-order-note">
+                  {drillSuccessNote}
+                </div>
+              )}
+              <div className={`lj-builder-action-bar ${guideOpen && guidePlan.target === 'next_drill' ? 'lj-guide-focus' : ''}`}>
+                <button
+                  type="button"
+                  data-testid={drillIdx + 1 < briefing.drills.length ? 'living-next-drill-btn' : 'living-finish-forge-btn'}
+                  className="lj-primary"
+                  onClick={drillIdx + 1 < briefing.drills.length ? advanceBuildDrill : advance}
+                >
+                  {drillIdx + 1 < briefing.drills.length
+                    ? `Next Drill (${drillIdx + 2}/${briefing.drills.length})`
+                    : 'Continue to Listening'}{' '}
+                  <ArrowRight size={16} />
+                </button>
+                {drillIdx >= briefing.drills.length - 1 && (
                   <button
                     type="button"
-                    data-testid="living-next-drill-btn"
-                    className="lj-primary"
-                    onClick={advanceBuildDrill}
+                    data-testid="living-grind-more-btn"
+                    onClick={() => {
+                      speakAiriVoice('いいね。もう一周、身体に染み込ませよう。', {
+                        emotion: 'happy',
+                        voisonaPresetId: 'calm_correct',
+                      });
+                      startExtraGrindSet();
+                    }}
                   >
-                    Next Drill ({drillIdx + 2}/{briefing.drills.length}) <ArrowRight size={16} />
+                    <RotateCcw size={14} /> Grind 3 More
                   </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="living-finish-forge-btn"
-                      className="lj-primary"
-                      onClick={advance}
-                    >
-                      Continue to Listening <ArrowRight size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="living-grind-more-btn"
-                      onClick={() => {
-                        speakAiriVoice('いいね。もう一周、身体に染み込ませよう。', {
-                          emotion: 'happy',
-                          voisonaPresetId: 'calm_correct',
-                        });
-                        startExtraGrindSet();
-                      }}
-                    >
-                      <RotateCcw size={14} /> Grind 3 More Drills
-                    </button>
-                  </>
                 )}
               </div>
             </div>
@@ -1620,7 +1966,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
             onClick={()=>{
               const choiceText = r.listen[2+i];
               setDraft(choiceText);
-              // Speak the selected choice aloud in Ui's crisp dictionary voice!
+              // Speak the selected choice aloud in AI.RI's crisp dictionary voice!
               speakAiriVoice(choiceText, {
                 emotion: 'normal',
                 voisonaPresetId: 'dictionary_crisp',
@@ -1660,57 +2006,37 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
             : aids.includes('translation') && <p className="lj-goal-en">{goal}</p>}
         </> : <h2>{goal}</h2>}
 
-        {/* Unified, Shuffled Step-Aware Pattern & Word Bank (hover for Lexicon + Aura; 1 click speaks & inserts!) */}
-        <div className={`lj-scaffold-bar ${guideOpen && guidePlan.target === 'wordbank' ? 'lj-guide-focus' : ''}`} data-testid="living-wordbank-scaffold">
-          <button
-            type="button"
-            className="lj-scaffold-toggle"
-            onClick={() => setWordBankOpen((v) => !v)}
-          >
-            <BookOpen size={13} />
-            <span className="lj-scaffold-label">
-              Pattern &amp; Word Bank ({shuffledWordBank.length} helpers · shuffled)
-            </span>
-            <small>{wordBankOpen ? 'Hide' : 'Show'}</small>
-          </button>
-          {wordBankOpen && (
-            <div className="lj-word-chips lj-word-chips-compact" data-testid="living-wordbank-chips">
-              {shuffledWordBank.map((w) => (
-                <InteractiveLexiconToken
-                  key={`${w.word}_${w.reading}`}
-                  surface={w.word}
-                  reading={w.reading}
-                  save={save}
-                  className="lj-word-chip-unified"
-                  onWordClick={(info) => {
-                    setInspectedWord(info);
-                    if (!feedback && !evaluating) {
-                      setDraft((prev) => (prev + w.word).slice(0, 180));
-                    }
-                  }}
-                >
-                  <strong lang="ja">{w.word}</strong>
-                  {w.reading !== w.word && <span lang="ja">{w.reading}</span>}
-                  <em>{w.meaning}</em>
-                  {!feedback && !evaluating && (
-                    <span className="lj-chip-plus-inline" aria-hidden="true">
-                      <Plus size={11} />
-                    </span>
-                  )}
-                </InteractiveLexiconToken>
-              ))}
-            </div>
-          )}
-        </div>
+        {/* Magnetic Kumi Word Inventory & Sentence Rail (hover docks to side; 1 click or drag snaps & speaks!) */}
+        <KumiWordBuilder
+          mode="reply"
+          title={`Magnetic Word Inventory (${replyKumiTokens.length} helpers)`}
+          tokens={replyKumiTokens}
+          railIds={replyRailIds}
+          onChangeRailIds={(nextIds) => {
+            setReplyRailIds(nextIds);
+            const joined = nextIds
+              .map((id) => replyKumiTokens.find((t) => t.id === id)?.jp ?? '')
+              .join('')
+              .slice(0, 180);
+            setDraft(joined);
+          }}
+          initialReadingMode="both"
+          save={save}
+          onInspectWord={setInspectedWord}
+          onOpenKanji={openCodex}
+          disabled={!!feedback || evaluating}
+          collapsible
+          defaultOpen={wordBankOpen}
+          inventoryTestId="living-wordbank-chips"
+          bankGuideClass={guideOpen && guidePlan.target === 'wordbank' ? 'lj-guide-focus' : ''}
+        />
 
         <input aria-label="Japanese reply" lang="ja" placeholder="日本語で入力… (any natural phrasing works)" autoComplete="off"
           value={draft} maxLength={180} disabled={!!feedback || evaluating} onChange={e=>setDraft(e.target.value)}
           onKeyDown={e=>{ if(e.key==='Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
             e.preventDefault(); void submit();
           } }}/>
-        <small>Natural Japanese accepted · Hover any word for Lexicon &amp; Auras, tap any chip to hear Ui &amp; insert · Smart grading with AI.RI.</small>
-        {!feedback && !evaluating && <div className="lj-inline"><button aria-expanded={keyboard}
-          onClick={()=>setKeyboard(!keyboard)}>{keyboard ? 'Hide keyboard' : 'Kana keyboard'}</button></div>}
+        <small>Natural Japanese accepted · Hover any block for Grammar, Lexicon &amp; Auras, tap or drag to snap · Smart grading with AI.RI.</small>
         {!feedback && !evaluating && keyboard && <div className="lj-keys">
           <HiraganaKeyboard onChar={ch=>setDraft(s=>(s+ch).slice(0,180))}
             onModifier={mod=>setDraft(s=>applyHiraganaModifier(s,mod))}
@@ -1718,16 +2044,61 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
         </div>}
       </>}
       {!build && (evaluating ? (
-        <div className="lj-eval-loading" data-testid="living-eval-loading" role="status" aria-live="polite">
-          <Sparkles size={15} className="lj-spin-soft" />
-          <span>AI.RI is evaluating your Japanese phrasing, grammar &amp; nuance...</span>
+        <div className="lj-eval-flux-card" data-testid="living-eval-loading" role="status" aria-live="polite">
+          <ProgressiveFluxBar
+            indeterminate
+            tone="flux"
+            size="md"
+            sublabel="AI.RI Smart Grader"
+            duration={4.8}
+            phases={[
+              { at: 0, label: 'AI.RI is reading your Japanese phrasing' },
+              { at: 28, label: 'Checking particles, grammar, and word order' },
+              { at: 62, label: 'Evaluating naturalness and politeness register' },
+              { at: 88, label: 'Preparing tailored linguistic feedback' },
+            ]}
+            ariaLabel="AI.RI is evaluating your Japanese reply"
+          />
         </div>
-      ) : !feedback ? <div className="lj-inline lj-actions">
-        <button className="lj-primary" disabled={!answer.trim()}
-          onClick={()=>void submit()}>Check answer <ArrowRight size={16}/></button>
-        {!listen && !reveal && <button onClick={()=>{assisted('coach');speakAiriVoice('ヒントを出すね。よく見てみて。',{emotion:'normal',voisonaPresetId:'default_deadpan'});}}>Ask AI.RI</button>}
-        <button onClick={()=>void submit(true)}>Study answer</button>
-      </div> : <div className="lj-result" data-testid="living-eval-result" tabIndex={-1} ref={result} role="status">
+      ) : !feedback ? (
+        <div className={`lj-builder-action-bar ${guideOpen && guidePlan.target === 'check_answer' ? 'lj-guide-focus' : ''}`} data-testid="living-builder-actions">
+          <button
+            type="button"
+            className="lj-primary"
+            disabled={!answer.trim() || evaluating}
+            onClick={() => void submit()}
+          >
+            Check answer <ArrowRight size={16} />
+          </button>
+          {!listen && !reveal && (
+            <button
+              type="button"
+              onClick={() => {
+                assisted('coach');
+                speakAiriVoice('ヒントを出すね。よく見てみて。', {
+                  emotion: 'normal',
+                  voisonaPresetId: 'default_deadpan',
+                });
+              }}
+            >
+              Ask AI.RI
+            </button>
+          )}
+          <button type="button" onClick={() => void submit(true)}>
+            Study answer
+          </button>
+          {!listen && (
+            <button
+              type="button"
+              className="lj-bar-spacer"
+              aria-expanded={keyboard}
+              onClick={() => setKeyboard(!keyboard)}
+            >
+              {keyboard ? 'Hide keyboard' : 'Kana keyboard'}
+            </button>
+          )}
+        </div>
+      ) : <div className="lj-result" data-testid="living-eval-result" tabIndex={-1} ref={result} role="status">
         <div className="lj-result-top">
           <strong>
             {feedback.studied
@@ -1737,7 +2108,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
                 : feedback.band === 'almost'
                   ? `Almost there · ${feedback.score}% (need ${feedback.threshold}%)`
                   : `Off-target · ${feedback.score}% (need ${feedback.threshold}%)`}
-            {log?.xp ? ' · +' + log.xp + ' XP' : ''}
+            {log ? ` · ${log.outcome}` : ''}
           </strong>
           {!feedback.studied && !listen && (
             <span className={`lj-source-pill lj-source-${feedback.source}`}>
@@ -1778,18 +2149,38 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
         )}
 
         {!feedback.studied && <p>{feedback.note}</p>}
-        {finished ? <button className="lj-primary" onClick={advance}>Continue <ArrowRight size={16}/></button> :
-          <div className="lj-inline">
-            <button className="lj-primary" onClick={()=>{setFeedback(undefined);if(listen)setDraft('');}}>Try again</button>
-            {!listen && (
-              <button type="button" onClick={() => openGrammar(briefing.grammarTopic)}>
-                <Layers size={14} /> Review Grammar
+        <div className={`lj-builder-action-bar ${guideOpen && guidePlan.target === 'next_step' ? 'lj-guide-focus' : ''}`}>
+          {finished ? (
+            <button
+              type="button"
+              className="lj-primary"
+              data-testid="living-dock-continue-btn"
+              onClick={advance}
+            >
+              {step === 'transfer' || step === 'return' ? 'Finish Lesson' : 'Next Step'} <ArrowRight size={16} />
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="lj-primary"
+                onClick={() => {
+                  setFeedback(undefined);
+                  if (listen) setDraft('');
+                }}
+              >
+                Try again
               </button>
-            )}
-            {(step==='change' || step==='reply') && <button onClick={()=>void submit(true)}>Study this and try a different situation</button>}
-          </div>}
+              {(step === 'change' || step === 'reply') && (
+                <button type="button" onClick={() => void submit(true)}>
+                  Study &amp; move on
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>)}
-    </div>
+    </SpotlightGlowCard>
 
     {/* STICKY RIGHT COLUMN: AI.RI + Quick Action Buffer Dock (zero dead space, zero unnecessary scrolling!) */}
     <div className="lj-sticky-col">
@@ -1842,7 +2233,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
               : build && buildPhase === 'examples'
                 ? liveWarmupCoachBody
                 : walkthroughActive && walkthroughReadyToCheck && activeWalkthrough
-                  ? `1. All ${activeWalkthrough.steps.length} pieces are locked in order for "${activeWalkthrough.goalEn}".\n2. Tap the highlighted Check Drill ${drillIdx + 1} button to verify and hear Ui speak the full sentence.`
+                  ? `1. All ${activeWalkthrough.steps.length} pieces are locked in order for "${activeWalkthrough.goalEn}".\n2. Tap the highlighted Check Drill ${drillIdx + 1} button to verify and hear AI.RI speak the full sentence.`
                   : walkthroughActive && activeWalkthroughStep && activeWalkthrough
                     ? `1. Goal: "${activeWalkthrough.goalEn}" (Step ${activeWalkthroughStep.index + 1} of ${activeWalkthroughStep.total}).\n2. Why 「${activeWalkthroughStep.tile.text}」 (${activeWalkthroughStep.wordClass}): ${activeWalkthroughStep.whyBubbleText}.\n3. Tap the glowing tile under the color bubble on the left to lock it in.`
                     : build
@@ -1853,19 +2244,19 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
                           ? sanitizeLivingCopy(r.tip)
                           : listen
                             ? !heard && !transcript
-                              ? 'Listening: Press Play message to hear Ui speak the Japanese line, then choose the key detail you caught.'
+                              ? 'Listening: Press Play message to hear AI.RI speak the Japanese line, then choose the key detail you caught.'
                               : 'Listening: Compare the three choices aloud (each button speaks itself). Open Read transcript anytime for text support.'
                             : inspectedWord && !feedback
                               ? `Lexicon · 「${inspectedWord.surface}」${inspectedWord.reading !== inspectedWord.surface ? ` (${inspectedWord.reading})` : ''}: ${inspectedWord.meaning}.\nAI.RI's note: ${inspectedWord.airiNote}`
                               : finalTask
-                                ? `Roleplay: Reply naturally in Japanese.\nAI.RI's note: Hover any word in the sentence for its Lexicon meaning & Mode 1 Auras, or tap any shuffled Word Bank chip to hear Ui and insert it.`
-                                : `Roleplay: Read what they say and reply naturally in Japanese.\nAI.RI's note: Hover any word in the prompt for its Lexicon meaning & Mode 1 Auras, or tap any shuffled Word Bank chip to hear Ui and insert it.`}
+                                ? `Roleplay: Reply naturally in Japanese.\nAI.RI's note: Hover any block for its Lexicon meaning & Mode 1 Auras, or tap/drag magnetic blocks to hear AI.RI and snap them together.`
+                                : `Roleplay: Read what they say and reply naturally in Japanese.\nAI.RI's note: Hover any block for its Lexicon meaning & Mode 1 Auras, or tap/drag magnetic blocks to hear AI.RI and snap them together.`}
       </Coach>
 
-      {/* Contextual Action Dock directly underneath AI.RI */}
+      {/* Dedicated Lesson Utilities & Context below AI.RI (no duplicated Check Answer CTAs!) */}
       <div className="lj-card squircle-panel lj-action-dock" data-testid="living-action-dock">
         <div className="lj-kicker-row">
-          <span className="lj-native-label" style={{ marginBottom: 0 }}>Quick Actions</span>
+          <span className="lj-native-label" style={{ marginBottom: 0 }}>Studio Tools</span>
           <span className="lj-muted" style={{ fontSize: 11 }}>{labels[step]}</span>
         </div>
 
@@ -1947,111 +2338,12 @@ function Exercise({save,update,route:r,step,advance,openGrammar,previous,remembe
           );
         })()}
 
-        <div className="lj-dock-buttons">
-          {build && buildPhase === 'examples' ? (
-            <button
-              type="button"
-              className="lj-primary"
-              onClick={() => {
-                playSound('choiceSelect');
-                setBuildPhase('forge');
-              }}
-            >
-              Start {briefing.drills.length}-Round Sentence Forge <ArrowRight size={15} />
-            </button>
-          ) : build && !drillPassedCurrent ? (
-            <button
-              type="button"
-              className="lj-primary"
-              disabled={placedTileIds.length === 0}
-              onClick={checkCurrentBuildDrill}
-            >
-              Check Drill {drillIdx + 1}/{briefing.drills.length} <ArrowRight size={15} />
-            </button>
-          ) : build && drillPassedCurrent ? (
-            <>
-              <button
-                type="button"
-                className="lj-primary"
-                onClick={advanceBuildDrill}
-              >
-                {drillIdx + 1 < briefing.drills.length
-                  ? `Next Drill (${drillIdx + 2}/${briefing.drills.length})`
-                  : 'Continue to Listening'}{' '}
-                <ArrowRight size={15} />
-              </button>
-              {drillIdx >= briefing.drills.length - 1 && (
-                <button type="button" onClick={startExtraGrindSet}>
-                  <RotateCcw size={14} /> Grind 3 More
-                </button>
-              )}
-            </>
-          ) : !feedback ? (
-            <>
-              <button
-                type="button"
-                className="lj-primary"
-                disabled={!answer.trim() || evaluating}
-                onClick={() => void submit()}
-              >
-                {evaluating ? 'Checking…' : 'Check answer'} <ArrowRight size={15} />
-              </button>
-              {!listen && !reveal && (
-                <button
-                  type="button"
-                  disabled={evaluating}
-                  onClick={() => {
-                    assisted('coach');
-                    speakAiriVoice('ヒントを出すね。よく見てみて。', {
-                      emotion: 'normal',
-                      voisonaPresetId: 'default_deadpan',
-                    });
-                  }}
-                >
-                  Ask AI.RI
-                </button>
-              )}
-              <button type="button" disabled={evaluating} onClick={() => void submit(true)}>
-                Study answer
-              </button>
-            </>
-          ) : finished ? (
-            <button
-              type="button"
-              className="lj-primary"
-              data-testid="living-dock-continue-btn"
-              onClick={advance}
-            >
-              {step === 'transfer' || step === 'return' ? 'Finish Lesson' : 'Next Step'} <ArrowRight size={15} />
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="lj-primary"
-                onClick={() => {
-                  setFeedback(undefined);
-                  if (listen) setDraft('');
-                }}
-              >
-                Try again
-              </button>
-              {(step === 'change' || step === 'reply') && (
-                <button type="button" onClick={() => void submit(true)}>
-                  Study &amp; move on
-                </button>
-              )}
-            </>
-          )}
-        </div>
-
         <div className="lj-inline lj-dock-secondary-row" style={{ margin: 0, gap: 6 }}>
           {(build || reveal) && (
             <button type="button" className="lj-mini-btn" onClick={() => setIsolated(!isolated)}>
               <BookOpen size={13} /> {isolated ? 'Hide' : 'Explore'} phrases
             </button>
           )}
-          <Audio compact text={build ? modelText(r) : listen ? r.listen[0] : incoming} label={listen ? 'Hear clip' : 'Hear model'} onPlay={() => assisted(listen ? 'transcript' : 'example')} />
           <button type="button" className="lj-mini-btn" onClick={() => openGrammar(briefing.grammarTopic)}>
             <Layers size={13} /> Grammar Lab
           </button>
@@ -2076,6 +2368,7 @@ function Conversations({save,update,selected,select,choose,now,practice,onIndex,
   practice:(words:Word[])=>void;onIndex:()=>void;onGrammar:(tab?: GrammarStudioTab)=>void;onImmersion:()=>void;
 }){
   const [lessonFilter, setLessonFilter] = useState<LessonFilterMode>('tier');
+  const [openFolderIdx, setOpenFolderIdx] = useState<number | null>(null);
   const arc = routeTierIndex(selected);
   const world = formatArcDisplay(arc);
   const tierLessons = routes.filter((r) => routeTierIndex(r) === arc);
@@ -2153,115 +2446,130 @@ function Conversations({save,update,selected,select,choose,now,practice,onIndex,
   return <>
     {/* Living Studio Main Menu Hub: Clear Choice Between Resume, Recommended, and Full Lesson Browser */}
     <div className="lj-home-hero" data-testid="living-studio-home-hero">
-      <div className="lj-next-goal squircle-panel" data-testid="living-next-goal-banner">
-        <GlowingEffect targetId="living-next-goal" targetLabel="Living Japanese · Studio Home Spotlight" />
-        <div className="lj-next-goal-info">
-          <div className="lj-kicker-row">
-            <span className="lj-goal-tag">
-              <Compass size={13} />
-              {lastPracticedRoute && lastPracticedProgress && lastPracticedProgress.done < 6
-                ? 'Resume Where You Left Off'
-                : 'Recommended For Your Level'}
-            </span>
-            <span
-              className={`lj-tier-badge lj-tier-${
-                lastPracticedRoute && lastPracticedProgress && lastPracticedProgress.done < 6 && lastPracticedTier
-                  ? lastPracticedTier.tier
-                  : recTier.tier
-              }`}
-            >
-              {lastPracticedRoute && lastPracticedProgress && lastPracticedProgress.done < 6 && lastPracticedTier
-                ? lastPracticedTier.label
-                : recTier.label}
-            </span>
-          </div>
-          {(() => {
-            const spotlight =
-              lastPracticedRoute && lastPracticedProgress && lastPracticedProgress.done < 6
-                ? lastPracticedRoute
-                : recommendedRoute;
-            const spotProg = progressFor(save, spotlight, now);
-            const spotReadiness = getRouteKanjiReadiness(save, spotlight);
-            return (
-              <>
-                <h2>
-                  Lesson {order(spotlight)}: {spotlight.title}
-                </h2>
-                <p className="lj-muted">
-                  <span lang="ja" className="lj-goal-jp">{modelText(spotlight)}</span> · {spotlight.gloss}
-                </p>
-                <div className="lj-home-meta-strip">
-                  <span className="lj-home-meta-pill is-progress">
-                    {spotProg.started
-                      ? `${spotProg.done}/6 steps done · Next: ${spotProg.next ? labels[spotProg.next] : 'Review'}`
-                      : 'Fresh start · Step 1: Guided Build'}
-                  </span>
-                  <span className={`lj-home-meta-pill ${spotReadiness.readyToSpeak ? 'is-ready' : ''}`}>
-                    {spotReadiness.summaryLabel}
-                  </span>
-                </div>
-                <div className="lj-next-goal-cta">
-                  <button
-                    type="button"
-                    data-testid="living-recommended-start-btn"
-                    className="lj-primary"
-                    onClick={() => choose(spotlight)}
-                  >
-                    {spotProg.started ? 'Continue Lesson' : 'Start Lesson'} <ArrowRight size={16} />
-                  </button>
-                  <Audio compact text={modelText(spotlight)} label="Preview audio" onPlay={() => {}} />
-                  {spotlight.id !== recommendedRoute.id && (
+      <SpotlightGlowCard
+        glowColor="blue"
+        intensity="subtle"
+        padding="none"
+        className="lj-next-goal-spot"
+        data-testid="living-next-goal-banner"
+      >
+        <div className="lj-home-hero-grid">
+          <div className="lj-next-goal-info">
+            <div className="lj-kicker-row">
+              <span className="lj-goal-tag">
+                <Compass size={13} />
+                {lastPracticedRoute && lastPracticedProgress && lastPracticedProgress.done < 6
+                  ? 'Resume Where You Left Off'
+                  : 'Recommended For Your Level'}
+              </span>
+              <span
+                className={`lj-tier-badge lj-tier-${
+                  lastPracticedRoute && lastPracticedProgress && lastPracticedProgress.done < 6 && lastPracticedTier
+                    ? lastPracticedTier.tier
+                    : recTier.tier
+                }`}
+              >
+                {lastPracticedRoute && lastPracticedProgress && lastPracticedProgress.done < 6 && lastPracticedTier
+                  ? lastPracticedTier.label
+                  : recTier.label}
+              </span>
+            </div>
+            {(() => {
+              const spotlight =
+                lastPracticedRoute && lastPracticedProgress && lastPracticedProgress.done < 6
+                  ? lastPracticedRoute
+                  : recommendedRoute;
+              const spotProg = progressFor(save, spotlight, now);
+              const spotReadiness = getRouteKanjiReadiness(save, spotlight);
+              return (
+                <>
+                  <h2>
+                    Lesson {order(spotlight)}: {spotlight.title}
+                  </h2>
+                  <p className="lj-muted">
+                    <span lang="ja" className="lj-goal-jp">{modelText(spotlight)}</span> · {spotlight.gloss}
+                  </p>
+                  <div className="lj-home-meta-strip">
+                    <span className="lj-home-meta-pill is-progress">
+                      {spotProg.started
+                        ? `${spotProg.done}/6 steps done · Next: ${spotProg.next ? labels[spotProg.next] : 'Review'}`
+                        : 'Fresh start · Step 1: Guided Build'}
+                    </span>
+                    <span className={`lj-home-meta-pill ${spotReadiness.readyToSpeak ? 'is-ready' : ''}`}>
+                      {spotReadiness.summaryLabel}
+                    </span>
+                  </div>
+                  <div className="lj-next-goal-cta">
                     <button
                       type="button"
-                      className="lj-mini-btn"
-                      onClick={() => {
-                        select(recommendedRoute);
-                        setLessonFilter('tier');
-                      }}
+                      data-testid="living-recommended-start-btn"
+                      className="lj-primary"
+                      onClick={() => choose(spotlight)}
                     >
-                      <Compass size={13} /> Inspect Next Goal (#{order(recommendedRoute)})
+                      {spotProg.started ? 'Continue Lesson' : 'Start Lesson'} <ArrowRight size={16} />
                     </button>
-                  )}
-                </div>
-              </>
-            );
-          })()}
-        </div>
+                    <Audio compact text={modelText(spotlight)} label="Preview audio" onPlay={() => {}} />
+                    {spotlight.id !== recommendedRoute.id && (
+                      <button
+                        type="button"
+                        className="lj-mini-btn"
+                        onClick={() => {
+                          select(recommendedRoute);
+                          setLessonFilter('tier');
+                        }}
+                      >
+                        <Compass size={13} /> Inspect Next Goal (#{order(recommendedRoute)})
+                      </button>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
 
-        {/* Right Side of Main Menu Hero: Clear Studio Overview & Quick Jumps */}
-        <div className="lj-home-overview" data-testid="living-studio-overview">
-          <div className="lj-home-overview-title">Your Living Studio Progress</div>
-          <div className="lj-home-stats-grid">
-            <div className="lj-home-stat">
-              <strong>{completedRoutes.length}/{routes.length}</strong>
-              <span>Lessons Done</span>
+          {/* Right Side of Main Menu Hero: Clear Studio Overview with Rolling Odometer Counters */}
+          <div className="lj-home-overview" data-testid="living-studio-overview">
+            <div className="lj-home-overview-title">Your Living Studio Progress</div>
+            <div className="lj-home-stats-grid">
+              <div className="lj-home-stat">
+                <strong>
+                  <OdometerCounter value={completedRoutes.length} suffix={`/${routes.length}`} />
+                </strong>
+                <span>Lessons Done</span>
+              </div>
+              <div className="lj-home-stat">
+                <strong>
+                  <OdometerCounter value={inProgressRoutes.length} />
+                </strong>
+                <span>In Progress</span>
+              </div>
+              <div className="lj-home-stat">
+                <strong>
+                  <OdometerCounter value={dueRoutes.length} />
+                </strong>
+                <span>Recalls Due</span>
+              </div>
+              <div className="lj-home-stat">
+                <strong>
+                  <OdometerCounter value={learnedWordsCount} />
+                </strong>
+                <span>Words Learned</span>
+              </div>
             </div>
-            <div className="lj-home-stat">
-              <strong>{inProgressRoutes.length}</strong>
-              <span>In Progress</span>
+            <div className="lj-home-quick-links">
+              <button type="button" className="lj-mini-btn" onClick={() => onGrammar('order')}>
+                <Layers size={13} /> Grammar Lab
+              </button>
+              <button type="button" className="lj-mini-btn" onClick={onImmersion}>
+                <Newspaper size={13} /> i+1 Immersion
+              </button>
+              <button type="button" className="lj-mini-btn" onClick={onIndex}>
+                <Library size={13} /> Kanji Index
+              </button>
             </div>
-            <div className="lj-home-stat">
-              <strong>{dueRoutes.length}</strong>
-              <span>Recalls Due</span>
-            </div>
-            <div className="lj-home-stat">
-              <strong>{learnedWordsCount}</strong>
-              <span>Words Learned</span>
-            </div>
-          </div>
-          <div className="lj-home-quick-links">
-            <button type="button" className="lj-mini-btn" onClick={() => onGrammar('order')}>
-              <Layers size={13} /> Grammar Lab
-            </button>
-            <button type="button" className="lj-mini-btn" onClick={onImmersion}>
-              <Newspaper size={13} /> i+1 Immersion
-            </button>
-            <button type="button" className="lj-mini-btn" onClick={onIndex}>
-              <Library size={13} /> Kanji Index
-            </button>
           </div>
         </div>
-      </div>
+      </SpotlightGlowCard>
     </div>
 
     {/* Adaptive Daily Pulse Strip: surfaces live FSRS due recalls & active grammar traps */}
@@ -2297,94 +2605,136 @@ function Conversations({save,update,selected,select,choose,now,practice,onIndex,
       </div>
     )}
 
-    {/* 4 Clear Difficulty Tiers with Completed + In-Progress Dual Progress Bars */}
-    <div className="lj-worlds" data-testid="living-tier-cards">{arcs.map((_,i)=>{
-      const wDisplay = formatArcDisplay(i);
-      const arcRoutes = routes.filter((r) => routeTierIndex(r) === i);
-      const arcDone = arcRoutes.filter((r) => skill(save, r, 'transfer')?.complete).length;
-      const arcStarted = arcRoutes.filter((r) => {
-        const p = progressFor(save, r, now);
-        return p.started && !skill(save, r, 'transfer')?.complete;
-      }).length;
-      const donePct = Math.round((arcDone / Math.max(1, arcRoutes.length)) * 100);
-      const startedPct = Math.round(((arcDone + arcStarted) / Math.max(1, arcRoutes.length)) * 100);
-      const tierBadgeCopy =
-        i === 0
-          ? 'Start Here · Beginner'
-          : i === 1
-            ? 'Tier 2 · Daily Life'
-            : i === 2
-              ? 'Tier 3 · Intermediate'
-              : 'Tier 4 · Polite & Advanced';
-      return <button className="squircle-card squircle-card-interactive lj-world-card" key={wDisplay.name}
-        style={{ '--world-accent': arcAccents[i] } as React.CSSProperties}
-        aria-pressed={lessonFilter === 'tier' && arc===i} onClick={()=>switchWorld(i)}>
-        <div className="lj-world-top">
-          <span lang="ja">{wDisplay.title}</span>
-          <small>{arcDone}/{arcRoutes.length} done{arcStarted > 0 ? ` · ${arcStarted} active` : ''}</small>
-        </div>
-        <strong>{wDisplay.name}</strong>
-        <small className="lj-world-tier">{tierBadgeCopy}</small>
-        <div className="lj-world-bar" aria-hidden="true">
-          <b className="lj-world-bar-started" style={{ width: `${startedPct}%` }} />
-          <i style={{ width: `${donePct}%` }} />
-        </div>
-      </button>;
-    })}</div>
+    {/* 4 Smoked Dark Glass Tier Dossiers: Hover to peek, click to fan & select tier, click any sheet to launch */}
+    <section className="lj-folder-section" aria-label="Living Japanese difficulty tiers">
+      <div className="lj-folder-section-head">
+        <span className="lj-kicker">Tier Dossiers · Click a folder to filter &amp; fan quick-launch sheets</span>
+        <span className="lj-muted" style={{ fontSize: 12 }}>
+          Active: {world.name} ({tierLessons.length} routes)
+        </span>
+      </div>
+      <div
+        className="lj-folder-grid"
+        data-testid="living-tier-cards"
+        data-has-open={openFolderIdx !== null ? 'true' : undefined}
+      >
+        {arcs.map((_, i) => {
+          const wDisplay = formatArcDisplay(i);
+          const arcRoutes = routes.filter((r) => routeTierIndex(r) === i);
+          const arcDone = arcRoutes.filter((r) => skill(save, r, 'transfer')?.complete).length;
+          const arcStarted = arcRoutes.filter((r) => {
+            const p = progressFor(save, r, now);
+            return p.started && !skill(save, r, 'transfer')?.complete;
+          }).length;
+          const donePct = Math.round((arcDone / Math.max(1, arcRoutes.length)) * 100);
+          const artPresets: readonly ArtPreset[] = ['aurora', 'ember', 'dusk', 'verdant'];
+          const kickers = [
+            'TIER 1 · BEGINNER',
+            'TIER 2 · DAILY LIFE',
+            'TIER 3 · INTERMEDIATE',
+            'TIER 4 · POLITE & PRO',
+          ] as const;
+          // Surface up to 4 priority routes inside the fanning dossier sheets (in-progress/due first!)
+          const prioritized = [...arcRoutes].sort((a, b) => {
+            const pa = progressFor(save, a, now);
+            const pb = progressFor(save, b, now);
+            const score = (r: Route, p: ReturnType<typeof progressFor>) =>
+              p.next === 'return' && p.ready
+                ? 4
+                : p.started && !skill(save, r, 'transfer')?.complete
+                  ? 3
+                  : r.id === recommendedRoute.id
+                    ? 2
+                    : !skill(save, r, 'transfer')?.complete
+                      ? 1
+                      : 0;
+            return score(b, pb) - score(a, pa);
+          });
+          const sheetRoutes = prioritized.slice(0, 4);
+          const folderFiles: FolderFile[] = sheetRoutes.map((rt) => {
+            const p = progressFor(save, rt, now);
+            const done = Boolean(skill(save, rt, 'transfer')?.complete);
+            const inProg = p.started && !done;
+            const due = p.next === 'return' && p.ready;
+            return {
+              id: rt.id,
+              name: `${order(rt)} ${rt.title}`,
+              jp: modelText(rt),
+              meta: done ? 'Done' : due ? 'Due' : inProg ? `${p.done}/6` : rt.band,
+              status: done ? 'done' : inProg || due ? 'active' : 'new',
+            };
+          });
+          const isOpen = openFolderIdx === i;
+          return (
+            <div key={wDisplay.name} className="lj-folder-cell" data-open={isOpen ? 'true' : undefined}>
+              <GlassFolderCard
+                data-testid={`living-tier-folder-${i + 1}`}
+                tone="dark"
+                adaptTheme
+                art={artPresets[i]}
+                seed={13 + i * 19}
+                kicker={kickers[i]}
+                label={wDisplay.name}
+                badge={<span lang="ja">{wDisplay.title}</span>}
+                meta={`${arcDone}/${arcRoutes.length} done${arcStarted > 0 ? ` · ${arcStarted} active` : ''}`}
+                progress={donePct}
+                accentColor={arcAccents[i]}
+                active={lessonFilter === 'tier' && arc === i}
+                open={isOpen}
+                onOpenChange={(nextOpen) => setOpenFolderIdx(nextOpen ? i : null)}
+                onPrimaryClick={() => {
+                  playSound('uiClick');
+                  switchWorld(i);
+                }}
+                files={folderFiles}
+                onFileSelect={(file) => {
+                  const target = arcRoutes.find((rt) => rt.id === file.id);
+                  if (target) {
+                    playSound('choiceSelect');
+                    setOpenFolderIdx(null);
+                    choose(target);
+                  }
+                }}
+                maxWidth={292}
+                appearDelay={i * 70}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </section>
 
-    {/* Smart Lesson Filter Bar: Let Learners Immediately Find Practiced, Beginner-Safe, or Due Lessons */}
-    <div className="lj-filter-bar" data-testid="living-lesson-filters" role="tablist" aria-label="Filter lessons">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={lessonFilter === 'tier'}
-        className={`lj-filter-pill ${lessonFilter === 'tier' ? 'is-active' : ''}`}
-        onClick={() => setLessonFilter('tier')}
-      >
-        {world.name} ({tierLessons.length})
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={lessonFilter === 'in_progress'}
-        className={`lj-filter-pill ${lessonFilter === 'in_progress' ? 'is-active' : ''}`}
-        onClick={() => setLessonFilter('in_progress')}
-      >
-        In Progress ({inProgressRoutes.length})
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={lessonFilter === 'ready'}
-        className={`lj-filter-pill ${lessonFilter === 'ready' ? 'is-active' : ''}`}
-        onClick={() => setLessonFilter('ready')}
-      >
-        Ready For Your Level ({readyRoutes.length})
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={lessonFilter === 'due'}
-        className={`lj-filter-pill ${lessonFilter === 'due' ? 'is-active' : ''}`}
-        onClick={() => setLessonFilter('due')}
-      >
-        Recall Due ({dueRoutes.length})
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={lessonFilter === 'completed'}
-        className={`lj-filter-pill ${lessonFilter === 'completed' ? 'is-active' : ''}`}
-        onClick={() => setLessonFilter('completed')}
-      >
-        Completed ({completedRoutes.length})
-      </button>
+    {/* Smart Lesson Filter Bar: Sliding Dark-Glass Segmented Pills */}
+    <div className="lj-filter-tabs-wrap">
+      <SegmentedPillTabs<LessonFilterMode>
+        data-testid="living-lesson-filters"
+        ariaLabel="Filter lessons"
+        size="sm"
+        variant="subtle"
+        value={lessonFilter}
+        onChange={(nextFilter) => {
+          playSound('uiClick');
+          setLessonFilter(nextFilter);
+        }}
+        items={[
+          { id: 'tier', label: world.name, badge: tierLessons.length },
+          { id: 'in_progress', label: 'In Progress', badge: inProgressRoutes.length },
+          { id: 'ready', label: 'Ready For Your Level', badge: readyRoutes.length },
+          { id: 'due', label: 'Recall Due', badge: dueRoutes.length },
+          { id: 'completed', label: 'Completed', badge: completedRoutes.length },
+        ]}
+      />
     </div>
 
     <div className="lj-stage">
       <div>
-        <div className="lj-card squircle-panel" data-testid="living-selected-preview">
-          <GlowingEffect targetId="living-hero-card" targetLabel="Living Japanese · Selected Lesson Preview" />
+        <SpotlightGlowCard
+          glowColor="blue"
+          intensity="subtle"
+          padding="md"
+          className="lj-spot-panel"
+          data-testid="living-selected-preview"
+        >
           <Scene routeId={selected.id} title={selected.title} register={selected.register} />
           <div className="lj-kicker-row">
             <div className="lj-kicker">
@@ -2491,7 +2841,7 @@ function Conversations({save,update,selected,select,choose,now,practice,onIndex,
             {deck.length>0 && <button className="lj-mini-btn" onClick={()=>practice(deck)}>Recall {deck.length} words</button>}
           </div>
           {!status.ready && <small>Next recall · {stamp(status.due)}. Repeating the lesson resets the {formatRecallInterval(status.scheduledInterval)} recall interval.</small>}
-        </div>
+        </SpotlightGlowCard>
         <div className="lj-card squircle-panel">
           <div className="lj-heading"><strong>Lesson kanji</strong><button onClick={onIndex}>Index · {save.living?.focus?.length??0} selected <ChevronRight size={14}/></button></div>
           <small>Tap any character to add it to your recall set.</small>
@@ -2499,7 +2849,7 @@ function Conversations({save,update,selected,select,choose,now,practice,onIndex,
         </div>
       </div>
       <div>
-        <div className="lj-card squircle-panel">
+        <SpotlightGlowCard glowColor="purple" intensity="subtle" padding="md" className="lj-spot-panel">
           <div className="lj-heading">
             <div className="lj-kicker">
               {lessonFilter === 'tier'
@@ -2576,7 +2926,7 @@ function Conversations({save,update,selected,select,choose,now,practice,onIndex,
               </button>;
             })}</div>
           )}
-        </div>
+        </SpotlightGlowCard>
         <Coach {...{save,update}} badge={`Studio Guide · ${formatPartnerRole(selected)}`} lead="……どれから始める？">
           {status.next==='return' ? status.ready?`You let this lesson rest for its ${formatRecallInterval(status.scheduledInterval)} FSRS recall interval. I have a different situation ready.`
             :'I saved your progress. Choose another conversation while the recall is waiting.':
@@ -2603,6 +2953,7 @@ export function LivingJapanese({
   close,
   openCodex,
   openFudeDojo,
+  openObservatory,
   initialRouteId,
   initialSnippetId,
   initialView,
@@ -2610,11 +2961,27 @@ export function LivingJapanese({
   close: () => void;
   openCodex: (ch: string) => void;
   openFudeDojo?: (ch: string) => void;
+  openObservatory?: (tab?: ObservatoryMainTab) => void;
   initialRouteId?: string;
   initialSnippetId?: string;
   initialView?: View;
 }) {
   const [now,setNow] = useState(Date.now);
+  const {
+    prefs: designPrefs,
+    setPrefs: setDesignPrefs,
+    updatePref: updateDesignPref,
+    applyPreset: applyDesignPreset,
+    resetPrefs: resetDesignPrefs,
+    cssVars: designCssVars,
+  } = useLivingDesignPrefs();
+  const [spotlightCssVars, setSpotlightCssVars] = useState<React.CSSProperties>({});
+  const combinedDesignVars = useMemo<React.CSSProperties>(
+    () => ({ ...designCssVars, ...spotlightCssVars }),
+    [designCssVars, spotlightCssVars]
+  );
+  const activeAccentHex =
+    (LIVING_DESIGN_ACCENT_MAP[designPrefs.accent] ?? LIVING_DESIGN_ACCENT_MAP.ice).hex;
   const [route,setRoute] = useState(()=>{
     const deep = initialRouteId ? routes.find(r=>r.id===initialRouteId) : undefined;
     return deep ?? recommend(save,now);
@@ -2703,7 +3070,7 @@ export function LivingJapanese({
                   ? 'Skill Graph'
                   : 'Journal';
   const activeNavTarget = selected ?? next;
-  return <section aria-label="Living Japanese" className="lj lj-screen max-w-[1260px] min-h-screen mx-auto px-4 sm:px-6 py-3 sm:py-4 animate-fade-up">
+  return <section aria-label="Living Japanese" style={combinedDesignVars} className="lj lj-screen w-full max-w-[1540px] min-h-screen mx-auto px-4 sm:px-6 xl:px-8 py-3 sm:py-4 animate-fade-up">
     <header className="lj-top">
       <button className="lj-exit" onClick={close}><ArrowLeft size={16}/> Main Menu</button>
       <div className="lj-header-brand">
@@ -2711,9 +3078,27 @@ export function LivingJapanese({
         <span className="lj-page-pill" data-testid="living-current-page-pill">{pageBreadcrumb}</span>
       </div>
       <div className="lj-settings">
-        <span className="lj-kicker">{save.totalXp.toLocaleString()} XP</span>
+        {openObservatory && (
+          <button
+            type="button"
+            data-testid="living-open-observatory-btn"
+            className="lj-mini-btn"
+            onClick={() => openObservatory('pulse')}
+            title="Open Unified Intelligence Observatory"
+          >
+            <Activity size={13} /> Observatory
+          </button>
+        )}
         <VoiceCastToggle popoverDirection="down" popoverAlign="right"/>
         <DisplayTweakerToggle popoverDirection="down" popoverAlign="right"/>
+        <LivingDesignStudio
+          prefs={designPrefs}
+          onUpdatePref={updateDesignPref}
+          onApplyPreset={applyDesignPreset}
+          onReset={resetDesignPrefs}
+          onRestoreDesignPrefs={setDesignPrefs}
+          onSpotlightCssVarsChange={setSpotlightCssVars}
+        />
         <SoundToggle/><ThemeModeToggle compact/>
       </div>
     </header>
@@ -2721,7 +3106,9 @@ export function LivingJapanese({
     <div className="lj-telemetry-ribbon" data-testid="living-telemetry-ribbon">
       <div className="lj-tele-stat">
         <span className="lj-tele-label">Can-do Routes</span>
-        <strong>{exploredRoutesCount}/{routes.length}</strong>
+        <strong>
+          <OdometerCounter value={exploredRoutesCount} suffix={`/${routes.length}`} />
+        </strong>
         <div className="lj-tele-bar" aria-hidden="true">
           <i style={{ width: `${Math.round((exploredRoutesCount / routes.length) * 100)}%` }} />
         </div>
@@ -2729,12 +3116,16 @@ export function LivingJapanese({
       <button type="button" className="lj-tele-pill" onClick={() => setView('immersion')}>
         <Newspaper size={14} />
         <span>i+1 Feed</span>
-        <strong>{immersionReadCount}/{IMMERSION_SNIPPETS.length}</strong>
+        <strong>
+          <OdometerCounter value={immersionReadCount} suffix={`/${IMMERSION_SNIPPETS.length}`} />
+        </strong>
       </button>
       <button type="button" className="lj-tele-pill" onClick={() => setView('index')}>
         <Library size={14} />
         <span>Recall Focus</span>
-        <strong>{focusCount} kanji</strong>
+        <strong>
+          <OdometerCounter value={focusCount} suffix=" kanji" />
+        </strong>
       </button>
       {dueRecallRoute && (
         <button
@@ -2749,23 +3140,88 @@ export function LivingJapanese({
       )}
     </div>
 
-    <nav aria-label="Living Japanese sections">
-      <button aria-pressed={view==='stories'} data-testid="living-tab-home" onClick={()=>setView('stories')}><MessagesSquare size={16}/> Studio Home</button>
-      <button aria-pressed={view==='grammar'} data-testid="living-tab-grammar" onClick={()=>setView('grammar')}><Layers size={16}/> Grammar Lab</button>
-      <button aria-pressed={view==='lesson'||view==='summary'} data-testid="living-tab-active-lesson" onClick={()=>{if(view!=='lesson')choose(activeNavTarget)}}
-        title={!progressFor(save,activeNavTarget,now).ready ? 'Delayed FSRS recall is resting until its due time' : undefined}
-        disabled={!progressFor(save,activeNavTarget,now).ready}><MapPin size={16}/> {view==='lesson' ? 'Active Lesson' : `Resume: ${activeNavTarget.title}`}</button>
-      <button aria-pressed={view==='immersion'} data-testid="living-tab-immersion" onClick={()=>setView('immersion')}><Newspaper size={16}/> Immersion</button>
-      <button aria-pressed={view==='index'||view==='words'} onClick={()=>setView('index')}><Library size={16}/> Kanji index</button>
-      <button aria-pressed={view==='graph'} onClick={()=>setView('graph')}><Network size={16}/> Skill graph</button>
-      <button aria-pressed={view==='journal'} onClick={()=>setView('journal')}><BookOpen size={16}/> Journal</button>
+    <nav aria-label="Living Japanese sections" className="lj-nav-pills">
+      <SegmentedPillTabs<'stories' | 'grammar' | 'lesson' | 'immersion' | 'index' | 'graph' | 'journal'>
+        data-testid="living-studio-nav-tabs"
+        ariaLabel="Living Japanese sections"
+        variant="glass"
+        size="md"
+        fullWidth
+        value={view === 'summary' ? 'lesson' : view === 'words' ? 'index' : view}
+        onChange={(nextTab) => {
+          playSound('uiClick');
+          if (nextTab === 'lesson') {
+            if (view !== 'lesson') choose(activeNavTarget);
+          } else {
+            setView(nextTab);
+          }
+        }}
+        items={[
+          {
+            id: 'stories',
+            label: 'Conversations',
+            icon: <MessagesSquare size={15} />,
+            testId: 'living-tab-home',
+          },
+          {
+            id: 'grammar',
+            label: 'Grammar Lab',
+            icon: <Layers size={15} />,
+            testId: 'living-tab-grammar',
+          },
+          {
+            id: 'lesson',
+            label: view === 'lesson' ? 'Active Lesson' : `Resume: ${activeNavTarget.title}`,
+            icon: <MapPin size={15} />,
+            disabled: !progressFor(save, activeNavTarget, now).ready,
+            testId: 'living-tab-active-lesson',
+          },
+          {
+            id: 'immersion',
+            label: 'Immersion',
+            icon: <Newspaper size={15} />,
+            testId: 'living-tab-immersion',
+          },
+          {
+            id: 'index',
+            label: 'Kanji Index',
+            icon: <Library size={15} />,
+            testId: 'living-tab-index',
+          },
+          {
+            id: 'graph',
+            label: 'Skill Graph',
+            icon: <Network size={15} />,
+            testId: 'living-tab-graph',
+          },
+          {
+            id: 'journal',
+            label: 'Journal',
+            icon: <BookOpen size={15} />,
+            testId: 'living-tab-journal',
+          },
+        ]}
+      />
     </nav>
     <div key={view} className="animate-fade-up">
       {view==='stories' && <Conversations {...{save,update,choose,selected,select,now,practice}} onIndex={()=>setView('index')} onGrammar={openGrammarTab} onImmersion={()=>setView('immersion')}/>}
-      {view==='grammar' && <LivingGrammarStudio save={save} update={update} initialTab={grammarTab} recommendedTitle={next.title} onStartFirstLesson={()=>choose(next)}/>}
+      {view==='grammar' && (
+        <LivingGrammarStudio
+          save={save}
+          update={update}
+          initialTab={grammarTab}
+          recommendedTitle={next.title}
+          recommendedRoute={{ id: next.id, title: next.title }}
+          onStartFirstLesson={()=>choose(next)}
+          onLaunchRoute={(routeId) => {
+            const target = routes.find((rt) => rt.id === routeId) ?? next;
+            choose(target);
+          }}
+        />
+      )}
       {view==='immersion' && <LivingImmersionFeed {...{save,update,openCodex}} initialSnippetId={initialSnippetId}/>}
-      {view==='graph' && <Graph {...{save,now,choose}}/>}
-      {view==='journal' && <Journal {...{save,update}}/>}
+      {view==='graph' && <LivingSkillGraph save={save} now={now} choose={choose}/>}
+      {view==='journal' && <Journal {...{save,update}} accentHex={activeAccentHex}/>}
       {view==='index' && <LivingIndex {...{save,update,choose,openCodex,openFudeDojo}} start={practice}/>}
       {view==='words' && <WordPractice {...{save,update,deck,preview}} exit={()=>setView('index')}/>}
       {view==='lesson' && <>
@@ -2786,7 +3242,7 @@ export function LivingJapanese({
                 data-sfx="custom"
                 data-testid="living-header-speak-model"
                 className="lj-mini-btn lj-header-speak-pill"
-                title="Click to hear Ui speak this lesson's core Japanese sentence"
+                title="Click to hear AI.RI speak this lesson's core Japanese sentence"
                 onClick={() =>
                   speakAiriVoice(modelText(route), {
                     emotion: 'normal',
@@ -2805,7 +3261,7 @@ export function LivingJapanese({
         <div className="lj-progress">{steps.map(s=>
           <div key={s} aria-current={s===step?'step':undefined} data-done={skill(save,route,s)?.complete}>
             {skill(save,route,s)?.complete && <Check size={13}/>}{route.world&&s==='change'?'Choose':labels[s]}</div>)}</div>
-        <Exercise {...{save,update,route,step,advance,previous,remember}} openGrammar={openGrammarTab} key={route.id+step}/>
+        <Exercise {...{save,update,route,step,advance,previous,remember,openCodex}} openGrammar={openGrammarTab} key={route.id+step}/>
       </>}
       {view==='summary' && <div className="lj-summary">
         <div className="lj-kicker">{formatArcDisplay(routeTierIndex(route)).name} · Session record</div>
@@ -2823,18 +3279,17 @@ export function LivingJapanese({
         </div>
       </div>}
     </div>
-    <footer>Practice edition · Original dialogue pending native review. XP reflects practice. No proficiency credentials are awarded.</footer>
+    <footer>Practice edition · Original dialogue pending native review. Progress reflects demonstrated recall. No proficiency credentials are awarded.</footer>
   </section>;
 }
 
 export function LivingLaunch({save,open}:{save:PlayerSaveData;open:()=>void}){
   const completed = routes.filter(r=>skill(save,r,'transfer')?.complete).length;
   return <button className="lj lj-launch squircle-card squircle-card-interactive" data-testid="living-open" onClick={open}>
-    <GlowingEffect targetId="hub-living-launch" targetLabel="Main Menu · Living Japanese Studio" />
     <span className="lj-sign" lang="ja">話</span>
     <span><span className="lj-kicker">Conversations · {completed}/{routes.length}</span>
       <strong>Living Japanese <span lang="ja">生きた日本語</span></strong>
-      <span>Build sentences, talk with companions and choose your kanji.</span></span>
+      <span>Build natural sentences, immerse with AI.RI, and weave in your kanji.</span></span>
     <span className="lj-cta">Open studio <ArrowRight size={17}/></span>
   </button>;
 }

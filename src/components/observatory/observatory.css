@@ -1,0 +1,390 @@
+/* ==========================================================================
+   KUROGANE · UNIFIED INTELLIGENCE OBSERVATORY (PITCH-BLACK #050506 NOIR)
+   68% Analytical Canvas / 32% Pinned AI.RI Resident Intelligence Analyst Dock
+   ========================================================================== */
+
+.obs-root {
+  min-height: 100vh;
+  background: #050506;
+  color: #edf1f7;
+  font-family: var(--font-sans, 'Inter', system-ui, sans-serif);
+}
+
+[data-theme='light'] .obs-root {
+  background: #f5f6f8;
+  color: #0f172a;
+}
+
+.obs-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(5, 5, 6, 0.92);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-theme='light'] .obs-topbar {
+  background: rgba(255, 255, 255, 0.92);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+.obs-shell {
+  max-width: 1520px;
+  margin: 0 auto;
+  padding: 20px 24px 72px;
+  display: grid;
+  grid-template-columns: minmax(0, 68%) minmax(310px, 32%);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 1120px) {
+  .obs-shell {
+    grid-template-columns: 1fr;
+    padding: 16px 16px 64px;
+  }
+}
+
+.obs-canvas {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.obs-dock {
+  position: sticky;
+  top: 114px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 1120px) {
+  .obs-dock {
+    position: static;
+  }
+}
+
+.obs-card {
+  background: #09090c;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  padding: 18px;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+
+.obs-card.is-clickable {
+  cursor: pointer;
+}
+
+.obs-card.is-clickable:hover {
+  border-color: rgba(125, 211, 252, 0.36);
+  background: #0c0d12;
+}
+
+.obs-card.is-selected {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.2), 0 12px 32px -16px rgba(56, 189, 248, 0.3);
+}
+
+[data-theme='light'] .obs-card {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+[data-theme='light'] .obs-card.is-clickable:hover {
+  border-color: rgba(2, 132, 199, 0.45);
+  background: #f8fafc;
+}
+
+.obs-viz-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.obs-viz-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-family: var(--font-mono, monospace);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #a1a1aa;
+}
+
+.obs-viz-badge.tier-m1 {
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.1);
+  color: #6ee7b7;
+}
+
+.obs-viz-badge.tier-m2 {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.1);
+  color: #7dd3fc;
+}
+
+.obs-viz-badge.tier-m3 {
+  border-color: rgba(245, 158, 11, 0.38);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fcd34d;
+}
+
+[data-theme='light'] .obs-viz-badge {
+  border-color: rgba(15, 23, 42, 0.16);
+  background: #f1f5f9;
+  color: #334155;
+}
+
+[data-theme='light'] .obs-viz-badge.tier-m1 {
+  color: #047857;
+  background: #ecfdf5;
+}
+
+[data-theme='light'] .obs-viz-badge.tier-m2 {
+  color: #0369a1;
+  background: #f0f9ff;
+}
+
+[data-theme='light'] .obs-viz-badge.tier-m3 {
+  color: #b45309;
+  background: #fffbeb;
+}
+
+[data-theme='light'] .obs-root .obs-muted {
+  color: #334155;
+}
+
+[data-theme='light'] .obs-root .obs-dock-action-secondary {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #1e293b;
+}
+
+[data-theme='light'] .obs-root .obs-dock-action-secondary:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+[data-theme='light'] .obs-root .obs-uncertainty-box {
+  background: #fffbeb;
+  border-color: rgba(217, 119, 6, 0.35);
+  color: #334155;
+}
+
+[data-theme='light'] .obs-root .obs-uncertainty-box strong {
+  color: #b45309;
+}
+
+[data-theme='light'] .obs-root .obs-evidence-box {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+[data-theme='light'] .obs-root .lui-spotlight {
+  background: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a;
+}
+
+[data-theme='light'] .obs-root .obs-dock-action-secondary {
+  background: #f1f5f9 !important;
+  border-color: rgba(15, 23, 42, 0.2) !important;
+  color: #0f172a !important;
+}
+
+.obs-studio-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.obs-studio-grid .obs-span-2 {
+  grid-column: span 2;
+}
+
+@media (max-width: 900px) {
+  .obs-studio-grid {
+    grid-template-columns: 1fr;
+  }
+  .obs-studio-grid .obs-span-2 {
+    grid-column: span 1;
+  }
+}
+
+.obs-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.obs-cal-cell {
+  min-height: 68px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #08080b;
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease;
+}
+
+.obs-cal-cell:hover {
+  border-color: rgba(125, 211, 252, 0.45);
+  transform: translateY(-1px);
+}
+
+.obs-cal-cell.is-out {
+  opacity: 0.34;
+}
+
+.obs-cal-cell.is-today {
+  border-color: rgba(56, 189, 248, 0.8);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.obs-cal-cell.is-selected {
+  border-color: #f5d076;
+  background: #111118;
+}
+
+.obs-cal-cell.density-1 {
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.obs-cal-cell.density-2 {
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.obs-cal-cell.density-3 {
+  background: rgba(52, 211, 153, 0.2);
+}
+
+.obs-cal-cell.density-4 {
+  background: rgba(52, 211, 153, 0.32);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.obs-cal-cell.is-rest {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(192, 132, 252, 0.12),
+    rgba(192, 132, 252, 0.12) 6px,
+    rgba(9, 9, 12, 0.85) 6px,
+    rgba(9, 9, 12, 0.85) 12px
+  );
+  border-color: rgba(192, 132, 252, 0.4);
+}
+
+.obs-cal-cell.is-backfill {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent,
+    transparent 5px,
+    rgba(255, 255, 255, 0.03) 5px,
+    rgba(255, 255, 255, 0.03) 10px
+  );
+}
+
+[data-theme='light'] .obs-cal-cell {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.09);
+}
+
+[data-theme='light'] .obs-cal-cell.density-2 {
+  background: #e0f2fe;
+}
+
+[data-theme='light'] .obs-cal-cell.density-3,
+[data-theme='light'] .obs-cal-cell.density-4 {
+  background: #d1fae5;
+}
+
+.obs-pill-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: #a1a1aa;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 150ms ease;
+}
+
+.obs-pill-tab:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.obs-pill-tab.is-active {
+  background: #ffffff;
+  color: #050506;
+  border-color: #ffffff;
+}
+
+[data-theme='light'] .obs-pill-tab {
+  color: #475569;
+  border-color: rgba(15, 23, 42, 0.14);
+  background: #ffffff;
+}
+
+[data-theme='light'] .obs-pill-tab.is-active {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+.obs-muted {
+  color: #8f99ad;
+}
+
+[data-theme='light'] .obs-muted {
+  color: #475569;
+}
+
+.obs-slideover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(6px);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.obs-slideover {
+  width: min(560px, 100vw);
+  height: 100vh;
+  overflow-y: auto;
+  background: #07070a;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+[data-theme='light'] .obs-slideover {
+  background: #ffffff;
+  border-left-color: rgba(15, 23, 42, 0.12);
+}

@@ -2,11 +2,11 @@
  * Universal Kurogane Lexicon + Kanji + Live Aura Inspector Engine.
  *
  * Powers interactive hover & click Lexicon cards across BOTH Living Japanese sentences
- * and Mode 1 Kanji sessions — connecting every word in a sentence directly to:
- *   1. Full English translation, reading, romaji & grammatical role (zero blank meanings!)
+ * and Mode 1 Kanji sessions, connecting every word in a sentence directly to:
+ *   1. Full English translation, reading, romaji & 12-class grammatical taxonomy (zero blank meanings!)
  *   2. Component kanji meanings, JLPT/Stage tags & Mode 1 mastery stats
  *   3. Live Aura 2.0 tiers & signature colors (`evaluateLiveKanjiAura2`)
- *   4. AI.RI contextual study notes & VoiSona `Ui` spoken reading cues
+ *   4. AI.RI contextual study notes & VoiSona Talk spoken reading cues
  */
 
 import { ALL_LEXICON_ENTRIES } from '../data/lexiconIndex';
@@ -20,7 +20,14 @@ import {
   type EssenceId,
 } from './auraEssencePrototype';
 import { getPrimarySpokenJapaneseReading } from './airiVoiceDirector';
-import { kanaToRomaji } from '../utils/japanese';
+import {
+  classifyKumiToken,
+  formatKumiRomaji,
+  KUMI_CATEGORY_META,
+  lookupKumiLexiconEntry,
+  type KumiCategory,
+  type KumiClassificationContext,
+} from './kumiClassifier';
 import type { KanjiEntry, LexiconDomain, LexiconEntry, PlayerSaveData } from '../types/kanji';
 
 export interface InspectedKanjiAuraBadge {
@@ -54,6 +61,10 @@ export interface InspectedWordLexicon {
   romaji: string;
   meaning: string;
   roleLabel: string;
+  grammarCategory: KumiCategory;
+  grammarSubcategory: string;
+  contextualFunction: string;
+  contextNote: string;
   domain?: LexiconDomain | 'grammar' | 'living';
   inLexicon: boolean;
   kanjiDetails: InspectedKanjiDetail[];
@@ -111,57 +122,57 @@ const GRAMMAR_AND_CONVERSATION_DICT: Record<
   これ: {
     reading: 'これ',
     meaning: 'this one (near the speaker)',
-    roleLabel: 'Demonstrative Noun',
+    roleLabel: 'Demonstrative Pronoun',
   },
   それ: {
     reading: 'それ',
     meaning: 'that one (near the listener)',
-    roleLabel: 'Demonstrative Noun',
+    roleLabel: 'Demonstrative Pronoun',
   },
   あれ: {
     reading: 'あれ',
     meaning: 'that one over there (away from both)',
-    roleLabel: 'Demonstrative Noun',
+    roleLabel: 'Demonstrative Pronoun',
   },
   どれ: {
     reading: 'どれ',
     meaning: 'which one (out of 3 or more)',
-    roleLabel: 'Question Word',
+    roleLabel: 'Interrogative · Question Word',
   },
   ここ: {
     reading: 'ここ',
     meaning: 'here (near the speaker)',
-    roleLabel: 'Place Demonstrative',
+    roleLabel: 'Locative Pronoun',
   },
   そこ: {
     reading: 'そこ',
     meaning: 'there (near the listener)',
-    roleLabel: 'Place Demonstrative',
+    roleLabel: 'Locative Pronoun',
   },
   あそこ: {
     reading: 'あそこ',
     meaning: 'over there (far from both)',
-    roleLabel: 'Place Demonstrative',
+    roleLabel: 'Locative Pronoun',
   },
   どこ: {
     reading: 'どこ',
     meaning: 'where',
-    roleLabel: 'Question Word',
+    roleLabel: 'Interrogative · Question Word',
   },
   いくら: {
     reading: 'いくら',
     meaning: 'how much (price)',
-    roleLabel: 'Question Word',
+    roleLabel: 'Interrogative · Question Word',
   },
   いくらですか: {
     reading: 'いくらですか',
     meaning: 'how much is it? (polite)',
-    roleLabel: 'Polite Question',
+    roleLabel: 'Polite Question Expression',
   },
   どこですか: {
     reading: 'どこですか',
     meaning: 'where is it? (polite)',
-    roleLabel: 'Polite Question',
+    roleLabel: 'Polite Question Expression',
   },
   人気: {
     reading: 'にんき',
@@ -206,32 +217,32 @@ const GRAMMAR_AND_CONVERSATION_DICT: Record<
   です: {
     reading: 'です',
     meaning: 'polite copula ("is / am / are")',
-    roleLabel: 'Polite Ending',
+    roleLabel: 'Polite Copula',
   },
   ますよ: {
     reading: 'ますよ',
     meaning: 'polite verb ending with warm reassurance',
-    roleLabel: 'Polite Verb Ending',
+    roleLabel: 'Polite Verb Auxiliary',
   },
   ますか: {
     reading: 'ますか',
     meaning: 'polite verb question ending',
-    roleLabel: 'Polite Question',
+    roleLabel: 'Polite Verb Auxiliary',
   },
   ました: {
     reading: 'ました',
-    meaning: 'polite past verb ending',
-    roleLabel: 'Polite Past',
+    meaning: 'polite past verb auxiliary',
+    roleLabel: 'Past Polite Auxiliary',
   },
   ません: {
     reading: 'ません',
-    meaning: 'polite negative verb ending',
-    roleLabel: 'Polite Negative',
+    meaning: 'polite negative verb auxiliary',
+    roleLabel: 'Negative Polite Auxiliary',
   },
   ます: {
     reading: 'ます',
-    meaning: 'polite non-past verb ending',
-    roleLabel: 'Polite Ending',
+    meaning: 'polite non-past verb auxiliary',
+    roleLabel: 'Polite Verb Auxiliary',
   },
   ください: {
     reading: 'ください',
@@ -515,19 +526,21 @@ function inspectSingleKanji(ch: string, save?: PlayerSaveData): InspectedKanjiDe
 }
 
 /**
- * Resolves rich Lexicon + Kanji + Live Aura metadata for ANY Japanese word/particle
- * hovered or clicked inside Living Japanese or Mode 1 Kanji sessions.
+ * Resolves rich Lexicon + Kanji + Live Aura + 12-class Grammatical Taxonomy metadata
+ * for ANY Japanese word/particle hovered or clicked inside Living Japanese or Mode 1 sessions.
  */
 export function inspectJapaneseWord(
   rawSurface: string,
   readingHint?: string,
-  save?: PlayerSaveData
+  save?: PlayerSaveData,
+  context?: KumiClassificationContext
 ): InspectedWordLexicon {
   const surface = rawSurface.replace(/[「」『』\s。、？！?!]/g, '').trim();
   const lexEntry = getLexiconByWord().get(surface);
   const usageEntry = curatedUsage[surface];
   const senseEntry = getSensesByWord().get(surface);
   const grammarEntry = GRAMMAR_AND_CONVERSATION_DICT[surface];
+  const curatedKumi = lookupKumiLexiconEntry(surface);
   const numericEntry = parseNumericCounterGloss(surface);
 
   const uniqueKanjiChars = [
@@ -539,6 +552,7 @@ export function inspectJapaneseWord(
 
   let reading =
     readingHint?.trim() ||
+    curatedKumi?.reading ||
     usageEntry?.reading ||
     lexEntry?.reading ||
     senseEntry?.reading ||
@@ -547,20 +561,88 @@ export function inspectJapaneseWord(
     surface;
   if (!reading) reading = surface;
 
+  // Pre-seed meaning before classification so context-aware rules can read semantic cues if needed
+  const prelimMeaning =
+    curatedKumi?.meaning ||
+    grammarEntry?.meaning ||
+    lexEntry?.meaning ||
+    usageEntry?.sense ||
+    senseEntry?.meaning ||
+    numericEntry?.meaning ||
+    '';
+
+  const classification = classifyKumiToken(surface, prelimMeaning, undefined, context);
+  const catMeta = KUMI_CATEGORY_META[classification.category];
+  const taxonomyRoleLabel = `${catMeta.shortTitle} · ${classification.subcategory}`;
+
   let meaning = '';
-  let roleLabel = 'Japanese Term';
+  let roleLabel = taxonomyRoleLabel;
   let domain: InspectedWordLexicon['domain'] = 'living';
   let inLexicon = false;
 
-  if (lexEntry) {
+  // Context-disambiguated meanings take top priority for polyfunctional tokens
+  if (surface === 'ください' && context) {
+    meaning =
+      classification.category === 'copula_aux'
+        ? 'please do (polite request auxiliary after 〜て)'
+        : 'please give me (standalone polite request verb)';
+    roleLabel = taxonomyRoleLabel;
+    domain = 'grammar';
+    inLexicon = true;
+  } else if (surface === 'から' && context) {
+    meaning =
+      classification.category === 'conjunction'
+        ? 'because / since (causal clause connector)'
+        : 'from (starting point in time or space)';
+    roleLabel = taxonomyRoleLabel;
+    domain = 'grammar';
+    inLexicon = true;
+  } else if (surface === 'か' && classification.subcategory.includes('Alternative')) {
+    meaning = 'or (offers a choice between options)';
+    roleLabel = taxonomyRoleLabel;
+    domain = 'grammar';
+    inLexicon = true;
+  } else if (surface === 'で' && classification.category === 'copula_aux') {
+    meaning = 'is..., and... (copula て-form connecting a な-adjective or noun clause)';
+    roleLabel = taxonomyRoleLabel;
+    domain = 'grammar';
+    inLexicon = true;
+  } else if (
+    classification.category === 'particle' ||
+    classification.category === 'copula_aux' ||
+    classification.category === 'conjunction' ||
+    classification.category === 'pronoun' ||
+    classification.category === 'interrogative'
+  ) {
+    meaning =
+      grammarEntry?.meaning ||
+      curatedKumi?.meaning ||
+      usageEntry?.sense ||
+      lexEntry?.meaning ||
+      senseEntry?.meaning ||
+      classification.contextualFunction;
+    roleLabel = taxonomyRoleLabel;
+    domain = 'grammar';
+    inLexicon = true;
+  } else if (lexEntry) {
     meaning = lexEntry.meaning;
-    roleLabel = usageEntry ? `${usageEntry.part} · ${usageEntry.register}` : (DOMAIN_BADGE_LABELS[lexEntry.domain] ?? 'Lexicon');
+    roleLabel = usageEntry
+      ? `${usageEntry.part} · ${usageEntry.register}`
+      : (DOMAIN_BADGE_LABELS[lexEntry.domain] ?? taxonomyRoleLabel);
     domain = lexEntry.domain;
     inLexicon = true;
   } else if (usageEntry) {
     meaning = usageEntry.sense;
     roleLabel = `${usageEntry.part} · ${usageEntry.register}`;
     domain = 'living';
+    inLexicon = true;
+  } else if (curatedKumi) {
+    meaning = curatedKumi.meaning;
+    roleLabel = curatedKumi.roleLabel ?? taxonomyRoleLabel;
+    domain =
+      classification.category === 'expression' || classification.category === 'counter'
+        ? 'living'
+        : 'living';
     inLexicon = true;
   } else if (grammarEntry) {
     meaning = grammarEntry.meaning;
@@ -569,7 +651,7 @@ export function inspectJapaneseWord(
     inLexicon = true;
   } else if (senseEntry) {
     meaning = senseEntry.meaning;
-    roleLabel = 'Living Phrase';
+    roleLabel = taxonomyRoleLabel;
     domain = 'living';
     inLexicon = true;
   } else if (numericEntry) {
@@ -583,10 +665,10 @@ export function inspectJapaneseWord(
     inLexicon = true;
   } else if (kanjiDetails.length > 0) {
     meaning = kanjiDetails.map((k) => `${k.char} (${k.meaning})`).join(' + ');
-    roleLabel = 'Kanji Compound';
+    roleLabel = taxonomyRoleLabel;
   } else {
-    meaning = 'Natural Japanese expression or inflection in context';
-    roleLabel = 'Expression';
+    meaning = classification.contextualFunction;
+    roleLabel = taxonomyRoleLabel;
   }
 
   // Build AI.RI's concise Mode 1 + Aura connection note
@@ -605,12 +687,12 @@ export function inspectJapaneseWord(
   } else if (kanjiDetails.length > 0) {
     airiNote = `Contains ${kanjiDetails
       .map((k) => `「${k.char}」 (${k.meaning}, ${k.jlpt})`)
-      .join(' + ')}. Tap any kanji chip to hear Ui and inspect it.`;
+      .join(' + ')}. Tap any kanji chip to hear AI.RI and inspect it.`;
   } else {
-    airiNote = `Tap 「${surface}」 anytime to hear Ui pronounce it cleanly in context.`;
+    airiNote = `${classification.contextNote}. Tap 「${surface}」 anytime to hear AI.RI pronounce it cleanly.`;
   }
 
-  const romaji = kanaToRomaji(reading).trim();
+  const romaji = formatKumiRomaji(surface, reading, classification.category).trim();
   const spokenJp = reading && reading !== surface ? reading : surface;
 
   return {
@@ -619,6 +701,10 @@ export function inspectJapaneseWord(
     romaji,
     meaning,
     roleLabel,
+    grammarCategory: classification.category,
+    grammarSubcategory: classification.subcategory,
+    contextualFunction: classification.contextualFunction,
+    contextNote: classification.contextNote,
     domain,
     inLexicon,
     kanjiDetails,

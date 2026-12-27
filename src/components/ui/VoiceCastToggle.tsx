@@ -15,6 +15,7 @@ import {
 import { playSound } from '../../engine/soundEngine';
 import { fetchJpVoiceServerStatus, speakJapanese } from '../../utils/japaneseSpeech';
 import { VoiSonaPresetStudioModal } from './VoiSonaPresetStudioModal';
+import { FluxVolumeSlider } from './FluxVolumeSlider';
 
 interface VoiceCastToggleProps {
   popoverDirection?: 'up' | 'down';
@@ -411,35 +412,37 @@ export function VoiceCastToggle({
           </div>
 
           {/* 3. Speed & Pitch Sliders */}
-          <div className="space-y-2 pt-1 border-t border-white/[0.08]">
-            <div className="flex items-center justify-between text-[11px] font-mono">
-              <span className="text-[#9aa5ba]">Speed</span>
-              <span className="text-white tabular-nums">{prefs.speedScale.toFixed(2)}×</span>
-            </div>
-            <input
-              type="range"
+          <div className="lui-scope space-y-2.5 pt-2 border-t border-white/[0.08]">
+            <FluxVolumeSlider
+              label="Speed"
+              value={prefs.speedScale}
               min={0.75}
               max={1.25}
               step={0.05}
-              value={prefs.speedScale}
-              onChange={(e) => updatePrefs({ speedScale: Number(e.target.value) })}
-              className="w-full accent-[#38bdf8] cursor-pointer"
+              unityMark={1.0}
+              size="sm"
+              showScale={false}
+              showBoostBadge={false}
+              formatValue={(v) => `${v.toFixed(2)}×`}
+              onChange={(next) => updatePrefs({ speedScale: next })}
+              onDoubleClickReset={() => updatePrefs({ speedScale: 1.0 })}
             />
 
-            <div className="flex items-center justify-between text-[11px] font-mono">
-              <span className="text-[#9aa5ba]">Pitch Trim (Cuter ↑ / Deeper ↓)</span>
-              <span className="text-white tabular-nums">
-                {prefs.pitchOffset > 0 ? `+${prefs.pitchOffset}` : prefs.pitchOffset}
-              </span>
-            </div>
-            <input
-              type="range"
+            <FluxVolumeSlider
+              label="Pitch Trim (Cuter ↑ / Deeper ↓)"
+              value={prefs.pitchOffset}
               min={-4}
               max={6}
               step={1}
-              value={prefs.pitchOffset}
-              onChange={(e) => updatePrefs({ pitchOffset: Number(e.target.value) })}
-              className="w-full accent-[#f472b6] cursor-pointer"
+              unityMark={0}
+              size="sm"
+              showScale={false}
+              showBoostBadge={false}
+              fluxFrom="#be185d"
+              fluxTo="#f9a8d4"
+              formatValue={(v) => (v > 0 ? `+${v}` : `${v}`)}
+              onChange={(next) => updatePrefs({ pitchOffset: next })}
+              onDoubleClickReset={() => updatePrefs({ pitchOffset: 0 })}
             />
 
             <div className="flex items-center justify-between pt-1">

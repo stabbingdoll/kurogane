@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   Award,
   Brain,
@@ -35,8 +36,10 @@ import {
 } from '../engine/airi/airiTacticalEconomy';
 import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
-import { accountLevel, careerStatus } from '../engine/masteryCareer';
+import { computeMasteryPortfolio } from '../engine/portfolioEngine';
+import { evaluateDailyRituals } from '../engine/ritualEngine';
 import type { PlayerSaveData } from '../types/kanji';
+import type { ObservatoryMainTab } from './observatory/ObservatoryStudio';
 import { computeMode1SessionGrade } from '../engine/mode1SmartEngine';
 import {
   isKanjiAcquainted,
@@ -78,6 +81,7 @@ interface RoundSummaryProps {
   airiOutfit?: AiriOutfitId;
   survivalMeta?: RoundSurvivalMeta;
   onOpenSessionHistory?: () => void;
+  onOpenObservatory?: (tab?: ObservatoryMainTab) => void;
   onStartSpecialized?: () => void;
   onRetryMissedKanji?: (missedKanji: KanjiEntry[]) => void;
   onLaunchSurvivalCrucible?: () => void;
@@ -108,6 +112,7 @@ export function RoundSummary({
   airiOutfit = 'tactical_operator',
   survivalMeta,
   onOpenSessionHistory,
+  onOpenObservatory,
   onStartSpecialized,
   onRetryMissedKanji,
   onLaunchSurvivalCrucible,
@@ -123,26 +128,14 @@ export function RoundSummary({
   const perfectCount = results.filter((r) => !r.lost && r.score >= (isSpecialized ? 100 : 95)).length;
   const rescuedCount = isSpecialized ? results.filter((r) => !r.lost).length : 0;
 
-  // Aggregate Mastery XP ledger
-  const [roundXpTotal] = useState(() => save.sessions[0]?.xpEarned ?? 0);
-  const [startLevel] = useState(() => accountLevel(save.totalXp - roundXpTotal));
-  const [endLevel] = useState(() => accountLevel(save.totalXp));
-  const recognitionXp = results.reduce((sum, r) => sum + (r.xpBreakdown?.recognitionXp ?? 0), 0);
-  const noveltyAndMultiXp = results.reduce(
-    (sum, r) => sum + (r.xpBreakdown?.noveltyXp ?? 0) + (r.xpBreakdown?.selectAllXp ?? 0),
-    0
-  );
-  const forgeXp = results.reduce(
-    (sum, r) => sum + (r.forgeXpEarned ?? r.xpBreakdown?.forgeXp ?? 0),
-    0
-  );
-  const spacedAndStreakXp = results.reduce(
-    (sum, r) => sum + (r.xpBreakdown?.spacedBonusXp ?? 0) + (r.xpBreakdown?.streakBonusXp ?? 0),
-    0
-  );
+  const unaidedCount = results.filter(
+    (r) => !r.lost && !r.skipped && r.wrongAttempts === 0 && r.hintsUsed === 0
+  ).length;
+  const unaidedPct = results.length > 0 ? Math.round((unaidedCount / results.length) * 100) : 0;
   const forgeEntriesTotal = results.reduce((sum, r) => sum + (r.forgeEntriesCount ?? 0), 0);
 
-  const { rankInfo } = careerStatus(save);
+  const dailyRituals = useMemo(() => evaluateDailyRituals(save), [save]);
+  const portfolio = useMemo(() => computeMasteryPortfolio(save), [save]);
   const gradeReport = computeMode1SessionGrade(results);
   const cardTuning = useMemo(() => loadAura2CardTuning(), []);
   const [liveSpeech, setLiveSpeech] = useState(() => getJapaneseSpeechLiveState());
@@ -368,7 +361,7 @@ export function RoundSummary({
                     }`}
                   >
                     {survivalMeta.survivalCleared
-                      ? 'Iron Crucible Survival Cleared · ×1.45 XP'
+                      ? 'Iron Crucible Survival Cleared'
                       : 'Iron Crucible Fallen · 0 Hearts Remaining'}
                   </div>
                   <div className="text-xs font-mono text-[#cbd5e1]">
@@ -572,13 +565,14 @@ export function RoundSummary({
           </div>
         )}
 
-        {/* Key Metrics Strip (Obsidian Noir + Glowing Borders) */}
+        {/* Key Metrics Strip (Obsidian Noir + Glowing Borders · Capability-First) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
           <div className="relative rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4">
-            <GlowingEffect targetId="summary-metric-xp" targetLabel="Session Report · XP Metric" />
-            <div className="text-xs text-[#8994a9]">Mastery XP Earned</div>
-            <div className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-[#f5d076] mt-1">
-              +{roundXpTotal}
+            <GlowingEffect targetId="summary-metric-unaided" targetLabel="Session Report · Clean Unaided" />
+            <div className="text-xs text-[#8994a9]">Clean Unaided</div>
+            <div className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-[#7dd3fc] mt-1">
+              {unaidedCount}
+              <span className="text-sm text-[#7f899e] font-normal"> / {results.length}</span>
             </div>
           </div>
 
@@ -622,67 +616,66 @@ export function RoundSummary({
           </div>
         </div>
 
-        {/* Mastery XP Ledger & Rank Progression */}
+        {/* Capability & Daily Ritual Impact (Pure Visible XP Cutover) */}
         <div
-          data-testid="mastery-xp-ledger"
-          className="relative rounded-[16px] bg-[#07070b] border border-[#f5d076]/25 p-4 sm:p-5 space-y-4"
+          data-testid="capability-ritual-ledger"
+          className="relative rounded-[16px] bg-[#07070b] border border-[#38bdf8]/25 p-4 sm:p-5 space-y-4"
         >
-          <GlowingEffect targetId="summary-xp-ledger" targetLabel="Session Report · Rank Ledger" />
+          <GlowingEffect targetId="summary-capability-ledger" targetLabel="Session Report · Capability Impact" />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-[11px] uppercase tracking-[0.14em] text-[#f5d076] font-semibold">
-                Mastery Rank · {rankInfo.title} ({rankInfo.japaneseTitle})
+              <div className="text-[11px] uppercase tracking-[0.14em] text-[#7dd3fc] font-semibold inline-flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5" />
+                Capability &amp; Daily Ritual Impact
               </div>
               <div className="text-xs text-[#98a3b8] mt-0.5 font-mono tabular-nums">
-                {endLevel > startLevel ? `Level up · ${startLevel} → ${endLevel}` : `Level ${endLevel}`} · {rankInfo.currentXp.toLocaleString()} XP ·{' '}
-                {Math.max(1, dailyStreak)}-day streak
+                {dailyRituals.daySealed
+                  ? 'Daily Seal Complete ✓'
+                  : `${dailyRituals.completedCount}/3 Daily Commissions`}{' '}
+                · {Math.max(dailyRituals.cadenceStreakDays, dailyStreak)}d cadence · 休 {dailyRituals.restSeals}/3 seals
               </div>
             </div>
-            <div className="font-mono tabular-nums text-sm font-semibold text-white">
-              {rankInfo.progressPct}%
+            {onOpenObservatory && (
+              <button
+                type="button"
+                data-testid="summary-open-observatory-btn"
+                onClick={() => onOpenObservatory('pulse')}
+                className="squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white hover:bg-[#e2e8f0] text-black whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                Open Intelligence Observatory
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-white/[0.06] text-xs">
+            <div>
+              <div className="text-[#8994a9]">Unaided Rate</div>
+              <div className="font-mono tabular-nums text-[#7dd3fc] font-semibold mt-0.5">
+                {unaidedPct}% clean
+              </div>
+            </div>
+            <div>
+              <div className="text-[#8994a9]">Golden Forge</div>
+              <div className="font-mono tabular-nums text-[#f5d076] font-semibold mt-0.5">
+                {forgeEntriesTotal} typed
+              </div>
+            </div>
+            <div>
+              <div className="text-[#8994a9]">Waymarks</div>
+              <div className="font-mono tabular-nums text-[#34d399] font-semibold mt-0.5">
+                {portfolio.claimedWaymarksCount}/{portfolio.waymarks.length}
+                {portfolio.unclaimedWaymarksCount > 0 ? ` (+${portfolio.unclaimedWaymarksCount} ready)` : ''}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#8994a9]">Kiwami Ready</div>
+              <div className="font-mono tabular-nums text-[#c084fc] font-semibold mt-0.5">
+                {mode3ReadyNow} in set
+              </div>
             </div>
           </div>
-
-          <div className="h-2 w-full rounded-full bg-white/[0.07] overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-300"
-              style={{
-                width: `${rankInfo.progressPct}%`,
-                background: `linear-gradient(90deg, ${rankInfo.accentHex}, #f5d076)`,
-              }}
-            />
-          </div>
-
           {promotion}
-          {mode === 'mode1' && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-white/[0.06] text-xs">
-              <div>
-                <div className="text-[#8994a9]">Recognition</div>
-                <div className="font-mono tabular-nums text-white font-semibold mt-0.5">
-                  +{recognitionXp} XP
-                </div>
-              </div>
-              <div>
-                <div className="text-[#8994a9]">Novelty &amp; Select-All</div>
-                <div className="font-mono tabular-nums text-[#68e6b0] font-semibold mt-0.5">
-                  +{noveltyAndMultiXp} XP
-                </div>
-              </div>
-              <div>
-                <div className="text-[#8994a9]">Golden Forge ({forgeEntriesTotal})</div>
-                <div className="font-mono tabular-nums text-[#f5d076] font-semibold mt-0.5">
-                  +{forgeXp} XP
-                </div>
-              </div>
-              <div>
-                <div className="text-[#8994a9]">Spaced &amp; Streak</div>
-                <div className="font-mono tabular-nums text-[#9ad8ff] font-semibold mt-0.5">
-                  +{spacedAndStreakXp} XP
-                </div>
-              </div>
-              <div className="col-span-full text-xs text-slate-400">Base awards shown above. Total includes multipliers and additional writing rewards.</div>
-            </div>
-          )}
         </div>
 
         {/* Specialized Lesson Unlocked Callout */}
@@ -691,7 +684,7 @@ export function RoundSummary({
             <div className="flex items-center gap-3 text-sm text-[#fde68a]">
               <Flame className="w-4 h-4 shrink-0 text-[#fb923c]" />
               <span>
-                Specialized Rescue ready: {strugglingCount} flagged kanji are queued for Mode 2 situational lock-in &amp; timed sprint.
+                Specialized Rescue ready: {strugglingCount} flagged kanji are queued for visual memory lock-in &amp; timed sprint.
               </span>
             </div>
             <button

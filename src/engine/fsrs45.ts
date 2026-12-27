@@ -1,23 +1,31 @@
 /**
- * Kurogane Unified FSRS-4.5 Spaced Repetition & Retention Forecast Engine.
+ * Kurogane Hyperbolic Spaced Repetition & Retention Forecast Engine (`kurogane-fsrs-heuristic@1`).
  *
- * Mathematically aligned with Kurogane's power-law retrievability curve across
- * `retrieval.ts`, `mode2Psychometrics.ts`, and `viterbiCognitiveEngine.ts`:
- *   R(t, S) = 1 / (1 + t / (9 * S))   =>   R(S, S) = 0.90
- *   t(r, S) = 9 * S * (1 / r - 1)
+ * Exact mathematical model in use:
+ *   FSRS-4.0 Cauchy-Lorentz hyperbolic forgetting curve (w = -1.0, F = 1/9):
+ *     R(t, S) = (1 + t / (9 * S))^-1
+ *   - 90%-Retention Stability:      S_90 = S         (R(S, S) === 0.90)
+ *   - Retention Threshold Horizon:  t(r*, S) = 9 * S * (1 / r* - 1)
+ *   - True 50% Memory Half-Life:    t_50(S)  = 9 * S (9x longer than S_90)
  *
- * Key integrity guarantees:
- *  1. Desirable-difficulty spacing gain: recalling at lower R (longer genuine gap)
- *     yields stronger stability consolidation than massed cramming.
- *  2. Same-day / cramming anti-inflation guard: reviews with elapsedDays < 0.75
- *     use bounded short-term FSRS updates so spamming reviews in seconds cannot
- *     inflate stability to 365 days.
- *  3. Mean-reverting difficulty D in [1, 10] and FSRS post-lapse stability decay.
- *  4. User-selectable desired retention (0.85 / 0.90 / 0.95) with exact 7-day forecast.
+ * Anti-inflation & hypothesis validation guarantees (Architecture v2.2 §3.2–§3.3):
+ *  1. Strictly preserves `boundedStability` (deltaS <= elapsedDays for elapsedDays >= 0.75d,
+ *     and zero multi-day compounding for elapsedDays < 0.75d) so daily 24h over-reviewing
+ *     and same-day massed cramming can NEVER inflate multi-month stability.
+ *  2. Default stability cap is 365d; multi-year stability up to 1825d (5 years) unlocks
+ *     strictly after observed cumulative clean spaced survival >= 365d AND at least one
+ *     observed clean delayed recall interval >= 90d.
+ *  3. Exposes candidate FSRS-4.5 power-law curve (w = -0.5, F = 19/81) for empirical
+ *     Brier/Log-Loss residual validation against each learner's recorded delayed recalls.
  */
 
 export type FsrsRating = 'again' | 'hard' | 'good' | 'easy';
 export type FsrsCardLifecycle = 'new' | 'learning' | 'review' | 'mastered';
+
+export const FSRS_DEFAULT_MAX_STABILITY_DAYS = 365;
+export const FSRS_LIFELONG_MAX_STABILITY_DAYS = 1825;
+export const FSRS_LIFELONG_UNLOCK_CUMULATIVE_DAYS = 365;
+export const FSRS_LIFELONG_UNLOCK_MAX_GAP_DAYS = 90;
 
 export interface FsrsCardState {
   state: FsrsCardLifecycle;
@@ -27,6 +35,10 @@ export interface FsrsCardState {
   lapses: number;
   dueAt: number;
   lastReviewedAt: number;
+  /** Optional cumulative clean spaced elapsed days survived (unlocks >365d horizon honestly). */
+  cumulativeSpacedDays?: number;
+  /** Optional single longest clean spaced recall interval survived (days). */
+  maxObservedGapDays?: number;
 }
 
 export interface FsrsForecastDay {
@@ -48,8 +60,9 @@ export function clampRetentionTarget(r?: number): RetentionTarget {
 }
 
 /**
- * Exact Kurogane FSRS power-law retrievability R(t, S) in [0, 1].
- * At t === S, R(S, S) === 0.90 exactly.
+ * Exact Kurogane hyperbolic retrievability R(t, S) = (1 + t / (9 * S))^-1 in [0, 1].
+ * At t === S, R(S, S) === 0.90 (90%-Retention Stability S_90).
+ * At t === 9 * S, R(9S, S) === 0.50 (50% Memory Half-Life t_50).
  */
 export function fsrsRetrievability(elapsedDays: number, stabilityDays: number): number {
   const t = Math.max(0, Number.isFinite(elapsedDays) ? elapsedDays : 0);
@@ -58,17 +71,63 @@ export function fsrsRetrievability(elapsedDays: number, stabilityDays: number): 
 }
 
 /**
- * Exact interval (in days) where retrievability drops to desiredRetention `r`.
- * t(r, S) = 9 * S * (1/r - 1). At r = 0.90, interval === S.
+ * Candidate FSRS-4.5 flatter power-law curve (w = -0.5, F = 19/81):
+ *   R_45(t, S) = (1 + (19/81) * t / S)^-0.5  =>  R_45(S, S) === 0.90.
+ * Used strictly by `validateForecastHypothesis` to empirically compare curves against real outcomes.
+ */
+export function fsrs45CandidateRetrievabilityW05(elapsedDays: number, stabilityDays: number): number {
+  const t = Math.max(0, Number.isFinite(elapsedDays) ? elapsedDays : 0);
+  const s = Math.max(0.1, Number.isFinite(stabilityDays) ? stabilityDays : 0.5);
+  return Math.pow(1 + (19 / 81) * (t / s), -0.5);
+}
+
+/**
+ * 90%-Retention Stability S_90 (days until R decays from 100% to 90%).
+ */
+export function fsrsStability90Days(stabilityDays: number): number {
+  return Math.max(0.1, Number.isFinite(stabilityDays) ? stabilityDays : 0.5);
+}
+
+/**
+ * True 50% Memory Half-Life t_50 under Kurogane's hyperbolic curve: t_50 = 9 * S_90.
+ */
+export function fsrsHalfLife50Days(stabilityDays: number): number {
+  return Number((9 * fsrsStability90Days(stabilityDays)).toFixed(2));
+}
+
+/**
+ * Earned stability cap: remains 365d until cumulative survived clean spaced intervals >= 365d
+ * AND at least one single clean spaced interval >= 90d has been observed, unlocking up to 1825d.
+ */
+export function getEarnedMaxStabilityDays(
+  cumulativeSpacedDays?: number,
+  maxObservedGapDays?: number
+): number {
+  if (
+    typeof cumulativeSpacedDays === 'number' &&
+    typeof maxObservedGapDays === 'number' &&
+    cumulativeSpacedDays >= FSRS_LIFELONG_UNLOCK_CUMULATIVE_DAYS &&
+    maxObservedGapDays >= FSRS_LIFELONG_UNLOCK_MAX_GAP_DAYS
+  ) {
+    return FSRS_LIFELONG_MAX_STABILITY_DAYS;
+  }
+  return FSRS_DEFAULT_MAX_STABILITY_DAYS;
+}
+
+/**
+ * Exact interval (in days) where retrievability crosses desiredRetention `r`.
+ * t(r, S) = 9 * S * (1/r - 1). At r = 0.90, interval === S. At r = 0.85, interval ~= 1.588 * S.
  */
 export function fsrsIntervalForRetention(
   stabilityDays: number,
-  desiredRetention: number = 0.9
+  desiredRetention: number = 0.9,
+  maxStabilityDays: number = FSRS_DEFAULT_MAX_STABILITY_DAYS
 ): number {
   const r = Math.max(0.75, Math.min(0.97, desiredRetention));
-  const s = Math.max(0.25, Math.min(365, stabilityDays));
+  const cap = Math.max(FSRS_DEFAULT_MAX_STABILITY_DAYS, Math.min(FSRS_LIFELONG_MAX_STABILITY_DAYS, maxStabilityDays));
+  const s = Math.max(0.25, Math.min(cap, stabilityDays));
   const raw = 9 * s * (1 / r - 1);
-  return Math.max(0.25, Math.min(365, Number(raw.toFixed(2))));
+  return Math.max(0.25, Math.min(cap, Number(raw.toFixed(2))));
 }
 
 function ratingGrade(rating: FsrsRating): 1 | 2 | 3 | 4 {
@@ -89,7 +148,10 @@ export function stepFsrs45(
   desiredRetention: number = 0.9
 ): { next: FsrsCardState; intervalDays: number; retrievabilityAtReview: number } {
   const grade = ratingGrade(rating);
-  const safeS = Math.max(0.25, Math.min(365, prev.stabilityDays || 0.5));
+  const prevCumDays = prev.cumulativeSpacedDays ?? 0;
+  const prevMaxGap = prev.maxObservedGapDays ?? 0;
+  const currentCap = getEarnedMaxStabilityDays(prevCumDays, prevMaxGap);
+  const safeS = Math.max(0.25, Math.min(FSRS_LIFELONG_MAX_STABILITY_DAYS, prev.stabilityDays || 0.5));
   const safeD = Math.max(1, Math.min(10, prev.difficulty || 5));
   const isFirstReview = prev.state === 'new' || prev.reps === 0 || prev.lastReviewedAt <= 0;
 
@@ -149,23 +211,33 @@ export function stepFsrs45(
         lapses: prev.lapses + 1,
         dueAt: now + 10 * MINUTE_MS,
         lastReviewedAt: now,
+        ...(prevCumDays > 0 ? { cumulativeSpacedDays: prevCumDays } : {}),
+        ...(prevMaxGap > 0 ? { maxObservedGapDays: prevMaxGap } : {}),
       },
       intervalDays: 10 / 1440,
       retrievabilityAtReview: Number(rAtReview.toFixed(3)),
     };
   }
 
+  let nextCumDays = prevCumDays;
+  let nextMaxGap = prevMaxGap;
   let nextS: number;
+
   if (elapsedDays < 0.75) {
-    // Anti-cramming short-term FSRS-4.5 update: modest stabilization without multi-day explosion
-    const shortMult =
-      rating === 'hard' ? 1.02 : rating === 'good' ? 1.08 : 1.15;
-    nextS = Number(Math.min(365, Math.max(safeS, safeS * shortMult)).toFixed(2));
+    // Hardened anti-cramming guard (v2.2 §3.3):
+    // Reviews within < 18h CANNOT compound stability above existing S_prev (zero same-day inflation).
+    nextS = Number(Math.min(currentCap, safeS).toFixed(2));
   } else {
-    // True spaced FSRS-4.5 recall consolidation (desirable difficulty)
+    // True spaced consolidation: track demonstrated elapsed survival & enforce deltaS <= elapsedDays!
+    if (rating === 'good' || rating === 'easy') {
+      nextCumDays = Number((prevCumDays + elapsedDays).toFixed(2));
+      nextMaxGap = Number(Math.max(prevMaxGap, elapsedDays).toFixed(2));
+    }
+    const earnedCap = Math.max(safeS, getEarnedMaxStabilityDays(nextCumDays, nextMaxGap));
     const hardPenalty = rating === 'hard' ? 0.58 : 1.0;
     const easyBonus = rating === 'easy' ? 1.38 : 1.0;
-    const effectiveR = Math.min(0.96, rAtReview);
+    // Do NOT clamp rAtReview down to 0.96 — true high R at early over-review produces tiny gain!
+    const effectiveR = Math.min(0.999, Math.max(0.05, rAtReview));
     const gain =
       Math.exp(0.95) *
       (11 - nextDifficulty) *
@@ -173,15 +245,18 @@ export function stepFsrs45(
       (Math.exp(1.2 * (1 - effectiveR)) - 1) *
       hardPenalty *
       easyBonus;
-    const proposed = safeS * (1 + Math.max(rating === 'hard' ? 0.12 : 0.35, gain));
-    // Guardrail: single spaced review cannot expand more than 4.2x previous stability
+    const proposed = safeS * (1 + Math.max(0, gain));
+    // Core anti-inflation invariant (boundedStability): stability cannot grow faster than
+    // the real elapsed interval just survived (deltaS <= elapsedDays), curing daily over-review inflation!
+    const boundedByElapsed = Math.min(proposed, safeS + elapsedDays);
     nextS = Number(
-      Math.min(365, Math.max(safeS + (rating === 'hard' ? 0.2 : 0.5), Math.min(proposed, safeS * 4.2))).toFixed(2)
+      Math.min(earnedCap, Math.max(safeS, Math.min(boundedByElapsed, safeS * 4.2))).toFixed(2)
     );
   }
 
   const nextReps = prev.reps + 1;
-  const intervalDays = fsrsIntervalForRetention(nextS, desiredRetention);
+  const finalCap = Math.max(nextS, getEarnedMaxStabilityDays(nextCumDays, nextMaxGap));
+  const intervalDays = fsrsIntervalForRetention(nextS, desiredRetention, finalCap);
   const dueAt = now + Math.round(intervalDays * DAY_MS);
   const state: FsrsCardLifecycle =
     nextReps >= 3 && nextS >= 10 ? 'mastered' : 'review';
@@ -195,6 +270,8 @@ export function stepFsrs45(
       lapses: prev.lapses,
       dueAt,
       lastReviewedAt: now,
+      ...(nextCumDays > 0 ? { cumulativeSpacedDays: nextCumDays } : {}),
+      ...(nextMaxGap > 0 ? { maxObservedGapDays: nextMaxGap } : {}),
     },
     intervalDays,
     retrievabilityAtReview: Number(rAtReview.toFixed(3)),
@@ -204,7 +281,7 @@ export function stepFsrs45(
 export function formatFsrsIntervalLabel(intervalDays: number): string {
   if (intervalDays <= 0.02) return '10m';
   if (intervalDays < 1) return `${Math.max(1, Math.round(intervalDays * 24))}h`;
-  return `${Math.min(365, Math.round(intervalDays))}d`;
+  return `${Math.min(FSRS_LIFELONG_MAX_STABILITY_DAYS, Math.round(intervalDays))}d`;
 }
 
 /**

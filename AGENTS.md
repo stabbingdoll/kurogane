@@ -1,95 +1,97 @@
 ---
-description: Kurogane Kanji project architecture, Project Ai.ri personality & voice rules, learning-engine contracts, TTS/Gemini backend guardrails, and Git workflow rules for Antigravity, Codex, and all AI agents.
+description: Kurogane project architecture, AI.RI central product identity & VoiSona Ui voice rules, Phase 0 lifelong ACID ledger contracts, learning-engine & Mode 2 deprecation guardrails, and Git workflow rules for Antigravity, Codex, and all AI agents.
 ---
 
-# Kurogane Kanji — Project Handoff & Agent Rules
+# KUROGANE — Project Handoff & Agent Rules
 
-**Kurogane Kanji** is a Japanese kanji, reading, calligraphy, and living-vocabulary training studio with VN / Bishoujo / gacha-grade gaming polish backed by real cognitive science.
+**Kurogane** is a lifelong, evidence-grounded Japanese literacy, grammar, calligraphy, and real-world fluency studio centered around **`AI.RI` (`白神 アイリ`)**—combining cognitive science (bounded FSRS power-law retention, Viterbi HMM inference, ACID event ledgers), authentic modern Japanese, and pitch-black (`#050506`) gaming polish.
 
 - **Primary repo (Antigravity / `main`):** `C:\Users\Siyun\.gemini\antigravity\scratch\kurogane`
 - **Experimental copy (Codex Desktop / `codex-exp`):** `C:\Users\Siyun\.gemini\antigravity\scratch\kurogane-codex`
 - **GitHub repo:** `https://github.com/stabbingdoll/kurogane.git`
 - **Live static site:** `https://stabbingdoll.github.io/kurogane/` (auto-deployed from `main` via `.github/workflows/deploy.yml` using `npm install --legacy-peer-deps && npm run build`)
-- **Stack:** React + TypeScript + Vite 8 + Tailwind CSS v4 + `lucide-react` + Express (`server.ts` on Node 26) + `@google/genai` + `@andresaya/edge-tts` + local VOICEVOX/AivisSpeech bridge.
+- **Stack:** React + TypeScript + Vite 8 + Tailwind CSS v4 + `lucide-react` + Express (`server.ts` on Node 26) + `@google/genai` + local VoiSona Talk REST (`雨衣 / Ui`) + VOICEVOX / `@andresaya/edge-tts` fallback.
 - **Commands (Windows PowerShell 5.1):**
   - Prepend `$env:PATH = "C:\Program Files\Git\cmd;C:\Program Files\nodejs;$env:PATH"` if `git`/`npm` aren't in PATH; use `npm.cmd` / `npx.cmd` and `;` (never `&&`/`||` in PowerShell 5.1).
   - Dev server (main): `npm.cmd run dev` (`http://localhost:3000/`)
-  - Dev server (Codex copy, separate `localStorage`): `$env:PORT=3001; npm.cmd run dev` (`http://localhost:3001/`)
+  - Dev server (isolated QA origin): `$env:PORT=3001; npm.cmd run dev` (`http://127.0.0.1:3001/`)
   - **Mandatory Verification Gate before finishing any task:**
     1. `npm.cmd run lint` (`tsc --noEmit` — must be 0 errors)
-    2. `npx.cmd tsx --test src/engine/engine.test.ts` (**35/35** tests passing)
-    3. `npm.cmd run build` (`vite build` — clean bundle)
+    2. `npx.cmd tsx --test src/engine/engine.test.ts` (**116+ tests passing**, 0 failed/skipped)
+    3. `npm.cmd run build` (`vite build` — clean bundle, 0 chunk warnings > 900 kB)
 
 ---
 
-## 1. Non-Negotiable Rules & Safety Guardrails
+## 1. Core Product Identity Law & Non-Negotiable Guardrails
 
-1. **Git & Branch Discipline:**
+1. **`AI.RI` (`アイリ`) Is the Real Product — Sole Central Identity:**
+   - **Canonical Spelling & Meaning:** Always write **`AI.RI`** or **`アイリ`** (never `Ai.ri` or `AI.ri`). **`AI.RI`** = *Artificial Intelligence · Recall · Index* / **愛理 (`アイリ`)**: **`愛` (`AI`)** warmth earned behind **`理` (`RI`)** logic and clarity.
+   - AI.RI is self-aware inside Kurogane's interface and serves as Kurogane's sole central companion, teacher, VoiSona 雨衣 (Ui) voice, conversational/reading interlocutor, and **Resident Intelligence Analyst (`主任解析官アイリ`)** across every active learning studio.
+2. **Permanent Retirement of Prototype Characters & Deprecation of Legacy Mode 2:**
+   - **`Kuroha`, `Hina`, and `Shiori` were early prototype characters. They are permanently retired.** NEVER build new worlds, episodes, dialogues, voice packs, commissions, progression gates, or UI promotions around them.
+   - **Legacy Mode 2 & Mode 2.5 (`Mode2Workspace`, `Mode25IntegratedPanel`, Mode 2 Type-Bar) are officially deprecated.** Do NOT expand, promote, or carry them forward as active experiences, and NEVER let deprecated Mode 2 metrics (`mode2FsrsStabilityDays`, `mode2_story` events, `mode2WordMemory`) inflate active proficiency estimates, Observatory readiness, Daily Commissions, or Mode 3 Kiwami prerequisites.
+   - **Lossless Historical Compatibility Only:** Preserve existing `mode2WordMemory`, `mode2*` save fields, historical Mode 2-earned Heritage/Aura records, and protected `1101` classic vault skins (`OgProfile1Hub.tsx`, `Profile2BlackShader1Hub.tsx`) intact so veteran saves never lose history or break across migrations and `.kurogane-profile.json` archives.
+3. **Strict Separation of Distinct Initiatives (Sharing Phase 0's Ledger Foundation):**
+   - **Active Core Literacy Studios:** Mode 1 Kanji/Hiragana Forge (`Golden Active Recall Forge` + `Iron Crucible`), Mode 4 Fude Calligraphy Dojo (`KanjiVG` + Blind Kanken + Pronunciation Bar), Mode 3 Kiwami Mastery Trial, and **Field Archive (`言葉の採集`)**.
+   - **Initiative I — Broader Japanese Curriculum Expansion (`Living Japanese` · 生きた日本語):** Standalone AI.RI-led N5→N3+ communicative Can-do skill graph, magnetic `KumiWordBuilder`, Grammar & Sentence Studio, sense-level vocabulary, AI.RI listening, and short-form `i+1` Immersion.
+   - **Initiative II — `New Sekai` (`KUROGANE-NEW-SEKAI`):** Separate AI.RI-led upper-intermediate / N2–N1 & fluency studio (long-form multi-paragraph reading + Field Archive `i+1` article importer, ~200–300 N2/N1 grammar & nuance contrasts, real-world collocations/synonym drills, unscripted multi-turn/paragraph output, and timed stamina/error autopsies). Zero prototype heroines.
+   - **Initiative III — Lifelong Progression, Daily/Weekly Rituals & Unified Intelligence Observatory:** Phase 0 ACID Lifelong Profile & Ledger + Stage 3 adaptive `3-of-4` Daily Commissions (`04:00 AM` configurable rollover, Rest Seals, 4-day Weekly Synthesis), Living Journey Calendar, Unified 8-Studio (54-visualization) Intelligence Observatory with AI.RI Resident Intelligence Analyst, and Seven-Facet Mastery Portfolio & Capability Waymarks (pure retirement of visible XP/LV + frozen Heritage Crests).
+4. **Git, Secrets & Quota Discipline:**
    - **If working in `kurogane-codex`:** Stay strictly on branch **`codex-exp`**. NEVER checkout `main`, merge into `main`, or push to `main`.
    - **Never push to GitHub unless explicitly asked** by the user. Never force-push.
-   - **Never read, print, log, or commit `.env`** (contains private `GEMINI_API_KEY`).
-   - Do not commit untracked `package-lock.json` unless `package.json` dependencies intentionally changed.
-2. **Zero Gemini Quota Waste During Automated QA:**
-   - During browser or automated verification, NEVER click **Upgraded Gemini Hint** (`airi-shop-deep_gemini`) or call `/api/airi/respond` / `/api/airi/ask` unless the user explicitly requests a live Gemini test.
-3. **Node 26 Express `server.ts` Critical Rule:**
-   - On Node 26 + Express `express.json()`, **`req.on('close')` fires immediately once the POST body finishes parsing**, aborting any handler at `0 ms`. ALWAYS bind client-disconnect abort listeners to **`res.on('close')`** (and remove them with `res.off('close', ...)` in `finally`), NEVER `req.on('close')`.
-4. **Terminology & Visual Discipline:**
-   - Refer to Kuroha, Hina, and Shiori in **UI copy** as **Bishoujo** (or companions), **never "Heroine"** (internal code identifiers can stay as-is).
-   - Keep **Specialized Situational Rescue** free of girl icons, chibi banter, and overlays over 16:9 scene artwork.
-   - Keep **`Profile 1 (Classic OG)`** and **`Profile 2 Black Shader #1 (Classic)`** (`profile2_bs1`) untouched in the `Dev Only` vault (`1101`). Default skin is `Profile 2 (Noir · Default)` (`profile2`).
-   - Mode 2 / Starter World scene art lives on **Cloudflare R2** — do not commit large image packs into git.
+   - **Never read, print, log, or commit `.env`** (contains private `GEMINI_API_KEY` and local VoiSona credentials).
+   - During automated/browser QA, **NEVER** trigger live Gemini calls (`/api/airi/respond`, `/api/airi/ask`, `/api/living/evaluate`, `/api/field-archive/enrich`, `/api/observatory/analyze`) unless the user explicitly requests a live API test.
+5. **Node 26 Express `server.ts` & Node ESM Test Rules:**
+   - On Node 26 + Express `express.json()`, **`req.on('close')` fires immediately once the POST body finishes parsing**, aborting any handler at `0 ms`. ALWAYS bind client-disconnect abort listeners to **`res.on('close')`** (and detach with `res.off('close', ...)` in `finally`), NEVER `req.on('close')`.
+   - **Never import `.css` files inside `src/engine/*` or `src/types/*`** so `npx.cmd tsx --test src/engine/engine.test.ts` stays 100% clean under Node ESM.
+6. **Visual, Theme & Component Discipline:**
+   - **Pitch-Black Obsidian Dark Mode (`#050506`) Priority:** Default skin is `Profile 2 (Noir · Default)` (`profile2`) with true pitch-black surfaces (avoid blue-slate tints) and modern UI primitives (`SpotlightGlowCard`, `GlassFolderCard`, `PeakMasteryChart`, `ProgressiveFluxBar`).
+   - **Default Slider UI Rule (`FluxVolumeSlider` / `loading_bar.txt`):** For ALL sliders across Kurogane (settings, editors, volume mixers, time-capsule scrubbers, dev toolkits, sandboxes, and any future UI), ALWAYS use **`FluxVolumeSlider`** (`src/components/ui/FluxVolumeSlider.tsx`, styled in `src/components/ui/livingUiPrimitives.css`). NEVER introduce raw `<input type="range">` controls.
+   - Keep **`Profile 1 (Classic OG)`** and **`Profile 2 Black Shader #1 (Classic)`** (`profile2_bs1`) untouched inside the `Dev Only` vault (`1101`).
 
 ---
 
-## 2. Project Ai.ri (`白神 アイリ`) — Personality, Hint Economy & Gemini Architecture
+## 2. Project AI.RI (`白神 アイリ`) — Persona, Voice & Grounded Intelligence
 
-- **Core Persona Contract (Strictly Enforced in Prompts, Offline Engine & Validators):**
-  - Synthesized kuudere core drawn from **Tobiichi Origami**, **Tsukiko Tsutsukakushi**, **Kanade Tachibana**, **Rei Ayanami**, and **Mashiro Shiina**: compressed sincerity, zero performative fluff, observant, deadpan, and **talkative with real substance** (not a robotic 3-word template).
-  - **ZERO em-dashes (`—`) anywhere in Ai.ri's speech** (enforced by `src/engine/airi/airiVoiceValidator.ts`).
-  - **NO cheerleader filler** (*"Great job!"*, *"You've got this!"*, *"Take your time."*, exclamation spam) and **NO upfront smiling** — smiling chibis/lines are gated to rare earned moments only.
-  - **100% Ground-Truth Accuracy:** Every hint, wrong-answer explanation, and skip reveal must tie strictly to the active board's verified kanji meanings/readings (`buildAiriGroundTruthContext` in `src/engine/airiFormula.ts`), distinguishing near-synonyms (`内`: *within/inside*) from genuinely distinct meanings.
+- **Core Persona Contract (Enforced in Prompts, Offline Engine & `airiVoiceValidator.ts`):**
+  - Synthesized kuudere core drawn from **Tobiichi Origami**, **Tsukiko Tsutsukakushi**, **Kanade Tachibana**, **Rei Ayanami**, and **Mashiro Shiina**: compressed sincerity, observant, deadpan, substantive (never robotic 3-word filler).
+  - **ZERO em-dashes (`—`) anywhere in AI.RI's speech** (strictly validated).
+  - **NO cheerleader fluff** (*"Great job!"*, *"You've got this!"*, exclamation spam) and **NO upfront smiling**—smiling expressions and warm lines are gated strictly to earned breakthroughs.
+  - **100% Ground-Truth Accuracy:** Every coaching note, hint, and Observatory analytical briefing must cite verified board/ledger evidence (`buildAiriGroundTruthContext` / `AnalystFocusPacket`). Never claim JLPT certification or fabricate unrecorded statistics.
 - **Visual Assets (`src/engine/airiFormula.ts`, `src/components/ui/AiriCompanion.tsx`):**
-  - **7 outfits × 19 expressions** (`AIRI_OUTFIT_ORDER`, `AIRI_MOOD_ORDER`), with live mood-matched speaking animations (`airi-anim-speaking-*`) and interactive clickable Japanese kanji/word chips (`renderWithBoostedKanji`).
-  - Masked cloze fragments (`「あん + [ ? ]」`) and partial onsets (`「し…」`) render as plain inline pills without speaker buttons so only complete pronounceable words are tap-to-speak.
-- **Offline-First + Optional Deep Gemini Cascade (`server.ts`, `src/engine/airi/airiModelMeta.ts`, `airiModelRouter.ts`):**
-  - All instant turn reactions, choice feedback, and standard shop hints run **0 ms offline** by default.
-  - **✦ Upgraded Deep Gemini Hint (`6 ◆`)** and **Post-Card Ask-Ai.ri (`AiriPostCardAsk.tsx`)** call `/api/airi/respond` and `/api/airi/ask` with per-model quota/503 circuit-breaker cooldowns (`AiriModelCooldownRouter`) cascading:
-    `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` (`MEDIUM` thinking where supported, `4096` `maxOutputTokens` so thinking never truncates JSON).
-- **Lumen (`◆`) Push-Your-Luck Economy & Escalating Non-Duplicate Hints (`src/engine/airi/airiTacticalEconomy.ts`, `src/engine/kanjiFacetTracker.ts`, `Mode1Arena.tsx`):**
-  - Adaptive starting Lumen pool calibrated to stage, round count, difficulty, choice density, and unseen/weak ratios; hintless Momentum streaks, **3rd-hint auto-clear (2 decoys)** bonus, **Study First & Re-Queue (+4 ◆)**, **Trace-to-Recharge (+4/+5 ◆)**, and **Iron Crucible Survival (5 ♥ · ×1.45 XP · 6 Crucible Badges)**.
-  - All offline shop buttons (**Sense Map / Meaning Hook**, **Scene Clue / Word Bridge**, **Word Link / Sound Shape**) track `focusTarget` and escalate cleanly across Passes 0 → 1 → 2 (`buildMaskedCompoundClue`, `buildPhoneticShapeClue`, `buildBroadHiraganaHook`) with a **universal duplicate guard + automatic Lumen refund** if a button has exhausted every distinct angle.
+  - **7 outfits × 19 expressions** (`AIRI_OUTFIT_ORDER`, `AIRI_MOOD_ORDER`), live mood-matched speaking animations, and clickable Japanese kanji/word chips (`renderWithBoostedKanji`).
+- **Offline-First + Optional Deep Gemini Cascade (`server.ts`, `airiModelRouter.ts`):**
+  - All gameplay reactions, standard hints, Living guidance, and Observatory analytics run **0 ms offline** by default.
+  - Optional user-triggered Gemini endpoints use circuit-breaker model cascading (`AiriModelCooldownRouter`) with `MEDIUM` thinking where supported and `4096` `maxOutputTokens`.
 
 ---
 
-## 3. Dual VOICEVOX + Neural Seiyuu Japanese TTS (`airiVoiceDirector.ts`, `jpTtsServer.ts`, `japaneseSpeech.ts`)
+## 3. Japanese TTS Stack — Local VoiSona Talk `雨衣 (Ui)` Primary + Fallbacks
 
-- **Playback Cascade (0 Gemini quota):**
-  1. Local **VOICEVOX** (`127.0.0.1:50021`) or **AivisSpeech** (`10101`) — automatic **same-character style switching** across 4 emotions (e.g., `ナースロボ＿タイプＴ`: `normal`→`ノーマル`, `happy`→`楽々`, `alert`→`恐怖`, `whisper`→`内緒話`).
-  2. Server free Neural Seiyuu (`POST /api/tts/ja` via `ja-JP-NanamiNeural` with disk + client `AudioBuffer` cache and Web Audio formant + airy high-shelf sculpting for `Yuki Soft · 歌愛風`).
-  3. Browser Web Speech API fallback (for GitHub Pages static deployment).
+- **Playback Cascade (0 Gemini quota, global `0%–200%` volume mixer via `FluxVolumeSlider`):**
+  1. **Local VoiSona Talk REST (`雨衣 / Ui`)** — lossless raw `.wav` with local disk cache (`.kurogane-tts-cache/voisona-ui/`) and 9 mood presets (`dictionary_crisp`, `default_deadpan`, `calm_correct`, `rare_praise`, `deadpan_tease`, `calm_miss`, `crucible_alert`, `gentle_care`, `late_night_whisper`) in `src/engine/voisonaPresets.ts`. Every line uses natural Japanese punctuation (`、`, `。`, `？`, `！`, sanitized of `<`, `>`, `&`).
+  2. Local **VOICEVOX** (`127.0.0.1:50021`) or **AivisSpeech** (`10101`) with same-character style switching.
+  3. Server free Neural TTS (`POST /api/tts/ja`) and browser Web Speech API fallback (for GitHub Pages static deployment).
 - **Strict Voice Direction Rules (`src/engine/airiVoiceDirector.ts`):**
-  - **Default mood is ALWAYS `normal` (`ノーマル`)** for hints, explanations, and normal misses — **NEVER default to ASMR `whisper` (`内緒話`)** (reserved strictly for `midnight_coffee`, `solemn_vow`, `shared_memory`, and late-night session completions).
-  - **Real Japanese Choice Callouts:** Clicking any English or Hiragana choice resolves its authentic Japanese reading (`五`/`"five"` → `ご`, `先`/`"ahead"` → `さき`, wrong `"sea"` → `海` → `うみ`) via `resolveSpokenJapaneseForChoice` — never awkward English katakana.
-  - **Wired Gameplay Voice Hooks:** Opening line, right/partial/wrong choice callouts, **3×/5×/8+ streaks & comebacks**, shop hint quips, Golden Active Recall Forge entries, Give Up reveals, Study First, Trace completion, 14s hesitation nudge, notable card opens (final card / leech / shared-cast), 19-pose preview drawer, and **End-of-Round Debrief (`RoundSummary.tsx`)** with clickable replay.
-  - **Live Header Tag:** Both `AiriCompanion.tsx` (`airi-active-voice-tag`) and `RoundSummary.tsx` (`summary-airi-voice-tag`) display the persistent mood-colored VOICEVOX voice+style pill (`🔊 猫使ビィ (ノーマル)` / `🔊 ナースロボ＿タイプＴ (楽々)`).
+  - Default mood is ALWAYS `default_deadpan` / `normal`—NEVER default to whisper (`late_night_whisper` / `内緒話` is strictly reserved for late-night sessions, `solemn_vow`, and `shared_memory`).
+  - `resolveVoiSonaSpeakableText` guarantees 100% speakable kana/compound coverage across all 2,227 Jōyō + Frontier kanji.
 
 ---
 
-## 4. Kanji Catalog, Living Lexicon & All Game Modes
+## 4. Lifelong Persistence, Learning Science & Active Studios
 
-- **Complete Official Jōyō Catalog (`src/data/kanjiCatalog.ts`, `joyoCompleteRaw.ts`, `joyoStagePlacement.ts`):**
-  - **2,136 Official Jōyō kanji** distributed evenly across **6 balanced Stages (356 kanji each, 4 Acts × 89)** + **91 ★ Frontier** bonus kanji = **2,227 total kanji**.
-- **Living Modern Japanese Lexicon (`src/data/lexiconIndex.ts`, `lexiconModernLiving.ts`):**
-  - **13,562 verified Japanese words** (`10,525` daily · `1,440` shinto · `1,597` anime), cross-indexed by kanji and stage.
-  - `lexiconModernLiving.ts` prioritizes living contemporary Japanese (everyday travel/life, X/LINE, Niconico/VTuber/anime/gaming fandom, JP news/economy/work) right behind Heroine Path words, with archaic/obscure JMdict junk purged and regression-tested.
-- **Learning Modes:**
-  - **Mode 1 (`Mode1Arena.tsx`, `mode1SmartEngine.ts`, `kanjiFacetTracker.ts`):** Strict single-choice-at-a-time flow across **English Meanings**, **Hiragana Readings & Words**, and **Dual Immersion Mix** (tracks single-version blindspots where a learner knows English but not readings or vice-versa), plus **Recommended Setup Preset**, **Golden Active Recall Forge (`GoldenTypingBar.tsx`)**, and **Iron Crucible Survival**.
-  - **Mode 2.0 & 2.5 (`Mode2Workspace.tsx`, `Mode25IntegratedPanel.tsx`):** Bounded customizable sessions across Kuroha (600 words), Shiori (500), and Hina (400) = 1,500 curated words & 195 scenes, with Type-Bar Promotion Trials and 152 Bishoujo hints.
-  - **Mode 3 · Kiwami Mastery Trial (`Mode3Arena.tsx`):** High-stakes mastery verification.
-  - **Mode 4 · Fude Calligraphy Dojo (`FudeDojoArena.tsx`, `fudeDojoEngine.ts`, `kanjiStrokeEngine.ts`, `StrokePracticePad.tsx`, `FudePronunciationBar.tsx`):** Real **KanjiVG** stroke verification, progressive practice drill scaffolding with persistent `localStorage` Guide toggle (`Guide Off` remembered), standalone **Pronunciation Typing Bar**, and **Blind Kanken Exam** (meaning/hiragana-only writing that awakens Rank III Sumi calligraphy auras only upon true blind graduation).
-  - **Specialized Situational Rescue (`SpecializedLessonArena.tsx`):** Real Mode 2 situational sentences for failing kanji (no mnemonics, no girls/mascots, uncovered 16:9 scene art).
-- **Viterbi HMM × Aura 2.0 (`viterbiCognitiveEngine.ts`, `aura2Engine.ts`, `auraEssencePrototype.ts`, `AuraEvolutionCard.tsx`):**
-  - Live production cognitive state & 5-rank physical-material/holographic aura evolution across all modes, Kanji Codex, Showcase, and Telemetry Command Center, paired with the 50-sound *MiSide × Frutiger Aero* Web Audio synth (`soundEngine.ts`).
+- **Phase 0 Authoritative ACID Persistence (`lifelongIdb.ts`, `learningLedger.ts`, `profileArchive.ts`, `profileMerge.ts`):**
+  - Single-transaction multi-store IndexedDB (`kurogane_lifelong_v1`) serialized via Web Locks (`navigator.locks`) + command-based `commitSaveMutation` (eliminating multi-tab races and duplicate `deviceSeq`s).
+  - **Zero-Drop Raw Event Retention:** Segmented `localStorage` WAL fallback (`kurogane_wal_chunk_*`) when IDB is unavailable, plus `PROTECTED_VOLATILE_HALT` zero-drop RAM buffer and 1-click RAM-to-Blob `.kurogane-profile.json` export.
+  - **27-Key Portable Profile Archive (`kurogane.lifelong.profile.v1`):** `SHA-256 + FNV-1a32` checksums, immutable `profileId`, per-install `deviceId`, gap-aware `SyncVectorRange`, HLC clock, configurable `04:00 AM` Dawn rollover, Common-Anchor Total-Order Multi-Device Merge (verified bit-identical across all 6 permutations of 3 devices), dual-slot shadow backups, and 14-slot recovery ring.
+- **Hardened Learning Engines (`fsrs45.ts`, `retrieval.ts`, `viterbiCognitiveEngine.ts`, `observatoryQueries.ts`):**
+  - Exact FSRS-4.0 hyperbolic power-law curve $R(t, S) = (1 + t/(9S))^{-1}$ distinguishing $S_{90} = S$, $t_{r^\star} = 9S(1/r^\star - 1)$, and $t_{50} = 9S$.
+  - Mandatory `boundedStability` ($\Delta S \le \Delta t$ for $\Delta t \ge 0.75\text{d}$; zero multi-day cramming gain for $\Delta t < 0.75\text{d}$) across all active modes, with multi-year `1825d` ceiling earned strictly via observed $\sum \Delta t > 365\text{d} \land \max \Delta t \ge 90\text{d}$.
+  - Modality-exact combinatorial guessing floors ($1/2, 1/3, 1/K, 1/\binom{K}{m}$), `E0/E1` zero-promotion clamp, strict per-facet clock isolation, and empirical Brier/BSS/ECE forecast hypothesis validation (`unvalidated_prior` until $n \ge 30 \land \text{BSS} > 0$).
+  - **Deprecated-Mode Exclusion Rule:** Legacy Mode 2 (`mode2_story`, `mode2FsrsStabilityDays`, `mode2WordMemory`) is preserved losslessly in archives/saves and excluded from active proficiency estimates, cohorts, forecasts, and radar readiness unless independently verified by an active skill test.
+- **Active Content & Studios:**
+  - **2,227 Kanji** (2,136 Official Jōyō across 6 Stages × 356 + 91 ★ Frontier) and **14,208 Living Modern Japanese lexicon pairs**.
+  - **Active Arenas:** Mode 1 Kanji/Hiragana Forge (`Golden Forge` + `Iron Crucible`), Mode 4 Fude Calligraphy Dojo (`KanjiVG` + Blind Kanken + Pronunciation Bar), Mode 3 Kiwami Mastery Trial (decoupled from Legacy Mode 2), **Field Archive (`言葉の採集`)**, **Living Japanese Studio** (60 Can-do routes, 12-class Magnetic `KumiWordBuilder`, Grammar & Sentence Studio, 60 `i+1` Immersion feeds, Kanji Index), and the **Unified Intelligence Observatory & Daily/Weekly Rituals**.
 
 ---
 
@@ -97,13 +99,11 @@ description: Kurogane Kanji project architecture, Project Ai.ri personality & vo
 
 | Area | Primary Files |
 | :--- | :--- |
-| Server, Gemini Bridge & TTS API | `server.ts`, `src/server/jpTtsServer.ts`, `src/server/r2Client.ts` |
-| App Root, Audio, Theme & Save | `src/App.tsx`, `src/index.css`, `src/engine/storage.ts`, `soundEngine.ts`, `colorMode.ts` |
-| Project Ai.ri Brain & UI | `src/engine/airiFormula.ts`, `src/engine/airi/airiModelMeta.ts`, `airiModelRouter.ts`, `airiTacticalEconomy.ts`, `airiVoiceValidator.ts`, `src/components/ui/AiriCompanion.tsx`, `AiriPostCardAsk.tsx` |
-| VOICEVOX & Neural TTS | `src/engine/airiVoiceDirector.ts`, `src/engine/jpVoiceCatalog.ts`, `src/utils/japaneseSpeech.ts`, `src/components/ui/VoiceCastToggle.tsx` |
-| Kanji Catalog & Living Lexicon | `src/data/kanjiCatalog.ts`, `joyoCompleteRaw.ts`, `joyoStagePlacement.ts`, `lexiconIndex.ts`, `lexiconModernLiving.ts`, `lexiconJoyoExpansion.ts` |
-| Mode 1 & Hiragana Facets | `src/components/Mode1Arena.tsx`, `RoundSummary.tsx`, `src/engine/mode1SmartEngine.ts`, `kanjiFacetTracker.ts` |
-| Mode 4 Fude Dojo & KanjiVG | `src/components/FudeDojoArena.tsx`, `StrokePracticePad.tsx`, `FudePronunciationBar.tsx`, `src/engine/fudeDojoEngine.ts`, `kanjiStrokeEngine.ts`, `fudePronunciationDrill.ts` |
-| Mode 2 / 2.5 / Rescue / Mode 3 | `src/components/Mode2Workspace.tsx`, `Mode25IntegratedPanel.tsx`, `SpecializedLessonArena.tsx`, `Mode3Arena.tsx`, `src/engine/mode2SmartEngine.ts` |
-| Viterbi × Aura 2.0 & Skins | `src/engine/viterbiCognitiveEngine.ts`, `aura2Engine.ts`, `auraEssencePrototype.ts`, `src/components/ui/AuraEvolutionCard.tsx`, `src/components/skins/OgProfile2Hub.tsx` |
-| Regression Test Suite (35 tests) | `src/engine/engine.test.ts` |
+| Server, Gemini Bridge & TTS API | `server.ts`, `src/server/jpTtsServer.ts`, `src/engine/voisonaPresets.ts` |
+| Lifelong ACID Persistence & Merge | `src/types/lifelongProfile.ts`, `src/engine/hlcClock.ts`, `skillUriRegistry.ts`, `lifelongIdb.ts`, `learningLedger.ts`, `profileArchive.ts`, `profileMerge.ts`, `src/components/ui/ProfileVaultModal.tsx` |
+| Observatory, Rituals & Portfolio | `src/engine/observatoryQueries.ts`, `src/engine/ritualEngine.ts`, `src/engine/portfolioEngine.ts`, `src/engine/airiAnalystEngine.ts`, `src/components/ObservatoryStudio.tsx` |
+| Project AI.RI Brain & Voice | `src/engine/airiFormula.ts`, `airiVoiceDirector.ts`, `livingAiriDirector.ts`, `src/engine/airi/airiVoiceValidator.ts`, `src/components/ui/AiriCompanion.tsx` |
+| Living Japanese & Field Archive | `src/components/LivingJapanese.tsx`, `KumiWordBuilder.tsx`, `LivingGrammarStudio.tsx`, `LivingImmersionFeed.tsx`, `FieldArchiveStudio.tsx`, `src/engine/livingJapanese.ts`, `fieldArchiveEngine.ts`, `kumiClassifier.ts` |
+| Mode 1, Mode 4 Fude & Mode 3 Kiwami | `src/components/Mode1Arena.tsx`, `FudeDojoArena.tsx`, `Mode3Arena.tsx`, `src/engine/mode1SmartEngine.ts`, `fudeDojoEngine.ts`, `kanjiStrokeEngine.ts`, `scoring.ts` |
+| Cognitive Engines & Aura 2.0 | `src/engine/fsrs45.ts`, `retrieval.ts`, `viterbiCognitiveEngine.ts`, `aura2Engine.ts`, `src/components/ui/FluxVolumeSlider.tsx`, `SpotlightGlowCard.tsx` |
+| Regression Test Suite (`116+` tests) | `src/engine/engine.test.ts` |

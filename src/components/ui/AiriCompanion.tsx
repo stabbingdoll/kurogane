@@ -141,7 +141,7 @@ export function renderWithBoostedKanji(text: string): ReactNode {
         data-speak-text={speakTarget}
         data-sfx="custom"
         lang="ja"
-        title={`Click to hear Ui pronounce 「${inner}」${inlineReading ? ` (${inlineReading})` : ''}`}
+        title={`Click to hear AI.RI pronounce 「${inner}」${inlineReading ? ` (${inlineReading})` : ''}`}
         onClick={(e) => {
           e.stopPropagation();
           speakAiriVoice(speakTarget, {
@@ -1467,7 +1467,6 @@ export function AiriCompanion({
                     lang="ja"
                   >
                     <span>{speech.jpLead}</span>
-                    <Volume2 className="w-3 h-3 opacity-60 group-hover:opacity-100 shrink-0 transition-opacity" />
                   </button>
                   <button
                     type="button"
@@ -1501,7 +1500,7 @@ export function AiriCompanion({
 
                 {isRailLayout && (
                   <p className={`text-[11px] leading-snug ${isLight ? 'text-slate-500' : 'text-[#8492aa]'}`}>
-                    Tap AI.RI or any Japanese chip below to hear Ui pronounce it.
+                    Tap AI.RI or any Japanese chip below to hear AI.RI pronounce it.
                   </p>
                 )}
 

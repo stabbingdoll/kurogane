@@ -1,6 +1,6 @@
 /**
- * AI.RI Shirokami — Guided Scenario Director & Voiced Roleplay Briefing Engine
- * for ALL 38 Living Japanese 2.0 Lessons.
+ * AI.RI Shirokami: Guided Scenario Director & Voiced Roleplay Briefing Engine
+ * for ALL 60 Living Japanese Lessons.
  *
  * Every lesson gets:
  * - A speakable Japanese scenario title + reading
@@ -8,7 +8,7 @@
  * - What AI.RI will roleplay with the learner
  * - Real-world Japan context (where this phrasing actually shows up most)
  * - AI.RI's personal deadpan kuudere signature thought
- * - A full voiced Japanese introduction script (`spokenIntroJp`) for VoiSona `Ui`,
+ * - A full voiced Japanese introduction script (`spokenIntroJp`) for AI.RI's VoiSona Talk voice,
  *   strictly sanitized to VoiSona Talk prosody rules (no stacked ー, no ！, clean 、/。 pauses).
  */
 
@@ -58,10 +58,154 @@ const CUSTOM_SCENARIOS: Record<string, CustomDossierSeed> = {
   wait: {
     jpTitle: '待ち合わせ場所を決める',
     jpTitleReading: 'まちあわせばしょをきめる',
-    roleplaySetup: 'We are coordinating where to stand and wait. Pick your waiting spot using 「で」(action stage) and confirm once you are already waiting there.',
+    roleplaySetup: 'We are coordinating where to stand and wait. Pick your waiting spot using 「で」(action-location particle) and confirm once you are already waiting there.',
     whereCommon: 'Everyday texting and quick phone calls before lunch, classes, or concerts when two people arrive five minutes apart.',
     signatureThought: 'People mix up 「に」 and 「で」 here constantly. Picture 「に」 as standing on a map pin, and 「で」 as the stage floor where you wait.',
     spokenRoleJp: 'どこで待つか相談する役をやるよ。「で」の使い分け、意識してみて。',
+  },
+  time: {
+    jpTitle: '到着時間を伝える',
+    jpTitleReading: 'とうちゃくじかんをつたえる',
+    roleplaySetup: 'We are meeting up across town. Pin your exact arrival time with clock time + 「に」 and your destination with place + 「に」 before the final verb.',
+    whereCommon: 'Quick train-platform messages letting friends or classmates know the exact minute you will reach the station or campus.',
+    signatureThought: 'Two 「に」 particles in one sentence look strange at first, yet each has its own clear job: one locks the clock time, the other pins the destination. Both phrases can swap order cleanly as long as each particle stays glued to its noun.',
+    spokenRoleJp: '待ち合わせの相手役をやるよ。着く時間と場所、「に」でしっかり留めて伝えてみて。',
+  },
+  invite: {
+    jpTitle: '気軽に予定に誘う',
+    jpTitleReading: 'きがるによていにさそう',
+    roleplaySetup: 'We are making weekend plans over chat. Invite me gently with negative-question 「会わない」 or propose a plan together with volitional 「会おう」.',
+    whereCommon: 'Casual LINE invites with friends, clubmates, and study partners when picking a day, time, and spot to hang out.',
+    signatureThought: 'Japanese friends soften an invitation by asking 「会わない」(won’t we meet?) before shifting to 「会おう」(let’s meet) once the plan takes shape. Time and action-location phrases can trade places freely before the closing verb.',
+    spokenRoleJp: '友達役で返事をするね。時間と場所を組み合わせて、気軽に誘ってみて。',
+  },
+  arrive: {
+    jpTitle: '着いたら連絡し合う',
+    jpTitleReading: 'ついたられんらくしあう',
+    roleplaySetup: 'We are heading to the same spot separately. Set the condition with 「着いたら」(when you arrive), then split cleanly between asking me (「連絡して」) and promising your own update (「連絡する」).',
+    whereCommon: 'Every station meetup, study session, or dinner hangout in Japan whenever two people travel on different lines.',
+    signatureThought: 'One syllable flips who acts: て-form 「連絡して」 hands the request to the other person, while dictionary 「連絡する」 is your own promise. Mix those two up and both of you wait in silence.',
+    spokenRoleJp: '別の路線で向かう友達役をやるよ。頼む形と約束する形、はっきり使い分けてみて。',
+  },
+  delay: {
+    jpTitle: '遅れる理由を素直に伝える',
+    jpTitleReading: 'おくれるりゆうをすなおにつたえる',
+    roleplaySetup: 'Your train stalled just before we meet. Open with a quick apology, state the minutes with a duration counter, and connect the cause cleanly using 「ので」.',
+    whereCommon: 'Morning commutes, part-time shifts, and casual meetups whenever rail congestion pushes your arrival back five or ten minutes.',
+    signatureThought: '「ので」 links cause to result calmly and objectively, unlike contrastive 「のに」(even though). Opening with the apology and exact delay immediately puts the waiting person at ease.',
+    spokenRoleJp: '駅で待っている友達役をやるね。遅れる時間と理由、落ち着いて伝えてみて。',
+  },
+  notice: {
+    jpTitle: '予定変更のお知らせを読む',
+    jpTitleReading: 'よていへんこうのおしらせをよむ',
+    roleplaySetup: 'A meetup notice just shifted exits and times. Track the origin with 「から」, the new target with 「に」, and confirm the updated plan smoothly.',
+    whereCommon: 'Group-chat updates, club boards, and schedule alerts whenever a venue moves from one exit or room to another.',
+    signatureThought: '「東口から西口に」 keeps direction unmistakable: starting-point particle 「から」 always anchors the old spot before target 「に」 pins the new one.',
+    spokenRoleJp: '予定変更の連絡をするね。変わった場所と時間、正確に確認して返してみて。',
+  },
+  courtesy: {
+    jpTitle: '丁寧な敬語に切り替える',
+    jpTitleReading: 'ていねいなけいごにきりかえる',
+    roleplaySetup: 'Instead of a close friend, I am a senior colleague or professor meeting you near the station. Upgrade casual promises into humble 「ご連絡します」 and polite invites with 「か」.',
+    whereCommon: 'Messaging mentors, university advisers, interviewers, and workplace teammates right before an in-person meeting.',
+    signatureThought: 'Adding the humble prefix 「ご」 to 「連絡します」 transforms a casual text into composed adult Japanese without changing the underlying clause structure.',
+    spokenRoleJp: '先輩や担当者の役をやるよ。友達向けから丁寧な表現へ、自然に切り替えてみて。',
+  },
+  negotiate: {
+    jpTitle: '角を立てずに別案を出す',
+    jpTitleReading: 'かどをたてずにべつあんをだす',
+    roleplaySetup: 'My first proposed day does not fit your schedule. Cushion the refusal with adjective + 「のですが」, then float a polite counter-offer using 「いかがでしょうか」.',
+    whereCommon: 'Scheduling interviews, client calls, tutoring sessions, and polite group plans where saying a flat "no" feels too sharp.',
+    signatureThought: '「難しいのですが」 lets you decline a slot gently without ever saying "impossible." Pairing it immediately with an alternative shows thoughtfulness and keeps the conversation moving.',
+    spokenRoleJp: '日程を調整する相手役をやるね。やわらかく断って、別の候補を提案してみて。',
+  },
+  share: {
+    jpTitle: 'デザートや味を分け合う',
+    jpTitleReading: 'でざーとやあじをわけあう',
+    roleplaySetup: 'We are looking at a pastry counter together. Suggest splitting in half with quantifier 「半分」, pick a flavor with 「にする」, or count treats cleanly with general counters.',
+    whereCommon: 'Bakeries, night-market stalls, cafés, and convenience-store snack runs with friends when two flavors look too good to choose one.',
+    signatureThought: 'Watch the grammar split: 「にする」 commits to a menu choice ("I will go with..."), while volitional verbs like 「分けよう」 and 「買おう」 invite your companion in.',
+    spokenRoleJp: 'スイーツを選ぶ友達役をやるよ。分け合う提案や味の決め方、自然に言ってみて。',
+  },
+  photos: {
+    jpTitle: '写真や投稿の前にひと声かける',
+    jpTitleReading: 'しゃしんやとうこうのまえにひとこえかける',
+    roleplaySetup: 'We found a great photo spot together. Ask permission smoothly with 「〜てもいい」, offer to send the shot, and respect privacy boundaries with 「〜ないで」.',
+    whereCommon: 'Cafés, sightseeing spots, club events, and group trips across Japan where asking before posting someone’s face online is standard etiquette.',
+    signatureThought: 'Permission 「撮ってもいい」 and gentle negative request 「載せないで」 cover almost every real-world photo etiquette moment in Japan.',
+    spokenRoleJp: '一緒に観光している友達役をやるね。写真を撮る前の確認やお願い、練習してみよう。',
+  },
+  rain: {
+    jpTitle: '急な雨にスマートに対応する',
+    jpTitleReading: 'きゅうなあめにすまーとにたいおうする',
+    roleplaySetup: 'A sudden downpour caught us outside the station. Ask to borrow an umbrella with 「借りてもいい」, suggest waiting out the rain at a spot with 「で」, and promise when you will return it.',
+    whereCommon: 'June rainy season (tsuyu) and sudden summer showers outside stations, campuses, and convenience stores across Japan.',
+    signatureThought: 'Notice how 「返す」(return) and 「借りる」(borrow) are directional twins, and action-location particle 「で」 pins where you shelter from the rain.',
+    spokenRoleJp: '急に雨が降ってきた場面だよ。傘を借りたり雨宿りを誘ったり、自然に話してみて。',
+  },
+  books: {
+    jpTitle: '本を借りて返却期限を伝える',
+    jpTitleReading: 'ほんをかりてへんきゃくきげんをつたえる',
+    roleplaySetup: 'I have a novel and dictionary you want to borrow. Ask politely with 「借りてもいい」 and lock in your exact return deadline using 「までに」.',
+    whereCommon: 'Borrowing notes, manga, textbooks, or library books from classmates, friends, and university study circles.',
+    signatureThought: 'Lock in this particle distinction early: 「まで」 marks a continuous stretch ("until"), whereas 「までに」 sets a strict one-shot deadline ("by Friday").',
+    spokenRoleJp: '本を貸す友達役をやるよ。借りたいお願いと返却の期限、「までに」で伝えてみて。',
+  },
+  pens: {
+    jpTitle: '必要な文房具や色を伝える',
+    jpTitleReading: 'ひつようなぶんぼうぐやいろをつたえる',
+    roleplaySetup: 'We are at a stationery shop before class. Place color い-adjectives right before the noun, and spotlight what you want or need with subject particle 「が」.',
+    whereCommon: 'Stationery stores (Loft, Itoya, Tokyu Hands), campus co-ops, and desk-sharing moments before exams or workshops.',
+    signatureThought: 'In Japanese, adjectives like 「欲しい」 and 「必要」 take subject particle 「が」, not object 「を」. Thinking of the item as "what is desirable to me" makes 「が」 click instantly.',
+    spokenRoleJp: '文房具屋の友達役をやるね。欲しい色や必要なもの、「が」を使って伝えてみて。',
+  },
+  charge: {
+    jpTitle: '電池切れと充電を相談する',
+    jpTitleReading: 'でんちぎれとじゅうでんをそうだんする',
+    roleplaySetup: 'Your phone battery is flashing red. Warn me it is about to die with 「切れそう」, ask to borrow a cable, and promise to return it once charging finishes with 「終わったら」.',
+    whereCommon: 'Long study sessions, train trips, cafés, and group outings whenever someone’s phone drops below 10%.',
+    signatureThought: 'Verb stem + 「そう」 captures something visibly about to happen right now (「切れそう」), while 「〜たら」 cleanly marks the moment an action wraps up.',
+    spokenRoleJp: '充電器を持っている友達役をやるよ。電池のピンチと借りるお願い、伝えてみてね。',
+  },
+  laundry: {
+    jpTitle: 'コインランドリーでやり取りする',
+    jpTitleReading: 'こいんらんどりーでやりとりする',
+    roleplaySetup: 'We are at a busy neighborhood laundromat. Check which machine is open using 「が」, specify the right-hand unit with noun-linking 「の」, and ask for a heads-up once it frees up.',
+    whereCommon: 'Coin laundromats, share-house laundry rooms, and hotel laundry corners across Japan.',
+    signatureThought: 'Compare 「洗濯機が空いてる」(subject 「が」 describes its state) with 「洗濯機を待ってる」(object 「を」 marks what you are waiting for). One particle shifts the entire viewpoint.',
+    spokenRoleJp: 'コインランドリーで一緒になった相手役をやるよ。空き状況とお願い、言ってみてね。',
+  },
+  tickets: {
+    jpTitle: '窓口で切符を買う',
+    jpTitleReading: 'まどぐちできっぷをかう',
+    roleplaySetup: 'I am behind the station ticket counter. Name your destination with endpoint particle 「まで」, add the flat-object counter (「一枚」 / 「二枚」), and close smoothly with 「お願いします」.',
+    whereCommon: 'JR Midori-no-Madoguchi ticket counters, express-bus desks, museum booths, and ferry terminals across Japan.',
+    signatureThought: 'Tickets, sheets, and passes all take the flat counter 「枚」(まい). Keep the counter right after the destination or item before closing with 「お願いします」.',
+    spokenRoleJp: '駅の切符窓口の係員役をやるよ。行き先と枚数、はっきり注文してみてね。',
+  },
+  transferTrain: {
+    jpTitle: '乗り換えと降車駅を伝える',
+    jpTitleReading: 'のりかえとこうしゃえきをつたえる',
+    roleplaySetup: 'We are navigating Tokyo’s rail web together. Mark the transfer station with action-location 「で」, pin the train you board with 「に」, and state where you get off cleanly.',
+    whereCommon: 'Daily commuting and travel across JR, Tokyo Metro, and private lines whenever transferring between local and express trains.',
+    signatureThought: 'Three verbs, two particles: you transfer or exit AT a station (「で」), and you board INTO a train line (「に」). Keep each particle glued to its noun and you can reorder place and train naturally.',
+    spokenRoleJp: '電車の案内役をやるね。乗り換える駅と乗る電車、「で」と「に」を意識してみて。',
+  },
+  lost: {
+    jpTitle: '忘れ物を窓口に届け出る',
+    jpTitleReading: 'わすれものをまどぐちにとどけでる',
+    roleplaySetup: 'I am the attendant at the station lost-and-found desk. Pin where you left the item with 「に」, mark the lost object with 「を」, and describe its color clearly.',
+    whereCommon: 'Station lost-and-found offices, cafés, and campus security desks whenever an umbrella, bag, or wallet stays behind on a seat.',
+    signatureThought: 'In 「電車に傘を忘れました」, 「に」 pins where the item remained behind and 「を」 marks the item itself. Both bunsetsu phrases can swap order smoothly before the final verb.',
+    spokenRoleJp: '駅の忘れ物窓口の駅員役をやるよ。どこに何を忘れたか、落ち着いて伝えてみて。',
+  },
+  pickup: {
+    jpTitle: '受け取りの日時と確認を伝える',
+    jpTitleReading: 'うけとりのにちじとかくにんをつたえる',
+    roleplaySetup: 'Your lost item or package is ready at the counter. Tell me when you will visit using humble 「伺います」(うかがいます) and confirm acceptable ID with 「でもいいですか」.',
+    whereCommon: 'Picking up lost property at a station desk, collecting parcels, or visiting an office reception counter.',
+    signatureThought: 'Humble 「伺います」 elevates your listener by lowering your own visit, while 「でもいいですか」 is a gentle, all-purpose way to check whether an option works.',
+    spokenRoleJp: '窓口の受付担当をやるね。受け取りに行く時間と確認、丁寧に伝えてみて。',
   },
   greet_name: {
     jpTitle: 'はじめての自己紹介',
@@ -74,9 +218,9 @@ const CUSTOM_SCENARIOS: Record<string, CustomDossierSeed> = {
   price_ask: {
     jpTitle: '値段を丁寧に聞く',
     jpTitleReading: 'ねだんをていねいにきく',
-    roleplaySetup: 'I will stand behind the shop counter. Point to items near you (「これ」) or near me (「それ」) and ask how much they cost.',
+    roleplaySetup: 'I will stand behind the shop counter. Point to items near you (「これ」) or near me (「それ」) using demonstrative pronouns and ask the price cleanly.',
     whereCommon: 'Local bakeries, street-market stalls, shrine souvenir shops, and cafés where handmade items do not always carry printed price tags.',
-    signatureThought: 'Distance matters in Japanese: 「これ」 stays in your reach, 「それ」 lives in mine. Mastering that split saves half your shopping hesitations.',
+    signatureThought: 'Distance drives demonstrative pronouns in Japanese: 「これ」 stays in your reach, 「それ」 lives in mine, and 「いくら」 is the interrogative sitting right before polite copula 「です」 + 「か」.',
     spokenRoleJp: 'お店の店員さん役をやるよ。「これ」と「それ」で値段を聞いてみて。',
   },
   menu_point: {
@@ -417,7 +561,7 @@ export function buildAiriScenarioBriefing(
   );
 
   const stepRoadmapLines = [
-    `1. Study the color-coded pattern slots and tap any word to hear Ui read it aloud.`,
+    `1. Study the color-coded pattern slots and tap any word to hear AI.RI read it aloud.`,
     `2. Complete the ${briefing.drills.length}-Round Sentence Forge until the Japanese word order feels automatic.`,
     `3. Listen to a spoken voice clip and catch the key detail.`,
     `4. Roleplay live responses with me; any natural Japanese phrasing is accepted.`,

@@ -1,6 +1,5 @@
 import { ArrowRight } from 'lucide-react';
 import type { PlayerSaveData } from '../types/kanji';
-import GlowingEffect from './ui/GlowingEffect';
 import './living.css';
 
 const TOTAL_LIVING_ROUTES = 60;
@@ -30,7 +29,6 @@ export function LivingLaunch({ save, open }: { save: PlayerSaveData; open: () =>
       data-testid="living-open"
       onClick={open}
     >
-      <GlowingEffect targetId="hub-living-launch" targetLabel="Main Menu · Living Japanese Studio" />
       <span className="lj-sign" lang="ja">
         話
       </span>

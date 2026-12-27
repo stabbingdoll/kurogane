@@ -464,6 +464,9 @@ export interface KanjiProgress {
   livingRoutesCompleted?: number;
   livingImmersionReads?: number;
   livingVocabIndependent?: number;
+  /** Phase 0 v2.2: Per-facet last exposure timestamp & forward-compatible unknown fields */
+  lastExposedByFacet?: Record<string, number>;
+  unknownExtensions?: Record<string, unknown>;
 }
 
 export type Mode2HintLockState = 'unlocked_free' | 'graduated_locked' | 'reenabled_after_miss';
@@ -664,6 +667,20 @@ export interface PlayerSaveData {
   /** Versioned independently of the existing portable save envelope. */
   career?: import('../engine/masteryCareer').Career;
   version: number;
+  /** Phase 0 v2.2: Oldest schema reader that can safely round-trip this save without loss */
+  minCompatibleReaderVersion?: number;
+  /** Phase 0 v2.2: Immutable lifelong profile identity, HLC, revision & syncVector */
+  profileMeta?: import('./lifelongProfile').ProfileMetaV1;
+  /** Phase 0 v2.2: Compact daily rollups, snapshots, exposure clocks & migration anchors */
+  ledger?: import('./lifelongProfile').LearningLedgerStateV1;
+  /** Stage 3: Daily/Weekly adaptive rituals, Rest Seals & Weekly Synthesis state */
+  rituals?: import('./lifelongProfile').RitualStateV1;
+  /** Stage 3: Capability Waymarks, verified AI.RI breakthrough memories & Heritage Crest display */
+  waymarks?: import('./lifelongProfile').WaymarkStateV1;
+  /** Stage 3: Unified Intelligence Observatory pinned metrics & axis preferences */
+  observatory?: import('./lifelongProfile').ObservatoryPrefsV1;
+  /** Phase 0 v2.2: Forward-compatible passthrough bag for future expansion fields (e.g. New Sekai) */
+  unknownExtensions?: Record<string, unknown>;
   progress: Record<string, KanjiProgress>;
   sessions: SessionRecord[];
   totalSessionsCompleted: number;

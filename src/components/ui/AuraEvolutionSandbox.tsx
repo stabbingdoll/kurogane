@@ -16,6 +16,7 @@ import {
   Volume2,
   Wand2,
 } from 'lucide-react';
+import { FluxVolumeSlider } from './FluxVolumeSlider';
 import { ALL_KANJI, getKanjiByChar } from '../../data/kanjiCatalog';
 import { evaluateKanjiAura2 } from '../../engine/aura2Engine';
 import {
@@ -1146,26 +1147,21 @@ export const AuraEvolutionSandbox: React.FC = () => {
                   },
                 ] as const
               ).map((s) => (
-                <label key={s.key} className="block space-y-1">
-                  <div className="flex items-center justify-between text-[11px] gap-2">
-                    <span className="truncate">{s.label}</span>
-                    <span
-                      className="font-mono tabular-nums shrink-0"
-                      style={{ color: domCols.primaryHex }}
-                    >
-                      {s.display}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
+                <div key={s.key} className="lui-scope">
+                  <FluxVolumeSlider
+                    label={s.label}
+                    value={s.value}
                     min={s.min}
                     max={s.max}
                     step={s.step}
-                    value={s.value}
-                    onChange={(e) => updateTuning({ [s.key]: Number(e.target.value) })}
-                    className="w-full accent-[#38bdf8] h-1.5 rounded-lg cursor-pointer"
+                    size="xs"
+                    showScale={false}
+                    showBoostBadge={false}
+                    fluxTo={domCols.primaryHex}
+                    formatValue={() => s.display}
+                    onChange={(next) => updateTuning({ [s.key]: next })}
                   />
-                </label>
+                </div>
               ))}
             </div>
           </div>

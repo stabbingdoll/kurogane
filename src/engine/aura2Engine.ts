@@ -720,9 +720,11 @@ export function evaluateKanjiAura2(params: {
     const sentences = p?.solvedSentenceIds?.length ?? 0;
     const livingRoutes = p?.livingRoutesCompleted ?? 0;
     const livingImmersion = p?.livingImmersionReads ?? 0;
-    const livingCleanTotal = Math.max(livingRoutes + livingImmersion, obsLivingClean);
+    const livingVocab = p?.livingVocabIndependent ?? 0;
+    const activeTypedWords = (p?.typedWordIds?.length ?? 0) + (p?.masteredHiraganaWords?.length ?? 0);
+    const livingCleanTotal = Math.max(livingRoutes + livingImmersion + livingVocab, obsLivingClean);
     const livingMisses = Math.max(0, obsLivingAttempts - obsLivingClean);
-    const livingCfi = livingRoutes * 1.35 + livingImmersion * 0.9;
+    const livingCfi = livingRoutes * 1.35 + livingImmersion * 0.9 + livingVocab * 1.4 + activeTypedWords * 0.85;
     const cfi = acquainted * 1.1 + masteredWords * 2.2 + m25Clean * 1.5 + sentences * 0.8 + livingCfi;
 
     // Unified contextual posterior blending Mode 2 Beta-Binomial with independent Living production
@@ -1062,9 +1064,19 @@ export function evaluateKanjiAura2(params: {
   // =========================================================================
   {
     const m1Pure = Math.max(p?.mode1FirstTryCorrect ?? 0, obsMode1Clean);
-    const m2Pure = Math.max(p?.mode2FirstTryCorrect ?? 0, obsMode2Clean + obsMode25Clean);
+    const activeCrossModalPure =
+      (p?.livingRoutesCompleted ?? 0) +
+      (p?.livingImmersionReads ?? 0) +
+      (p?.livingVocabIndependent ?? 0) +
+      (p?.writingBlindExamPasses ?? 0) +
+      (p?.forgePerfectEntries ?? 0);
+    const m2Pure = Math.max(
+      p?.mode2FirstTryCorrect ?? 0,
+      obsMode2Clean + obsMode25Clean,
+      activeCrossModalPure
+    );
     const noAid = Math.max(p?.noAidCleanCount ?? 0, obsNoAidClean);
-    const hintlessFirst = p?.mode2HintlessFirstSolves ?? 0;
+    const hintlessFirst = (p?.mode2HintlessFirstSolves ?? 0) + activeCrossModalPure;
     const registers = p?.mode2RegistersSolved?.length ?? 0;
     const bothModes = m1Pure >= 1 && m2Pure >= 1;
     const cmp = Math.min(m1Pure, m2Pure) * 2.2 + noAid * 0.75 + hintlessFirst * 1.3 + registers * 1.5;

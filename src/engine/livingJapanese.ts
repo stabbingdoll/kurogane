@@ -9,6 +9,10 @@ import { computeNextDailyStreak } from './masteryXp';
 import { getRankXpMultiplier } from './masteryRanks';
 import { boundedStability, recordClock, skillClock } from './retrieval';
 import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiveEngine';
+import { attachLedgerDrafts } from './learningLedger';
+import { computeEngagedActiveMs } from './hlcClock';
+import { grammarUri, immersionUri, kanjiUri, routeUri, wordUri } from './skillUriRegistry';
+import type { EpistemicTier, ResponseModality } from '../types/lifelongProfile';
 
 export const steps = ['build','listen','change','reply','transfer','return'] as const;
 export type Step = typeof steps[number];
@@ -432,20 +436,45 @@ export function recordGrammarPractice(
   }
 
   const { dailyStreak, activeDate } = computeNextDailyStreak(save.lastActiveDate, save.dailyStreak, now);
+  const nextSave: PlayerSaveData = {
+    ...save,
+    totalXp: save.totalXp + xpAwarded,
+    dailyStreak,
+    lastActiveDate: activeDate,
+    living: {
+      ...record,
+      ...(grammarWeaknesses ? { grammarWeaknesses } : {}),
+      grammar: prevGrammar,
+    },
+  };
+  const modality: ResponseModality = params.kind === 'quiz' ? 'mcq_k' : 'slot_sandbox';
+  const engaged = computeEngagedActiveMs({ rawElapsedMs: 6500, modality });
+  const targetUri = grammarUri(params.trapTag ?? cleanId);
+  attachLedgerDrafts(nextSave, {
+    sessionId: `grammar_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: 1,
+    ts: now,
+    arena: 'living_grammar',
+    contentRevision: 1,
+    modality,
+    tier: params.kind === 'quiz' ? 'E2_RECOGNITION' : 'E3_PRODUCTION',
+    outcome: cooledTrapLabel ? 'recovered' : 'clean',
+    wrongAttempts: 0,
+    aidsUsed: [],
+    primaryUri: targetUri,
+    facets: [{ facet: 'grammar', uri: targetUri }],
+    activeMs: engaged.activeMs,
+    elapsedMs: 6500,
+    timingProvenance: engaged.timingProvenance,
+    grammarDiagnostics: {
+      productionConstraint: params.kind === 'puzzle' ? 'shuffled_tiles' : undefined,
+    },
+  });
   return {
     xpAwarded,
     cooledTrapLabel,
-    save: {
-      ...save,
-      totalXp: save.totalXp + xpAwarded,
-      dailyStreak,
-      lastActiveDate: activeDate,
-      living: {
-        ...record,
-        ...(grammarWeaknesses ? { grammarWeaknesses } : {}),
-        grammar: prevGrammar,
-      },
-    },
+    save: nextSave,
   };
 }
 
@@ -733,6 +762,8 @@ export interface Submission {
   studied?: boolean;
   now: number;
   elapsedMs: number;
+  /** Phase 0 v2.2: Permits monotonic HLC clamping when negative cross-device clock skew <= 24h occurs */
+  allowClockSkewClamp?: boolean;
   /** Optional 2-Tier Smart Grader override (accepts valid creative Japanese & branch detection) */
   semanticOverride?: {
     verdict: 'match' | 'miss' | 'uncertain';
@@ -881,15 +912,27 @@ function syncLivingToExistingProgress(
     );
     const nextClocks = recordClock(prev, facet, opts.now, nextStability, opts.correct);
 
+    const responseModality: ResponseModality =
+      opts.activity === 'listen'
+        ? 'mcq_binary'
+        : opts.activity === 'immersion'
+          ? 'mcq_3'
+          : opts.activity === 'vocab'
+            ? 'typed_kana'
+            : 'kumi_tiles';
+    const choiceCount =
+      opts.activity === 'listen' ? 2 : opts.activity === 'immersion' ? 3 : 0;
+
     const obs: CognitiveObservation = {
       timestamp: opts.now,
       mode: 'living',
+      responseModality,
       correct: opts.correct,
       wrongAttempts: opts.correct ? 0 : 1,
       lost: false,
       usedHint: false,
       paceRatio,
-      choiceCount: 0,
+      choiceCount,
       stabilityDaysSnapshot: nextStability,
     };
 
@@ -932,11 +975,26 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
   verdict:ReturnType<typeof evaluateLine>['verdict'],choice?:0|1,current?:string,lastPractice=0,
   meta?:{ route?: Route; note?: string }):PlayerSaveData {
   const record=save.living??blank();
-  const {id,now}=sub;
+  const {id}=sub;
   const old=record.items[itemId];
+  // Architecture v2.2 §2.1: Negative cross-device clock skew within 24h clamps monotonically
+  // on multi-device synced profiles (or when allowClockSkewClamp is set), while still rejecting
+  // stale single-device duplicate replays!
+  let now = sub.now;
+  let clockSkewMs = 0;
+  const isMultiDeviceProfile = Object.keys(save.profileMeta?.syncVector ?? {}).length >= 2;
+  if (old && validTime(now) && now < old.lastSeen) {
+    const skew = old.lastSeen - now;
+    if ((sub.allowClockSkewClamp || isMultiDeviceProfile) && skew <= DAY_MS) {
+      clockSkewMs = skew;
+      now = old.lastSeen + 1;
+    } else {
+      return save;
+    }
+  }
   if(id!==record.serial+1 || !validCount(id) || !validTime(now) || !Number.isFinite(sub.elapsedMs) ||
       !Array.isArray(sub.aids) || sub.aids.some(a=>!aidTypes.includes(a)) ||
-      (!sub.studied && !sub.answer.trim()) || (old && now<old.lastSeen)) return save;
+      (!sub.studied && !sub.answer.trim())) return save;
   const pending = {...record.pending};
   const help = pending[itemId];
   const aids = [...new Set([...sub.aids, ...(help && now-help.at < interval ? help.aids : [])])];
@@ -1076,7 +1134,7 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
   }
 
   const {dailyStreak,activeDate} = computeNextDailyStreak(save.lastActiveDate,save.dailyStreak,now);
-  return { ...save, progress: nextProgress, totalXp: save.totalXp + xp,
+  const nextSave: PlayerSaveData = { ...save, progress: nextProgress, totalXp: save.totalXp + xp,
     ...(nextAiriMemory !== save.airiMemory ? { airiMemory: nextAiriMemory } : {}),
     ...(solved ? { dailyStreak, lastActiveDate: activeDate } : {}),
     living: { version: 1, serial: id, ...(current || record.current ? {current:current??record.current}:{}),
@@ -1087,4 +1145,97 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
       ...(record.grammar ? {grammar:record.grammar} : {}),
       items: { ...record.items, [itemId]: item },
       history: [...record.history,event].slice(-120) } };
+
+  // Emit full-fidelity LedgerEventDraft for Phase 0 transactional commit
+  const modality: ResponseModality =
+    sub.studied
+      ? 'passive_inspect'
+      : step === 'listen'
+        ? 'mcq_binary'
+        : step === 'immersion'
+          ? 'mcq_3'
+          : step === 'vocab'
+            ? 'typed_kana'
+            : 'kumi_tiles';
+  const tier: EpistemicTier =
+    outcome === 'studied'
+      ? 'E0_EXPOSURE'
+      : outcome === 'assisted'
+        ? 'E1_SCAFFOLDED'
+        : step === 'transfer' && outcome === 'independent'
+          ? 'E5_FAR_TRANSFER'
+          : step === 'return'
+            ? 'E4_DELAYED_RECALL'
+            : step === 'listen' || step === 'immersion'
+              ? 'E2_RECOGNITION'
+              : 'E3_PRODUCTION';
+  const ledgerOutcome =
+    outcome === 'studied'
+      ? 'exposed'
+      : outcome === 'independent'
+        ? 'clean'
+        : outcome === 'recovered'
+          ? 'recovered'
+          : outcome === 'assisted'
+            ? 'assisted'
+            : 'failed';
+  const primaryUri =
+    step === 'vocab'
+      ? wordUri(itemId)
+      : step === 'immersion'
+        ? immersionUri(itemId.replace(/\/immersion$/, ''))
+        : routeUri(meta?.route?.id ?? itemId.split('/')[0], step);
+  const engaged = computeEngagedActiveMs({
+    rawElapsedMs: event.elapsedMs,
+    modality,
+    clockSkewAdjusted: clockSkewMs > 0,
+  });
+  const routeKanji = meta?.route ? getRouteKanjiList(meta.route).map((ch) => kanjiUri(ch)) : [];
+  const elapsedDaysSinceLastTest =
+    old?.lastSeen && now >= old.lastSeen ? Number(((now - old.lastSeen) / DAY_MS).toFixed(4)) : undefined;
+
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `living_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: event.attemptCount,
+    ts: now,
+    arena: step === 'vocab' ? 'living_vocab' : step === 'immersion' ? 'living_immersion' : 'living_route',
+    contentRevision: Number(contentRevision) || 1,
+    modality,
+    ...(step === 'listen' ? { choiceSpace: { k: 2 } } : step === 'immersion' ? { choiceSpace: { k: 3 } } : {}),
+    tier,
+    outcome: ledgerOutcome,
+    wrongAttempts: ledgerOutcome === 'failed' ? 1 : 0,
+    aidsUsed: aids,
+    primaryUri,
+    skillUris: [primaryUri, ...(trap ? [grammarUri(trap.tag)] : []), ...routeKanji],
+    facets: [
+      {
+        facet:
+          step === 'transfer'
+            ? 'transfer'
+            : step === 'immersion' || step === 'listen'
+              ? 'comprehension'
+              : step === 'vocab'
+                ? 'vocabulary'
+                : step === 'return'
+                  ? 'retention'
+                  : 'grammar',
+        uri: primaryUri,
+        elapsedDaysSinceLastTest,
+      },
+      ...(trap ? [{ facet: 'grammar' as const, uri: grammarUri(trap.tag) }] : []),
+    ],
+    activeMs: engaged.activeMs,
+    elapsedMs: event.elapsedMs,
+    timingProvenance: engaged.timingProvenance,
+    ...(clockSkewMs > 0 ? { clockSkewMs } : {}),
+    ...(trap ? { errorDiagnostics: { trapTag: trap.tag, confusionKind: 'particle_role' } } : {}),
+    grammarDiagnostics:
+      step !== 'immersion' && step !== 'vocab'
+        ? {
+            productionConstraint: step === 'build' ? 'walkthrough' : 'shuffled_tiles',
+          }
+        : undefined,
+  });
 }

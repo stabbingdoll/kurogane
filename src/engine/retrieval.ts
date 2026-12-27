@@ -1,13 +1,30 @@
 import type { KanjiProgress } from '../types/kanji';
+import { getEarnedMaxStabilityDays } from './fsrs45';
 
 export type Facet = keyof NonNullable<KanjiProgress['retrievalV1']>;
 const DAY = 86_400_000;
 
-// Conservative guardrail on the old growth curve, not a fitted scheduler.
-// Successful recall cannot add more stability than the interval just observed.
-export function boundedStability(previous: number, proposed: number, days: number, clean: boolean) {
+/**
+ * Core anti-inflation guardrail (Architecture v2.2 §3.3):
+ * Successful unaided recall cannot add more stability than the real elapsed interval just
+ * survived (`deltaS <= elapsedDays`) and never grows multi-day stability below 18h (0.75d).
+ * Multi-year stability (>365d up to 1825d) unlocks strictly when cumulative survived
+ * clean intervals >= 365d and max observed gap >= 90d.
+ */
+export function boundedStability(
+  previous: number,
+  proposed: number,
+  days: number,
+  clean: boolean,
+  survival?: { cumulativeSpacedDays?: number; maxObservedGapDays?: number }
+) {
   if (proposed <= previous) return proposed;
-  return clean && days >= 0.75 ? Math.min(proposed, previous + days) : previous;
+  if (!clean || days < 0.75) return previous;
+  const cap = Math.max(
+    previous,
+    getEarnedMaxStabilityDays(survival?.cumulativeSpacedDays, survival?.maxObservedGapDays)
+  );
+  return Math.min(cap, Math.min(proposed, previous + days));
 }
 
 export function skillClock(p: KanjiProgress | undefined, skill: Facet) {

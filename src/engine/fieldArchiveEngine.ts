@@ -29,6 +29,9 @@ import { boundedStability, recordClock, skillClock } from './retrieval';
 import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiveEngine';
 import { kanaToRomaji, katakanaToHiragana } from '../utils/japanese';
 import type { KanjiProgress, PlayerSaveData } from '../types/kanji';
+import { attachLedgerDrafts } from './learningLedger';
+import { computeEngagedActiveMs } from './hlcClock';
+import { fieldArchiveUri, kanjiUri } from './skillUriRegistry';
 
 export type FieldArchiveRegister =
   | 'news'
@@ -86,6 +89,9 @@ export interface FieldArchiveEntry {
   personalNote?: string;
   geminiEnriched: boolean;
   addedAt: number;
+  /** Phase 0 v2.2: Multi-device LWW timestamp & soft-delete tombstone */
+  updatedAt?: number;
+  deletedAt?: number;
   srs: FieldArchiveSrs;
 }
 
@@ -1274,6 +1280,7 @@ export function recordFieldArchiveReview(
       const obs: CognitiveObservation = {
         timestamp: now,
         mode: 'living',
+        responseModality: 'self_graded_fsrs',
         correct: isPass,
         wrongAttempts: isPass ? 0 : 1,
         lost: !isPass,
@@ -1296,7 +1303,7 @@ export function recordFieldArchiveReview(
     }
   }
 
-  return {
+  const nextSave: PlayerSaveData = {
     ...save,
     progress: nextProgress,
     totalXp: save.totalXp + gainedXp,
@@ -1309,6 +1316,61 @@ export function recordFieldArchiveReview(
       desiredRetention,
     },
   };
+
+  const elapsedDaysPrior =
+    prevSrs.lastReviewedAt > 0 ? Math.max(0, (now - prevSrs.lastReviewedAt) / DAY_MS) : undefined;
+  const priorR =
+    typeof elapsedDaysPrior === 'number'
+      ? Number(fsrsRetrievability(elapsedDaysPrior, prevSrs.stabilityDays).toFixed(4))
+      : undefined;
+  const engaged = computeEngagedActiveMs({
+    rawElapsedMs: clampedElapsed,
+    modality: 'self_graded_fsrs',
+  });
+  const isDelayed = typeof elapsedDaysPrior === 'number' && elapsedDaysPrior >= 0.75;
+
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `fa_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: prevSrs.reps + prevSrs.lapses + 1,
+    ts: now,
+    arena: 'field_archive',
+    contentRevision: 1,
+    modality: 'self_graded_fsrs',
+    tier: isDelayed ? 'E4_DELAYED_RECALL' : isPass ? 'E3_PRODUCTION' : 'E2_RECOGNITION',
+    outcome: isPass ? (prevSrs.lapses > 0 ? 'recovered' : 'clean') : 'failed',
+    fsrsRating: rating,
+    wrongAttempts: isPass ? 0 : 1,
+    aidsUsed: rating === 'hard' ? ['hesitation_hard'] : [],
+    primaryUri: fieldArchiveUri(target.id),
+    skillUris: [fieldArchiveUri(target.id), ...target.kanjiChars.map((ch) => kanjiUri(ch))],
+    facets: [
+      {
+        facet: 'vocabulary',
+        uri: fieldArchiveUri(target.id),
+        elapsedDaysSinceLastTest: elapsedDaysPrior,
+        priorPredictedR: priorR,
+        stabilityBefore: prevSrs.stabilityDays,
+        stabilityAfter: nextSrs.stabilityDays,
+      },
+      ...(isDelayed
+        ? [
+            {
+              facet: 'retention' as const,
+              uri: fieldArchiveUri(target.id),
+              elapsedDaysSinceLastTest: elapsedDaysPrior,
+              priorPredictedR: priorR,
+              stabilityBefore: prevSrs.stabilityDays,
+              stabilityAfter: nextSrs.stabilityDays,
+            },
+          ]
+        : []),
+    ],
+    activeMs: engaged.activeMs,
+    elapsedMs: clampedElapsed,
+    parMs: 5200,
+    timingProvenance: engaged.timingProvenance,
+  });
 }
 
 /**

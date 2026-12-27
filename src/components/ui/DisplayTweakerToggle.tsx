@@ -11,6 +11,8 @@ import {
   useDisplayPrefs,
 } from '../../engine/displayPrefs';
 import { playSound } from '../../engine/soundEngine';
+import { FluxVolumeSlider } from './FluxVolumeSlider';
+import './livingUiPrimitives.css';
 
 interface DisplayTweakerToggleProps {
   /** 'down' opens below the button (top bars), 'up' opens above the button (bottom floating pill) */
@@ -213,164 +215,159 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
             })}
           </div>
 
-          {/* Slider 1: Overall UI Zoom */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>UI Zoom</span>
-              <span
-                data-testid="display-ui-scale-val"
-                className={`font-mono ${isLight ? 'text-sky-700' : 'text-[#7dd3fc]'}`}
-              >
-                {uiPct}%
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
+          {/* Flux Loading-Bar Draggable Sliders */}
+          <div className="lui-scope space-y-3">
+            {/* Slider 1: Overall UI Zoom */}
+            <div className="flex items-end gap-2">
               <button
                 type="button"
                 aria-label="Decrease UI zoom"
                 onClick={() => updateDisplayPrefs({ uiScale: prefs.uiScale - 0.05 })}
-                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
               >
                 <Minus className="w-3 h-3" />
               </button>
-              <input
-                type="range"
-                data-testid="display-ui-scale-slider"
-                min={0.85}
-                max={1.3}
-                step={0.05}
-                value={prefs.uiScale}
-                onChange={(e) => updateDisplayPrefs({ uiScale: parseFloat(e.target.value) })}
-                className="flex-1 accent-[#38bdf8] cursor-pointer"
-              />
+              <div className="flex-1 min-w-0">
+                <FluxVolumeSlider
+                  label="UI Zoom"
+                  value={uiPct}
+                  min={85}
+                  max={130}
+                  step={5}
+                  unityMark={100}
+                  size="sm"
+                  showBoostBadge={false}
+                  showScale={false}
+                  fluxFrom="#1d6ffb"
+                  fluxTo="#74e1ff"
+                  data-testid="display-ui-scale-slider"
+                  readoutTestId="display-ui-scale-val"
+                  onChange={(pct) => updateDisplayPrefs({ uiScale: pct / 100 })}
+                  onDoubleClickReset={() => updateDisplayPrefs({ uiScale: 1.0 })}
+                />
+              </div>
               <button
                 type="button"
                 aria-label="Increase UI zoom"
                 onClick={() => updateDisplayPrefs({ uiScale: prefs.uiScale + 0.05 })}
-                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
               >
                 <Plus className="w-3 h-3" />
               </button>
             </div>
-          </div>
 
-          {/* Slider 2: Kanji & Japanese Text Boost */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>Kanji &amp; Japanese Size</span>
-              <span
-                data-testid="display-kanji-scale-val"
-                className={`font-mono ${isLight ? 'text-emerald-700' : 'text-[#68e6b0]'}`}
-              >
-                {kanjiPct}%
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
+            {/* Slider 2: Kanji & Japanese Text Boost */}
+            <div className="flex items-end gap-2">
               <button
                 type="button"
                 aria-label="Decrease Kanji size"
                 onClick={() => updateDisplayPrefs({ kanjiScale: prefs.kanjiScale - 0.05 })}
-                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
               >
                 <Minus className="w-3 h-3" />
               </button>
-              <input
-                type="range"
-                data-testid="display-kanji-scale-slider"
-                min={1.0}
-                max={1.5}
-                step={0.05}
-                value={prefs.kanjiScale}
-                onChange={(e) => updateDisplayPrefs({ kanjiScale: parseFloat(e.target.value) })}
-                className="flex-1 accent-[#68e6b0] cursor-pointer"
-              />
+              <div className="flex-1 min-w-0">
+                <FluxVolumeSlider
+                  label="Kanji & Japanese Size"
+                  value={kanjiPct}
+                  min={100}
+                  max={150}
+                  step={5}
+                  unityMark={100}
+                  size="sm"
+                  showBoostBadge={false}
+                  showScale={false}
+                  fluxFrom="#059669"
+                  fluxTo="#68e6b0"
+                  data-testid="display-kanji-scale-slider"
+                  readoutTestId="display-kanji-scale-val"
+                  onChange={(pct) => updateDisplayPrefs({ kanjiScale: pct / 100 })}
+                  onDoubleClickReset={() => updateDisplayPrefs({ kanjiScale: 1.0 })}
+                />
+              </div>
               <button
                 type="button"
                 aria-label="Increase Kanji size"
                 onClick={() => updateDisplayPrefs({ kanjiScale: prefs.kanjiScale + 0.05 })}
-                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
               >
                 <Plus className="w-3 h-3" />
               </button>
             </div>
-          </div>
 
-          {/* Slider 3: Hint & Body Copy Size */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>Hints &amp; Body Text</span>
-              <span
-                data-testid="display-text-scale-val"
-                className={`font-mono ${isLight ? 'text-amber-700' : 'text-[#f5d076]'}`}
-              >
-                {textPct}%
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
+            {/* Slider 3: Hint & Body Copy Size */}
+            <div className="flex items-end gap-2">
               <button
                 type="button"
                 aria-label="Decrease body text size"
                 onClick={() => updateDisplayPrefs({ textScale: prefs.textScale - 0.05 })}
-                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
               >
                 <Minus className="w-3 h-3" />
               </button>
-              <input
-                type="range"
-                data-testid="display-text-scale-slider"
-                min={0.9}
-                max={1.3}
-                step={0.05}
-                value={prefs.textScale}
-                onChange={(e) => updateDisplayPrefs({ textScale: parseFloat(e.target.value) })}
-                className="flex-1 accent-[#f5d076] cursor-pointer"
-              />
+              <div className="flex-1 min-w-0">
+                <FluxVolumeSlider
+                  label="Hints & Body Text"
+                  value={textPct}
+                  min={90}
+                  max={130}
+                  step={5}
+                  unityMark={100}
+                  size="sm"
+                  showBoostBadge={false}
+                  showScale={false}
+                  fluxFrom="#d97706"
+                  fluxTo="#fde68a"
+                  data-testid="display-text-scale-slider"
+                  readoutTestId="display-text-scale-val"
+                  onChange={(pct) => updateDisplayPrefs({ textScale: pct / 100 })}
+                  onDoubleClickReset={() => updateDisplayPrefs({ textScale: 1.0 })}
+                />
+              </div>
               <button
                 type="button"
                 aria-label="Increase body text size"
                 onClick={() => updateDisplayPrefs({ textScale: prefs.textScale + 0.05 })}
-                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
               >
                 <Plus className="w-3 h-3" />
               </button>
             </div>
-          </div>
 
-          {/* Slider 4: Chibi Companion Size (AI.RI + Mode 2 Bishoujo Chibis) */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className={`font-semibold ${isLight ? 'text-slate-800' : 'text-[#dce3f0]'}`}>Chibi Companion Size</span>
-              <span
-                data-testid="display-chibi-scale-val"
-                className={`font-mono ${isLight ? 'text-purple-700' : 'text-[#c084fc]'}`}
-              >
-                {chibiPct}%
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
+            {/* Slider 4: Chibi Companion Size (AI.RI + Mode 2 Bishoujo Chibis) */}
+            <div className="flex items-end gap-2">
               <button
                 type="button"
                 aria-label="Decrease chibi size"
                 onClick={() => updateDisplayPrefs({ chibiScale: prefs.chibiScale - 0.05 })}
-                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
               >
                 <Minus className="w-3 h-3" />
               </button>
-              <input
-                type="range"
-                data-testid="display-chibi-scale-slider"
-                min={0.8}
-                max={2.0}
-                step={0.05}
-                value={prefs.chibiScale}
-                onChange={(e) => updateDisplayPrefs({ chibiScale: parseFloat(e.target.value) })}
-                className="flex-1 accent-[#c084fc] cursor-pointer"
-              />
+              <div className="flex-1 min-w-0">
+                <FluxVolumeSlider
+                  label="Chibi Companion Size"
+                  value={chibiPct}
+                  min={80}
+                  max={200}
+                  step={5}
+                  unityMark={100}
+                  size="sm"
+                  showBoostBadge={false}
+                  showScale={false}
+                  fluxFrom="#7c3aed"
+                  fluxTo="#d8b4fe"
+                  data-testid="display-chibi-scale-slider"
+                  readoutTestId="display-chibi-scale-val"
+                  onChange={(pct) => updateDisplayPrefs({ chibiScale: pct / 100 })}
+                  onDoubleClickReset={() => updateDisplayPrefs({ chibiScale: 1.0 })}
+                />
+              </div>
               <button
                 type="button"
                 aria-label="Increase chibi size"
                 onClick={() => updateDisplayPrefs({ chibiScale: prefs.chibiScale + 0.05 })}
-                className={`p-1 rounded border cursor-pointer ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09]'}`}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
               >
                 <Plus className="w-3 h-3" />
               </button>

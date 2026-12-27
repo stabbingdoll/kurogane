@@ -10,6 +10,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { FluxVolumeSlider } from './FluxVolumeSlider';
 import { ALL_KANJI, getKanjiByChar, KANJI_BY_STAGE } from '../../data/kanjiCatalog';
 import { LEXICON_TOTAL_COUNT } from '../../data/lexiconIndex';
 import { useColorMode } from '../../engine/colorMode';
@@ -661,37 +662,35 @@ export const WarpCarouselSandbox: React.FC<WarpCarouselSandboxProps> = ({
             </button>
           </div>
 
-          <label className="block space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span>Edge Lens Warp &amp; Flare</span>
-              <span className="font-mono tabular-nums text-[#c084fc]">{Math.round(warp * 100)}%</span>
-            </div>
-            <input
-              type="range"
+          <div className="lui-scope space-y-2.5">
+            <FluxVolumeSlider
+              label="Edge Lens Warp & Flare"
+              value={warp}
               min={0}
               max={1}
               step={0.05}
-              value={warp}
-              onChange={(e) => setWarp(Number(e.target.value))}
-              className="w-full accent-[#c084fc] h-1.5 rounded-lg cursor-pointer"
+              size="xs"
+              showScale={false}
+              showBoostBadge={false}
+              fluxFrom="#7c3aed"
+              fluxTo="#d8b4fe"
+              formatValue={(v) => `${Math.round(v * 100)}%`}
+              onChange={(next) => setWarp(next)}
             />
-          </label>
 
-          <label className="block space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span>Autoplay Interval</span>
-              <span className="font-mono tabular-nums text-[#38bdf8]">{intervalSec.toFixed(1)}s</span>
-            </div>
-            <input
-              type="range"
+            <FluxVolumeSlider
+              label="Autoplay Interval"
+              value={intervalSec}
               min={1.4}
               max={8}
               step={0.2}
-              value={intervalSec}
-              onChange={(e) => setIntervalSec(Number(e.target.value))}
-              className="w-full accent-[#38bdf8] h-1.5 rounded-lg cursor-pointer"
+              size="xs"
+              showScale={false}
+              showBoostBadge={false}
+              formatValue={(v) => `${v.toFixed(1)}s`}
+              onChange={(next) => setIntervalSec(next)}
             />
-          </label>
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
             <div className="inline-flex items-center gap-1">

@@ -206,9 +206,9 @@ export const AIRI_MOOD_VOICE_MAP: Record<AiriMoodId, AiriMoodVoiceProfile> = {
     voisonaPresetId: 'calm_miss',
     styleLabelJp: '静かな修正',
     poseLines: [
-      '不正解。問題ない。間違えた箇所が分かったなら、それでいい。次は、きっと合う。',
-      'はぁ。仕方ないですね、もう一度確認します。',
-      '少し落ち着いて。次は、外さないで。',
+      '不正解。もう一回。',
+      'ん、違う。見直して。',
+      '惜しい。次は外さないで。',
     ],
   },
   flustered_sweat: {
@@ -243,9 +243,9 @@ export const AIRI_MOOD_VOICE_MAP: Record<AiriMoodId, AiriMoodVoiceProfile> = {
     voisonaPresetId: 'calm_correct',
     styleLabelJp: '確認・正解',
     poseLines: [
-      '正解。予想通りの結果。その調子で、次も進めよう。',
+      '正解。次。',
       '計算通り。悪くないね。',
-      '確認済み。ちゃんと、覚えてたんだね。',
+      '確認済み。迷いなし。',
     ],
   },
   reluctant_praise: {
@@ -529,14 +529,15 @@ export function buildAiriChoiceSpokenLine(params: {
     const combo = params.nextCombo ?? 0;
     const prefix = jpWord ? `${jpWord}。` : '';
 
-    // Milestone streaks get dedicated rare_praise kuudere lines!
+    // Milestone streaks get dedicated rare_praise kuudere lines (sharp, concise, varied)
     if (combo >= 8 && combo % 2 === 0) {
       const rareStreakLines = [
-        `${prefix}見事。本当に、よくやった。${combo}連続だよ。……少しだけ、驚いている。`,
-        `${prefix}${combo}連続。めったに言わないけれど、今のは、少し嬉しい。`,
-        `${prefix}${combo}連続、確認済み。すごいよ、もう誰にも止められないね。`,
-        `${prefix}想定を、完全に超えました。${combo}連続。……そのまま、私を驚かせ続けてください。`,
-        `${prefix}${combo}連続。静かに積み上げてきた跡が、ちゃんと光っているよ。`,
+        `${prefix}${combo}連続。見事。……少し驚いた。`,
+        `${prefix}${combo}連続。めったに言わないけど、少し嬉しい。`,
+        `${prefix}${combo}連続、確認済み。止まらないね。`,
+        `${prefix}${combo}連続。想定以上だよ。`,
+        `${prefix}${combo}連続。完璧なペースだね。`,
+        `${prefix}${combo}連続。……流石に認めるよ。`,
       ];
       return {
         text: rareStreakLines[seed % rareStreakLines.length],
@@ -546,10 +547,11 @@ export function buildAiriChoiceSpokenLine(params: {
     }
     if (combo === 5) {
       const streak5Lines = [
-        `${prefix}見事。5連続だよ。めったに言わないけれど、今のは、少し嬉しい。`,
-        `${prefix}5連続、確認済み。……ちょっとだけ、見直しました。`,
-        `${prefix}五つ続けて、全部正確。あなたの集中、きれいだよ。`,
-        `${prefix}……5連続。お世辞は言わない主義ですが、これは素直に認めます。`,
+        `${prefix}5連続。見事。……少し嬉しい。`,
+        `${prefix}5連続、確認済み。少し見直した。`,
+        `${prefix}5連続。ブレてないね。`,
+        `${prefix}……5連続。素直に認めるよ。`,
+        `${prefix}5連続。集中、きれいだよ。`,
       ];
       return {
         text: streak5Lines[seed % streak5Lines.length],
@@ -559,9 +561,10 @@ export function buildAiriChoiceSpokenLine(params: {
     }
     if (combo === 3) {
       const streak3Lines = [
-        `${prefix}3連続だね。予想通りの結果。悪くないよ。`,
-        `${prefix}三つ続けて、問題なし。いい流れ、ちゃんと掴んでいるね。`,
-        `${prefix}3連続、記録完了。……そのままの落ち着きで、次へどうぞ。`,
+        `${prefix}3連続。予想通り。`,
+        `${prefix}3連続。いい流れだね。`,
+        `${prefix}3連続、問題なし。次。`,
+        `${prefix}3連続。悪くないね。`,
       ];
       return {
         text: streak3Lines[seed % streak3Lines.length],
@@ -571,10 +574,11 @@ export function buildAiriChoiceSpokenLine(params: {
     }
     if (params.isComeback) {
       const comebackLines = [
-        `${prefix}よし、綺麗に立て直したね。無理はしないで、そのままいこう。`,
-        `${prefix}……戻ってこられたね。外れたあとで正しく拾える方が、ずっと強いよ。`,
-        `${prefix}修正完了。ちゃんと、自分のペースを取り戻せたみたい。`,
-        `${prefix}よかった。さっきの跡は、もう消していいよ。次も、私がちゃんと見ているから。`,
+        `${prefix}よし、綺麗に立て直したね。`,
+        `${prefix}立て直し完了。そのまま次。`,
+        `${prefix}戻ってきたね。いい修正。`,
+        `${prefix}修正完了。これで大丈夫。`,
+        `${prefix}拾い直したね。悪くない。`,
       ];
       return {
         text: comebackLines[seed % comebackLines.length],
@@ -585,26 +589,48 @@ export function buildAiriChoiceSpokenLine(params: {
 
     const templates = jpWord
       ? [
-          `${jpWord}。正解。予想通りの結果。その調子で、次も進めよう。`,
-          `${jpWord}。そう、確認済み。迷いがなかったね。`,
-          `${jpWord}。いいね、ちゃんと覚えてたね。記録、更新しておくよ。`,
-          `${jpWord}。見抜いたね、計算通り。……悪くない。`,
-          `${jpWord}。うん、正確だよ。あなたの目、頼りになるね。`,
-          `${jpWord}。そう、ちょっとだけ見直しました。……少しだけですよ。`,
-          `${jpWord}。異常なし。そのまま、静かに次へ進みましょう。`,
-          `${jpWord}。きれいに入ったね。今の感覚、忘れずに置いておいて。`,
-          `${jpWord}。正解。……ちゃんと見ていたから、すぐ分かったよ。`,
-          `${jpWord}。了解、合格です。焦らずに、いい積み上げだね。`,
-          `${jpWord}。うん、これだよ。静かに、確実に残っている。`,
-          `${jpWord}。問題ない。この調子なら、もう少し難しいのもいけそうだね。`,
+          `${jpWord}。正解。次。`,
+          `${jpWord}。確認済み。`,
+          `${jpWord}。計算通り。`,
+          `${jpWord}。迷いなし。`,
+          `${jpWord}。的確だね。`,
+          `${jpWord}。きれい。`,
+          `${jpWord}。合格。`,
+          `${jpWord}。異常なし。`,
+          `${jpWord}。悪くないね。`,
+          `${jpWord}。……少し見直した。`,
+          `${jpWord}。そのまま次。`,
+          `${jpWord}。正確だよ。`,
+          `${jpWord}。見抜いたね。`,
+          `${jpWord}。記録更新。`,
+          `${jpWord}。うん、これ。`,
+          `${jpWord}。問題ない。`,
+          `${jpWord}。ブレてないね。`,
+          `${jpWord}。完璧。`,
+          `${jpWord}。予想通り。`,
+          `${jpWord}。いいね、次。`,
+          `${jpWord}。しっかり入ってる。`,
+          `${jpWord}。流石だね。`,
+          `${jpWord}。迷わなかったね。`,
+          `${jpWord}。よし、通過。`,
         ]
       : [
-          '正解。予想通りの結果。その調子で、次も進めよう。',
-          'そう、確認済み。迷いがなかったね。',
-          'いいね、見抜いたね。計算通り。',
-          '異常なし。そのまま、静かに次へ進みましょう。',
-          'うん、正確だよ。記録、更新しておくね。',
-          'ちょっとだけ、見直しました。……少しだけですよ。',
+          '正解。次。',
+          '確認済み。',
+          '計算通り。',
+          '迷いなし。',
+          '的確だね。',
+          '合格。',
+          '異常なし。',
+          '悪くないね。',
+          '……少し見直した。',
+          '完璧。',
+          '問題ない。',
+          '記録更新。',
+          '正確だよ。',
+          '見抜いたね。',
+          'そのまま次。',
+          'よし、通過。',
         ];
     return {
       text: templates[seed % templates.length],
@@ -616,17 +642,24 @@ export function buildAiriChoiceSpokenLine(params: {
   if (params.outcome === 'partial') {
     const templates = jpWord
       ? [
-          `${jpWord}。正解。あと少し、そのまま残りの意味も見極めよう。`,
-          `${jpWord}。そう、合ってるよ。まだ、もう一つ隠れているからね。`,
-          `${jpWord}。確認済み。落ち着いて、残りも拾いにいこう。`,
-          `${jpWord}。いいね、一つ目確保。……気を抜かずに、次もどうぞ。`,
-          `${jpWord}。問題ない。芯は掴めているよ。あとは、別の顔だけ。`,
-          `${jpWord}。正解。半分、越えたね。私が、残りの輪郭も見ておくよ。`,
+          `${jpWord}。一つ目、確保。`,
+          `${jpWord}。正解。あと一つ。`,
+          `${jpWord}。合ってる。残りも。`,
+          `${jpWord}。確認済み。次も見て。`,
+          `${jpWord}。よし、半分通過。`,
+          `${jpWord}。的確。もう片方も。`,
+          `${jpWord}。問題ない。続けて。`,
+          `${jpWord}。いいよ。残り拾おう。`,
+          `${jpWord}。確保。気を抜かずに。`,
+          `${jpWord}。正解。次、どうぞ。`,
         ]
       : [
-          'そう、合ってるよ。あと少し、そのまま見極めよう。',
-          '確認済み。落ち着いて、残りも拾いにいこう。',
-          '問題ない。芯は掴めているよ。あと少し。',
+          '一つ目、確保。',
+          '正解。あと一つ。',
+          '合ってる。残りも。',
+          'よし、半分通過。',
+          '問題ない。続けて。',
+          '確保。気を抜かずに。',
         ];
     return {
       text: templates[seed % templates.length],
@@ -638,20 +671,30 @@ export function buildAiriChoiceSpokenLine(params: {
   if (params.wasFastSlip) {
     const slipLines = jpWord
       ? [
-          `${jpWord}？面白いね。あんなに自信満々だったのに、そこを見落とすんだ。覚えておこう。`,
-          `${jpWord}？ん、急ぎすぎですよ。……今の、わざとですか？もう一回どうぞ。`,
-          `${jpWord}？指が滑っただけですよね？そういうところ、ちゃんと記録していますから。`,
-          `${jpWord}？速さだけは立派でした。……中身を、もう少し丁寧に見てくださいね。`,
-          `${jpWord}？変なところで急ぎますね。画面は、逃げていきませんよ。`,
-          `${jpWord}？……反射神経は優秀、選択は外れ。深呼吸して、やり直しましょう。`,
-          `${jpWord}？油断しすぎです。分かっている顔をしていたのに、惜しいですね。`,
+          `${jpWord}？早すぎ。もう一回。`,
+          `${jpWord}？今の、わざと？`,
+          `${jpWord}？指が滑った？`,
+          `${jpWord}？面白いね。覚えておこう。`,
+          `${jpWord}？反射で押したでしょ。`,
+          `${jpWord}？速いだけだよ。見て。`,
+          `${jpWord}？油断したね。`,
+          `${jpWord}？焦りすぎですよ。`,
+          `${jpWord}？画面は逃げないよ。`,
+          `${jpWord}？急ぎすぎ。やり直し。`,
+          `${jpWord}？自信満々だったのにね。`,
+          `${jpWord}？ブレーキ。落ち着いて。`,
         ]
       : [
-          '面白いね。あんなに自信満々だったのに、そこを見落とすんだ。覚えておこう。',
-          'ん、急ぎすぎですよ。……今の、わざとですか？もう一回。',
-          '指が滑っただけですよね？画面は、逃げていきませんよ。',
-          '速さだけは立派でした。……深呼吸して、やり直しましょう。',
-          '油断しすぎです。落ち着いて、もう一度見てください。',
+          '早すぎ。もう一回。',
+          '今の、わざと？',
+          '指が滑った？',
+          '面白いね。覚えておこう。',
+          '反射で押したでしょ。',
+          '速いだけだよ。見て。',
+          '油断したね。',
+          '焦りすぎですよ。',
+          '急ぎすぎ。やり直し。',
+          'ブレーキ。落ち着いて。',
         ];
     return {
       text: slipLines[seed % slipLines.length],
@@ -663,18 +706,22 @@ export function buildAiriChoiceSpokenLine(params: {
   if (params.isFinalLoss) {
     const lossLines = jpWord
       ? [
-          `${jpWord}？警告！ここで止まるよ。次からは、容赦しない。`,
-          `${jpWord}？警告！上限に到達しました。悔しいけれど、ここで確実に覚え直そう。`,
-          `${jpWord}？……ん、そっちじゃない。私の記録に、しっかり刻んでおくね。次は、逃さないから。`,
-          `${jpWord}？今回は、ここまで。落ち込まなくていいよ。答えの意味、今ここで見ておこう。`,
-          `${jpWord}？警告！取り逃がしたね。……大丈夫、再戦のときまで、私が預かっておく。`,
-          `${jpWord}？違うよ。外した跡は恥ずかしいことじゃないから、静かに上書きしよう。`,
+          `${jpWord}？警告！ここまで。`,
+          `${jpWord}？上限到達。覚え直そう。`,
+          `${jpWord}？外れ。記録しておくね。`,
+          `${jpWord}？今回はここまで。答え見て。`,
+          `${jpWord}？警告！次は逃さないよ。`,
+          `${jpWord}？取り逃がしたね。再戦しよう。`,
+          `${jpWord}？違うよ。今ここで上書き。`,
+          `${jpWord}？ストップ。静かに確認。`,
         ]
       : [
-          '警告！ここで止まるよ。次は、集中力を最大まで上げて。',
-          '警告！上限に到達。ここで確実に覚え直そう。',
-          'ん、違うよ。再戦のときまで、私が預かっておくね。',
-          '今回は、ここまで。静かに答えを見て、次で取り返そう。',
+          '警告！ここまで。',
+          '上限到達。覚え直そう。',
+          '外れ。記録しておくね。',
+          '今回はここまで。答え見て。',
+          '警告！次は逃さないよ。',
+          'ストップ。静かに確認。',
         ];
     return {
       text: lossLines[seed % lossLines.length],
@@ -683,27 +730,51 @@ export function buildAiriChoiceSpokenLine(params: {
     };
   }
 
-  // Normal miss: rich calm deadpan kuudere corrections in calm_miss preset (composed, non-punishing!)
+  // Normal miss: sharp, concise, calm deadpan kuudere corrections in calm_miss preset!
   const wrongLines = jpWord
     ? [
-        `${jpWord}？不正解。問題ない。間違えた箇所が分かったなら、それでいい。次は、きっと合う。`,
-        `${jpWord}？ん、違うよ。でも、いい気づきになったね。もう一回、見てみよう。`,
-        `${jpWord}？そっちじゃないよ。落ち着いて。似た輪郭に、少し引っ張られただけかな。`,
-        `${jpWord}？ううん、外れ。焦らなくていいよ。ひとつ消えたから、次の方がずっと近い。`,
-        `${jpWord}？じゃないよ。よく見て、もう一度。……ヒントが必要なら、いつでも言ってね。`,
-        `${jpWord}？誤差の範囲だよ。ここで止まらなければ、問題ない。視線を戻そう。`,
-        `${jpWord}？……少しだけ、ズレたね。大丈夫、ちゃんと見てるから、落ち着いて選び直して。`,
-        `${jpWord}？惜しいね。でも、こっちではないみたい。場面のイメージを、もう一度だけ思い出して。`,
-        `${jpWord}？不正解。……叱ったりはしないよ。静かに修正して、また進めばいい。`,
-        `${jpWord}？違うみたい。残りの選択肢に、本当の答えが待っているよ。`,
+        `${jpWord}？不正解。もう一回。`,
+        `${jpWord}？ん、違う。`,
+        `${jpWord}？そっちじゃない。`,
+        `${jpWord}？外れ。見て。`,
+        `${jpWord}？惜しい、ズレた。`,
+        `${jpWord}？誤差だよ。次。`,
+        `${jpWord}？ううん、別。`,
+        `${jpWord}？焦らないで。`,
+        `${jpWord}？違うみたい。`,
+        `${jpWord}？ここじゃないよ。`,
+        `${jpWord}？見直して。`,
+        `${jpWord}？ブレーキ。もう一回。`,
+        `${jpWord}？形、よく見て。`,
+        `${jpWord}？罠だよ。戻って。`,
+        `${jpWord}？逆だね。`,
+        `${jpWord}？切り替えて。`,
+        `${jpWord}？選び直して。`,
+        `${jpWord}？少しズレたよ。`,
+        `${jpWord}？ヒントいる？`,
+        `${jpWord}？落ち着いて、次。`,
+        `${jpWord}？じゃないよ。`,
+        `${jpWord}？問題ない、やり直し。`,
+        `${jpWord}？視線戻して。`,
+        `${jpWord}？確認し直そう。`,
       ]
     : [
-        '不正解。問題ない。間違えた箇所が分かったなら、それでいい。次は、きっと合う。',
-        'ん、そっちじゃないよ。もう一回、落ち着いて見てみよう。',
-        'ううん、違うよ。焦らなくていいよ。',
-        '外れだね。……叱ったりはしないから、静かに修正しよう。',
-        '誤差の範囲だよ。視線を戻して、もう一度どうぞ。',
-        '少しだけ、ズレたね。ヒントが必要なら、いつでも言ってね。',
+        '不正解。もう一回。',
+        'ん、違う。',
+        'そっちじゃない。',
+        '外れ。見て。',
+        '惜しい、ズレた。',
+        '誤差だよ。次。',
+        'ううん、別。',
+        '焦らないで。',
+        '違うみたい。',
+        '見直して。',
+        '形、よく見て。',
+        'ブレーキ。もう一回。',
+        '罠だよ。戻って。',
+        '切り替えて。',
+        '少しズレたよ。',
+        '問題ない、やり直し。',
       ];
   return {
     text: wrongLines[seed % wrongLines.length],

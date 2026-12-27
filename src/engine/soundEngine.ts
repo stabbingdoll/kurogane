@@ -171,7 +171,8 @@ export const SOUND_CATALOG: SoundCatalogItem[] = [
 
 export interface SoundPrefs {
   enabled: boolean;
-  volume: number;          // 0.05..1
+  volume: number;          // 0..2 (0%..200% SFX volume)
+  voiceVolume: number;     // 0..2 (0%..200% AI.RI / VoiSona volume)
   reverbMix: number;       // 0..1 (Frutiger Aero stereo shimmer hall)
   nostalgiaDetune: number; // 0..1 (MiSide analog warmth & tape character)
   brightness: number;      // 0.5..1.4 (high-end glassy sheen)
@@ -183,11 +184,18 @@ const SOUND_PREFS_KEY = 'kurogane_sound_prefs_v2';
 const DEFAULT_SOUND_PREFS: SoundPrefs = {
   enabled: true,
   volume: 0.76,
+  voiceVolume: 1.0,
   reverbMix: 0.44,
   nostalgiaDetune: 0.42,
   brightness: 1.0,
   useCustomFiles: true,
 };
+
+function clampGain(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v)
+    ? Math.max(0, Math.min(2, v))
+    : fallback;
+}
 
 function loadSoundPrefs(): SoundPrefs {
   try {
@@ -201,10 +209,8 @@ function loadSoundPrefs(): SoundPrefs {
     const parsed = JSON.parse(raw) as Partial<SoundPrefs>;
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_SOUND_PREFS.enabled,
-      volume:
-        typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
-          ? Math.max(0.05, Math.min(1, parsed.volume))
-          : DEFAULT_SOUND_PREFS.volume,
+      volume: clampGain(parsed.volume, DEFAULT_SOUND_PREFS.volume),
+      voiceVolume: clampGain(parsed.voiceVolume, DEFAULT_SOUND_PREFS.voiceVolume),
       reverbMix:
         typeof parsed.reverbMix === 'number' && Number.isFinite(parsed.reverbMix)
           ? Math.max(0, Math.min(1, parsed.reverbMix))
@@ -238,7 +244,31 @@ function emitPrefs() {
   } catch {
     // ignore storage quota
   }
+  if (graphInstance) {
+    try {
+      graphInstance.master.gain.setTargetAtTime(
+        soundPrefs.enabled ? soundPrefs.volume : 0,
+        graphInstance.ctx.currentTime,
+        0.015
+      );
+    } catch {
+      // ignore if audio ctx closed
+    }
+  }
   listeners.forEach((l) => l());
+}
+
+export function subscribeSoundPrefs(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function getSoundVolume(): number {
+  return soundPrefs.volume;
+}
+
+export function getVoiceVolume(): number {
+  return soundPrefs.voiceVolume;
 }
 
 export function setSoundEnabled(enabled: boolean): void {
@@ -254,7 +284,12 @@ export function toggleSoundEnabled(): void {
 }
 
 export function setSoundVolume(volume: number): void {
-  soundPrefs = { ...soundPrefs, volume: Math.max(0.05, Math.min(1, volume)) };
+  soundPrefs = { ...soundPrefs, volume: clampGain(volume, soundPrefs.volume) };
+  emitPrefs();
+}
+
+export function setVoiceVolume(voiceVolume: number): void {
+  soundPrefs = { ...soundPrefs, voiceVolume: clampGain(voiceVolume, soundPrefs.voiceVolume) };
   emitPrefs();
 }
 
@@ -262,8 +297,11 @@ export function updateSoundPrefs(patch: Partial<SoundPrefs>): void {
   soundPrefs = {
     ...soundPrefs,
     ...patch,
-    volume:
-      patch.volume !== undefined ? Math.max(0.05, Math.min(1, patch.volume)) : soundPrefs.volume,
+    volume: patch.volume !== undefined ? clampGain(patch.volume, soundPrefs.volume) : soundPrefs.volume,
+    voiceVolume:
+      patch.voiceVolume !== undefined
+        ? clampGain(patch.voiceVolume, soundPrefs.voiceVolume)
+        : soundPrefs.voiceVolume,
     reverbMix:
       patch.reverbMix !== undefined ? Math.max(0, Math.min(1, patch.reverbMix)) : soundPrefs.reverbMix,
     nostalgiaDetune:

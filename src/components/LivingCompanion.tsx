@@ -11,7 +11,7 @@ import type { Route } from '../data/livingPlans';
 export type LivingProps = { save: PlayerSaveData; update: Dispatch<SetStateAction<PlayerSaveData>> };
 
 /**
- * Clean standalone arc metadata — 100% decoupled from Mode 2.
+ * Clean standalone arc metadata · 100% decoupled from Mode 2.
  */
 export function formatArcDisplay(arcIndex: number): {
   name: string;
@@ -74,7 +74,7 @@ export function formatPartnerRole(route: Pick<Route, 'id' | 'who' | 'register'>)
  * Keeps copy clean & standalone (defensive safeguard for any legacy text).
  */
 export function sanitizeLivingCopy(text: string): string {
-  return text.replaceAll('—', ',');
+  return text.replaceAll('\u2014', ',');
 }
 
 export function Audio({
@@ -120,7 +120,7 @@ export function Audio({
 }
 
 /**
- * Paired JP <-> EN Bilingual Voice Banks (Single Source of Truth — Zero Bleached Translations!).
+ * Paired JP <-> EN Bilingual Voice Banks (Single Source of Truth, zero bleached translations).
  */
 export interface BilingualAiriLine {
   jp: string;
@@ -128,45 +128,57 @@ export interface BilingualAiriLine {
 }
 
 export const MATCH_VOICE_LINES: readonly BilingualAiriLine[] = [
-  {
-    jp: '正解。予想通りの結果。その調子で、次も進めよう。',
-    en: 'Correct. Just the result I expected. Keep that pace and move on to the next one.',
-  },
-  {
-    jp: '確認済み。ちゃんと、通じるよ。',
-    en: 'Checked. That comes across cleanly.',
-  },
-  {
-    jp: 'いいね、自然だよ。',
-    en: 'Nice, that sounds natural.',
-  },
-  {
-    jp: '計算通り。悪くないね。',
-    en: 'Just as calculated. Not bad at all.',
-  },
-  {
-    jp: 'そう、そのまま使えるよ。',
-    en: 'Right, you can use that verbatim.',
-  },
+  { jp: '正解。次。', en: 'Correct. Next.' },
+  { jp: '確認済み。', en: 'Confirmed.' },
+  { jp: '計算通り。', en: 'Right on target.' },
+  { jp: '迷いなし。', en: 'No hesitation.' },
+  { jp: '自然だよ。', en: 'That sounds natural.' },
+  { jp: 'そのまま使える。', en: 'Usable verbatim.' },
+  { jp: '悪くないね。', en: 'Not bad at all.' },
+  { jp: '合格。', en: 'Pass.' },
+  { jp: '完璧。', en: 'Spotless.' },
+  { jp: 'きれいに入った。', en: 'Landed cleanly.' },
+  { jp: '問題なし。', en: 'No issues.' },
+  { jp: '的確だね。', en: 'Precise.' },
+  { jp: 'うん、合ってる。', en: 'Yes, that is right.' },
+  { jp: '見事。', en: 'Well done.' },
+  { jp: '……少し見直した。', en: '...I am mildly impressed.' },
+  { jp: '流石だね。', en: 'Sharp as ever.' },
+  { jp: 'ブレてない。', en: 'Steady and accurate.' },
+  { jp: '記録更新。', en: 'Logged.' },
+  { jp: 'いい返答。', en: 'Clean reply.' },
+  { jp: 'ちゃんと通じるよ。', en: 'Comes across cleanly.' },
+  { jp: 'その調子。', en: 'Keep that pace.' },
+  { jp: '正確だね。', en: 'Exact.' },
+  { jp: '予想通り。', en: 'Just as expected.' },
+  { jp: 'ばっちり。', en: 'Locked in.' },
 ];
 
 export const MISS_VOICE_LINES: readonly BilingualAiriLine[] = [
-  {
-    jp: '不正解。問題ない。間違えた箇所が分かったなら、それでいい。次は、きっと合う。',
-    en: 'Not quite. No problem; if you see where it slipped, that is enough. Next time it will click.',
-  },
-  {
-    jp: 'そこ、少しズレてるよ。もう一回、見て。',
-    en: 'That part is slightly off. Take one more look.',
-  },
-  {
-    jp: 'ん、形を、見直してみて。',
-    en: 'Hmm, double-check the shape of the sentence.',
-  },
-  {
-    jp: '焦らなくていいよ。ヒントを、確認しよう。',
-    en: 'No need to rush. Let’s check the clue together.',
-  },
+  { jp: '不正解。もう一回。', en: 'Incorrect. Once more.' },
+  { jp: 'ん、違う。', en: 'Hmm, not quite.' },
+  { jp: 'そっちじゃない。', en: 'Not that one.' },
+  { jp: '惜しい、ズレた。', en: 'Close, slightly off.' },
+  { jp: '外れ。やり直し。', en: 'Miss. Try again.' },
+  { jp: '形を見て。', en: 'Check the shape.' },
+  { jp: 'ここ、見直して。', en: 'Re-check this part.' },
+  { jp: '助詞が違うよ。', en: 'Wrong particle.' },
+  { jp: '語順を確認して。', en: 'Check the word order.' },
+  { jp: '焦りすぎ。', en: 'Too fast.' },
+  { jp: '誤差。すぐ直せる。', en: 'Small slip. Easy fix.' },
+  { jp: 'ううん、別だよ。', en: 'No, a different one.' },
+  { jp: 'ちょっとズレた。', en: 'Just a bit off.' },
+  { jp: '落ち着いて。', en: 'Stay calm.' },
+  { jp: 'もう一歩。', en: 'One step closer.' },
+  { jp: 'ヒント見ていいよ。', en: 'Check the clue if needed.' },
+  { jp: '惜しいね。', en: 'Almost had it.' },
+  { jp: 'そこじゃない。', en: 'Not that slot.' },
+  { jp: '並びを変えて。', en: 'Swap the order.' },
+  { jp: '確認し直そう。', en: 'Let’s double-check.' },
+  { jp: 'ブレーキ。見て。', en: 'Slow down. Look.' },
+  { jp: '違うみたい。', en: 'Doesn’t fit.' },
+  { jp: '待って、逆だよ。', en: 'Wait, flipped.' },
+  { jp: '切り替えて、次。', en: 'Reset and retry.' },
 ];
 
 export const SUMMARY_VOICE_LINES: readonly BilingualAiriLine[] = [
@@ -201,7 +213,7 @@ export const THINKING_VOICE_LINES: readonly BilingualAiriLine[] = [
 
 /**
  * Speaks a short, natural Japanese kuudere reaction when Auto-Voice is enabled.
- * Always routes to VoiSona Ui's calibrated presets (`calm_correct` / `calm_miss` / `rare_praise`).
+ * Always routes to AI.RI's calibrated VoiSona presets (`calm_correct` / `calm_miss` / `rare_praise`).
  */
 export function speakLivingOutcome(kind: 'match' | 'miss' | 'summary', seed = 0): void {
   const idx = Math.abs(seed);
@@ -244,17 +256,35 @@ const COACH_PERSONAS: Record<
   match: {
     archetype: 'origami',
     leads: [
-      { jp: '……確認済み。意味がちゃんと通じたよ。', en: 'Checked. Your meaning came across cleanly.' },
-      { jp: '計算通り。自然な返答だね。', en: 'Right on target. That was a natural reply.' },
-      { jp: '……悪くない。そのまま使えるよ。', en: 'Not bad at all. You can use that just as it is.' },
+      { jp: '正解。次。', en: 'Correct. Next.' },
+      { jp: '確認済み。', en: 'Confirmed.' },
+      { jp: '計算通り。', en: 'Right on target.' },
+      { jp: '迷いなし。', en: 'No hesitation.' },
+      { jp: '自然だよ。', en: 'Natural.' },
+      { jp: 'そのまま使える。', en: 'Usable as-is.' },
+      { jp: '合格。', en: 'Pass.' },
+      { jp: '完璧。', en: 'Spotless.' },
+      { jp: '的確だね。', en: 'Precise.' },
+      { jp: '……少し見直した。', en: '...Mildly impressed.' },
+      { jp: 'きれいに入った。', en: 'Clean lock.' },
+      { jp: '問題なし。', en: 'No issues.' },
     ],
   },
   correct: {
     archetype: 'tsukiko',
     leads: [
-      { jp: '……そこ、少しズレてるよ。', en: 'That spot is slightly off.' },
-      { jp: '焦らなくていい。ここを見直して。', en: 'No need to rush. Look closely right here.' },
-      { jp: '……形を一つ整えよう。', en: 'Let’s tidy up one part of the structure.' },
+      { jp: '不正解。もう一回。', en: 'Incorrect. Once more.' },
+      { jp: 'ん、違う。', en: 'Hmm, not quite.' },
+      { jp: 'そっちじゃない。', en: 'Not that one.' },
+      { jp: '惜しい、ズレた。', en: 'Close, slightly off.' },
+      { jp: '形を見て。', en: 'Check the shape.' },
+      { jp: 'ここ、見直して。', en: 'Re-check here.' },
+      { jp: '助詞を見て。', en: 'Check the particle.' },
+      { jp: '語順を確認して。', en: 'Check word order.' },
+      { jp: '焦りすぎ。', en: 'Too fast.' },
+      { jp: '誤差。すぐ直せる。', en: 'Small slip.' },
+      { jp: 'ブレーキ。見て。', en: 'Slow down. Look.' },
+      { jp: '並びを変えて。', en: 'Adjust the order.' },
     ],
   },
   review: {
@@ -317,7 +347,7 @@ export function Coach({
     contextClass: 'steady_climb',
     tag: badge ?? 'Living Japanese',
     jpLead: lead ?? autoPair.jp,
-    enBody: children.replace(/\s*—\s*/g, ', '),
+    enBody: children.replace(/\s*\u2014\s*/g, ', '),
     reactionOutcome:
       matched ? 'correct' : state === 'correct' ? 'wrong' : state === 'study' ? 'hint' : 'neutral',
   };
@@ -435,7 +465,7 @@ const SETTING_CARDS: Record<
 };
 
 /**
- * Clean, standalone typographic Japanese Setting Card — completely decoupled from Mode 2.
+ * Clean, standalone typographic Japanese Setting Card, completely decoupled from Mode 2.
  */
 export function Scene({
   routeId,

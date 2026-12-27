@@ -89,10 +89,11 @@ export function restoreCareer(raw: Career | undefined, xp: number): Career {
     }
     c.evidence[char] = e;
   }
+  // Uncapped career milestone history (Phase 0 v2.2: never slice away earlier Waymark/Rank memories!)
   if (Array.isArray(raw.history)) c.history = raw.history.filter(h =>
     h && h.rank === validRank(h.rank) && h.rank <= c.rank && Number.isFinite(h.at) &&
     typeof h.line === 'string' && (!h.char || known(h.char)) &&
-    (!h.aura || typeof h.aura === 'string')).slice(-11).map(h => {
+    (!h.aura || typeof h.aura === 'string')).map(h => {
       if (!h.tiers || CONDENSED_ESSENCE_ORDER.every(key =>
         Number.isInteger(h.tiers?.[key]) && h.tiers![key] >= 0 && h.tiers![key] <= 5)) return h;
       return { ...h, tiers: undefined };

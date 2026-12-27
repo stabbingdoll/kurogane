@@ -62,7 +62,11 @@ let liveSpeechState: JapaneseSpeechLiveState = {
   emotion: 'normal',
   text: '',
 };
+import { getVoiceVolume, subscribeSoundPrefs } from '../engine/soundEngine';
+
 let sharedAudioCtx: AudioContext | null = null;
+let sharedVoiceGain: GainNode | null = null;
+let voiceGainSubscribed = false;
 let activeSourceNode: AudioBufferSourceNode | null = null;
 let activeFetchController: AbortController | null = null;
 let speakSeq = 0;
@@ -94,6 +98,31 @@ export function subscribeJapaneseSpeechState(
   return () => {
     speechStateListeners.delete(listener);
   };
+}
+
+function getVoiceGainNode(ctx: AudioContext): GainNode {
+  if (!sharedVoiceGain || sharedVoiceGain.context !== ctx) {
+    sharedVoiceGain = ctx.createGain();
+    sharedVoiceGain.gain.value = getVoiceVolume();
+    sharedVoiceGain.connect(ctx.destination);
+  }
+  if (!voiceGainSubscribed) {
+    voiceGainSubscribed = true;
+    subscribeSoundPrefs(() => {
+      if (sharedVoiceGain && sharedAudioCtx) {
+        try {
+          sharedVoiceGain.gain.setTargetAtTime(
+            getVoiceVolume(),
+            sharedAudioCtx.currentTime,
+            0.015
+          );
+        } catch {
+          // ignore if closed
+        }
+      }
+    });
+  }
+  return sharedVoiceGain;
 }
 
 function getAudioContext(): AudioContext | null {
@@ -309,12 +338,14 @@ function playDecodedClip(
     } else {
       airShelf.connect(outGain);
     }
-    outGain.connect(ctx.destination);
+    const voiceGain = getVoiceGainNode(ctx);
+    outGain.connect(voiceGain);
   } else {
     // Native lossless VoiSona Talk (Ui) & VOICEVOX already synthesized at the requested speed!
     // NEVER touch Web Audio playbackRate here, or formants & pitch shift off-character.
     source.playbackRate.value = 1.0;
-    source.connect(ctx.destination);
+    const voiceGain = getVoiceGainNode(ctx);
+    source.connect(voiceGain);
   }
 
   activeSourceNode = source;
@@ -374,6 +405,7 @@ function speakBrowserFallback(
     synth.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'ja-JP';
+    utter.volume = Math.max(0, Math.min(1, getVoiceVolume()));
     const baseRate =
       typeof meta.rateOverride === 'number' ? meta.rateOverride : 0.94 * prefs.speedScale;
     utter.rate = Math.max(

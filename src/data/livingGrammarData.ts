@@ -7,7 +7,7 @@
  * - Particles attached behind the word they label
  * - Nouns, い-Adjectives, な-Adjectives, Verbs, & Polite vs Casual register
  * - Subject omission ("context carries I/you")
- * - Interactive sentence-slot builder puzzles with playable `Ui` audio
+ * - Interactive sentence-slot builder puzzles with playable `AI.RI` audio
  */
 
 export type GrammarSlotRole =
@@ -109,12 +109,43 @@ export const SLOT_ROLE_META: Record<
   },
 };
 
+export interface OrderExampleToken {
+  text: string;
+  reading: string;
+  role: GrammarSlotRole;
+  note: string;
+  /** Core lexical word stripped of its trailing particle glue, when applicable */
+  coreWord?: string;
+  /** Trailing particle tag glued behind the core word (e.g. に, で, を, は, が) */
+  particleTag?: string;
+  /** Concise explanation of what that trailing particle glue does */
+  particleNote?: string;
+}
+
 export interface OrderExample {
   id: string;
   en: string;
   literal: string;
   jpFull: string;
-  tokens: Array<{ text: string; reading: string; role: GrammarSlotRole; note: string }>;
+  register?: 'casual' | 'polite' | 'keigo';
+  /** Matching Living Japanese conversation route for 1-click practice */
+  routeId?: string;
+  routeLabel?: string;
+  /** Optional natural alternate clause order showing Japanese flexibility while locking the verb at the end */
+  altOrder?: {
+    indices: number[];
+    jpFull: string;
+    literal: string;
+    note: string;
+  };
+  /** Optional Casual vs Polite / Keigo contrast pair for the same sentence */
+  registerPair?: {
+    label: string;
+    jp: string;
+    reading: string;
+    note: string;
+  };
+  tokens: OrderExampleToken[];
 }
 
 export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
@@ -123,10 +154,33 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'I’m at the station now.',
     literal: 'Now · station-[at] · exist.',
     jpFull: '今、駅にいる。',
+    register: 'casual',
+    routeId: 'locate',
+    routeLabel: 'Say where you are',
+    altOrder: {
+      indices: [1, 0, 2],
+      jpFull: '駅に今いる。',
+      literal: 'Station-[at] · now · exist.',
+      note: 'Because に travels glued to 駅, you can front the place to emphasize where you are while いる stays locked at the end.',
+    },
+    registerPair: {
+      label: 'Polite version',
+      jp: '今、駅にいます。',
+      reading: 'いま、えきにいます',
+      note: 'Swap only the final verb いる -> います to make the entire sentence polite.',
+    },
     tokens: [
-      { text: '今', reading: 'いま', role: 'time', note: 'Relative time; no に needed.' },
-      { text: '駅に', reading: 'えきに', role: 'place', note: 'に attaches BEHIND 駅 to pin location.' },
-      { text: 'いる', reading: 'いる', role: 'verb', note: 'Action/existence lands last. “I” is omitted because context already knows.' },
+      { text: '今', reading: 'いま', role: 'time', note: 'Relative time; no に needed.', coreWord: '今' },
+      {
+        text: '駅に',
+        reading: 'えきに',
+        role: 'place',
+        note: 'に attaches BEHIND 駅 to pin location.',
+        coreWord: '駅',
+        particleTag: 'に',
+        particleNote: 'Location pin for existence verbs like いる / ある.',
+      },
+      { text: 'いる', reading: 'いる', role: 'verb', note: 'Action/existence lands last. “I” is omitted because context already knows.', coreWord: 'いる' },
     ],
   },
   {
@@ -134,10 +188,41 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'I’ll wait in front of the station at three.',
     literal: '3:00-[at] · station-front-[at action] · wait.',
     jpFull: '三時に駅前で待つ。',
+    register: 'casual',
+    routeId: 'wait',
+    routeLabel: 'Meet at the gate',
+    altOrder: {
+      indices: [1, 0, 2],
+      jpFull: '駅前で三時に待つ。',
+      literal: 'Station-front-[at action] · 3:00-[at] · wait.',
+      note: 'Time (三時に) and Place (駅前で) swap cleanly with zero ambiguity because their particles carry their roles.',
+    },
+    registerPair: {
+      label: 'Polite version',
+      jp: '三時に駅前で待ちます。',
+      reading: 'さんじにえきまえでまちます',
+      note: 'Only the final verb shifts (待つ -> 待ちます); all earlier slots stay identical.',
+    },
     tokens: [
-      { text: '三時に', reading: 'さんじに', role: 'time', note: 'Exact hour takes に behind it.' },
-      { text: '駅前で', reading: 'えきまえで', role: 'place', note: 'Waiting is an action → で (not に!).' },
-      { text: '待つ', reading: 'まつ', role: 'verb', note: 'Verb closes the sentence.' },
+      {
+        text: '三時に',
+        reading: 'さんじに',
+        role: 'time',
+        note: 'Exact hour takes に behind it.',
+        coreWord: '三時',
+        particleTag: 'に',
+        particleNote: 'Pins a specific point on the clock.',
+      },
+      {
+        text: '駅前で',
+        reading: 'えきまえで',
+        role: 'place',
+        note: 'Waiting is an action → で (not に!).',
+        coreWord: '駅前',
+        particleTag: 'で',
+        particleNote: 'Action stage marker for doing something at a place.',
+      },
+      { text: '待つ', reading: 'まつ', role: 'verb', note: 'Verb closes the sentence.', coreWord: '待つ' },
     ],
   },
   {
@@ -145,11 +230,42 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'I’ll drink cold black tea at the café.',
     literal: 'Café-[at] · cold · tea-[obj] · drink.',
     jpFull: 'カフェで冷たい紅茶を飲む。',
+    register: 'casual',
+    routeId: 'drinks',
+    routeLabel: 'Order at the café',
+    altOrder: {
+      indices: [1, 2, 0, 3],
+      jpFull: '冷たい紅茶をカフェで飲む。',
+      literal: 'Cold · tea-[obj] · café-[at] · drink.',
+      note: 'The modifier 冷たい stays glued ahead of 紅茶を as one unit, while that whole object unit can move before カフェで.',
+    },
+    registerPair: {
+      label: 'Polite version',
+      jp: 'カフェで冷たい紅茶を飲みます。',
+      reading: 'かふぇでつめたいこうちゃをのみます',
+      note: 'Shift 飲む -> 飲みます at the tail for polite café speech.',
+    },
     tokens: [
-      { text: 'カフェで', reading: 'かふぇで', role: 'place', note: 'Place where drinking happens → で.' },
-      { text: '冷たい', reading: 'つめたい', role: 'adj', note: 'い-adjective snaps straight before the noun.' },
-      { text: '紅茶を', reading: 'こうちゃを', role: 'object', note: 'を labels the thing being drunk.' },
-      { text: '飲む', reading: 'のむ', role: 'verb', note: 'Polite version simply swaps 飲む → 飲みます.' },
+      {
+        text: 'カフェで',
+        reading: 'かふぇで',
+        role: 'place',
+        note: 'Place where drinking happens → で.',
+        coreWord: 'カフェ',
+        particleTag: 'で',
+        particleNote: 'Marks the venue where the activity takes place.',
+      },
+      { text: '冷たい', reading: 'つめたい', role: 'adj', note: 'い-adjective snaps straight before the noun.', coreWord: '冷たい' },
+      {
+        text: '紅茶を',
+        reading: 'こうちゃを',
+        role: 'object',
+        note: 'を labels the thing being drunk.',
+        coreWord: '紅茶',
+        particleTag: 'を',
+        particleNote: 'Direct object arrow pointing straight into 飲む.',
+      },
+      { text: '飲む', reading: 'のむ', role: 'verb', note: 'Polite version simply swaps 飲む → 飲みます.', coreWord: '飲む' },
     ],
   },
   {
@@ -157,11 +273,28 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'Where is the ticket gate?',
     literal: 'Gate-[topic] · where · is · [?].',
     jpFull: '改札はどこですか。',
+    register: 'polite',
+    routeId: 'ask',
+    routeLabel: 'Ask for directions',
+    registerPair: {
+      label: 'Casual version',
+      jp: '改札、どこ？',
+      reading: 'かいさつ、どこ',
+      note: 'With friends, drop ですか and raise your intonation on どこ？',
+    },
     tokens: [
-      { text: '改札は', reading: 'かいさつは', role: 'topic', note: 'は sets the spotlight: “As for the gate…”' },
-      { text: 'どこ', reading: 'どこ', role: 'question', note: 'Question word fills the exact blank slot!' },
-      { text: 'です', reading: 'です', role: 'verb', note: 'Polite “is” keeps the question respectful.' },
-      { text: 'か', reading: 'か', role: 'end', note: 'か turns a polite statement into a question.' },
+      {
+        text: '改札は',
+        reading: 'かいさつは',
+        role: 'topic',
+        note: 'は sets the spotlight: “As for the gate…”',
+        coreWord: '改札',
+        particleTag: 'は',
+        particleNote: 'Pronounced wa; sets the topic you are asking about.',
+      },
+      { text: 'どこ', reading: 'どこ', role: 'question', note: 'Question word fills the exact blank slot!', coreWord: 'どこ' },
+      { text: 'です', reading: 'です', role: 'verb', note: 'Polite “is” keeps the question respectful.', coreWord: 'です' },
+      { text: 'か', reading: 'か', role: 'end', note: 'か turns a polite statement into a question.', particleTag: 'か', particleNote: 'Polite spoken question mark.' },
     ],
   },
   {
@@ -169,11 +302,44 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'Because it is raining, let’s wait inside the café.',
     literal: 'Rain-[subj] · falling · because · café-[at] · let’s-wait.',
     jpFull: '雨が降っているので、カフェで待ちましょう。',
+    register: 'polite',
+    routeId: 'rain',
+    routeLabel: 'Wait out the rain',
+    registerPair: {
+      label: 'Casual version',
+      jp: '雨が降ってるから、カフェで待とう。',
+      reading: 'あめがふってるから、かふぇでまとう',
+      note: 'Casual speech compresses ている -> てる, swaps ので -> から, and shifts 待ちましょう -> 待とう.',
+    },
     tokens: [
-      { text: '雨が', reading: 'あめが', role: 'subject', note: 'Weather phenomena take が.' },
-      { text: '降っているので', reading: 'ふっているので', role: 'verb', note: 'ので links a gentle, objective reason before the main clause.' },
-      { text: 'カフェで', reading: 'かふぇで', role: 'place', note: 'Waiting is an activity -> stage marker で.' },
-      { text: '待ちましょう', reading: 'まちましょう', role: 'verb', note: 'ましょう is polite “let’s” and closes the whole sentence.' },
+      {
+        text: '雨が',
+        reading: 'あめが',
+        role: 'subject',
+        note: 'Weather phenomena take が.',
+        coreWord: '雨',
+        particleTag: 'が',
+        particleNote: 'Marks natural events and subjects happening on their own.',
+      },
+      {
+        text: '降っているので',
+        reading: 'ふっているので',
+        role: 'verb',
+        note: 'ので links a gentle, objective reason before the main clause.',
+        coreWord: '降っている',
+        particleTag: 'ので',
+        particleNote: 'Soft reason bridge (“because / since”) before the result clause.',
+      },
+      {
+        text: 'カフェで',
+        reading: 'かふぇで',
+        role: 'place',
+        note: 'Waiting is an activity -> stage marker で.',
+        coreWord: 'カフェ',
+        particleTag: 'で',
+        particleNote: 'Action stage where waiting takes place.',
+      },
+      { text: '待ちましょう', reading: 'まちましょう', role: 'verb', note: 'ましょう is polite “let’s” and closes the whole sentence.', coreWord: '待ちましょう' },
     ],
   },
   {
@@ -181,11 +347,44 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'I’ll stop by the library and then go home.',
     literal: 'Library-[to] · stop-by-and · home-[to] · return.',
     jpFull: '図書館に寄ってから、家に帰る。',
+    register: 'casual',
+    routeId: 'books',
+    routeLabel: 'Stop by the library',
+    registerPair: {
+      label: 'Polite version',
+      jp: '図書館に寄ってから、家に帰ります。',
+      reading: 'としょかんによってから、いえにかえります',
+      note: 'The てから link stays plain; only the final verb 帰る -> 帰ります sets politeness for the whole chain.',
+    },
     tokens: [
-      { text: '図書館に', reading: 'としょかんに', role: 'place', note: '寄る (drop by) takes destination に.' },
-      { text: '寄ってから', reading: 'よってから', role: 'verb', note: 'て-form + から chains actions in strict chronological order (“after doing A…”).' },
-      { text: '家に', reading: 'いえに', role: 'place', note: 'Destination home -> に.' },
-      { text: '帰る', reading: 'かえる', role: 'verb', note: 'The final verb sets tense and politeness for the whole chain.' },
+      {
+        text: '図書館に',
+        reading: 'としょかんに',
+        role: 'place',
+        note: '寄る (drop by) takes destination に.',
+        coreWord: '図書館',
+        particleTag: 'に',
+        particleNote: 'Destination pin for stopping by a location.',
+      },
+      {
+        text: '寄ってから',
+        reading: 'よってから',
+        role: 'verb',
+        note: 'て-form + から chains actions in strict chronological order (“after doing A…”).',
+        coreWord: '寄って',
+        particleTag: 'から',
+        particleNote: 'Locks chronological sequence: finish A first, then do B.',
+      },
+      {
+        text: '家に',
+        reading: 'いえに',
+        role: 'place',
+        note: 'Destination home -> に.',
+        coreWord: '家',
+        particleTag: 'に',
+        particleNote: 'Destination pin paired with 帰る.',
+      },
+      { text: '帰る', reading: 'かえる', role: 'verb', note: 'The final verb sets tense and politeness for the whole chain.', coreWord: '帰る' },
     ],
   },
   {
@@ -193,11 +392,28 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'The book I bought yesterday was really interesting.',
     literal: '[Yesterday · bought] · book-[topic] · very · was-interesting.',
     jpFull: '昨日買った本はとても面白かった。',
+    register: 'casual',
+    routeId: 'small_talk',
+    routeLabel: 'Chat about favorites',
+    registerPair: {
+      label: 'Polite version',
+      jp: '昨日買った本はとても面白かったです。',
+      reading: 'きのうかったほんはとてもおもしろかったです',
+      note: 'Relative clauses before a noun stay plain (昨日買った); add です at the very end for politeness.',
+    },
     tokens: [
-      { text: '昨日買った', reading: 'きのうかった', role: 'adj', note: 'Whole clauses sit directly BEFORE the noun they modify with no “that/which” word!' },
-      { text: '本は', reading: 'ほんは', role: 'topic', note: 'The modified noun phrase becomes the topic with は.' },
-      { text: 'とても', reading: 'とても', role: 'adj', note: 'Degree adverb sits right before the adjective.' },
-      { text: '面白かった', reading: 'おもしろかった', role: 'verb', note: 'い-adjective past tense (い -> かった) closes the sentence.' },
+      { text: '昨日買った', reading: 'きのうかった', role: 'adj', note: 'Whole clauses sit directly BEFORE the noun they modify with no “that/which” word!', coreWord: '昨日買った' },
+      {
+        text: '本は',
+        reading: 'ほんは',
+        role: 'topic',
+        note: 'The modified noun phrase becomes the topic with は.',
+        coreWord: '本',
+        particleTag: 'は',
+        particleNote: 'Frames the entire phrase “the book I bought yesterday” as the topic.',
+      },
+      { text: 'とても', reading: 'とても', role: 'adj', note: 'Degree adverb sits right before the adjective.', coreWord: 'とても' },
+      { text: '面白かった', reading: 'おもしろかった', role: 'verb', note: 'い-adjective past tense (い -> かった) closes the sentence.', coreWord: '面白かった' },
     ],
   },
   {
@@ -205,11 +421,28 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'I think this plan is the most natural.',
     literal: 'This · plan-[subj] · most · natural · [quote] · think.',
     jpFull: 'この案が一番自然だと思います。',
+    register: 'polite',
+    routeId: 'share_opinion',
+    routeLabel: 'Share an opinion',
+    registerPair: {
+      label: 'Casual version',
+      jp: 'この案が一番自然だと思う。',
+      reading: 'このあんがいちばんしぜんだとおもう',
+      note: 'Only 思います -> 思う shifts; the inner quote already uses plain 自然だ.',
+    },
     tokens: [
-      { text: 'この案が', reading: 'このあんが', role: 'subject', note: 'Inside a quoted thought, が spotlights the specific candidate.' },
-      { text: '一番自然だ', reading: 'いちばんしぜんだ', role: 'adj', note: 'Plain form (だ) is required right before the quoting particle と.' },
-      { text: 'と', reading: 'と', role: 'particle', note: 'と acts like closing quotation marks before 思う or 言う.' },
-      { text: '思います', reading: 'おもいます', role: 'verb', note: 'Politeness lives cleanly on the final verb 思います.' },
+      {
+        text: 'この案が',
+        reading: 'このあんが',
+        role: 'subject',
+        note: 'Inside a quoted thought, が spotlights the specific candidate.',
+        coreWord: 'この案',
+        particleTag: 'が',
+        particleNote: 'Highlights this specific option among alternatives.',
+      },
+      { text: '一番自然だ', reading: 'いちばんしぜんだ', role: 'adj', note: 'Plain form (だ) is required right before the quoting particle と.', coreWord: '自然' },
+      { text: 'と', reading: 'と', role: 'particle', note: 'と acts like closing quotation marks before 思う or 言う.', particleTag: 'と', particleNote: 'Wraps the preceding thought cleanly before 思う.' },
+      { text: '思います', reading: 'おもいます', role: 'verb', note: 'Politeness lives cleanly on the final verb 思います.', coreWord: '思います' },
     ],
   },
   {
@@ -217,11 +450,42 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'This weekend I want to read a short novel slowly.',
     literal: 'Weekend-[at] · slowly · novel-[obj] · want-to-read.',
     jpFull: '週末にゆっくり小説を読みたい。',
+    register: 'casual',
+    routeId: 'anime_review',
+    routeLabel: 'Talk about stories',
+    altOrder: {
+      indices: [0, 2, 1, 3],
+      jpFull: '週末に小説をゆっくり読みたい。',
+      literal: 'Weekend-[at] · novel-[obj] · slowly · want-to-read.',
+      note: 'Because を tags 小説 clearly as the object, ゆっくり can sit before 小説を or right before 読みたい.',
+    },
+    registerPair: {
+      label: 'Polite version',
+      jp: '週末にゆっくり小説を読みたいです。',
+      reading: 'しゅうまつにゆっくりしょうせつをよみたいです',
+      note: '〜たい behaves like an い-adjective: simply add です at the end for polite speech.',
+    },
     tokens: [
-      { text: '週末に', reading: 'しゅうまつに', role: 'time', note: 'Time anchor leads the sentence.' },
-      { text: 'ゆっくり', reading: 'ゆっくり', role: 'adj', note: 'Manner adverb paints how you want to do the action.' },
-      { text: '小説を', reading: 'しょうせつを', role: 'object', note: 'Direct object takes を (or が for strong focus with 〜たい).' },
-      { text: '読みたい', reading: 'よみたい', role: 'verb', note: 'ます-stem + たい turns any verb into “want to [verb]”.' },
+      {
+        text: '週末に',
+        reading: 'しゅうまつに',
+        role: 'time',
+        note: 'Time anchor leads the sentence.',
+        coreWord: '週末',
+        particleTag: 'に',
+        particleNote: 'Time anchor pointing to this weekend.',
+      },
+      { text: 'ゆっくり', reading: 'ゆっくり', role: 'adj', note: 'Manner adverb paints how you want to do the action.', coreWord: 'ゆっくり' },
+      {
+        text: '小説を',
+        reading: 'しょうせつを',
+        role: 'object',
+        note: 'Direct object takes を (or が for strong focus with 〜たい).',
+        coreWord: '小説',
+        particleTag: 'を',
+        particleNote: 'Direct object being read.',
+      },
+      { text: '読みたい', reading: 'よみたい', role: 'verb', note: 'ます-stem + たい turns any verb into “want to [verb]”.', coreWord: '読みたい' },
     ],
   },
   {
@@ -229,10 +493,27 @@ export const ORDER_BLUEPRINT_EXAMPLES: OrderExample[] = [
     en: 'I have reviewed the document you sent.',
     literal: 'Received · document-[obj] · humbly-viewed.',
     jpFull: 'お送りいただいた資料を拝見しました。',
+    register: 'keigo',
+    routeId: 'keigo_workplace',
+    routeLabel: 'Client correspondence',
+    registerPair: {
+      label: 'Everyday polite version',
+      jp: '送ってくれた資料を見ました。',
+      reading: 'おくってくれたしりょうをみました',
+      note: 'Same SOV blueprint! Only the lexical verbs upgrade: 送ってくれた -> お送りいただいた, 見ました -> 拝見しました.',
+    },
     tokens: [
-      { text: 'お送りいただいた', reading: 'おおくりいただいた', role: 'adj', note: 'Polite modifier clause (“that you kindly sent”) sits before 資料.' },
-      { text: '資料を', reading: 'しりょうを', role: 'object', note: 'Direct object of viewing -> を.' },
-      { text: '拝見しました', reading: 'はいけんしました', role: 'verb', note: 'Humble verb 拝見する lowers your own action to show respect for the sender.' },
+      { text: 'お送りいただいた', reading: 'おおくりいただいた', role: 'adj', note: 'Polite modifier clause (“that you kindly sent”) sits before 資料.', coreWord: 'お送りいただいた' },
+      {
+        text: '資料を',
+        reading: 'しりょうを',
+        role: 'object',
+        note: 'Direct object of viewing -> を.',
+        coreWord: '資料',
+        particleTag: 'を',
+        particleNote: 'Object marker stays identical even in formal keigo!',
+      },
+      { text: '拝見しました', reading: 'はいけんしました', role: 'verb', note: 'Humble verb 拝見する lowers your own action to show respect for the sender.', coreWord: '拝見しました' },
     ],
   },
 ];
@@ -1582,5 +1863,462 @@ export const SANDBOX_PUZZLES: SandboxPuzzle[] = [
     ],
     explanation: '拝見する is the crisp humble verb for reading/viewing someone else’s document.',
     trapTag: 'keigo_register',
+  },
+];
+
+export interface ParticleCheatItem {
+  particle: string;
+  pronounced?: string;
+  english: string;
+  role: GrammarSlotRole;
+  triggerVerbs: string;
+  exampleJp: string;
+  exampleReading: string;
+  exampleEn: string;
+}
+
+/**
+ * Compact at-a-glance Particle Cheat Sheet mapping core Japanese particles
+ * to practical English equivalents + the verbs that typically trigger them.
+ */
+export const PARTICLE_CHEAT_SHEET: readonly ParticleCheatItem[] = [
+  {
+    particle: 'は',
+    pronounced: 'wa',
+    english: 'as for… / topic',
+    role: 'topic',
+    triggerVerbs: 'です, はじまる, 好き',
+    exampleJp: '改札はどこですか。',
+    exampleReading: 'かいさつはどこですか',
+    exampleEn: 'As for the gate, where is it?',
+  },
+  {
+    particle: 'が',
+    english: 'specific subject / wanted',
+    role: 'subject',
+    triggerVerbs: 'ある, いる, 欲しい, 分かる',
+    exampleJp: '紅茶が欲しい。',
+    exampleReading: 'こうちゃがほしい',
+    exampleEn: 'I want black tea.',
+  },
+  {
+    particle: 'を',
+    pronounced: 'o',
+    english: 'direct object / leave through',
+    role: 'object',
+    triggerVerbs: '飲む, 食べる, 買う, 出る',
+    exampleJp: '紅茶を飲む。',
+    exampleReading: 'こうちゃをのむ',
+    exampleEn: 'Drink black tea.',
+  },
+  {
+    particle: 'に',
+    english: 'at (pin/time) / to (goal)',
+    role: 'particle',
+    triggerVerbs: 'いる, 着く, 行く, する (choose)',
+    exampleJp: '三時に駅に着く。',
+    exampleReading: 'さんじにえきにつく',
+    exampleEn: 'Arrive at the station at 3.',
+  },
+  {
+    particle: 'で',
+    english: 'at (action stage) / by (means)',
+    role: 'place',
+    triggerVerbs: '待つ, 食べる, 撮る, 払う',
+    exampleJp: '駅で待つ。カードで払う。',
+    exampleReading: 'えきでまつ。かーどではらう',
+    exampleEn: 'Wait at the station. Pay by card.',
+  },
+  {
+    particle: 'へ',
+    pronounced: 'e',
+    english: 'toward (direction)',
+    role: 'particle',
+    triggerVerbs: '行く, 向かう, 帰る',
+    exampleJp: 'こちらへどうぞ。',
+    exampleReading: 'こちらへどうぞ',
+    exampleEn: 'Right this way, please.',
+  },
+  {
+    particle: 'と',
+    english: 'with / complete “and” / quote',
+    role: 'particle',
+    triggerVerbs: '会う, 話す, 思う, 言う',
+    exampleJp: '友達と駅で会う。',
+    exampleReading: 'ともだちとえきであう',
+    exampleEn: 'Meet with a friend at the station.',
+  },
+  {
+    particle: 'から',
+    english: 'from / since / because',
+    role: 'time',
+    triggerVerbs: '始まる, 開く, 出発する',
+    exampleJp: '九時から開いている。',
+    exampleReading: 'くじからあいている',
+    exampleEn: 'Open from nine o’clock.',
+  },
+  {
+    particle: 'まで',
+    english: 'until (ongoing span)',
+    role: 'time',
+    triggerVerbs: '待つ, 開いている, 続く',
+    exampleJp: '五時まで待つ。',
+    exampleReading: 'ごじまでまつ',
+    exampleEn: 'Wait until five.',
+  },
+  {
+    particle: 'までに',
+    english: 'by (single deadline)',
+    role: 'time',
+    triggerVerbs: '返す, 送る, 終わる',
+    exampleJp: '金曜日までに返す。',
+    exampleReading: 'きんようびまでにかえす',
+    exampleEn: 'Return it by Friday.',
+  },
+  {
+    particle: 'も',
+    english: 'also / too (replaces は/が/を)',
+    role: 'topic',
+    triggerVerbs: 'です, いる, 好き, 行く',
+    exampleJp: '土曜日も大丈夫です。',
+    exampleReading: 'どようびもだいじょうぶです',
+    exampleEn: 'Saturday works too.',
+  },
+  {
+    particle: 'の',
+    english: '’s / of / “one”',
+    role: 'noun',
+    triggerVerbs: 'noun + noun, 冷たいのにする',
+    exampleJp: '窓側の席をお願いします。',
+    exampleReading: 'まどがわのせきをおねがいします',
+    exampleEn: 'A window-side seat, please.',
+  },
+];
+
+export interface ContrastSentencePair {
+  id: string;
+  anchor: string;
+  anchorReading: string;
+  particle: string;
+  particleReading: string;
+  particleRole: GrammarSlotRole;
+  particleEn: string;
+  verb: string;
+  verbReading: string;
+  verbEn: string;
+  fullJp: string;
+  fullReading: string;
+  fullEn: string;
+  /** Valid kana/kanji answers for typing just the particle (Step 3) */
+  whyShort: string;
+  /** Valid full-sentence answers accepted in Step 4 typing */
+  acceptedFull: string[];
+}
+
+export interface ParticleVerbContrastGroup {
+  id: string;
+  title: string;
+  anchorLabel: string;
+  summary: string;
+  trapTag?: string;
+  pairs: ContrastSentencePair[];
+}
+
+/**
+ * Direct side-by-side Particle x Verb differentiators:
+ * Same anchor word, different particles + trigger verbs, color-coded for fast intuition,
+ * ramping smoothly from See & Hear -> Pick -> Type Particle/Verb -> Type Full Sentence.
+ */
+export const PARTICLE_VERB_CONTRASTS: readonly ParticleVerbContrastGroup[] = [
+  {
+    id: 'station_space',
+    title: 'Station (駅): Pin vs. Stage vs. Exit vs. Direction',
+    anchorLabel: '駅 (えき · station)',
+    summary: 'Watch how the VERB chooses the particle behind the exact same place noun 「駅」.',
+    trapTag: 'ni_vs_de',
+    pairs: [
+      {
+        id: 'st_ni_iru',
+        anchor: '駅',
+        anchorReading: 'えき',
+        particle: 'に',
+        particleReading: 'に',
+        particleRole: 'particle',
+        particleEn: 'at (pin)',
+        verb: 'いる',
+        verbReading: 'いる',
+        verbEn: 'be / exist',
+        fullJp: '駅にいる',
+        fullReading: 'えきにいる',
+        fullEn: 'I am at the station.',
+        whyShort: 'Being/existing is not an action, so pin the spot with に.',
+        acceptedFull: ['駅にいる', 'えきにいる', '駅にいるよ', 'えきにいるよ'],
+      },
+      {
+        id: 'st_de_matsu',
+        anchor: '駅',
+        anchorReading: 'えき',
+        particle: 'で',
+        particleReading: 'で',
+        particleRole: 'place',
+        particleEn: 'at (action stage)',
+        verb: '待つ',
+        verbReading: 'まつ',
+        verbEn: 'wait',
+        fullJp: '駅で待つ',
+        fullReading: 'えきでまつ',
+        fullEn: 'I’ll wait at the station.',
+        whyShort: 'Waiting is an action you DO on a stage, so use で.',
+        acceptedFull: ['駅で待つ', 'えきでまつ', '駅で待つよ', 'えきでまつよ'],
+      },
+      {
+        id: 'st_wo_deru',
+        anchor: '駅',
+        anchorReading: 'えき',
+        particle: 'を',
+        particleReading: 'を',
+        particleRole: 'object',
+        particleEn: 'out of / leave',
+        verb: '出る',
+        verbReading: 'でる',
+        verbEn: 'exit / leave',
+        fullJp: '駅を出る',
+        fullReading: 'えきをでる',
+        fullEn: 'Leave the station.',
+        whyShort: '出る (exit/leave) moves away through a boundary, so it pairs with を.',
+        acceptedFull: ['駅を出る', 'えきをでる', '駅をでる'],
+      },
+      {
+        id: 'st_ni_tsuku',
+        anchor: '駅',
+        anchorReading: 'えき',
+        particle: 'に',
+        particleReading: 'に',
+        particleRole: 'particle',
+        particleEn: 'at / to (arrival)',
+        verb: '着く',
+        verbReading: 'つく',
+        verbEn: 'arrive',
+        fullJp: '駅に着く',
+        fullReading: 'えきにつく',
+        fullEn: 'Arrive at the station.',
+        whyShort: '着く lands on a destination pin, so it always takes に.',
+        acceptedFull: ['駅に着く', 'えきにつく', '駅につく'],
+      },
+    ],
+  },
+  {
+    id: 'tea_focus',
+    title: 'Black Tea (紅茶): Want vs. Drink vs. Choose vs. Also',
+    anchorLabel: '紅茶 (こうちゃ · black tea)',
+    summary: 'Same drink noun 「紅茶」 swaps meaning completely depending on the particle + ending.',
+    trapTag: 'particle_wa_ga',
+    pairs: [
+      {
+        id: 'tea_ga_hoshii',
+        anchor: '紅茶',
+        anchorReading: 'こうちゃ',
+        particle: 'が',
+        particleReading: 'が',
+        particleRole: 'subject',
+        particleEn: 'subject of want',
+        verb: '欲しい',
+        verbReading: 'ほしい',
+        verbEn: 'want',
+        fullJp: '紅茶が欲しい',
+        fullReading: 'こうちゃがほしい',
+        fullEn: 'I want black tea.',
+        whyShort: '欲しい is a feeling/desire (not an action hitting an object), so use が.',
+        acceptedFull: ['紅茶が欲しい', 'こうちゃがほしい', '紅茶がほしい'],
+      },
+      {
+        id: 'tea_wo_nomu',
+        anchor: '紅茶',
+        anchorReading: 'こうちゃ',
+        particle: 'を',
+        particleReading: 'を',
+        particleRole: 'object',
+        particleEn: 'object',
+        verb: '飲む',
+        verbReading: 'のむ',
+        verbEn: 'drink',
+        fullJp: '紅茶を飲む',
+        fullReading: 'こうちゃをのむ',
+        fullEn: 'Drink black tea.',
+        whyShort: 'Drinking acts directly on the tea, so attach を.',
+        acceptedFull: ['紅茶を飲む', 'こうちゃをのむ', '紅茶をのむ'],
+      },
+      {
+        id: 'tea_ni_suru',
+        anchor: '紅茶',
+        anchorReading: 'こうちゃ',
+        particle: 'に',
+        particleReading: 'に',
+        particleRole: 'particle',
+        particleEn: 'decide on',
+        verb: 'する',
+        verbReading: 'する',
+        verbEn: 'choose / settle',
+        fullJp: '紅茶にする',
+        fullReading: 'こうちゃにする',
+        fullEn: 'I’ll go with black tea.',
+        whyShort: '「Xにする」 points your choice onto X for ordering or deciding.',
+        acceptedFull: ['紅茶にする', 'こうちゃにする'],
+      },
+      {
+        id: 'tea_mo_suki',
+        anchor: '紅茶',
+        anchorReading: 'こうちゃ',
+        particle: 'も',
+        particleReading: 'も',
+        particleRole: 'topic',
+        particleEn: 'also / too',
+        verb: '好き',
+        verbReading: 'すき',
+        verbEn: 'like',
+        fullJp: '紅茶も好き',
+        fullReading: 'こうちゃもすき',
+        fullEn: 'I like black tea too.',
+        whyShort: 'も replaces が/は directly to include tea alongside other favorites.',
+        acceptedFull: ['紅茶も好き', 'こうちゃもすき', '紅茶も好きです', 'こうちゃもすきです'],
+      },
+    ],
+  },
+  {
+    id: 'means_and_time',
+    title: 'Means & Deadlines: で (by) vs. まで (until) vs. までに (by)',
+    anchorLabel: 'カード / 金曜日 (tool & time)',
+    summary: 'Spot the difference between payment method, an ongoing span, and a single deadline.',
+    trapTag: 'made_vs_madeni',
+    pairs: [
+      {
+        id: 'card_de_harau',
+        anchor: 'カード',
+        anchorReading: 'かーど',
+        particle: 'で',
+        particleReading: 'で',
+        particleRole: 'place',
+        particleEn: 'by means of',
+        verb: '払う',
+        verbReading: 'はらう',
+        verbEn: 'pay',
+        fullJp: 'カードで払う',
+        fullReading: 'かーどではらう',
+        fullEn: 'Pay by card.',
+        whyShort: 'Tools, languages, and payment methods always take で (“by means of”).',
+        acceptedFull: ['カードで払う', 'かーどではらう', 'カードではらう'],
+      },
+      {
+        id: 'five_made_matsu',
+        anchor: '五時',
+        anchorReading: 'ごじ',
+        particle: 'まで',
+        particleReading: 'まで',
+        particleRole: 'time',
+        particleEn: 'until (span)',
+        verb: '待つ',
+        verbReading: 'まつ',
+        verbEn: 'wait',
+        fullJp: '五時まで待つ',
+        fullReading: 'ごじまでまつ',
+        fullEn: 'Wait until five o’clock.',
+        whyShort: 'Waiting holds a line open continuously until 5:00, so use まで.',
+        acceptedFull: ['五時まで待つ', 'ごじまでまつ', '5時まで待つ', '五時までまつ'],
+      },
+      {
+        id: 'fri_madeni_kaesu',
+        anchor: '金曜日',
+        anchorReading: 'きんようび',
+        particle: 'までに',
+        particleReading: 'までに',
+        particleRole: 'time',
+        particleEn: 'by (deadline)',
+        verb: '返す',
+        verbReading: 'かえす',
+        verbEn: 'return',
+        fullJp: '金曜日までに返す',
+        fullReading: 'きんようびまでにかえす',
+        fullEn: 'Return it by Friday.',
+        whyShort: 'Returning happens ONCE before the deadline, so add に -> までに.',
+        acceptedFull: ['金曜日までに返す', 'きんようびまでにかえす', '金曜までに返す'],
+      },
+    ],
+  },
+  {
+    id: 'trans_intrans',
+    title: 'Action vs. State: が (happens by itself) vs. を (you do it)',
+    anchorLabel: 'ドア / 予定 (pair verbs)',
+    summary: 'Pairs of Japanese verbs flip between 「が」 (it changes itself) and 「を」 (someone changes it).',
+    trapTag: 'particle_wa_ga',
+    pairs: [
+      {
+        id: 'door_ga_aku',
+        anchor: 'ドア',
+        anchorReading: 'どあ',
+        particle: 'が',
+        particleReading: 'が',
+        particleRole: 'subject',
+        particleEn: 'subject (auto)',
+        verb: '開く',
+        verbReading: 'あく',
+        verbEn: 'opens itself',
+        fullJp: 'ドアが開く',
+        fullReading: 'どあがあく',
+        fullEn: 'The door opens (by itself).',
+        whyShort: 'Intransitive 開く has no actor doing it, so pair the door with が.',
+        acceptedFull: ['ドアが開く', 'どあがあく', 'ドアがあく'],
+      },
+      {
+        id: 'door_wo_akeru',
+        anchor: 'ドア',
+        anchorReading: 'どあ',
+        particle: 'を',
+        particleReading: 'を',
+        particleRole: 'object',
+        particleEn: 'object (you act)',
+        verb: '開ける',
+        verbReading: 'あける',
+        verbEn: 'open [it]',
+        fullJp: 'ドアを開ける',
+        fullReading: 'どあをあける',
+        fullEn: 'Open the door.',
+        whyShort: 'Transitive 開ける acts directly on the door, so mark it with を.',
+        acceptedFull: ['ドアを開ける', 'どあをあける', 'ドアをあける'],
+      },
+      {
+        id: 'plan_ga_kawaru',
+        anchor: '予定',
+        anchorReading: 'よてい',
+        particle: 'が',
+        particleReading: 'が',
+        particleRole: 'subject',
+        particleEn: 'subject (auto)',
+        verb: '変わる',
+        verbReading: 'かわる',
+        verbEn: 'changes itself',
+        fullJp: '予定が変わる',
+        fullReading: 'よていがかわる',
+        fullEn: 'The plan changes.',
+        whyShort: '変わる describes the plan shifting on its own -> が.',
+        acceptedFull: ['予定が変わる', 'よていがかわる', '予定がかわる'],
+      },
+      {
+        id: 'plan_wo_kaeru',
+        anchor: '予定',
+        anchorReading: 'よてい',
+        particle: 'を',
+        particleReading: 'を',
+        particleRole: 'object',
+        particleEn: 'object (you act)',
+        verb: '変える',
+        verbReading: 'かえる',
+        verbEn: 'change [it]',
+        fullJp: '予定を変える',
+        fullReading: 'よていをかえる',
+        fullEn: 'Change the plan.',
+        whyShort: '変える means YOU alter the plan directly -> を.',
+        acceptedFull: ['予定を変える', 'よていをかえる', '予定をかえる'],
+      },
+    ],
   },
 ];

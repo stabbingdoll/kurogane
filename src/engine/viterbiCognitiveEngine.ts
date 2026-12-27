@@ -34,6 +34,7 @@
 
 import { boundedStability } from './retrieval';
 import { computeFsrsRetrievability, MODE2_PSYCHOMETRIC_CONFIG } from './mode2Psychometrics';
+import type { ResponseModality } from '../types/lifelongProfile';
 
 export type CognitiveStateId = 0 | 1 | 2 | 3 | 4 | 5;
 
@@ -183,6 +184,12 @@ export interface CognitiveObservation {
   paceRatio: number;
   /** Number of choices K (use 0 or >=24 for open-ended typebar/kiwami production) */
   choiceCount: number;
+  /** Exact response modality for combinatorial guessing floors (v2.2 §3.3). */
+  responseModality?: ResponseModality;
+  /** Number of required correct selections m for select_all_k_m tasks. */
+  targetSelectionCount?: number;
+  /** True if passive exposure (E0) — strictly zero upward competence promotion. */
+  isPassiveExposure?: boolean;
   /** True if solved under Hard Crucible / zero-aid high stakes */
   isHardCrucible?: boolean;
   /** Optional FSRS stability S (days) recorded at review time */
@@ -501,30 +508,104 @@ export function buildTransitionMatrix(params: {
   return A;
 }
 
-/**
- * Multi-Channel Psychometric Emission Log-Likelihood: log B(s, O_t).
- * Combines:
- *   1. Guess-corrected IRT/BKT accuracy emission (depends on Shannon choice count K & hint)
- *   2. Hick-Hyman log-normal reaction-time density
- *   3. Shannon entropy / Hard Crucible difficulty likelihood
- *   4. Active Production (Type-Bar / Kiwami) low-guess precision bonus
- */
-export function computeEmissionLogLikelihood(
-  stateId: CognitiveStateId,
-  obs: CognitiveObservation
-): number {
-  const meta = COGNITIVE_STATES[stateId];
-  const theta = meta.competenceTheta;
-  const slip = meta.slipRate;
+function binomialCoeff(n: number, k: number): number {
+  if (k <= 0 || k >= n) return 1;
+  const r = Math.min(k, n - k);
+  let num = 1;
+  let den = 1;
+  for (let i = 1; i <= r; i++) {
+    num *= n - r + i;
+    den *= i;
+  }
+  return Math.max(1, Math.round(num / den));
+}
 
-  // 1. Choice-count chance floor g(K)
+/**
+ * Exact modality-aware guessing floor g(modality, K, m) and open-production flag (v2.2 §3.3).
+ * Prevents 2-choice Living `listen` (g = 0.50) and 3-choice `immersion` (g = 0.333)
+ * from receiving K=64 open-production Viterbi credit.
+ */
+export function resolveObservationGuessingModel(obs: CognitiveObservation): {
+  isOpenProduction: boolean;
+  safeK: number;
+  guessFloor: number;
+} {
+  if (obs.responseModality) {
+    switch (obs.responseModality) {
+      case 'passive_inspect':
+        return { isOpenProduction: false, safeK: 1, guessFloor: 1.0 };
+      case 'mcq_binary':
+        return { isOpenProduction: false, safeK: 2, guessFloor: 0.5 };
+      case 'mcq_3':
+        return { isOpenProduction: false, safeK: 3, guessFloor: 1 / 3 };
+      case 'mcq_k': {
+        const k = Math.max(2, Math.min(32, obs.choiceCount || 6));
+        return { isOpenProduction: false, safeK: k, guessFloor: 1 / k };
+      }
+      case 'select_all_k_m': {
+        const k = Math.max(4, Math.min(20, obs.choiceCount || 8));
+        const m = Math.max(2, Math.min(k - 1, obs.targetSelectionCount || 2));
+        const combos = binomialCoeff(k, m);
+        return { isOpenProduction: false, safeK: combos, guessFloor: Math.max(0.01, 1 / combos) };
+      }
+      case 'kumi_tiles':
+      case 'slot_sandbox': {
+        const k = Math.max(6, obs.choiceCount || 12);
+        return { isOpenProduction: true, safeK: Math.max(24, k * 2), guessFloor: 0.02 };
+      }
+      case 'typed_kana':
+      case 'typed_kanji_jp':
+      case 'handwriting_svg':
+      case 'free_response':
+        return { isOpenProduction: true, safeK: 64, guessFloor: 0.005 };
+      case 'self_graded_fsrs':
+        return { isOpenProduction: true, safeK: 32, guessFloor: 0.02 };
+    }
+  }
+
+  // Backward-compatible fallback when responseModality is omitted:
+  // If Living observation explicitly carries choiceCount 2 (listen) or 3 (immersion), honor MCQ!
+  if (obs.mode === 'living' && (obs.choiceCount === 2 || obs.choiceCount === 3)) {
+    return {
+      isOpenProduction: false,
+      safeK: obs.choiceCount,
+      guessFloor: 1 / obs.choiceCount,
+    };
+  }
+
   const isOpenProduction =
     obs.mode === 'typebar' ||
     obs.mode === 'kiwami' ||
     obs.mode === 'writing' ||
     obs.mode === 'living';
-  const safeK = isOpenProduction ? 64 : Math.max(4, Math.min(32, obs.choiceCount || 6));
-  const guessFloor = isOpenProduction ? 0.015 : Math.min(0.28, 1 / safeK);
+  const safeK = isOpenProduction ? 64 : Math.max(2, Math.min(32, obs.choiceCount || 6));
+  const guessFloor = isOpenProduction ? 0.015 : Math.min(0.5, 1 / safeK);
+  return { isOpenProduction, safeK, guessFloor };
+}
+
+/**
+ * Multi-Channel Psychometric Emission Log-Likelihood: log B(s, O_t).
+ * Combines:
+ *   1. Modality-exact guess-corrected IRT/BKT accuracy emission
+ *   2. Hick-Hyman log-normal reaction-time density
+ *   3. Shannon entropy / Hard Crucible difficulty likelihood
+ *   4. Active Production (Type-Bar / Kiwami / Open Output) low-guess precision bonus
+ */
+export function computeEmissionLogLikelihood(
+  stateId: CognitiveStateId,
+  obs: CognitiveObservation
+): number {
+  if (obs.isPassiveExposure || obs.responseModality === 'passive_inspect') {
+    // Passive exposure (E0) provides zero discriminatory competence evidence
+    return 0;
+  }
+
+  const meta = COGNITIVE_STATES[stateId];
+  const theta = meta.competenceTheta;
+  const slip = meta.slipRate;
+
+  // 1. Modality-exact chance floor g(modality, K, m)
+  const { isOpenProduction, safeK, guessFloor } = resolveObservationGuessingModel(obs);
 
   // Hints inflate effective success probability especially for fragile states
   const hintLift = obs.usedHint ? (1 - theta) * 0.34 : 0;
@@ -769,10 +850,25 @@ export function decodeKanjiViterbi(
 
     const fsrsR = t === 0 && !start ? 1.0 : computeFsrsRetrievability(dtDays, effectiveS);
 
-    const isClean = obs.correct && !obs.lost && !obs.gaveUp && !obs.usedHint && obs.wrongAttempts === 0;
+    const isClean =
+      !obs.isPassiveExposure &&
+      obs.responseModality !== 'passive_inspect' &&
+      obs.correct &&
+      !obs.lost &&
+      !obs.gaveUp &&
+      !obs.usedHint &&
+      obs.wrongAttempts === 0;
+    const isAssistedOrExposure =
+      Boolean(obs.isPassiveExposure) ||
+      obs.responseModality === 'passive_inspect' ||
+      (obs.usedHint && obs.correct && !obs.lost && !obs.gaveUp);
     const spaced = isClean && (t > 0 || !!start) && dtDays >= 0.75;
     // Consolidation requires spacing. Fluency can emerge in a single sitting.
-    const ceiling = Math.min(5, 3 + cleanSpacedReviewCount + Number(spaced));
+    // Assisted (E1) & passive exposure (E0) events can NEVER promote decoded competence upward!
+    const prevMapState: CognitiveStateId =
+      t === 0 && !start ? 0 : argMax6(prevDelta);
+    const baseCeiling = Math.min(5, 3 + cleanSpacedReviewCount + Number(spaced));
+    const ceiling = isAssistedOrExposure ? Math.min(baseCeiling, prevMapState) : baseCeiling;
     // Pre-compute emission log-likelihoods for all 6 states
     const emitLog = new Array<number>(6);
     for (let j = 0; j < 6; j++) {

@@ -746,7 +746,7 @@ test('Living Kanji Evolution Auras evaluate all 8 archetypes, 5 tiers, overlappi
       } as never,
     },
   });
-  assert.equal(migrated.version, 5);
+  assert.equal(migrated.version, 6);
   assert.equal(migrated.progress['買'].consecutiveFailures, 0);
   assert.equal(migrated.progress['買'].historicalStrugglePeak, 2);
 });
@@ -6549,6 +6549,2622 @@ test('Phase D Studio Polish: Tokyo Pitch-Accent curves, FSRS-4.5 forecast & TSV 
     'Journal denominator must derive PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length'
   );
 });
+
+test('Kumi Magnetic Word Inventory & Side-Docked Hover Lexicon: clean categorization, zero overlap, zero leftover demo text', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { classifyKumiCategory } = await import('./kumiClassifier');
+  const { computeLexiconCardPosition } = await import('../components/ui/LexiconWordPopover');
+
+  // 1. Accurate 12-class grammatical categorization across nouns, time, pronouns, interrogatives, particles, verbs, adjectives
+  assert.equal(classifyKumiCategory('駅', 'station'), 'noun');
+  assert.equal(classifyKumiCategory('土曜日', 'Saturday'), 'time');
+  assert.equal(classifyKumiCategory('これ', 'this one'), 'pronoun');
+  assert.equal(classifyKumiCategory('それ', 'that one'), 'pronoun');
+  assert.equal(classifyKumiCategory('に', 'at / to'), 'particle');
+  assert.equal(classifyKumiCategory('で', 'marks where an action takes place'), 'particle');
+  assert.equal(classifyKumiCategory('会おう', 'let’s meet'), 'verb');
+  assert.equal(classifyKumiCategory('いる', 'to be somewhere'), 'verb');
+  assert.equal(classifyKumiCategory('拝見しました', 'humbly viewed'), 'verb');
+  assert.equal(classifyKumiCategory('冷たい', 'cold'), 'adjective');
+  assert.equal(classifyKumiCategory('いくら', 'how much'), 'interrogative');
+  assert.equal(classifyKumiCategory('です', 'polite copula'), 'copula_aux');
+  assert.equal(classifyKumiCategory('いくらですか', 'how much is it?'), 'expression');
+
+  // 2. Side-docked Lexicon popover NEVER overlaps clickable answers on wide OR standard desktop!
+  const makeRect = (left: number, top: number, width: number, height: number) =>
+    ({
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+      x: left,
+      y: top,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+  // Ultra-wide desktop (1920x1080): open left margin -> docks cleanly to LEFT of avoidRect
+  const wideAvoid = makeRect(380, 260, 580, 320);
+  const wideAnchor = makeRect(520, 390, 90, 48);
+  const widePos = computeLexiconCardPosition(wideAnchor, wideAvoid, 'side', 1920, 1080);
+  assert.equal(widePos.docked, 'side');
+  assert.ok(widePos.left + 312 <= wideAvoid.left, `Card must sit cleanly left of answer box (${widePos.left + 312} <= ${wideAvoid.left})`);
+
+  // Standard 1440x900 desktop: left margin is 96px, right space is 760px -> docks cleanly to RIGHT of avoidRect
+  const stdAvoid = makeRect(96, 260, 580, 320);
+  const stdAnchor = makeRect(240, 390, 90, 48);
+  const stdPos = computeLexiconCardPosition(stdAnchor, stdAvoid, 'side', 1440, 900);
+  assert.equal(stdPos.docked, 'side');
+  assert.ok(stdPos.left >= stdAvoid.right, `Card must sit cleanly right of answer box (${stdPos.left} >= ${stdAvoid.right})`);
+
+  // 3. Zero leftover sample sentences from kumi-words.txt & zero em-dashes
+  const kumiSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/KumiWordBuilder.tsx'), 'utf8');
+  assert.ok(!kumiSrc.includes('渋谷') && !kumiSrc.includes('Shibuya') && !kumiSrc.includes('maiasa'), 'Zero leftover kumi-words sample sentences');
+  assert.ok(!kumiSrc.includes('—'), 'KumiWordBuilder must not contain em-dashes');
+  assert.ok(!/\b(?:Ai\.ri|AI\.ri)\b/.test(kumiSrc), 'Canonical AI.RI spelling required');
+});
+
+test('Particle x Verb Differentiator & Cheat Sheet cover core particles with color roles and typing ramp', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    PARTICLE_CHEAT_SHEET,
+    PARTICLE_VERB_CONTRASTS,
+    SLOT_ROLE_META,
+  } = await import('../data/livingGrammarData');
+  const { recordGrammarPractice } = await import('./livingJapanese');
+
+  // 1. Cheat sheet covers essential particles with English equivalents and trigger verbs
+  assert.ok(PARTICLE_CHEAT_SHEET.length >= 12);
+  const cheatParticles = new Set(PARTICLE_CHEAT_SHEET.map((c) => c.particle));
+  for (const req of ['は', 'が', 'を', 'に', 'で', 'へ', 'と', 'から', 'まで', 'までに', 'も', 'の']) {
+    assert.ok(cheatParticles.has(req), `Particle cheat sheet missing ${req}`);
+  }
+  for (const item of PARTICLE_CHEAT_SHEET) {
+    assert.ok(SLOT_ROLE_META[item.role], `Unknown role ${item.role} on ${item.particle}`);
+    assert.ok(item.english.length >= 3 && item.triggerVerbs.length >= 3);
+  }
+
+  // 2. Contrast groups cover same-anchor differentiators with valid typing answers
+  assert.ok(PARTICLE_VERB_CONTRASTS.length >= 4);
+  for (const g of PARTICLE_VERB_CONTRASTS) {
+    assert.ok(g.pairs.length >= 3, `${g.id} should show at least 3 side-by-side contrasts`);
+    for (const p of g.pairs) {
+      assert.ok(SLOT_ROLE_META[p.particleRole], `Unknown role on ${p.id}`);
+      assert.ok(p.fullJp.includes(p.particle), `${p.id} fullJp must contain particle ${p.particle}`);
+      assert.ok(p.acceptedFull.length >= 2, `${p.id} must accept kana & kanji typing`);
+    }
+  }
+
+  // 3. Completing a Step 4 typed contrast sentence persists via recordGrammarPractice
+  const now = 1_771_000_000_000;
+  const save = createEmptySaveData();
+  const res = recordGrammarPractice(save, {
+    kind: 'quiz',
+    id: 'pvc:st_de_matsu',
+    trapTag: 'ni_vs_de',
+    now,
+  });
+  assert.ok(res.xpAwarded > 0);
+  assert.ok(res.save.living?.grammar?.quizzes?.['pvc:st_de_matsu']);
+
+  // 4. Editorial hygiene on new component
+  const compSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/LivingParticleVerbTrainer.tsx'),
+    'utf8'
+  );
+  assert.ok(!compSrc.includes('—'), 'LivingParticleVerbTrainer contains an em-dash');
+  assert.ok(!/\b(?:Ai\.ri|AI\.ri)\b/.test(compSrc), 'LivingParticleVerbTrainer contains non-canonical AI.RI');
+});
+
+test('Kumi compact glosses, interlocking rail connectors, AI.RI naming (zero user-facing Ui), and sharp reply pools', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    computeKumiTileWidthPx,
+    formatCompactTileGloss,
+    formatKumiRomaji,
+  } = await import('./kumiClassifier');
+  const { MATCH_VOICE_LINES, MISS_VOICE_LINES } = await import('../components/LivingCompanion');
+
+  // 1. Kumi tiles use romaji underneath (matching original Kumi spec) & normalize width strictly by Japanese length
+  assert.equal(formatKumiRomaji('は', 'は', 'particle'), 'wa');
+  assert.equal(formatKumiRomaji('へ', 'へ', 'particle'), 'e');
+  assert.equal(formatKumiRomaji('を', 'を', 'particle'), 'o');
+  assert.equal(formatKumiRomaji('に', 'に', 'particle'), 'ni');
+  assert.equal(formatKumiRomaji('で', 'で', 'particle'), 'de');
+  assert.equal(formatKumiRomaji('公園', 'こうえん', 'noun'), 'kouen');
+  assert.equal(computeKumiTileWidthPx('に'), computeKumiTileWidthPx('で'), '1-char particles must have identical width');
+  assert.equal(computeKumiTileWidthPx('公園'), computeKumiTileWidthPx('東口'), '2-char nouns must have identical width regardless of romaji length');
+  assert.ok(
+    computeKumiTileWidthPx('で') < computeKumiTileWidthPx('公園') &&
+      computeKumiTileWidthPx('公園') < computeKumiTileWidthPx('会おう') &&
+      computeKumiTileWidthPx('会おう') < computeKumiTileWidthPx('会わない') &&
+      computeKumiTileWidthPx('よろしくお願いします') >= 198,
+    'Tile width must scale strictly with Japanese character length including long phrases'
+  );
+  assert.equal(formatCompactTileGloss('で', 'marks where an action takes place'), 'at (action)');
+  assert.equal(formatCompactTileGloss('に', 'at / to (pins an exact time, destination, or location)'), 'at / to');
+  assert.equal(formatCompactTileGloss('は', 'topic (trap)'), 'topic');
+  assert.ok(formatCompactTileGloss('駅前', 'in front of the station').length <= 24);
+
+  // 2. Kumi drag ghost keeps full color vars & rail buttons sit directly in .kumi-rail-wrap for interlocking tabs
+  const kumiCss = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kumiWords.css'), 'utf8');
+  assert.ok(kumiCss.includes('.kumi-shell,\n.kumi-drag-ghost') || kumiCss.includes('.kumi-shell,\r\n.kumi-drag-ghost'));
+  assert.ok(kumiCss.includes('.kumi-rail-tile::after') && kumiCss.includes('var(--tile-tab)'));
+  const kumiTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/components/KumiWordBuilder.tsx'), 'utf8');
+  assert.ok(kumiTsx.includes('<Fragment key={`${tok.id}_${idx}`}>'));
+
+  // 3. Zero user-facing "Ui" character references across Living, Field Archive, Lexicon, Codex, & AI.RI
+  const auditedFiles = [
+    'src/components/FieldArchiveLaunch.tsx',
+    'src/components/FieldArchiveStudio.tsx',
+    'src/components/KanjiCodexModal.tsx',
+    'src/components/KumiWordBuilder.tsx',
+    'src/components/LivingGrammarStudio.tsx',
+    'src/components/LivingJapanese.tsx',
+    'src/components/LivingParticleVerbTrainer.tsx',
+    'src/components/ui/AiriCompanion.tsx',
+    'src/components/ui/LexiconWordPopover.tsx',
+    'src/engine/lexiconInspector.ts',
+    'src/engine/livingAiriDirector.ts',
+    'src/engine/livingBuildDrills.ts',
+  ];
+  const forbiddenUiCopy = /\b(?:hear Ui|Hear Ui|Listen to Ui|Ui speaks|Ui reads|voices them in Ui|clickable Ui audio|AI\.RI, and Ui)\b/;
+  for (const rel of auditedFiles) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.equal(forbiddenUiCopy.test(src), false, `Found user-facing Ui character reference in ${rel}`);
+  }
+
+  // 4. Expanded sharp, concise AI.RI right/wrong reply pools
+  assert.ok(MATCH_VOICE_LINES.length >= 20, `Expected >=20 MATCH_VOICE_LINES, got ${MATCH_VOICE_LINES.length}`);
+  assert.ok(MISS_VOICE_LINES.length >= 20, `Expected >=20 MISS_VOICE_LINES, got ${MISS_VOICE_LINES.length}`);
+  for (const line of [...MATCH_VOICE_LINES, ...MISS_VOICE_LINES]) {
+    assert.ok(line.jp.length <= 16, `Reply too verbose (${line.jp.length} chars): ${line.jp}`);
+    assert.ok(!line.jp.includes('—') && !line.en.includes('—'));
+  }
+
+  const rightSet = new Set<string>();
+  const wrongSet = new Set<string>();
+  for (let s = 0; s < 24; s++) {
+    const r = buildAiriChoiceSpokenLine({ choice: 'ご', outcome: 'correct', seed: s });
+    const w = buildAiriChoiceSpokenLine({ choice: 'うみ', outcome: 'wrong', seed: s });
+    rightSet.add(r.text);
+    wrongSet.add(w.text);
+    assert.ok(r.text.length <= 18, `Right callout too verbose: ${r.text}`);
+    assert.ok(w.text.length <= 20, `Wrong callout too verbose: ${w.text}`);
+  }
+  assert.ok(rightSet.size >= 20, `Expected >=20 unique sharp right callouts, got ${rightSet.size}`);
+  assert.ok(wrongSet.size >= 20, `Expected >=20 unique sharp wrong callouts, got ${wrongSet.size}`);
+
+  // 5. No duplicate voice icon next to AI.RI Repeat button & no doubled Check answer / Study answer CTAs
+  const airiSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ui/AiriCompanion.tsx'), 'utf8');
+  const leadBlock = airiSrc.slice(airiSrc.indexOf('data-testid="airi-jp-lead"'), airiSrc.indexOf('data-testid="airi-repeat-voice-btn"'));
+  assert.ok(!leadBlock.includes('<Volume2'), 'airi-jp-lead must not duplicate the Repeat button speaker icon');
+  const ljSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LivingJapanese.tsx'), 'utf8');
+  assert.equal((ljSrc.match(/data-testid="living-check-drill-btn"/g) ?? []).length, 1);
+  assert.equal((ljSrc.match(/data-testid="living-start-forge-btn"/g) ?? []).length, 1);
+  assert.equal((ljSrc.match(/>[\s\n]*Study answer[\s\n]*<\/button>/g) ?? []).length, 1);
+});
+
+test('Definitive Kumi Magnetic Workspace: 12-class taxonomy, context-aware ください, 60-route morphology, multi-order Forge & 65/35 layout', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { allRoutes } = await import('../data/livingPlans');
+  const {
+    buildLessonBriefing,
+    evaluateBuildForgeAssembly,
+    getStepWordBank,
+  } = await import('./livingBuildDrills');
+  const {
+    classifyKumiToken,
+    KUMI_CATEGORY_META,
+    KUMI_CATEGORY_ORDER,
+  } = await import('./kumiClassifier');
+
+  // 1. Complete 12-class taxonomy with explicit grammatical class vs contextual function
+  assert.equal(KUMI_CATEGORY_ORDER.length, 12);
+  for (const cat of KUMI_CATEGORY_ORDER) {
+    assert.ok(KUMI_CATEGORY_META[cat]?.title && KUMI_CATEGORY_META[cat]?.jp && KUMI_CATEGORY_META[cat]?.dotColor);
+  }
+
+  // Exact linguistic assertions from architectural spec
+  assert.equal(classifyKumiToken('これ').category, 'pronoun');
+  assert.equal(classifyKumiToken('それ').category, 'pronoun');
+  assert.equal(classifyKumiToken('いくら').category, 'interrogative');
+  assert.equal(classifyKumiToken('どこ').category, 'interrogative');
+  assert.equal(classifyKumiToken('です').category, 'copula_aux');
+  assert.equal(classifyKumiToken('いくらですか').category, 'expression');
+  assert.equal(classifyKumiToken('紅茶', 'black tea').category, 'noun');
+  assert.equal(classifyKumiToken('抹茶', 'powdered green tea').category, 'noun');
+  assert.equal(classifyKumiToken('カード', 'credit card').category, 'noun');
+  assert.equal(classifyKumiToken('連絡して', 'let me know').category, 'verb');
+  assert.equal(classifyKumiToken('教えて', 'let me know').category, 'verb');
+  assert.equal(classifyKumiToken('二つ', 'two items').category, 'counter');
+  assert.equal(classifyKumiToken('半分', 'half').category, 'counter');
+  assert.equal(classifyKumiToken('もう', 'already').category, 'adverb');
+  assert.equal(classifyKumiToken('一緒に', 'together').category, 'adverb');
+  assert.equal(classifyKumiToken('ので', 'because').category, 'conjunction');
+  assert.equal(classifyKumiToken('一方で', 'on the other hand').category, 'conjunction');
+
+  // Context-aware ください: standalone request verb vs auxiliary polite request after 〜て!
+  const kudasaiStandalone = classifyKumiToken('ください', 'please give me', undefined, {
+    prevWord: 'を',
+    sentenceTokens: ['これ', 'を', 'ください'],
+    targetSentence: 'これをください。',
+  });
+  assert.equal(kudasaiStandalone.category, 'verb');
+  assert.ok(/standalone/i.test(kudasaiStandalone.subcategory));
+
+  const kudasaiAux = classifyKumiToken('ください', 'please', undefined, {
+    prevWord: '温めて',
+    sentenceTokens: ['お弁当', 'を', '温めて', 'ください'],
+    targetSentence: 'お弁当を温めてください。',
+  });
+  assert.equal(kudasaiAux.category, 'copula_aux');
+  assert.ok(/auxiliary/i.test(kudasaiAux.subcategory));
+
+  // Context-aware から: time/place particle vs causal clause conjunction!
+  assert.equal(classifyKumiToken('から', 'from', undefined, { prevWord: '九時' }).category, 'particle');
+  assert.equal(classifyKumiToken('から', 'because', undefined, { prevWord: 'ある' }).category, 'conjunction');
+
+  // 2. All 60 routes x 5 drills (300 drills): ZERO full-sentence spoilers, ZERO >8-char Frankentokens, ZERO broken shreds!
+  const forbiddenShreds = new Set(['ん', '新', '通', 'り', 'お', '利', '一', '化', '返', 'もっ', 'したいこ', 'うっ', '素', '晴']);
+  const seenCats = new Set<string>();
+  for (const r of allRoutes) {
+    const b = buildLessonBriefing(r);
+    for (const d of b.drills) {
+      const cleanTarget = d.targetSentence.replace(/[。？！、\s]/g, '');
+      assert.ok(d.correctTiles.length >= 2, `${r.id} d${d.index + 1} must decompose into >=2 tiles`);
+      for (const t of d.bankTiles) {
+        assert.notEqual(t.text, cleanTarget, `${r.id} d${d.index + 1} must not expose whole sentence as 1 tile: ${t.text}`);
+        assert.ok(Array.from(t.text).length <= 8, `${r.id} d${d.index + 1} tile too monolithic (>8 chars): ${t.text}`);
+        assert.equal(forbiddenShreds.has(t.text), false, `${r.id} d${d.index + 1} contains broken morphological shred: ${t.text}`);
+        seenCats.add(classifyKumiToken(t.text, t.gloss, t.slotRole, { targetSentence: d.targetSentence }).category);
+      }
+    }
+    // Word Bank never exposes an entire long target sentence as a single clickable block
+    const wb = getStepWordBank(r, 'change', b);
+    assert.ok(wb.length >= 2, `${r.id} adapt Word Bank too small`);
+  }
+  assert.equal(seenCats.size, 12, `All 12 grammatical categories must be active across the 60 routes, got ${seenCats.size}`);
+
+  // Specific morphological splits required by spec
+  const greetRoute = allRoutes.find((r) => r.id === 'greet_name')!;
+  const greetD5 = buildLessonBriefing(greetRoute).drills.find((d) => d.targetSentence.includes('よろしくお願いします'));
+  assert.ok(greetD5, 'greet_name should include よろしくお願いします drill');
+  assert.deepEqual(greetD5.correctTiles.map((t) => t.text), ['アイリ', 'です', 'よろしく', 'お願いします']);
+
+  const priceRoute = allRoutes.find((r) => r.id === 'price_ask')!;
+  const priceD2 = buildLessonBriefing(priceRoute).drills[1]; // それはいくらですか
+  assert.deepEqual(priceD2.correctTiles.map((t) => t.text), ['それ', 'は', 'いくら', 'です', 'か']);
+
+  // 3. Multi-valid Japanese word order acceptance in Build Forge (evaluateBuildForgeAssembly)
+  const inviteRoute = allRoutes.find((r) => r.id === 'invite')!;
+  const inviteBrief = buildLessonBriefing(inviteRoute);
+  const satParkDrill = inviteBrief.drills.find(
+    (d) => d.targetSentence.includes('土曜日') && d.targetSentence.includes('公園')
+  )!;
+  assert.ok(satParkDrill, 'invite route should have Saturday + park drill');
+  // Exact match passes
+  const exactRes = evaluateBuildForgeAssembly(inviteRoute, satParkDrill, satParkDrill.correctTiles);
+  assert.equal(exactRes.ok, true);
+  assert.equal(exactRes.matchKind, 'exact');
+
+  // Reordering intact bunsetsu (`公園` + `で` + `土曜日` + `に` + `会おう`) ALSO passes!
+  const byText = new Map(satParkDrill.correctTiles.map((t) => [t.text, t]));
+  const reordered = ['公園', 'で', '土曜日', 'に', '会おう'].map((w) => byText.get(w)!);
+  if (reordered.every(Boolean) && reordered.length === satParkDrill.correctTiles.length) {
+    const altRes = evaluateBuildForgeAssembly(inviteRoute, satParkDrill, reordered);
+    assert.equal(altRes.ok, true, `Expected valid bunsetsu swap 公園で土曜日に会おう to pass, got: ${altRes.feedbackEn}`);
+    assert.equal(altRes.matchKind, 'alternate_order');
+
+    // Broken particle binding (`公園` + `に` + `土曜日` + `で` + `会おう`) MUST fail!
+    const brokenParticles = ['公園', 'に', '土曜日', 'で', '会おう'].map((w) => byText.get(w)!);
+    assert.equal(evaluateBuildForgeAssembly(inviteRoute, satParkDrill, brokenParticles).ok, false);
+
+    // Verb not at end (`会おう` + `土曜日` + `に` + `公園` + `で`) MUST fail!
+    const verbFirst = ['会おう', '土曜日', 'に', '公園', 'で'].map((w) => byText.get(w)!);
+    assert.equal(evaluateBuildForgeAssembly(inviteRoute, satParkDrill, verbFirst).ok, false);
+  }
+
+  // 4. Desktop Workspace Redesign & Dynamic Reflowing Inventory structural guards
+  const kumiTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/components/KumiWordBuilder.tsx'), 'utf8');
+  assert.ok(kumiTsx.includes('kumi-category-filters') && kumiTsx.includes('kumi-filter-all'));
+  assert.ok(kumiTsx.includes('kumi-inventory-scroll') && kumiTsx.includes('kumi-color-toggle'));
+  assert.ok(!kumiTsx.includes('—'), 'KumiWordBuilder must not contain em-dashes');
+
+  const ljTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LivingJapanese.tsx'), 'utf8');
+  assert.ok(ljTsx.includes('max-w-[1540px]'), 'Living workspace should expand cleanly for wide desktop & 2K');
+  assert.ok(ljTsx.includes('lj-builder-action-bar'), 'Check Answer bar must sit directly below the builder');
+
+  const livingCss = fs.readFileSync(path.resolve(process.cwd(), 'src/components/living.css'), 'utf8');
+  assert.ok(livingCss.includes('minmax(0,65fr) minmax(360px,35fr)'), 'Living stage must enforce 65/35 desktop split');
+  assert.ok(livingCss.includes('max-height: calc(100dvh - 28px)'), 'AI.RI sidebar must stay independently bounded & sticky');
+});
+
+test('Full 60-route 12-class Japanese taxonomy disambiguation & unified lexiconInspector coverage', async () => {
+  const { allRoutes } = await import('../data/livingPlans');
+  const { buildLessonBriefing } = await import('./livingBuildDrills');
+  const { classifyKumiToken, KUMI_CATEGORY_ORDER } = await import('./kumiClassifier');
+  const { inspectJapaneseWord } = await import('./lexiconInspector');
+
+  // 1. Demonstrative pronouns, interrogatives, copula/aux, unsplit vs split expressions, counters
+  for (const dem of ['これ', 'それ', 'あれ', 'こちら', 'そちら', 'ここ', 'そこ']) {
+    const cls = classifyKumiToken(dem);
+    assert.equal(cls.category, 'pronoun', `${dem} must classify as pronoun`);
+    const insp = inspectJapaneseWord(dem);
+    assert.equal(insp.grammarCategory, 'pronoun', `lexiconInspector(${dem}) must align with pronoun`);
+    assert.ok(!/Demonstrative Noun/i.test(insp.roleLabel), `${dem} must not be labeled Demonstrative Noun`);
+  }
+
+  for (const q of ['いくら', 'どこ', 'いつ', '何', 'どれ', '誰', 'どう', '何時']) {
+    assert.equal(classifyKumiToken(q).category, 'interrogative', `${q} must classify as interrogative`);
+  }
+
+  for (const cop of ['です', 'でした', 'でしょうか', 'ます', 'らしい', 'になっている', 'になった']) {
+    assert.equal(classifyKumiToken(cop).category, 'copula_aux', `${cop} must classify as copula_aux`);
+  }
+
+  assert.equal(classifyKumiToken('いくらですか').category, 'expression');
+  assert.equal(classifyKumiToken('どこですか').category, 'expression');
+
+  // 2. Context-aware disambiguation: ください, から, で, に, か, counters
+  assert.equal(
+    classifyKumiToken('ください', 'please give me', undefined, {
+      prevWord: 'を',
+      sentenceTokens: ['これ', 'を', 'ください'],
+      targetSentence: 'これをください。',
+    }).category,
+    'verb'
+  );
+  assert.equal(
+    classifyKumiToken('ください', 'please', undefined, {
+      prevWord: '温めて',
+      sentenceTokens: ['お弁当', 'を', '温めて', 'ください'],
+      targetSentence: 'お弁当を温めてください。',
+    }).category,
+    'copula_aux'
+  );
+
+  // から: time/place starting-point particle vs causal clause conjunction
+  for (const [prev, target] of [
+    ['九時', '九時から開いています。'],
+    ['何時', '何時から開いていますか。'],
+    ['昨日', '昨日から熱があります。'],
+    ['午後', '午後から雨が降りそうだ。'],
+    ['東口', '東口から歩きます。'],
+  ] as const) {
+    const cls = classifyKumiToken('から', 'from / because', undefined, { prevWord: prev, targetSentence: target });
+    assert.equal(cls.category, 'particle', `から after ${prev} must be particle, got ${cls.category}`);
+  }
+  assert.equal(
+    classifyKumiToken('から', 'from / because', undefined, {
+      prevWord: 'ある',
+      targetSentence: '予定があるから行けません。',
+    }).category,
+    'conjunction'
+  );
+
+  // Counters vs time
+  for (const c of ['一つ', '二つ', '二人', '三人', '二名', '半分']) {
+    assert.equal(classifyKumiToken(c).category, 'counter', `${c} must classify as counter`);
+  }
+  assert.equal(inspectJapaneseWord('二名').reading, 'にめい');
+
+  // Copula te-form で vs action-location で
+  assert.equal(
+    classifyKumiToken('で', undefined, undefined, { prevWord: '見事', targetSentence: '見事で感動した。' }).category,
+    'copula_aux'
+  );
+  assert.equal(
+    classifyKumiToken('で', undefined, undefined, { prevWord: '駅前', targetSentence: '駅前で会わない？' }).category,
+    'particle'
+  );
+
+  // 3. Exhaustive 60-route x 300-drill check: zero generic fallbacks, 100% kumiClassifier <-> lexiconInspector alignment
+  assert.equal(allRoutes.length, 60);
+  const seenCategories = new Set<string>();
+  for (const r of allRoutes) {
+    const b = buildLessonBriefing(r);
+    assert.equal(b.drills.length, 5, `${r.id} must have 5 Build Forge drills`);
+    for (const d of b.drills) {
+      const seq = d.correctTiles.map((t) => t.text);
+      for (const t of d.bankTiles) {
+        const idx = d.correctTiles.findIndex((c) => c.id === t.id);
+        const ctx = {
+          prevWord: idx > 0 ? seq[idx - 1] : undefined,
+          nextWord: idx >= 0 && idx + 1 < seq.length ? seq[idx + 1] : undefined,
+          sentenceTokens: seq,
+          targetSentence: d.targetSentence,
+          routeId: r.id,
+        };
+        const cls = classifyKumiToken(t.text, t.gloss, t.slotRole, ctx);
+        const insp = inspectJapaneseWord(t.text, t.reading, undefined, ctx);
+        seenCategories.add(cls.category);
+        assert.ok(cls.contextNote.trim().length > 0, `Empty contextNote on ${r.id} D${d.index + 1}: ${t.text}`);
+        assert.equal(
+          insp.grammarCategory,
+          cls.category,
+          `Taxonomy mismatch on ${r.id} D${d.index + 1} (${t.text}): inspector=${insp.grammarCategory} vs classifier=${cls.category}`
+        );
+        assert.ok(
+          insp.meaning.trim().length > 0 && !/Japanese phrase|vocabulary term/i.test(insp.meaning),
+          `Generic fallback meaning in lexiconInspector on ${r.id} D${d.index + 1} (${t.text}): ${insp.meaning}`
+        );
+      }
+    }
+  }
+  assert.equal(seenCategories.size, KUMI_CATEGORY_ORDER.length);
+});
+
+test('Morphological boundaries, zero broken shreds, anti-spoiler decoys & 60/60 AI.RI scenarios across all 300 drills', async () => {
+  const { allRoutes } = await import('../data/livingPlans');
+  const { buildLessonBriefing } = await import('./livingBuildDrills');
+  const { buildAiriScenarioBriefing } = await import('./livingAiriDirector');
+
+  const validSingleCharWords = new Set([
+    '今', '駅', 'に', 'で', 'は', 'か', 'を', 'ね', 'が', '苺', '傘', '右', '左',
+    'の', '次', '鞄', 'よ', '何', '袋', '色', '頭', '喉', 'も', '熱', '薬', '席',
+    '案', 'だ', 'と', '方', '雨', 'へ', '豆', 'な', 'や', '水', '円', '半', '店',
+  ]);
+
+  let totalDrills = 0;
+  for (let routeIdx = 0; routeIdx < allRoutes.length; routeIdx++) {
+    const r = allRoutes[routeIdx];
+    const b = buildLessonBriefing(r);
+    const scenario = buildAiriScenarioBriefing(r, b, String(routeIdx + 1).padStart(2, '0'));
+    assert.ok(scenario.jpTitle.trim().length >= 3, `Missing AI.RI scenario jpTitle for ${r.id}`);
+    assert.ok(!scenario.roleplaySetup.startsWith('I will step into the scene with you'), `Route ${r.id} fell back to generic scenario`);
+    assert.ok(scenario.spokenIntroJp.trim().length >= 10, `Missing AI.RI spokenIntroJp for ${r.id}`);
+    assert.ok(!scenario.roleplaySetup.includes('—') && !scenario.signatureThought.includes('—'), `Em-dash in AI.RI scenario for ${r.id}`);
+
+    for (const d of b.drills) {
+      totalDrills++;
+      const cleanTarget = d.targetSentence.replace(/[。？！、\s]/g, '');
+      assert.ok(d.correctTiles.length >= 2, `${r.id} D${d.index + 1} must split into >=2 tiles`);
+      if (d.index >= 1) {
+        const decoys = d.bankTiles.filter((t) => t.isDecoy);
+        assert.ok(decoys.length >= 1, `${r.id} D${d.index + 1} must carry at least 1 pedagogical decoy`);
+      }
+      for (const t of d.bankTiles) {
+        const len = Array.from(t.text).length;
+        assert.notEqual(t.text, cleanTarget, `${r.id} D${d.index + 1} full-sentence spoiler tile: ${t.text}`);
+        assert.ok(len <= 8, `${r.id} D${d.index + 1} Frankentoken >8 chars: ${t.text}`);
+        assert.ok(t.gloss.trim().length > 0, `${r.id} D${d.index + 1} empty gloss on ${t.text}`);
+        assert.ok(!/[\u4e00-\u9faf]/.test(t.reading), `${r.id} D${d.index + 1} kanji leaked into reading: ${t.text} -> ${t.reading}`);
+        if (len === 1) {
+          assert.ok(
+            validSingleCharWords.has(t.text),
+            `${r.id} D${d.index + 1} unexpected 1-char shred: ${t.text}`
+          );
+        }
+      }
+    }
+  }
+  assert.equal(totalDrills, 300);
+
+  // Key morphological fixes verified explicitly
+  const hearsayD3 = buildLessonBriefing(allRoutes.find((r) => r.id === 'hearsay_impression')!).drills[2];
+  assert.ok(hearsayD3.correctTiles.some((t) => t.text === 'とても'), 'hearsay_impression D3 must keep とても intact');
+  const transitD5 = buildLessonBriefing(allRoutes.find((r) => r.id === 'transit_alert')!).drills[4];
+  assert.ok(transitD5.correctTiles.some((t) => t.text === 'になった'), 'transit_alert D5 must keep になった intact');
+  const formalD4 = buildLessonBriefing(allRoutes.find((r) => r.id === 'formal_closing')!).drills[3];
+  assert.ok(formalD4.correctTiles.some((t) => t.text === '今後とも'), 'formal_closing D4 must keep 今後とも intact');
+});
+
+test('Multi-valid Japanese word order acceptance & ungrammatical rejection across Beginner, Intermediate & Advanced routes', async () => {
+  const { allRoutes } = await import('../data/livingPlans');
+  const { buildLessonBriefing, evaluateBuildForgeAssembly } = await import('./livingBuildDrills');
+
+  const routeOf = (id: string) => {
+    const r = allRoutes.find((x) => x.id === id);
+    assert.ok(r, `Missing route ${id}`);
+    return r;
+  };
+  const arrange = (tiles: Array<{ text: string; id: string }>, order: string[]) => {
+    const pool = [...tiles];
+    return order.map((word) => {
+      const idx = pool.findIndex((t) => t.text === word);
+      assert.ok(idx >= 0, `Tile "${word}" not found in [${tiles.map((t) => t.text).join(', ')}]`);
+      return pool.splice(idx, 1)[0];
+    });
+  };
+
+  // 1. Beginner: price_ask & menu_point
+  const priceRoute = routeOf('price_ask');
+  const priceD1 = buildLessonBriefing(priceRoute).drills[0]; // これ は いくら です か
+  assert.equal(evaluateBuildForgeAssembly(priceRoute, priceD1, priceD1.correctTiles).matchKind, 'exact');
+  assert.equal(
+    evaluateBuildForgeAssembly(priceRoute, priceD1, arrange(priceD1.correctTiles, ['は', 'これ', 'いくら', 'です', 'か']) as never).ok,
+    false,
+    'Particle fronting は これ must fail'
+  );
+  assert.equal(
+    evaluateBuildForgeAssembly(priceRoute, priceD1, arrange(priceD1.correctTiles, ['いくら', 'これ', 'は', 'です', 'か']) as never).ok,
+    false,
+    'Ungrammatical interrogative fronting いくら これはですか must fail'
+  );
+
+  const menuRoute = routeOf('menu_point');
+  const menuD4 = buildLessonBriefing(menuRoute).drills[3]; // これ を 二つ お願いします
+  assert.equal(evaluateBuildForgeAssembly(menuRoute, menuD4, menuD4.correctTiles).ok, true);
+  assert.equal(
+    evaluateBuildForgeAssembly(menuRoute, menuD4, arrange(menuD4.correctTiles, ['二つ', 'これ', 'を', 'お願いします']) as never).ok,
+    false,
+    'Floating quantifier fronted before demonstrative object (二つこれをお願いします) must fail'
+  );
+
+  // 2. Intermediate: invite, time, lost
+  const inviteRoute = routeOf('invite');
+  const inviteD5 = buildLessonBriefing(inviteRoute).drills[4]; // 五時 に 東口 で 会おう
+  const inviteAlt = evaluateBuildForgeAssembly(
+    inviteRoute,
+    inviteD5,
+    arrange(inviteD5.correctTiles, ['東口', 'で', '五時', 'に', '会おう']) as never
+  );
+  assert.equal(inviteAlt.ok, true, `東口で五時に会おう must pass: ${inviteAlt.feedbackEn}`);
+  assert.ok(
+    inviteAlt.matchKind === 'alternate_order' || inviteAlt.matchKind === 'authored_alternate',
+    `Expected alternate_order or authored_alternate, got ${inviteAlt.matchKind}`
+  );
+  assert.equal(
+    evaluateBuildForgeAssembly(inviteRoute, inviteD5, arrange(inviteD5.correctTiles, ['五時', 'で', '東口', 'に', '会おう']) as never).ok,
+    false,
+    'Swapped particles 五時で東口に会おう must fail'
+  );
+
+  const timeRoute = routeOf('time');
+  const timeD1 = buildLessonBriefing(timeRoute).drills[0]; // 三時 に 駅 に 着く
+  const timeAlt = evaluateBuildForgeAssembly(
+    timeRoute,
+    timeD1,
+    arrange(timeD1.correctTiles, ['駅', 'に', '三時', 'に', '着く']) as never
+  );
+  assert.equal(timeAlt.ok, true, `駅に三時に着く must pass: ${timeAlt.feedbackEn}`);
+  assert.equal(timeAlt.matchKind, 'alternate_order');
+
+  const lostRoute = routeOf('lost');
+  const lostD1 = buildLessonBriefing(lostRoute).drills[0]; // 電車 に 傘 を 忘れました
+  const lostAlt = evaluateBuildForgeAssembly(
+    lostRoute,
+    lostD1,
+    arrange(lostD1.correctTiles, ['傘', 'を', '電車', 'に', '忘れました']) as never
+  );
+  assert.equal(lostAlt.ok, true, `傘を電車に忘れました must pass: ${lostAlt.feedbackEn}`);
+  assert.equal(lostAlt.matchKind, 'alternate_order');
+  assert.equal(
+    evaluateBuildForgeAssembly(lostRoute, lostD1, arrange(lostD1.correctTiles, ['電車', 'を', '傘', 'に', '忘れました']) as never).ok,
+    false,
+    'Inverted particles 電車を傘に忘れました must fail'
+  );
+
+  // 3. Advanced: explain_context, weigh_tradeoffs, soft_request, negotiate, diplomatic_disagree
+  const explainRoute = routeOf('explain_context');
+  const explainD1 = buildLessonBriefing(explainRoute).drills[0]; // これまで の 経緯 を 丁寧に 共有します
+  const explainAlt = evaluateBuildForgeAssembly(
+    explainRoute,
+    explainD1,
+    arrange(explainD1.correctTiles, ['丁寧に', 'これまで', 'の', '経緯', 'を', '共有します']) as never
+  );
+  assert.equal(explainAlt.ok, true, `丁寧にこれまでの経緯を共有します must pass: ${explainAlt.feedbackEn}`);
+  assert.equal(explainAlt.matchKind, 'alternate_order');
+
+  const explainD4 = buildLessonBriefing(explainRoute).drills[3]; // 経緯 と 前提 を 丁寧に 共有いたします
+  const explainCoordAlt = evaluateBuildForgeAssembly(
+    explainRoute,
+    explainD4,
+    arrange(explainD4.correctTiles, ['前提', 'と', '経緯', 'を', '丁寧に', '共有いたします']) as never
+  );
+  assert.equal(explainCoordAlt.ok, true, `前提と経緯を丁寧に共有いたします must pass: ${explainCoordAlt.feedbackEn}`);
+
+  const weighRoute = routeOf('weigh_tradeoffs');
+  const weighD3 = buildLessonBriefing(weighRoute).drills[2]; // 一長一短 ある ので 優先度 で 冷静に 判断しよう
+  const weighAlt = evaluateBuildForgeAssembly(
+    weighRoute,
+    weighD3,
+    arrange(weighD3.correctTiles, ['一長一短', 'ある', 'ので', '冷静に', '優先度', 'で', '判断しよう']) as never
+  );
+  assert.equal(weighAlt.ok, true, `一長一短あるので冷静に優先度で判断しよう must pass: ${weighAlt.feedbackEn}`);
+  assert.equal(weighAlt.matchKind, 'alternate_order');
+  assert.equal(
+    evaluateBuildForgeAssembly(
+      weighRoute,
+      weighD3,
+      arrange(weighD3.correctTiles, ['優先度', 'で', '一長一短', 'ある', 'ので', '冷静に', '判断しよう']) as never
+    ).ok,
+    false,
+    'Cross-clause scrambling across ので must fail'
+  );
+
+  const softRoute = routeOf('soft_request');
+  const softD1 = buildLessonBriefing(softRoute).drills[0]; // 少し お時間 よろしい でしょうか
+  const softAlt = evaluateBuildForgeAssembly(
+    softRoute,
+    softD1,
+    arrange(softD1.correctTiles, ['お時間', '少し', 'よろしい', 'でしょうか']) as never
+  );
+  assert.equal(softAlt.ok, true, `お時間少しよろしいでしょうか must pass: ${softAlt.feedbackEn}`);
+
+  const negRoute = routeOf('negotiate');
+  const negD1 = buildLessonBriefing(negRoute).drills[0]; // 今日 は 難しい のですが 明日 は いかがでしょうか
+  assert.equal(
+    evaluateBuildForgeAssembly(
+      negRoute,
+      negD1,
+      arrange(negD1.correctTiles, ['明日', 'は', '難しい', 'のですが', '今日', 'は', 'いかがでしょうか']) as never
+    ).ok,
+    false,
+    'Cross-clause swap reversing refused day vs proposed day in negotiate must fail'
+  );
+});
+
+test('Dark-mode defaults, integrated dark UI primitives & strict editorial hygiene gates', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  const uiDir = path.resolve(process.cwd(), 'src/components/ui');
+  const uiEntries = fs.readdirSync(uiDir).filter((f) => /\.(tsx?|css)$/.test(f));
+
+  // 1. Zero Web3/crypto/ETH/gwei/Corbel/Shibuya/stock/sales demo copy anywhere in src/components/ui/
+  const forbiddenDemoRx = /\b(?:Web3|crypto|ETH|gwei|Corbel|Shibuya|BTC|USDT|SOL|Uniswap|gas price|revenue|MRR|ARR|NASDAQ)\b/i;
+  for (const name of uiEntries) {
+    const src = fs.readFileSync(path.join(uiDir, name), 'utf8');
+    assert.equal(forbiddenDemoRx.test(src), false, `Found leftover demo/crypto copy in src/components/ui/${name}`);
+  }
+
+  // 2. Dark mode default on GlassFolderCard & integrated Living primitives
+  const folderSrc = fs.readFileSync(path.join(uiDir, 'GlassFolderCard.tsx'), 'utf8');
+  assert.ok(/tone\s*=\s*['"]dark['"]/.test(folderSrc), 'GlassFolderCard must default tone to "dark"');
+
+  const ljSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LivingJapanese.tsx'), 'utf8');
+  for (const symbol of [
+    'GlassFolderCard',
+    'ProgressiveFluxBar',
+    'SpotlightGlowCard',
+    'PeakMasteryChart',
+    'SegmentedPillTabs',
+    'OdometerCounter',
+    'DailyCadenceStrip',
+    'RetentionSemicircleGauge',
+    'GrammarAllocationBar',
+    'StudyHeatmap',
+  ]) {
+    assert.ok(ljSrc.includes(symbol), `LivingJapanese.tsx must integrate ${symbol}`);
+  }
+
+  // 3. Zero em-dashes, zero AI.ri/Ai.ri, and zero user-facing "Ui" for AI.RI across all Living, Kumi, new UI & engine files
+  const hygieneFiles = [
+    'src/components/ui/GlassFolderCard.tsx',
+    'src/components/ui/ProgressiveFluxBar.tsx',
+    'src/components/ui/SpotlightGlowCard.tsx',
+    'src/components/ui/PeakMasteryChart.tsx',
+    'src/components/ui/LivingBentoWidgets.tsx',
+    'src/components/ui/livingUiPrimitives.css',
+    'src/components/ui/LexiconWordPopover.tsx',
+    'src/components/KumiWordBuilder.tsx',
+    'src/components/kumiWords.css',
+    'src/components/LivingJapanese.tsx',
+    'src/components/living.css',
+    'src/components/LivingCompanion.tsx',
+    'src/engine/kumiClassifier.ts',
+    'src/engine/livingBuildDrills.ts',
+    'src/engine/livingAiriDirector.ts',
+    'src/engine/lexiconInspector.ts',
+  ];
+  const badAiriRx = /\b(?:Ai\.ri|AI\.ri)\b/;
+  const userFacingUiRx = /\b(?:hear Ui|Hear Ui|Listen to Ui|Ui speaks|Ui reads|voices them in Ui|clickable Ui audio|AI\.RI, and Ui|VoiSona `Ui`)\b/;
+
+  for (const rel of hygieneFiles) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.ok(!src.includes('—'), `Em-dash found in ${rel}`);
+    assert.equal(badAiriRx.test(src), false, `Non-canonical AI.RI spelling found in ${rel}`);
+    assert.equal(userFacingUiRx.test(src), false, `User-facing Ui reference found in ${rel}`);
+  }
+
+  // 4. QA regression guards: SpotlightGlowCard button firewall, folder fan clearance, Lexicon nowrap, & 60-route NEW WORDS taxonomy parity
+  const livingCss = fs.readFileSync(path.resolve(process.cwd(), 'src/components/living.css'), 'utf8');
+  assert.equal(
+    /\.lj-screen\s+button:not\([^)]*\.lui-scope\s*\*/.test(livingCss),
+    false,
+    'living.css must not exclude .lui-scope * globally (breaks Living buttons inside SpotlightGlowCard)'
+  );
+  assert.ok(livingCss.includes('data-has-open'), 'living.css must provide top clearance when GlassFolderCard fans open');
+
+  const lexPopSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ui/LexiconWordPopover.tsx'), 'utf8');
+  assert.ok(lexPopSrc.includes("whiteSpace: 'nowrap'"), 'LexiconWordPopover headword must stay single-line');
+
+  const { allRoutes } = await import('../data/livingPlans');
+  const { buildLessonBriefing, getDrillNewWordBriefings } = await import('./livingBuildDrills');
+  const { classifyKumiToken } = await import('./kumiClassifier');
+  for (const r of allRoutes) {
+    const b = buildLessonBriefing(r);
+    for (const d of b.drills) {
+      const seq = d.correctTiles.map((t) => t.text);
+      const nw = getDrillNewWordBriefings(d, new Set());
+      for (const item of nw) {
+        const idx = d.correctTiles.findIndex((c) => c.id === item.tile.id);
+        const cls = classifyKumiToken(item.tile.text, item.tile.gloss, item.tile.slotRole, {
+          prevWord: idx > 0 ? seq[idx - 1] : undefined,
+          nextWord: idx >= 0 && idx + 1 < seq.length ? seq[idx + 1] : undefined,
+          sentenceTokens: seq,
+          targetSentence: d.targetSentence,
+        });
+        assert.equal(
+          item.category,
+          cls.category,
+          `NEW WORDS category mismatch on ${r.id} D${d.index + 1} (${item.tile.text}): ${item.category} vs ${cls.category}`
+        );
+        if (cls.category !== 'noun' && cls.category !== 'time') {
+          assert.notEqual(
+            item.wordClass,
+            'Noun',
+            `Non-noun token ${item.tile.text} (${cls.category}) fell through to Noun in ${r.id} D${d.index + 1}`
+          );
+        }
+      }
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Pitch-Black Kurogane QA gates (qa-lead): zero GlowingEffect, Design Studio
+// prefs integrity + persistence, neutral obsidian tokens, primitive hygiene.
+// ---------------------------------------------------------------------------
+
+const LIVING_PAGE_FILES = [
+  'src/components/LivingJapanese.tsx',
+  'src/components/LivingIndex.tsx',
+  'src/components/LivingGrammarStudio.tsx',
+  'src/components/LivingParticleVerbTrainer.tsx',
+  'src/components/LivingImmersionFeed.tsx',
+  'src/components/LivingSkillGraph.tsx',
+  'src/components/LivingCompanion.tsx',
+  'src/components/LivingLaunch.tsx',
+];
+
+const PITCH_PRIMITIVE_FILES = [
+  'src/components/ui/GlassFolderCard.tsx',
+  'src/components/ui/ProgressiveFluxBar.tsx',
+  'src/components/ui/SpotlightGlowCard.tsx',
+  'src/components/ui/PeakMasteryChart.tsx',
+  'src/components/ui/LivingBentoWidgets.tsx',
+  'src/components/ui/LivingDesignStudio.tsx',
+  'src/components/ui/livingUiPrimitives.css',
+];
+
+async function readRepoFile(rel: string): Promise<string> {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  return fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+}
+
+/** Imports a TSX module that side-imports `.css` by short-circuiting CSS loads to an empty ES module. */
+async function importWithCssStub<T>(rel: string): Promise<T> {
+  const nodeModule = (await import('node:module')) as unknown as {
+    registerHooks?: (hooks: {
+      load: (url: string, ctx: unknown, next: (u: string, c: unknown) => unknown) => unknown;
+    }) => unknown;
+  };
+  const g = globalThis as unknown as { __kuroganeCssStub?: boolean };
+  if (!g.__kuroganeCssStub && typeof nodeModule.registerHooks === 'function') {
+    nodeModule.registerHooks({
+      load(url, ctx, next) {
+        if (/\.css(?:\?.*)?$/.test(url)) {
+          return { format: 'module', source: 'export default {};', shortCircuit: true };
+        }
+        return next(url, ctx);
+      },
+    });
+    g.__kuroganeCssStub = true;
+  }
+  const path = await import('node:path');
+  const { pathToFileURL } = await import('node:url');
+  return (await import(pathToFileURL(path.resolve(process.cwd(), rel)).href)) as T;
+}
+
+function parseCssHex(hex: string): [number, number, number] | null {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const v = parseInt(m[1], 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+
+/** A dark colour (all channels <= 0x30) whose blue channel clearly dominates red: navy / blue-washed. */
+function isBlueTintedDark([r, g, b]: [number, number, number]): boolean {
+  return Math.max(r, g, b) <= 0x30 && b - r >= 6 && b >= g;
+}
+
+/** Walks a stylesheet and yields every declaration with its full selector chain (handles nested @media). */
+function collectCssDeclarations(css: string): Array<{ selectors: string; prop: string; value: string; line: number }> {
+  const out: Array<{ selectors: string; prop: string; value: string; line: number }> = [];
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
+  const stack: string[] = [];
+  let buf = '';
+  let line = 1;
+  let bufLine = 1;
+  for (const ch of clean) {
+    if (ch === '{') {
+      stack.push(buf.trim());
+      buf = '';
+      bufLine = line;
+    } else if (ch === '}' || ch === ';') {
+      const decl = buf.trim();
+      const idx = decl.indexOf(':');
+      if (idx > 0 && stack.length > 0 && !decl.startsWith('@')) {
+        out.push({
+          selectors: stack.join(' >> '),
+          prop: decl.slice(0, idx).trim(),
+          value: decl.slice(idx + 1).trim(),
+          line: bufLine,
+        });
+      }
+      buf = '';
+      bufLine = line;
+      if (ch === '}') stack.pop();
+    } else {
+      if (!buf.trim() && ch.trim()) bufLine = line;
+      buf += ch;
+    }
+    if (ch === '\n') line++;
+  }
+  return out;
+}
+
+test('QA: zero legacy <GlowingEffect> imports or JSX anywhere across Living Japanese pages', async () => {
+  for (const rel of LIVING_PAGE_FILES) {
+    const src = await readRepoFile(rel);
+    assert.equal(/import[^;]*\bGlowingEffect\b/.test(src), false, `${rel} still imports GlowingEffect`);
+    assert.equal(/<GlowingEffect\b/.test(src), false, `${rel} still renders <GlowingEffect>`);
+  }
+  // Also ensure legacy Mode 1 AiriCompanion glow rings are suppressed inside .lj / .lj-screen
+  const livingCss = await readRepoFile('src/components/living.css');
+  assert.ok(
+    /\.kurogane-glow-wrap[\s\S]{0,120}display\s*:\s*none/i.test(livingCss),
+    'living.css must suppress legacy .kurogane-glow-wrap inside Living Japanese'
+  );
+  // Regression guard: LivingImmersionFeed pins active snippet before queuing unknowns
+  const immSrc = await readRepoFile('src/components/LivingImmersionFeed.tsx');
+  assert.ok(
+    immSrc.includes('pinActiveSnippet'),
+    'LivingImmersionFeed must pin active snippet so queuing unknowns never jumps mid-read'
+  );
+});
+
+test('QA: LivingDesignStudio defaults to Pitch Kurogane with sane presets, bounds, accents & persistence key', async () => {
+  type DesignMod = typeof import('../components/ui/LivingDesignStudio');
+  const m = await importWithCssStub<DesignMod>('src/components/ui/LivingDesignStudio.tsx');
+
+  assert.equal(m.LIVING_DESIGN_STORAGE_KEY, 'kurogane_living_design_prefs_v1');
+  assert.deepEqual(m.DEFAULT_LIVING_DESIGN_PREFS, {
+    pitchDepth: 15,
+    cardContrast: 35,
+    glassBlur: 14,
+    spotlightIntensity: 42,
+    folderHoverLift: 125,
+    cornerRadius: 16,
+    accent: 'ice',
+    presetId: 'pitch_kurogane',
+  });
+
+  // Slider bounds match the Design Customizer spec
+  assert.deepEqual(
+    { min: m.LIVING_DESIGN_BOUNDS.pitchDepth.min, max: m.LIVING_DESIGN_BOUNDS.pitchDepth.max },
+    { min: 0, max: 100 }
+  );
+  assert.deepEqual(
+    { min: m.LIVING_DESIGN_BOUNDS.cardContrast.min, max: m.LIVING_DESIGN_BOUNDS.cardContrast.max },
+    { min: 0, max: 100 }
+  );
+  assert.deepEqual(
+    { min: m.LIVING_DESIGN_BOUNDS.glassBlur.min, max: m.LIVING_DESIGN_BOUNDS.glassBlur.max },
+    { min: 0, max: 24 }
+  );
+  assert.deepEqual(
+    { min: m.LIVING_DESIGN_BOUNDS.spotlightIntensity.min, max: m.LIVING_DESIGN_BOUNDS.spotlightIntensity.max },
+    { min: 0, max: 100 }
+  );
+  assert.deepEqual(
+    { min: m.LIVING_DESIGN_BOUNDS.folderHoverLift.min, max: m.LIVING_DESIGN_BOUNDS.folderHoverLift.max },
+    { min: 75, max: 165 }
+  );
+  assert.deepEqual(
+    { min: m.LIVING_DESIGN_BOUNDS.cornerRadius.min, max: m.LIVING_DESIGN_BOUNDS.cornerRadius.max },
+    { min: 8, max: 24 }
+  );
+
+  // 6 accent signatures
+  assert.deepEqual(
+    m.LIVING_DESIGN_ACCENTS.map((a) => a.name),
+    ['Kurogane Ice', 'Pure Silver', 'Ember Gold', 'Jade Ink', 'Crimson Seal', 'Violet Pulse']
+  );
+
+  // 4 curated presets; Pitch Kurogane first and identical to defaults; every preset inside bounds
+  assert.deepEqual(
+    m.LIVING_DESIGN_PRESETS.map((p) => p.name),
+    ['Pitch Kurogane', 'Smoked Glass', 'Stealth Matte', 'Luminous Atelier']
+  );
+  assert.equal(m.LIVING_DESIGN_PRESETS[0].id, 'pitch_kurogane');
+  const { presetId: _defaultPreset, ...defaultCore } = m.DEFAULT_LIVING_DESIGN_PREFS;
+  assert.deepEqual(m.LIVING_DESIGN_PRESETS[0].prefs, defaultCore);
+  assert.equal(new Set(m.LIVING_DESIGN_PRESETS.map((p) => p.id)).size, 4);
+  for (const p of m.LIVING_DESIGN_PRESETS) {
+    for (const key of Object.keys(m.LIVING_DESIGN_BOUNDS) as Array<keyof typeof m.LIVING_DESIGN_BOUNDS>) {
+      const v = p.prefs[key];
+      const b = m.LIVING_DESIGN_BOUNDS[key];
+      assert.ok(v >= b.min && v <= b.max, `Preset ${p.id}.${key}=${v} outside [${b.min}, ${b.max}]`);
+    }
+    assert.ok(m.LIVING_DESIGN_ACCENT_MAP[p.prefs.accent], `Preset ${p.id} uses unknown accent ${p.prefs.accent}`);
+    assert.deepEqual(m.sanitizeLivingDesignPrefs({ ...p.prefs, presetId: p.id }), { ...p.prefs, presetId: p.id });
+  }
+
+  // Sanitizer clamps hostile / corrupted payloads
+  const clamped = m.sanitizeLivingDesignPrefs({
+    pitchDepth: 999,
+    cardContrast: -50,
+    glassBlur: 'NaN',
+    spotlightIntensity: 100.6,
+    folderHoverLift: 10,
+    cornerRadius: 99,
+    accent: 'neon-web3',
+    presetId: 'hacker',
+  });
+  assert.deepEqual(clamped, {
+    pitchDepth: 100,
+    cardContrast: 0,
+    glassBlur: 14,
+    spotlightIntensity: 100,
+    folderHoverLift: 75,
+    cornerRadius: 24,
+    accent: 'ice',
+    presetId: 'custom',
+  });
+  assert.deepEqual(m.sanitizeLivingDesignPrefs(null), m.DEFAULT_LIVING_DESIGN_PREFS);
+  assert.deepEqual(m.sanitizeLivingDesignPrefs('garbage'), m.DEFAULT_LIVING_DESIGN_PREFS);
+
+  // Default CSS variables: void #050506 canvas, neutral obsidian surfaces, Design Studio wiring vars
+  const vars = m.computeLivingDesignCssVars(m.DEFAULT_LIVING_DESIGN_PREFS) as Record<string, string>;
+  assert.equal(vars['--lj-custom-pitch-bg'], '#050506');
+  assert.equal(vars['--lj-spotlight-opacity'], '0.42');
+  assert.equal(vars['--lj-folder-lift'], '1.25');
+  assert.equal(vars['--lj-radius'], '16px');
+  assert.equal(vars['--lj-glass-blur'], '14px');
+  for (const p of [...m.LIVING_DESIGN_PRESETS.map((x) => ({ ...x.prefs, presetId: x.id })), clamped]) {
+    const v = m.computeLivingDesignCssVars(p) as Record<string, string>;
+    for (const key of ['--lj-custom-pitch-bg', '--lj-custom-surface-1', '--lj-custom-surface-2', '--lj-custom-surface-3']) {
+      const rgb = parseCssHex(v[key]);
+      assert.ok(rgb, `${key} must be a 6-digit hex, got ${v[key]}`);
+      const [r, , b] = rgb;
+      assert.ok(b - r <= 2, `${key}=${v[key]} drifts blue (preset ${p.presetId})`);
+    }
+  }
+  const maxDepth = m.computeLivingDesignCssVars({ ...m.DEFAULT_LIVING_DESIGN_PREFS, pitchDepth: 100 }) as Record<string, string>;
+  const minDepth = m.computeLivingDesignCssVars({ ...m.DEFAULT_LIVING_DESIGN_PREFS, pitchDepth: 0 }) as Record<string, string>;
+  const minRgb = parseCssHex(minDepth['--lj-custom-pitch-bg'])!;
+  const defRgb = parseCssHex(vars['--lj-custom-pitch-bg'])!;
+  const maxRgb = parseCssHex(maxDepth['--lj-custom-pitch-bg'])!;
+  assert.ok(minRgb[0] <= 4 && minRgb[2] <= 4, `Pitch Depth 0 must be a void black, got ${minDepth['--lj-custom-pitch-bg']}`);
+  assert.ok(maxRgb[0] >= 14 && maxRgb[0] <= 16, `Pitch Depth 100 must reach deep obsidian ~#0f0f12, got ${maxDepth['--lj-custom-pitch-bg']}`);
+  assert.ok(minRgb[0] < defRgb[0] && defRgb[0] < maxRgb[0], 'Pitch Depth slider must be monotonic');
+});
+
+test('QA: LivingDesignStudio localStorage persistence round-trips and survives corrupted JSON without touching game save', async () => {
+  type DesignMod = typeof import('../components/ui/LivingDesignStudio');
+  const m = await importWithCssStub<DesignMod>('src/components/ui/LivingDesignStudio.tsx');
+
+  const store = new Map<string, string>();
+  const fakeStorage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+  };
+  const g = globalThis as unknown as { window?: unknown };
+  const hadWindow = 'window' in g;
+  const prevWindow = g.window;
+  g.window = { localStorage: fakeStorage };
+  try {
+    // Empty storage -> defaults
+    assert.deepEqual(m.loadLivingDesignPrefs(), m.DEFAULT_LIVING_DESIGN_PREFS);
+
+    const custom = {
+      ...m.DEFAULT_LIVING_DESIGN_PREFS,
+      pitchDepth: 60,
+      folderHoverLift: 160,
+      spotlightIntensity: 90,
+      cornerRadius: 22,
+      accent: 'gold' as const,
+      presetId: 'custom' as const,
+    };
+    m.saveLivingDesignPrefs(custom);
+    assert.deepEqual([...store.keys()], ['kurogane_living_design_prefs_v1'], 'Design prefs must only write their own key');
+    assert.deepEqual(m.loadLivingDesignPrefs(), custom, 'Saved Design prefs must reload identically');
+
+    // Corrupted payload -> safe defaults, never throws
+    store.set(m.LIVING_DESIGN_STORAGE_KEY, '{not json');
+    assert.deepEqual(m.loadLivingDesignPrefs(), m.DEFAULT_LIVING_DESIGN_PREFS);
+
+    // Out-of-range payload -> clamped on load
+    store.set(m.LIVING_DESIGN_STORAGE_KEY, JSON.stringify({ ...custom, folderHoverLift: 400 }));
+    assert.equal(m.loadLivingDesignPrefs().folderHoverLift, 165);
+  } finally {
+    if (hadWindow) g.window = prevWindow;
+    else delete g.window;
+  }
+
+  // Customizer trigger + live CSS-variable injection are wired into the Living shell
+  const studioSrc = await readRepoFile('src/components/ui/LivingDesignStudio.tsx');
+  const ljSrc = await readRepoFile('src/components/LivingJapanese.tsx');
+  assert.ok(
+    studioSrc.includes('living-design-studio-btn') || ljSrc.includes('living-design-studio-btn'),
+    'Design Customizer trigger must expose data-testid="living-design-studio-btn"'
+  );
+  assert.ok(/<LivingDesignStudio\b/.test(ljSrc), 'LivingJapanese.tsx must mount <LivingDesignStudio>');
+  assert.ok(ljSrc.includes('useLivingDesignPrefs'), 'LivingJapanese.tsx must drive prefs via useLivingDesignPrefs');
+  assert.ok(/<LivingSkillGraph\b/.test(ljSrc), 'LivingJapanese.tsx must mount the extracted <LivingSkillGraph>');
+});
+
+test('QA: true pitch-black dark tokens in living.css, livingUiPrimitives.css & kumiWords.css (zero navy root backgrounds)', async () => {
+  const forbiddenNavy = ['#0b101c', '#091322', '#07111e', '#0a1020', '#070d17', '#06121f', '#06101c', '#0a0c14'];
+  const forbiddenNavyRgba = /rgba?\(\s*(?:12\s*,\s*18\s*,\s*32|12\s*,\s*22\s*,\s*38|13\s*,\s*22\s*,\s*38|10\s*,\s*14\s*,\s*24|9\s*,\s*14\s*,\s*24)\b/;
+  const files = ['src/components/living.css', 'src/components/ui/livingUiPrimitives.css', 'src/components/kumiWords.css'];
+
+  for (const rel of files) {
+    const css = await readRepoFile(rel);
+    const lower = css.toLowerCase();
+    for (const hex of forbiddenNavy) {
+      assert.equal(lower.includes(hex), false, `${rel} still contains navy dark token ${hex}`);
+    }
+    assert.equal(forbiddenNavyRgba.test(css), false, `${rel} still contains a navy rgba() dark wash`);
+
+    // Generic sweep: any dark-mode background / surface / panel declaration must stay neutral obsidian
+    for (const d of collectCssDeclarations(css)) {
+      if (/data-theme\s*=\s*["']?light/i.test(d.selectors)) continue;
+      if (/prefers-color-scheme\s*:\s*light/i.test(d.selectors)) continue;
+      const isSurface =
+        /^background(?:-color|-image)?$/i.test(d.prop) || /^--[\w-]*(?:bg|surface|panel|pitch|canvas|rail)[\w-]*$/i.test(d.prop);
+      if (!isSurface) continue;
+      const colors: Array<[number, number, number, string]> = [];
+      for (const hm of d.value.matchAll(/#[0-9a-f]{6}\b/gi)) {
+        const rgb = parseCssHex(hm[0]);
+        if (rgb) colors.push([...rgb, hm[0]]);
+      }
+      for (const rm of d.value.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/g)) {
+        colors.push([+rm[1], +rm[2], +rm[3], rm[0]]);
+      }
+      for (const [r, g, b, raw] of colors) {
+        assert.equal(
+          isBlueTintedDark([r, g, b]),
+          false,
+          `${rel}:${d.line} blue-tinted dark surface ${raw} in "${d.prop}" (selector: ${d.selectors.slice(0, 90)})`
+        );
+      }
+    }
+  }
+
+  // Root pitch-black tokens are declared with the canonical values
+  const livingCss = await readRepoFile('src/components/living.css');
+  const prims = await readRepoFile('src/components/ui/livingUiPrimitives.css');
+  const both = `${livingCss}\n${prims}`;
+  for (const [token, value] of [
+    ['--lj-pitch-bg', '#050506'],
+    ['--lj-surface-1', '#0a0a0c'],
+    ['--lj-surface-2', '#111114'],
+    ['--lj-surface-3', '#17171b'],
+  ] as const) {
+    const rx = new RegExp(`${token}\\s*:\\s*(?:var\\([^)]*,\\s*)?${value}`, 'i');
+    assert.ok(rx.test(both), `Missing canonical pitch-black token ${token}: ${value}`);
+  }
+  assert.ok(/--lj-hairline\s*:\s*(?:var\([^)]*,\s*)?rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*0?\.08\s*\)/i.test(both), 'Missing --lj-hairline neutral rgba(255,255,255,0.08)');
+  assert.ok(both.includes('--lj-spotlight-opacity'), 'Spotlight sheen must be driven by --lj-spotlight-opacity');
+  assert.ok(both.includes('--lj-folder-lift'), 'GlassFolder hover lift must be driven by --lj-folder-lift');
+});
+
+test('QA: 6 21st.dev primitives + Living pages integrated with zero demo copy, em-dashes, Ai.ri/AI.ri or user-facing Ui', async () => {
+  const forbiddenDemoRx = /\b(?:Web3|crypto|ETH|gwei|Corbel|Shibuya|BTC|USDT|Uniswap|NFT|wallet|gas price|revenue|MRR|ARR|NASDAQ|Acme)\b/i;
+  const badAiriRx = /\b(?:Ai\.ri|AI\.ri|Ai\.Ri)\b/;
+  const userFacingUiRx = /(?:\bhear Ui\b|\bListen to Ui\b|\bUi speaks\b|\bUi reads\b|\bUi says\b|\bUi Sensei\b|\bUi Companion\b|['">\s]Ui\s*(?:says|explains|recommends|suggests)\b)/i;
+
+  const files = [
+    ...PITCH_PRIMITIVE_FILES,
+    ...LIVING_PAGE_FILES,
+    'src/data/livingGrammarData.ts',
+  ];
+  for (const rel of files) {
+    const src = await readRepoFile(rel);
+    assert.equal(forbiddenDemoRx.test(src), false, `Leftover demo/Web3 copy in ${rel}: ${src.match(forbiddenDemoRx)?.[0]}`);
+    assert.ok(!src.includes('\u2014'), `Em-dash found in ${rel} (line ${src.slice(0, src.indexOf('\u2014')).split('\n').length})`);
+    assert.equal(badAiriRx.test(src), false, `Non-canonical AI.RI spelling in ${rel}`);
+    assert.equal(userFacingUiRx.test(src), false, `User-facing Ui reference in ${rel}: ${src.match(userFacingUiRx)?.[0]}`);
+  }
+
+  // Each primitive is exported and actually consumed by at least one Living page
+  const consumers = await Promise.all(LIVING_PAGE_FILES.map((rel) => readRepoFile(rel)));
+  const allPages = consumers.join('\n');
+  const required: Array<[string, string]> = [
+    ['src/components/ui/GlassFolderCard.tsx', 'GlassFolderCard'],
+    ['src/components/ui/ProgressiveFluxBar.tsx', 'ProgressiveFluxBar'],
+    ['src/components/ui/SpotlightGlowCard.tsx', 'SpotlightGlowCard'],
+    ['src/components/ui/PeakMasteryChart.tsx', 'PeakMasteryChart'],
+    ['src/components/ui/LivingBentoWidgets.tsx', 'SegmentedPillTabs'],
+    ['src/components/ui/LivingBentoWidgets.tsx', 'RetentionSemicircleGauge'],
+    ['src/components/ui/LivingBentoWidgets.tsx', 'OdometerCounter'],
+    ['src/components/ui/LivingDesignStudio.tsx', 'LivingDesignStudio'],
+  ];
+  for (const [rel, symbol] of required) {
+    const src = await readRepoFile(rel);
+    assert.ok(new RegExp(`export\\s+(?:default\\s+)?(?:function|const|class)\\s+${symbol}\\b`).test(src), `${rel} must export ${symbol}`);
+    assert.ok(new RegExp(`<${symbol}\\b`).test(allPages), `${symbol} must be rendered by at least one Living page`);
+  }
+
+  // Each flagship page adopts the shared primitives
+  const pageNeeds: Array<[string, string[]]> = [
+    ['src/components/LivingIndex.tsx', ['GlassFolderCard', 'SegmentedPillTabs', 'SpotlightGlowCard', 'ProgressiveFluxBar']],
+    ['src/components/LivingGrammarStudio.tsx', ['GlassFolderCard', 'SegmentedPillTabs', 'SpotlightGlowCard', 'ProgressiveFluxBar']],
+    ['src/components/LivingImmersionFeed.tsx', ['GlassFolderCard', 'SegmentedPillTabs', 'SpotlightGlowCard', 'ProgressiveFluxBar', 'RetentionSemicircleGauge']],
+    ['src/components/LivingSkillGraph.tsx', ['GlassFolderCard', 'SegmentedPillTabs', 'SpotlightGlowCard', 'ProgressiveFluxBar', 'OdometerCounter']],
+  ];
+  for (const [rel, symbols] of pageNeeds) {
+    const src = await readRepoFile(rel);
+    for (const s of symbols) assert.ok(new RegExp(`<${s}\\b`).test(src), `${rel} must render <${s}>`);
+  }
+
+  // GlassFolderCard keeps the dark default + lift-variable driven hover reveal
+  const folder = await readRepoFile('src/components/ui/GlassFolderCard.tsx');
+  assert.ok(/tone\s*=\s*['"]dark['"]/.test(folder), 'GlassFolderCard must default tone="dark"');
+});
+
+// =============================================================================
+// PHASE 0 ACCEPTANCE & ADVERSARIAL TEST MATRIX (32 SUITES — ARCHITECTURE v2.2)
+// =============================================================================
+
+function createMockLocalStorage(): import('./lifelongIdb').StorageLike & { _map: Map<string, string> } {
+  const _map = new Map<string, string>();
+  return {
+    _map,
+    get length() {
+      return _map.size;
+    },
+    key(index: number) {
+      return Array.from(_map.keys())[index] ?? null;
+    },
+    getItem(k: string) {
+      return _map.has(k) ? _map.get(k)! : null;
+    },
+    setItem(k: string, v: string) {
+      _map.set(k, String(v));
+    },
+    removeItem(k: string) {
+      _map.delete(k);
+    },
+  };
+}
+
+test('Phase 0 Suites 1–4: Serialized multi-tab concurrent writes, atomic deviceSeq allocation, TX abort rollback & IDB mirror reconciliation', async () => {
+  const { createBackingMemoryState, LifelongVault } = await import('./lifelongIdb');
+  const { commitSaveMutation } = await import('./profileMerge');
+  const { applyMode1Outcome, createEmptySaveData, encodeLocalSave } = await import('./storage');
+
+  // Suite 1: 3 simultaneous tabs firing 60 interleaved writes against shared ACID store
+  const shared = createBackingMemoryState();
+  const ls = createMockLocalStorage();
+  const tabs = [
+    new LifelongVault({ useBrowserIdb: false, sharedMemory: shared, storage: ls, encodeMirror: encodeLocalSave, tabId: 'tab_A' }),
+    new LifelongVault({ useBrowserIdb: false, sharedMemory: shared, storage: ls, encodeMirror: encodeLocalSave, tabId: 'tab_B' }),
+    new LifelongVault({ useBrowserIdb: false, sharedMemory: shared, storage: ls, encodeMirror: encodeLocalSave, tabId: 'tab_C' }),
+  ];
+  const base = createEmptySaveData();
+  const chars = ['日', '本', '駅', '食', '行', '見'];
+  const baseNow = 1_770_000_000_000;
+
+  const results = await Promise.all(
+    Array.from({ length: 60 }, (_, idx) => {
+      const tab = tabs[idx % 3];
+      const ch = chars[idx % chars.length];
+      return commitSaveMutation(
+        tab,
+        (cur) =>
+          applyMode1Outcome(cur, {
+            char: ch,
+            score: 100,
+            wrongAttempts: 0,
+            hintsUsed: 0,
+            skipped: false,
+            elapsedMs: 2500,
+            choiceCount: 8,
+            nowMs: baseNow + idx * 1000,
+          }),
+        base
+      );
+    })
+  );
+
+  const revisions = results.map((r) => r.receipt.saveRevision).sort((a, b) => a - b);
+  assert.equal(new Set(revisions).size, 60, 'All 60 concurrent commits must have unique saveRevisions');
+  const finalAuth = await tabs[0].readAuthoritativeProfile();
+  assert.ok(finalAuth);
+  const totalSeenAcrossChars = chars.reduce((acc, ch) => acc + (finalAuth.save.progress[ch]?.seenCount ?? 0), 0);
+  assert.equal(totalSeenAcrossChars, 60, 'Zero lost updates across 60 simultaneous multi-tab commits');
+
+  // Suite 2: 100 simultaneous event commits across 4 tabs allocate strictly unique gap-free deviceSeqs 1..100
+  const sharedSeq = createBackingMemoryState();
+  const seqTabs = Array.from({ length: 4 }, (_, i) =>
+    new LifelongVault({ useBrowserIdb: false, sharedMemory: sharedSeq, storage: createMockLocalStorage(), tabId: `seq_${i}` })
+  );
+  const seqResults = await Promise.all(
+    Array.from({ length: 100 }, (_, idx) =>
+      commitSaveMutation(
+        seqTabs[idx % 4],
+        (cur) =>
+          applyMode1Outcome(cur, {
+            char: '駅',
+            score: 95,
+            wrongAttempts: 0,
+            hintsUsed: 0,
+            skipped: false,
+            elapsedMs: 2200,
+            choiceCount: 8,
+            nowMs: baseNow + idx * 500,
+          }),
+        createEmptySaveData()
+      )
+    )
+  );
+  const seqNums = seqResults.flatMap((r) => r.events.map((e) => e.deviceSeq)).sort((a, b) => a - b);
+  assert.equal(seqNums.length, 100);
+  assert.equal(seqNums[0], 1);
+  assert.equal(seqNums[99], 100);
+  assert.equal(new Set(seqNums).size, 100, 'Zero duplicate deviceSeq allocations under concurrency');
+
+  // Suite 3: Mid-transaction abort rolls back deviceSeq, saveRevision & ledger_events atomically
+  const beforeAbortDev = await seqTabs[0].getOrCreateDeviceRecord();
+  const beforeAbortProf = await seqTabs[0].readAuthoritativeProfile();
+  const beforeAbortEvents = await seqTabs[0].getAllLedgerEvents();
+  seqTabs[0].faults.abortNextTransaction = true;
+  await assert.rejects(
+    () =>
+      commitSaveMutation(
+        seqTabs[0],
+        (cur) =>
+          applyMode1Outcome(cur, {
+            char: '日',
+            score: 100,
+            wrongAttempts: 0,
+            hintsUsed: 0,
+            skipped: false,
+            nowMs: baseNow + 999_000,
+          }),
+        beforeAbortProf!.save
+      ),
+    /TX_ABORTED/
+  );
+  assert.equal((await seqTabs[0].getOrCreateDeviceRecord()).nextSeq, beforeAbortDev.nextSeq);
+  assert.equal((await seqTabs[0].readAuthoritativeProfile())?.saveRevision, beforeAbortProf?.saveRevision);
+  assert.equal((await seqTabs[0].getAllLedgerEvents()).length, beforeAbortEvents.length);
+
+  // Suite 4: Derived localStorage mirror never clobbers newer IDB authority
+  const staleSave = {
+    ...finalAuth.save,
+    profileMeta: { ...finalAuth.save.profileMeta!, saveRevision: 22 },
+  };
+  ls.setItem('kurogane_kanji_save_v1', encodeLocalSave(staleSave));
+  const reconciled = await tabs[0].readAuthoritativeProfile();
+  assert.ok((reconciled?.saveRevision ?? 0) > 22, 'Authoritative IDB revision strictly dominates stale localStorage mirror');
+});
+
+test('Phase 0 Suites 5–8: Lossless WAL under offline IDB, Quota-Halt zero-drop RAM export, Corrupt Shadow Recovery & Interrupted Import Rollback', async () => {
+  const { createBackingMemoryState, LifelongVault, WAL_CHUNK_PREFIX } = await import('./lifelongIdb');
+  const { commitSaveMutation } = await import('./profileMerge');
+  const {
+    applyStagedProfileArchive,
+    buildFullProfileArchive,
+    inspectProfileArchiveJson,
+    recoverInterruptedImport,
+  } = await import('./profileArchive');
+  const { applyMode1Outcome, createEmptySaveData, encodeLocalSave, readPlayerSave } = await import('./storage');
+
+  // Suite 5: 600 raw events under unavailable IDB persist 100% losslessly in chunked WAL and drain cleanly
+  const ls = createMockLocalStorage();
+  const shared = createBackingMemoryState();
+  const vault = new LifelongVault({
+    useBrowserIdb: false,
+    sharedMemory: shared,
+    storage: ls,
+    encodeMirror: encodeLocalSave,
+    faults: { idbUnavailable: true },
+  });
+  let curSave = createEmptySaveData();
+  const t0 = 1_771_000_000_000;
+  for (let i = 0; i < 600; i++) {
+    const res = await commitSaveMutation(
+      vault,
+      (s) =>
+        applyMode1Outcome(s, {
+          char: i % 2 === 0 ? '駅' : '本',
+          score: 100,
+          wrongAttempts: 0,
+          hintsUsed: 0,
+          skipped: false,
+          nowMs: t0 + i * 2000,
+        }),
+      curSave
+    );
+    curSave = res.save;
+    assert.equal(res.receipt.level, 'DEGRADED_LOCAL_WAL_COMPLETE');
+  }
+  const chunkKeys = Array.from(ls._map.keys()).filter((k) => k.startsWith(WAL_CHUNK_PREFIX));
+  assert.ok(chunkKeys.length >= 10, '600 events must segment across >=10 64-event WAL chunks with zero drops');
+  assert.equal((await vault.getAllLedgerEvents()).length, 600);
+
+  // Reconnect IDB and verify lossless drain
+  vault.faults.idbUnavailable = false;
+  const drained = await vault.drainLocalWalToIdb();
+  assert.equal(drained.drainedCount, 600);
+  assert.equal(vault.readLocalWalEvents().length, 0, 'WAL chunks clear strictly after verified IDB drain');
+  assert.equal((await vault.getAllLedgerEvents()).length, 600);
+
+  // Suite 6: Quota exhaustion triggers PROTECTED_VOLATILE_HALT with 0 dropped RAM events in export
+  const tightLs = createMockLocalStorage();
+  const haltVault = new LifelongVault({
+    useBrowserIdb: false,
+    sharedMemory: createBackingMemoryState(),
+    storage: tightLs,
+    faults: { idbUnavailable: true, localStorageQuotaBytes: 64 * 1024 }, // Below 128 KB reserve!
+  });
+  const haltRes = await commitSaveMutation(
+    haltVault,
+    (s) =>
+      applyMode1Outcome(s, {
+        char: '火',
+        score: 100,
+        wrongAttempts: 0,
+        hintsUsed: 0,
+        skipped: false,
+        nowMs: t0 + 9_000_000,
+      }),
+    createEmptySaveData()
+  );
+  assert.equal(haltRes.receipt.level, 'PROTECTED_VOLATILE_HALT');
+  assert.equal(haltVault.isHalted(), true);
+  const emergencyExport = await buildFullProfileArchive({
+    vault: haltVault,
+    save: haltRes.save,
+    storage: tightLs,
+  });
+  assert.equal(emergencyExport.archives.ledgerEvents.length, 1, 'RAM recovery event must be included verbatim in emergency export');
+  assert.equal(emergencyExport.archives.ledgerEvents[0].primaryUri, 'kanji:火');
+
+  // Suite 7: Corrupt JSON quarantine + verified dual-slot shadow restore
+  const goodArchive = await buildFullProfileArchive({ vault, save: curSave, storage: ls });
+  await vault.writeNextShadowSlot({
+    payloadJson: JSON.stringify(goodArchive),
+    profileId: goodArchive.manifest.profileId,
+    saveRevision: goodArchive.playerSave.profileMeta!.saveRevision,
+  });
+  const corruptRead = readPlayerSave(() => '{"version":6,"progress":{"駅":TRUNCATED');
+  assert.equal(corruptRead.protectedSave, true);
+  assert.equal(corruptRead.protectedReason, 'corrupt');
+  const shadow = await vault.getLatestVerifiedShadowSnapshot();
+  assert.ok(shadow, 'Verified shadow slot must be recoverable after primary corruption');
+  const shadowInspect = await inspectProfileArchiveJson(shadow.payloadJson);
+  assert.equal(shadowInspect.ok, true);
+
+  // Suite 8: Interrupted mid-import preference crash rolls back cleanly without Franken-profile
+  const origLs = createMockLocalStorage();
+  origLs.setItem('kurogane_sound_prefs_v2', '{"master":0.85}');
+  origLs.setItem('kurogane_color_mode_v1', 'dark');
+  const impVault = new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: origLs });
+  const origSave = (
+    await commitSaveMutation(
+      impVault,
+      (s) => applyMode1Outcome(s, { char: '水', score: 100, wrongAttempts: 0, hintsUsed: 0, skipped: false, nowMs: t0 }),
+      createEmptySaveData()
+    )
+  ).save;
+
+  const targetLs = createMockLocalStorage();
+  targetLs.setItem('kurogane_sound_prefs_v2', '{"master":1.75}');
+  targetLs.setItem('kurogane_color_mode_v1', 'light');
+  targetLs.setItem('kurogane_ui_skin_v3', 'reflect');
+  const incomingArch = await buildFullProfileArchive({
+    vault: new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: targetLs }),
+    save: createEmptySaveData(),
+    storage: targetLs,
+  });
+
+  await assert.rejects(
+    () =>
+      applyStagedProfileArchive({
+        vault: impVault,
+        targetArchive: incomingArch,
+        currentSave: origSave,
+        replaceEvents: true,
+        storage: origLs,
+        faultAfterKeyCount: 1, // Crash mid-preference write!
+      }),
+    /Injected mid-import/
+  );
+  const rolledBack = await recoverInterruptedImport({ vault: impVault, storage: origLs });
+  assert.equal(rolledBack.recovered, true);
+  assert.equal(rolledBack.action, 'rolled_back');
+  assert.equal(origLs.getItem('kurogane_sound_prefs_v2'), '{"master":0.85}');
+  assert.equal(origLs.getItem('kurogane_color_mode_v1'), 'dark');
+  assert.equal(origLs.getItem('kurogane_ui_skin_v3'), null);
+  assert.equal((await impVault.readAuthoritativeProfile())?.save.progress['水']?.seenCount, 1);
+});
+
+test('Phase 0 Suites 9–18: Migrations, 27-Key Clean-Browser Restoration, New Sekai Passthrough, Tamper Check, 6-Permutation 3-Device Merge & Sequence Gap Healing', async () => {
+  const {
+    createBackingMemoryState,
+    LifelongVault,
+    recordSeqInSyncVector,
+    hasAnySequenceGaps,
+  } = await import('./lifelongIdb');
+  const {
+    applyStagedProfileArchive,
+    BUNDLED_PREFERENCE_KEYS,
+    buildFullProfileArchive,
+    inspectProfileArchiveJson,
+  } = await import('./profileArchive');
+  const { commitSaveMutation, CrossProfileMismatchError, mergeProfileArchives } = await import('./profileMerge');
+  const { buildItemForensicDossier } = await import('./observatoryQueries');
+  const {
+    applyMode1Outcome,
+    createEmptySaveData,
+    decodeLocalSave,
+    encodeLocalSave,
+    readPlayerSave,
+    toggleSavedAiriNote,
+  } = await import('./storage');
+
+  const t0 = 1_772_000_000_000;
+
+  // Suites 9 & 10: Legacy v5 -> v6 migration mints immutable profileId, captures pre_migration backup & fails safely on error
+  const rawLegacyV5 = JSON.stringify({
+    version: 5,
+    progress: { 駅: { char: '駅', seenCount: 4, correctCount: 4, lastSeenAt: t0 - 86_400_000 * 10, kanjiXp: 120 } },
+    sessions: [{ id: 's1', timestamp: t0 - 86_400_000 * 10, stage: 1, mode: 'mode1', rounds: 5, averageScore: 95, perfectCount: 5, totalPoints: 475, xpEarned: 120, durationSec: 90 }],
+    totalSessionsCompleted: 1,
+    lastPlayedStage: 1,
+    totalXp: 120,
+    dailyStreak: 1,
+    lastActiveDate: '2026-02-20',
+    discoveredWordIds: [],
+    roundCounter: 1,
+  });
+  const upgraded = decodeLocalSave(rawLegacyV5, true);
+  assert.equal(upgraded.version, 6);
+  assert.ok(upgraded.profileMeta?.profileId.startsWith('prf_'));
+  assert.equal(upgraded.profileMeta?.migratedFromVersion, 5);
+  assert.ok(upgraded.ledger?.migrationAnchors?.kanji['駅']);
+  const backfilledDays = Object.values(upgraded.ledger?.rollups ?? {});
+  assert.ok(backfilledDays.length >= 1 && backfilledDays.every((d) => d.provenance === 'backfilled_estimate'));
+
+  // Suite 14: Legacy raw JSON import works through inspectProfileArchiveJson
+  const legacyInspect = await inspectProfileArchiveJson(rawLegacyV5);
+  assert.equal(legacyInspect.ok, true);
+  if (legacyInspect.ok) assert.equal(legacyInspect.kind, 'legacy_raw_save');
+
+  // Suite 12 & 13: Forward-compatible unknownExtensions passthrough (New Sekai) & breaking reader quarantine
+  const futureAdditive = JSON.stringify({
+    ...upgraded,
+    version: 7,
+    minCompatibleReaderVersion: 6,
+    newSekai: { chapter: 4, bonds: { shiori: 18, kuroha: 14 } },
+    progress: {
+      ...upgraded.progress,
+      駅: { ...upgraded.progress['駅'], newSekaiEncounterCount: 7 },
+    },
+  });
+  const loadedFuture = decodeLocalSave(futureAdditive, true);
+  assert.deepEqual(loadedFuture.unknownExtensions?.newSekai, { chapter: 4, bonds: { shiori: 18, kuroha: 14 } });
+  const afterRound = applyMode1Outcome(loadedFuture, { char: '駅', score: 100, wrongAttempts: 0, hintsUsed: 0, skipped: false, nowMs: t0 });
+  const roundTrippedFuture = decodeLocalSave(encodeLocalSave(afterRound), true);
+  assert.deepEqual(roundTrippedFuture.unknownExtensions?.newSekai, { chapter: 4, bonds: { shiori: 18, kuroha: 14 } });
+  assert.equal(roundTrippedFuture.progress['駅']?.unknownExtensions?.newSekaiEncounterCount, 7);
+
+  const breakingFuture = readPlayerSave(() => JSON.stringify({ version: 99, minCompatibleReaderVersion: 99, progress: {} }));
+  assert.equal(breakingFuture.protectedSave, true);
+  assert.equal(breakingFuture.protectedReason, 'newer_version');
+
+  // Suite 11 & 15: 27-Key Clean-Browser Full-Profile 1:1 Restoration + 1-Byte Tamper Rejection
+  const srcLs = createMockLocalStorage();
+  for (let i = 0; i < BUNDLED_PREFERENCE_KEYS.length; i++) {
+    srcLs.setItem(BUNDLED_PREFERENCE_KEYS[i], `custom_val_${i}`);
+  }
+  const srcVault = new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: srcLs });
+  let richSave = createEmptySaveData();
+  for (let n = 0; n < 320; n++) {
+    richSave = toggleSavedAiriNote(richSave, {
+      id: `note_${n}`,
+      char: '駅',
+      meaning: 'station',
+      kind: 'deep_hint',
+      jpLead: '駅。',
+      text: `Explanation #${n}`,
+      savedAt: t0 + n * 1000,
+    });
+  }
+  const srcCommit = await commitSaveMutation(
+    srcVault,
+    (s) => applyMode1Outcome(s, { char: '駅', score: 100, wrongAttempts: 0, hintsUsed: 0, skipped: false, nowMs: t0 + 500_000 }),
+    richSave
+  );
+  const fullArchive = await buildFullProfileArchive({ vault: srcVault, save: srcCommit.save, storage: srcLs });
+  assert.equal(fullArchive.manifest.airiNoteCount, 320, 'All 320 AI.RI notes must survive uncapped across hot + overflow');
+  const fullJson = JSON.stringify(fullArchive);
+
+  // Suite 15: 1-byte tamper rejected before touching storage
+  const tamperedJson = fullJson.replace('custom_val_0', 'custom_val_X');
+  const tamperCheck = await inspectProfileArchiveJson(tamperedJson);
+  assert.equal(tamperCheck.ok, false);
+  if (!tamperCheck.ok) assert.equal(tamperCheck.errorCode, 'checksum_mismatch');
+
+  // Restore into a completely clean browser origin (distinct deviceId, identical profileId & all 26 prefs!)
+  const cleanLs = createMockLocalStorage();
+  const cleanVault = new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: cleanLs });
+  const cleanDevice = await cleanVault.getOrCreateDeviceRecord();
+  const validInspect = await inspectProfileArchiveJson(fullJson);
+  assert.equal(validInspect.ok, true);
+  if (validInspect.ok) {
+    await applyStagedProfileArchive({
+      vault: cleanVault,
+      targetArchive: validInspect.archive,
+      currentSave: createEmptySaveData(),
+      replaceEvents: true,
+      storage: cleanLs,
+    });
+  }
+  assert.equal((await cleanVault.readAuthoritativeProfile())?.save.profileMeta?.profileId, fullArchive.manifest.profileId);
+  assert.equal((await cleanVault.getOrCreateDeviceRecord()).deviceId, cleanDevice.deviceId, 'Machine B keeps its own deviceId');
+  for (let i = 0; i < BUNDLED_PREFERENCE_KEYS.length; i++) {
+    assert.equal(cleanLs.getItem(BUNDLED_PREFERENCE_KEYS[i]), `custom_val_${i}`);
+  }
+  const restoredNotesCount =
+    ((await cleanVault.readAuthoritativeProfile())?.save.savedAiriNotes?.length ?? 0) +
+    (await cleanVault.getAllArchivedAiriNotes()).length;
+  assert.equal(restoredNotesCount, 320, 'Clean browser restores all 320 AI.RI notes');
+
+  // Suite 16 & 17: Repeated 10x Idempotent Import + 3-Device All-6-Permutations Convergence Proof
+  const seedSave = createEmptySaveData();
+  const sharedProfileId = seedSave.profileMeta!.profileId;
+  const makeDeviceBranch = async (devLabel: string, steps: Array<{ ts: number; char: string; prefVal: string; noteId: string }>) => {
+    const dLs = createMockLocalStorage();
+    const dVault = new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: dLs });
+    let s: import('../types/kanji').PlayerSaveData = JSON.parse(JSON.stringify(seedSave));
+    s.profileMeta!.profileId = sharedProfileId;
+    for (const st of steps) {
+      dLs.setItem('kurogane_sound_prefs_v2', st.prefVal);
+      s = (
+        await commitSaveMutation(
+          dVault,
+          (cur) => {
+            const withNote = toggleSavedAiriNote(cur, {
+              id: st.noteId,
+              char: st.char,
+              meaning: 'station',
+              kind: 'ask_reply',
+              jpLead: '駅。',
+              text: `${devLabel} note`,
+              savedAt: st.ts,
+            });
+            return applyMode1Outcome(withNote, {
+              char: st.char,
+              score: 100,
+              wrongAttempts: 0,
+              hintsUsed: 0,
+              skipped: false,
+              elapsedMs: 2400,
+              nowMs: st.ts,
+            });
+          },
+          s
+        )
+      ).save;
+    }
+    return buildFullProfileArchive({ vault: dVault, save: s, storage: dLs, nowMs: t0 + 10 * 86_400_000 });
+  };
+
+  // Deliberately interleaved timestamps across Laptop (L), Desktop (D), Tablet (T):
+  // L reviews at Day 2, D reviews at Day 1 & Day 4, T reviews at Day 3 & Day 6!
+  const L = await makeDeviceBranch('L', [{ ts: t0 + 2 * 86_400_000, char: '駅', prefVal: '{"v":1}', noteId: 'n_L' }]);
+  const D = await makeDeviceBranch('D', [
+    { ts: t0 + 1 * 86_400_000, char: '駅', prefVal: '{"v":2}', noteId: 'n_D1' },
+    { ts: t0 + 4 * 86_400_000, char: '駅', prefVal: '{"v":2}', noteId: 'n_D2' },
+  ]);
+  const T = await makeDeviceBranch('T', [
+    { ts: t0 + 3 * 86_400_000, char: '駅', prefVal: '{"v":3}', noteId: 'n_T1' },
+    { ts: t0 + 6 * 86_400_000, char: '本', prefVal: '{"v":3}', noteId: 'n_T2' },
+  ]);
+
+  // Suite 16: Repeated 10x merge of L into L adds 0 events & 0 drift
+  let repeated = L;
+  for (let k = 0; k < 10; k++) {
+    const r = mergeProfileArchives(repeated, L);
+    assert.equal(r.addedEventsCount, 0);
+    repeated = r.mergedArchive;
+  }
+  assert.equal(repeated.archives.ledgerEvents.length, 1);
+
+  // Suite 17: All 6 permutations of merging L, D, T produce bit-identical state!
+  const perms: Array<[
+    import('../types/lifelongProfile').KuroganeProfileArchiveV1,
+    import('../types/lifelongProfile').KuroganeProfileArchiveV1,
+    import('../types/lifelongProfile').KuroganeProfileArchiveV1,
+  ]> = [
+    [L, D, T],
+    [D, L, T],
+    [L, T, D],
+    [T, L, D],
+    [D, T, L],
+    [T, D, L],
+  ];
+  const fingerprints = perms.map(([a, b, c]) => {
+    const ab = mergeProfileArchives(a, b).mergedArchive;
+    const abc = mergeProfileArchives(ab, c).mergedArchive;
+    return JSON.stringify({
+      events: abc.archives.ledgerEvents.map((e) => e.eventUid),
+      ekiS: abc.playerSave.progress['駅']?.mode1FsrsStabilityDays,
+      honS: abc.playerSave.progress['本']?.mode1FsrsStabilityDays,
+      notes: abc.playerSave.savedAiriNotes?.map((n) => n.id),
+      pref: abc.preferences['kurogane_sound_prefs_v2']?.rawValue,
+      rollups: abc.playerSave.ledger?.rollups,
+    });
+  });
+  for (let i = 1; i < fingerprints.length; i++) {
+    assert.equal(fingerprints[i], fingerprints[0], `Merge permutation #${i} diverged from permutation #0!`);
+  }
+
+  // Suite 18: Missing-event sequence-gap detection & later healing
+  let vec: import('../types/lifelongProfile').SyncVector = {};
+  for (let s = 1; s <= 10; s++) vec = recordSeqInSyncVector(vec, 'dev_gap', s);
+  for (let s = 15; s <= 25; s++) vec = recordSeqInSyncVector(vec, 'dev_gap', s);
+  assert.equal(hasAnySequenceGaps(vec), true);
+  assert.deepEqual(vec['dev_gap'].gaps, [[11, 14]]);
+  const gappedSave = { ...seedSave, profileMeta: { ...seedSave.profileMeta!, syncVector: vec } };
+  assert.equal(buildItemForensicDossier('kanji:駅', gappedSave, []).hasKnownSequenceGaps, true);
+  for (let s = 11; s <= 14; s++) vec = recordSeqInSyncVector(vec, 'dev_gap', s);
+  assert.equal(hasAnySequenceGaps(vec), false);
+  assert.equal(vec['dev_gap'].contiguousSeq, 25);
+
+  // Cross-profile mismatch guard (Suite 32 part A)
+  const otherArchive = await buildFullProfileArchive({
+    vault: new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: createMockLocalStorage() }),
+    save: createEmptySaveData(),
+  });
+  assert.throws(() => mergeProfileArchives(L, otherArchive), CrossProfileMismatchError);
+});
+
+test('Phase 0 Suites 19–32: FSRS Anti-Inflation Simulations, Modality Guessing Floors, Dual Forecast Validation, Clock-Skew/DST/Flight, 5-Year Scale & New Sekai Contract', async () => {
+  const {
+    fsrsHalfLife50Days,
+    fsrsIntervalForRetention,
+    fsrsStability90Days,
+    stepFsrs45,
+  } = await import('./fsrs45');
+  const { decodeKanjiViterbi, resolveObservationGuessingModel } = await import('./viterbiCognitiveEngine');
+  const {
+    buildItemForensicDossier,
+    computeDualRetentionForecast,
+    HONEST_MEASURABILITY_FLAGS,
+    validateForecastHypothesis,
+  } = await import('./observatoryQueries');
+  const {
+    ActiveStudyHeartbeat,
+    addStudyDays,
+    computeStudyDayKey,
+    computeTravelSafeStudyDayGap,
+  } = await import('./hlcClock');
+  const {
+    emitExpansionEvidence,
+    ingestLedgerEvent,
+    materializeLedgerEvent,
+  } = await import('./learningLedger');
+  const { createBackingMemoryState, LifelongVault } = await import('./lifelongIdb');
+  const { commitSaveMutation } = await import('./profileMerge');
+  const { applyMode1Outcome, applyWritingDojoOutcome, createEmptySaveData, encodeLocalSave } = await import('./storage');
+  const { recordLiving } = await import('./livingJapanese');
+  const { allRoutes } = await import('../data/livingPlans');
+
+  const DAY = 86_400_000;
+  const t0 = 1_773_000_000_000;
+
+  // Suite 19: Same-day massed cramming (20 reps in 1h) produces 0 multi-day inflation in fsrs45
+  let card = stepFsrs45(
+    { state: 'new', stabilityDays: 0.5, difficulty: 5, reps: 0, lapses: 0, dueAt: t0, lastReviewedAt: 0 },
+    'good',
+    t0,
+    0.9
+  ).next;
+  for (let i = 1; i <= 20; i++) {
+    card = stepFsrs45(card, 'easy', t0 + i * 180_000, 0.9).next;
+  }
+  assert.ok(card.stabilityDays <= 1.0, `Massed cramming must stay <= 1.0d, got ${card.stabilityDays}`);
+
+  // Suite 20: 15 consecutive 24h daily over-reviews stay strictly bounded by S_0 + 15d = 16.0d!
+  let overCard = stepFsrs45(
+    { state: 'new', stabilityDays: 0.5, difficulty: 5, reps: 0, lapses: 0, dueAt: t0, lastReviewedAt: 0 },
+    'good',
+    t0,
+    0.9
+  ).next;
+  for (let d = 1; d <= 15; d++) {
+    overCard = stepFsrs45(overCard, 'good', t0 + d * DAY, 0.9).next;
+  }
+  assert.ok(overCard.stabilityDays <= 16.0, `15 daily 24h reviews must stay <= 16.0d, got ${overCard.stabilityDays}`);
+
+  // Suite 21: Genuine spaced survival doubles past 365d strictly after >= 365 cumulative days & >= 90d single gap
+  let spaced = stepFsrs45(
+    { state: 'new', stabilityDays: 0.5, difficulty: 5, reps: 0, lapses: 0, dueAt: t0, lastReviewedAt: 0 },
+    'good',
+    t0,
+    0.9
+  ).next;
+  let curT = t0;
+  for (const gap of [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]) {
+    curT += gap * DAY;
+    spaced = stepFsrs45(spaced, 'good', curT, 0.9).next;
+  }
+  assert.ok(spaced.stabilityDays > 365 && spaced.stabilityDays <= 1825, `Earned lifelong stability expected >365d, got ${spaced.stabilityDays}`);
+
+  // Suite 22 & 27: Post-lapse decay + exact S_90 vs t_0.85 vs t_50 = 9*S distinction
+  const lapsed = stepFsrs45(spaced, 'again', curT + 45 * DAY, 0.9).next;
+  assert.ok(lapsed.stabilityDays < spaced.stabilityDays * 0.6 && lapsed.lapses === 1);
+  assert.equal(fsrsStability90Days(10), 10);
+  assert.equal(fsrsHalfLife50Days(10), 90);
+  assert.ok(Math.abs(fsrsIntervalForRetention(10, 0.85) - 15.88) < 0.05);
+
+  // Suite 23, 24, 25, 26: 18h exposure gate, zero E0/E1 promotion, cross-facet isolation & modality guessing floors
+  const gBin = resolveObservationGuessingModel({ timestamp: t0, mode: 'living', responseModality: 'mcq_binary', correct: true, wrongAttempts: 0, lost: false, usedHint: false, paceRatio: 1, choiceCount: 2 });
+  const g3 = resolveObservationGuessingModel({ timestamp: t0, mode: 'living', responseModality: 'mcq_3', correct: true, wrongAttempts: 0, lost: false, usedHint: false, paceRatio: 1, choiceCount: 3 });
+  const gSel = resolveObservationGuessingModel({ timestamp: t0, mode: 'mode1', responseModality: 'select_all_k_m', correct: true, wrongAttempts: 0, lost: false, usedHint: false, paceRatio: 1, choiceCount: 8, targetSelectionCount: 3 });
+  const gTyped = resolveObservationGuessingModel({ timestamp: t0, mode: 'typebar', responseModality: 'typed_kana', correct: true, wrongAttempts: 0, lost: false, usedHint: false, paceRatio: 1, choiceCount: 64 });
+  assert.equal(gBin.guessFloor, 0.5);
+  assert.ok(Math.abs(g3.guessFloor - 1 / 3) < 1e-6);
+  assert.ok(gBin.guessFloor > g3.guessFloor && g3.guessFloor > gSel.guessFloor && gSel.guessFloor > gTyped.guessFloor);
+
+  // Zero upward promotion on E1 assisted solves in Viterbi
+  const assistedViterbi = decodeKanjiViterbi([
+    { timestamp: t0, mode: 'mode1', responseModality: 'mcq_k', correct: true, wrongAttempts: 0, lost: false, usedHint: true, paceRatio: 1, choiceCount: 8 },
+    { timestamp: t0 + DAY, mode: 'mode1', responseModality: 'mcq_k', correct: true, wrongAttempts: 0, lost: false, usedHint: true, paceRatio: 1, choiceCount: 8 },
+  ], { nowMs: t0 + DAY });
+  assert.equal(assistedViterbi.currentState, 0, 'Purely hinted/assisted observations must never promote competence state upward');
+
+  // 18h Exposure gate + cross-facet isolation
+  let gateSave = createEmptySaveData();
+  let seqCtr = 1;
+  const mockCtx = {
+    deviceId: 'dev_gate',
+    allocateSeq: () => seqCtr++,
+    advanceHlc: (w = t0) => ({ hlc: `${String(w).padStart(15, '0')}:${String(seqCtr).padStart(5, '0')}:dev_gate`, hlcMs: w, counter: seqCtr, clockSkewMs: 0, extremeBackwardSkew: false }),
+  };
+  const expEv = materializeLedgerEvent(gateSave, {
+    sessionId: 's1', attemptIndexInSession: 1, attemptNumberOnItem: 1, ts: t0, arena: 'mode1_forge',
+    contentRevision: 1, modality: 'passive_inspect', tier: 'E0_EXPOSURE', outcome: 'exposed', wrongAttempts: 0,
+    aidsUsed: ['study_first'], primaryUri: 'kanji:駅', facets: [{ facet: 'reading', uri: 'kanji:駅' }],
+    activeMs: 5000, elapsedMs: 5000, timingProvenance: 'measured_fg',
+  }, mockCtx);
+  gateSave = ingestLedgerEvent(gateSave, expEv).save;
+  // 30 minutes later: attempting E4_DELAYED_RECALL MUST downgrade to E2_RECOGNITION!
+  const blockedE4 = materializeLedgerEvent(gateSave, {
+    sessionId: 's1', attemptIndexInSession: 2, attemptNumberOnItem: 2, ts: t0 + 30 * 60_000, arena: 'mode1_forge',
+    contentRevision: 1, modality: 'mcq_k', tier: 'E4_DELAYED_RECALL', outcome: 'clean', wrongAttempts: 0,
+    aidsUsed: [], primaryUri: 'kanji:駅', facets: [{ facet: 'reading', uri: 'kanji:駅', elapsedDaysSinceLastTest: 5 }],
+    activeMs: 2500, elapsedMs: 2500, timingProvenance: 'measured_fg',
+  }, mockCtx);
+  assert.equal(blockedE4.tier, 'E2_RECOGNITION', 'E0_EXPOSURE 30m prior must block false E4_DELAYED_RECALL');
+
+  // Cross-facet isolation: English meaning solve increments vocabulary, NOT reading or orthography
+  let isoSave = createEmptySaveData();
+  const isoVault = new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: createMockLocalStorage() });
+  for (let i = 0; i < 5; i++) {
+    isoSave = (
+      await commitSaveMutation(
+        isoVault,
+        (s) => applyMode1Outcome(s, { char: '駅', score: 100, wrongAttempts: 0, hintsUsed: 0, skipped: false, promptType: 'english', nowMs: t0 + i * 5000 }),
+        isoSave
+      )
+    ).save;
+  }
+  const isoRollup = Object.values(isoSave.ledger!.rollups)[0];
+  assert.equal(isoRollup.facetCleanCounts.vocabulary, 5);
+  assert.equal(isoRollup.facetCleanCounts.reading, 0);
+  assert.equal(isoRollup.facetCleanCounts.orthography, 0);
+
+  // Suite 28 & 29: Dual Forecast separation (100 items at R=0.84 -> N_due=100, mu_recall=84) + Empirical Hypothesis Validator
+  const lowVal = validateForecastHypothesis([]);
+  assert.equal(lowVal.status, 'unvalidated_prior');
+  // At elapsed = 1.7142857 * S, R = 1 / (1 + 1.7142857 / 9) = 0.8400
+  const hundredItems = Array.from({ length: 100 }, (_, i) => ({
+    id: `item_${i}`,
+    stabilityDays: 10,
+    lastTestedAt: t0 - Math.round(17.142857 * DAY),
+    cohortDayKey: `2026-03-${String((i % 5) + 1).padStart(2, '0')}`,
+  }));
+  const dual = computeDualRetentionForecast(hundredItems, lowVal, { nowMs: t0, horizonDays: 7, desiredRetention: 0.85 });
+  assert.equal(dual[0].dueCount, 100, 'All 100 items at R=0.84 cross r*=0.85 threshold');
+  assert.ok(Math.abs(dual[0].expectedRecalled - 84) < 0.5, `Expected ~84 recalled, got ${dual[0].expectedRecalled}`);
+  assert.ok(dual[0].expectedRecalledHigh90 - dual[0].expectedRecalledLow90 > 15, 'Uncalibrated + cluster-correlated band must stay honestly wide');
+
+  // Calibrated synthetic history (n=60, high-R items pass, low-R items fail -> BSS > 0 => validated_calibrated!)
+  const synthDelayed: import('../types/lifelongProfile').LedgerEventV2[] = Array.from({ length: 60 }, (_, i) => {
+    const high = i % 2 === 0;
+    return {
+      v: 2, eventUid: `dev_cal:${i + 1}`, deviceId: 'dev_cal', deviceSeq: i + 1, sessionId: 'cal',
+      attemptIndexInSession: 1, attemptNumberOnItem: 2, ts: t0 + i * DAY, hlc: `${String(t0 + i * DAY).padStart(15, '0')}:00000:dev_cal`,
+      tzMin: 0, studyDay: `2026-03-${String((i % 28) + 1).padStart(2, '0')}`, arena: 'field_archive',
+      contentRevision: 1, engineVersion: 'kurogane-cog@2.2', hypothesisVersion: 'hyp-hyperbolic-w1-bounded@1',
+      modality: 'self_graded_fsrs', tier: 'E4_DELAYED_RECALL', outcome: high ? 'clean' : 'failed',
+      wrongAttempts: high ? 0 : 1, aidsUsed: [], primaryUri: `fa:w_${i}`, skillUris: [`fa:w_${i}`],
+      facets: [{ facet: 'retention', uri: `fa:w_${i}`, elapsedDaysSinceAnyExposure: high ? 2 : 40, priorPredictedR: high ? 0.92 : 0.25, stabilityBefore: high ? 15 : 2 }],
+      activeMs: 3000, elapsedMs: 3000, timingProvenance: 'measured_fg',
+    };
+  });
+  const calReport = validateForecastHypothesis(synthDelayed);
+  assert.equal(calReport.status, 'validated_calibrated');
+  assert.ok((calReport.brierSkillScore ?? 0) > 0.4);
+  assert.ok(typeof calReport.candidateW05BrierScore === 'number');
+
+  // Suite 30: Negative clock-skew Living clamp + 04:00 Dawn + DST + Trans-Pacific Flight + Backgrounded Tab 0 ms
+  assert.equal(
+    computeStudyDayKey(Date.UTC(2026, 2, 14, 23, 45), 0, 4),
+    computeStudyDayKey(Date.UTC(2026, 2, 15, 2, 30), 0, 4),
+    '23:45 and 02:30 must stay inside one contiguous 04:00 Dawn studyDay'
+  );
+  assert.equal(addStudyDays('2026-03-08', 1), '2026-03-09');
+  const flight = computeTravelSafeStudyDayGap({
+    prevTs: Date.UTC(2026, 5, 10, 20, 0), prevTzMin: -300,
+    nextTs: Date.UTC(2026, 5, 11, 16, 0), nextTzMin: 540,
+    rolloverHour: 4,
+  });
+  assert.ok(flight.gapDays <= 1, `Trans-Pacific flight should preserve continuity (gapDays=${flight.gapDays})`);
+
+  const hb = new ActiveStudyHeartbeat(1000);
+  hb.onHiddenOrBlur(4000);
+  hb.onVisibleOrFocus(1_204_000); // 20 minutes backgrounded!
+  const snap = hb.snapshot('mcq_k', 1_206_000);
+  assert.equal(snap.timingProvenance, 'focus_interrupted');
+  assert.equal(snap.activeMs, 5000, '20-minute hidden pause must contribute 0 ms to activeMs');
+
+  // Negative clock-skew resilience in Living Japanese (5 minutes behind old.lastSeen succeeds via HLC clamp!)
+  let livingSave = createEmptySaveData();
+  const route0 = allRoutes[0];
+  livingSave = recordLiving(livingSave, { id: 1, route: route0, step: 'build', answer: 'いま えきに いる', aids: [], elapsedMs: 4000, now: t0 });
+  const skewedLiving = recordLiving(livingSave, { id: 2, route: route0, step: 'build', answer: 'いま えきに いる', aids: [], elapsedMs: 3500, now: t0 - 300_000, allowClockSkewClamp: true });
+  assert.equal(skewedLiving.living?.serial, 2, '5-minute backward clock skew must succeed via HLC clamping, not drop silently');
+
+  // Suite 31: 5-year storage budget (< 380 KB packed in localStorage for 1,825 active days!) + forensic dossier + M3 flags
+  let fiveYearSave = createEmptySaveData();
+  let curDay = '2026-01-01';
+  for (let d = 0; d < 1825; d++) {
+    fiveYearSave.ledger!.rollups[curDay] = {
+      day: curDay, provenance: 'recorded', activeSec: 900, sessionsCount: 2, promptsTotal: 150,
+      byTier: [5, 10, 50, 45, 35, 5], outcomes: [120, 10, 10, 5], arenasMask: 7,
+      facetCleanCounts: { orthography: 5, reading: 20, vocabulary: 30, grammar: 15, comprehension: 10, transfer: 5, retention: 25 },
+      delayedRecalls: [10, 8, 5, 2], delayedAttempts: [11, 9, 6, 2],
+    };
+    curDay = addStudyDays(curDay, 1);
+  }
+  const encodedFiveYear = encodeLocalSave(fiveYearSave);
+  const packedBytes = Buffer.byteLength(encodedFiveYear, 'utf8');
+  assert.ok(packedBytes < 380_000, `5-year 1,825-day packed save must stay < 380 KB in localStorage (got ${Math.round(packedBytes / 1024)} KB)`);
+  const decodedFiveYear = (await import('./storage')).decodeLocalSave(encodedFiveYear, true);
+  assert.equal(Object.keys(decodedFiveYear.ledger!.rollups).length, 1825, 'All 1,825 packed rollup days must round-trip 100% losslessly');
+  assert.ok(HONEST_MEASURABILITY_FLAGS.some((f) => f.tier === 'M3' && f.metricId.includes('long_form_reading')));
+
+  // Fude stroke diagnostics dossier round-trip
+  const fudeVault = new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: createMockLocalStorage() });
+  const fudeCommit = await commitSaveMutation(
+    fudeVault,
+    (s) =>
+      applyWritingDojoOutcome(s, {
+        char: '待', avgAccuracy: 88, mistakes: 1, strictness: 'blind', xpEarned: 25, isClean: false,
+        sessionKind: 'blind_exam', totalStrokes: 9,
+        strokeErrorCounts: { backwards: 1, wrongOrder: 0, wrongShape: 1, failedIndices: [4] },
+        nowMs: t0,
+      }),
+    createEmptySaveData()
+  );
+  const fudeDossier = buildItemForensicDossier('kanji:待', fudeCommit.save, await fudeVault.getAllLedgerEvents(), t0);
+  assert.equal(fudeDossier.strokeErrorTotals?.backwards, 1);
+  assert.equal(fudeDossier.strokeErrorTotals?.blindPasses, 1);
+
+  // Suite 32 part B: New Sekai ExpansionEvidencePayloadV1 transactional contract & retry dedup
+  let sekaiSave = createEmptySaveData();
+  const sekaiPayload: import('../types/lifelongProfile').ExpansionEvidencePayloadV1 = {
+    contractVersion: 1,
+    namespace: 'new_sekai',
+    sessionId: 'sekai_editorial_01',
+    dedupNonce: 'sekai_nonce_001',
+    modality: 'typed_kanji_jp',
+    tier: 'E5_FAR_TRANSFER',
+    outcome: 'clean',
+    primaryUri: 'sekai:passage:editorial_01',
+    facets: [{ facet: 'transfer', uri: 'sekai:passage:editorial_01' }],
+    activeMs: 8500,
+    elapsedMs: 8500,
+    nowMs: t0,
+  };
+  const firstSekai = emitExpansionEvidence(sekaiSave, sekaiPayload, mockCtx);
+  assert.equal(firstSekai.accepted, true);
+  sekaiSave = firstSekai.save;
+  const dupSekai = emitExpansionEvidence(sekaiSave, sekaiPayload, mockCtx);
+  assert.equal(dupSekai.accepted, false, 'Duplicate dedupNonce must be strictly idempotent');
+  assert.ok(encodeLocalSave(sekaiSave).length > 0);
+});
+
+test('CP-0.9 Suites 33–38: Legacy Mode 2 Preservation Without Active Proficiency Inflation, Active Facet Stability Unshadowing, Multi-Device Archival Convergence & 1825d Clock Survival', async () => {
+  const {
+    buildMonthlyObservatorySnapshot,
+    captureMigrationAnchors,
+    ingestLedgerEvent,
+  } = await import('./learningLedger');
+  const {
+    buildItemForensicDossier,
+    computeSevenFacetRadar,
+    computeStabilityAndHalfLifeCohorts,
+    validateForecastHypothesis,
+  } = await import('./observatoryQueries');
+  const { buildFullProfileArchive, inspectProfileArchiveJson } = await import('./profileArchive');
+  const { commitSaveMutation, mergeProfileArchives } = await import('./profileMerge');
+  const { createBackingMemoryState, LifelongVault } = await import('./lifelongIdb');
+  const {
+    applyMode1Outcome,
+    applyWritingDojoOutcome,
+    createEmptyKanjiProgress,
+    createEmptySaveData,
+    decodeLocalSave,
+    encodeLocalSave,
+    normalizePlayerSave,
+  } = await import('./storage');
+
+  const DAY = 86_400_000;
+  const t0 = 1_774_000_000_000;
+
+  // Suite 33: Heavy Legacy Mode 2 save preserves 100% of legacy fields while contributing ZERO active readiness inflation
+  const legacyOnlySave = normalizePlayerSave({
+    version: 5,
+    totalXp: 4200,
+    progress: {
+      駅: {
+        ...createEmptyKanjiProgress('駅'),
+        seenCount: 0,
+        correctCount: 0,
+        mode2Attempts: 40,
+        mode2Correct: 38,
+        mode2StageXp: 1500,
+        mode2FsrsStabilityDays: 120,
+        mode2FsrsDifficulty: 2.2,
+        lastSeenAt: t0 - 2 * DAY,
+      },
+    },
+    mode2WordMemory: {
+      '駅前|えきまえ': {
+        wordKey: '駅前|えきまえ',
+        word: '駅前',
+        reading: 'えきまえ',
+        meaning: 'in front of the station',
+        targetChar: '駅',
+        characterId: 'hina',
+        pillar: 'city',
+        attempts: 12,
+        correctCount: 12,
+        cleanSolves: 12,
+        wrongCount: 0,
+        hintUsedCount: 0,
+        hintState: 'graduated_locked',
+        fastestMs: 1800,
+        lastPlayedAt: t0 - 2 * DAY,
+        registersSolved: ['casual'],
+        earnedForMode25: true,
+      },
+    },
+  });
+
+  // 100% of legacy user history is preserved on disk & in portable archive
+  assert.equal(legacyOnlySave.progress['駅']?.mode2Attempts, 40);
+  assert.equal(legacyOnlySave.progress['駅']?.mode2FsrsStabilityDays, 120);
+  assert.equal(legacyOnlySave.mode2WordMemory?.['駅前|えきまえ']?.cleanSolves, 12);
+  const legacyArchive = await buildFullProfileArchive({
+    vault: new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: createMockLocalStorage() }),
+    save: legacyOnlySave,
+    nowMs: t0,
+  });
+  const checkedLegacy = await inspectProfileArchiveJson(JSON.stringify(legacyArchive));
+  assert.equal(checkedLegacy.ok, true);
+  if (checkedLegacy.ok) {
+    assert.equal(checkedLegacy.archive.playerSave.mode2WordMemory?.['駅前|えきまえ']?.cleanSolves, 12);
+    assert.equal(checkedLegacy.archive.playerSave.progress['駅']?.mode2FsrsStabilityDays, 120);
+  }
+
+  // Zero active proficiency inflation from deprecated Legacy Mode 2!
+  const legacyCohorts = computeStabilityAndHalfLifeCohorts(legacyOnlySave).stability90Cohorts;
+  const legacyCohortTotal =
+    legacyCohorts.fragileUnder3d +
+    legacyCohorts.developing3To14d +
+    legacyCohorts.consolidated14To30d +
+    legacyCohorts.durable30To90d +
+    legacyCohorts.deepArchive90dPlus;
+  assert.equal(legacyCohortTotal, 0, 'Deprecated Mode-2-only kanji must not inflate active stability cohorts');
+  const legacyRadar = computeSevenFacetRadar(legacyOnlySave, [], t0);
+  assert.equal(
+    legacyRadar.reduce((s, r) => s + r.demonstratedReach, 0),
+    0,
+    'Deprecated Mode-2-only kanji must not inflate active 7-facet radar reach'
+  );
+  const legacySnap = buildMonthlyObservatorySnapshot(legacyOnlySave, '2026-03', t0);
+  assert.equal(legacySnap.verifiedKanji, 0);
+  assert.equal(legacySnap.facetReach.vocabulary, 0);
+  assert.equal(legacySnap.facetReach.retention, 0);
+
+  // Suite 34: mode2FsrsStabilityDays=1.0 default MUST NOT shadow active Mode 1 / retrievalV1 / Fude stability
+  const activeMode1Save = createEmptySaveData();
+  activeMode1Save.progress['駅'] = {
+    ...createEmptyKanjiProgress('駅'),
+    seenCount: 12,
+    correctCount: 11,
+    lastSeenAt: t0 - 1 * DAY,
+    mode1FsrsStabilityDays: 42,
+    mode1FsrsDifficulty: 3.8,
+    mode2FsrsStabilityDays: 1.0, // untouched default!
+    masteredReadings: ['えき'],
+    typedWordIds: ['eki_mae'],
+    writingBlindExamPasses: 2,
+    writingLastAt: t0 - 1 * DAY,
+    retrievalV1: {
+      meaning: { seen: t0 - DAY, tested: t0 - DAY, stability: 42 },
+      reading: { seen: t0 - DAY, tested: t0 - DAY, stability: 28 },
+    },
+  };
+  const anchor = captureMigrationAnchors(activeMode1Save, t0);
+  assert.equal(anchor.kanji['駅'].s, 42, 'Migration anchor must capture active 42d stability, never default mode2=1.0');
+  assert.equal(anchor.kanji['駅'].d, 3.8, 'Migration anchor must capture active mode1 difficulty');
+  assert.equal(anchor.kanji['駅'].legacyMode2, undefined, 'Untouched Mode 2 must not write legacyMode2 anchor');
+
+  const activeCohorts = computeStabilityAndHalfLifeCohorts(activeMode1Save).stability90Cohorts;
+  assert.equal(activeCohorts.durable30To90d, 1, '42d active kanji must classify in durable30To90d, not fragileUnder3d');
+  const activeDossier = buildItemForensicDossier('kanji:駅', activeMode1Save, [], t0);
+  assert.equal(activeDossier.stability90Days, 42, 'Forensic dossier must reflect active 42d stability');
+  const activeSnap = buildMonthlyObservatorySnapshot(activeMode1Save, '2026-03', t0);
+  assert.equal(activeSnap.stabilityCohorts.durable30To90d, 1);
+  assert.equal(activeSnap.facetReach.orthography, 1);
+  assert.equal(activeSnap.facetReach.reading, 1);
+  assert.equal(activeSnap.facetReach.vocabulary, 1);
+  assert.equal(activeSnap.facetReach.retention, 1);
+
+  // Suite 35: Deprecated mode2_story ledger events preserve activity time but NEVER enter active calibration/radar/facets
+  const mode2Event: import('../types/lifelongProfile').LedgerEventV2 = {
+    v: 2,
+    eventUid: 'dev_legacy:1',
+    deviceId: 'dev_legacy',
+    deviceSeq: 1,
+    sessionId: 'm2_sess',
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: 1,
+    ts: t0,
+    hlc: `${String(t0).padStart(15, '0')}:00001:dev_legacy`,
+    tzMin: 0,
+    studyDay: '2026-03-20',
+    arena: 'mode2_story',
+    contentRevision: 1,
+    engineVersion: 'kurogane-cog@2.2',
+    hypothesisVersion: 'hyp-hyperbolic-w1-bounded@1',
+    modality: 'mcq_k',
+    choiceSpace: { k: 6 },
+    tier: 'E4_DELAYED_RECALL',
+    outcome: 'clean',
+    wrongAttempts: 0,
+    aidsUsed: [],
+    primaryUri: 'kanji:駅',
+    skillUris: ['kanji:駅'],
+    facets: [{ facet: 'vocabulary', uri: 'kanji:駅', elapsedDaysSinceAnyExposure: 10, priorPredictedR: 0.9, stabilityBefore: 10, stabilityAfter: 20 }],
+    activeMs: 5000,
+    elapsedMs: 5000,
+    timingProvenance: 'measured_fg',
+  };
+  const afterM2Ingest = ingestLedgerEvent(createEmptySaveData(), mode2Event);
+  assert.equal(afterM2Ingest.accepted, true);
+  assert.equal(afterM2Ingest.save.ledger!.rollups['2026-03-20'].activeSecByArena?.['mode2_story'], 5);
+  assert.equal(afterM2Ingest.save.ledger!.rollups['2026-03-20'].facetCleanCounts.vocabulary, 0, 'Deprecated mode2_story must not credit active facetCleanCounts');
+  assert.equal(afterM2Ingest.save.ledger!.rollups['2026-03-20'].brierCount ?? 0, 0, 'Deprecated mode2_story must not pollute active Brier calibration');
+  assert.equal(validateForecastHypothesis([mode2Event]).sampleSize, 0, 'validateForecastHypothesis must ignore deprecated mode2_story');
+
+  // Suite 36: 3-Device 6-Permutation Merge preserves legacy mode2WordMemory & mode2* fields while converging active per-facet clocks cleanly
+  const baseProfile = createEmptySaveData();
+  baseProfile.mode2WordMemory = { ...legacyOnlySave.mode2WordMemory };
+  baseProfile.progress['駅'] = { ...legacyOnlySave.progress['駅'] };
+  const sharedPid = baseProfile.profileMeta!.profileId;
+
+  const mkDevice = async (kind: 'meaning' | 'reading' | 'fude', ts: number) => {
+    const v = new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState(), storage: createMockLocalStorage() });
+    let s: import('../types/kanji').PlayerSaveData = JSON.parse(JSON.stringify(baseProfile));
+    s.profileMeta!.profileId = sharedPid;
+    s = (
+      await commitSaveMutation(
+        v,
+        (cur) =>
+          kind === 'fude'
+            ? applyWritingDojoOutcome(cur, { char: '駅', avgAccuracy: 94, mistakes: 0, strictness: 'blind', xpEarned: 25, isClean: true, sessionKind: 'blind_exam', nowMs: ts })
+            : applyMode1Outcome(cur, { char: '駅', score: 100, wrongAttempts: 0, hintsUsed: 0, skipped: false, promptType: kind === 'reading' ? 'hiragana' : 'english', nowMs: ts }),
+        s
+      )
+    ).save;
+    return buildFullProfileArchive({ vault: v, save: s, storage: createMockLocalStorage(), nowMs: ts + 1000 });
+  };
+
+  const A = await mkDevice('meaning', t0 + 1 * DAY);
+  const B = await mkDevice('reading', t0 + 3 * DAY);
+  const C = await mkDevice('fude', t0 + 5 * DAY);
+  const orderings = [
+    [A, B, C], [A, C, B], [B, A, C], [B, C, A], [C, A, B], [C, B, A],
+  ] as const;
+  const mergeDigests = orderings.map(([x, y, z]) => {
+    const xyz = mergeProfileArchives(mergeProfileArchives(x, y).mergedArchive, z).mergedArchive;
+    const p = xyz.playerSave.progress['駅'];
+    return JSON.stringify({
+      m1S: p.mode1FsrsStabilityDays,
+      m2S: p.mode2FsrsStabilityDays,
+      m2Attempts: p.mode2Attempts,
+      m2Word: xyz.playerSave.mode2WordMemory?.['駅前|えきまえ']?.cleanSolves,
+      rMeaning: p.retrievalV1?.meaning?.stability,
+      rReading: p.retrievalV1?.reading?.stability,
+      blind: p.writingBlindExamPasses,
+    });
+  });
+  for (let i = 1; i < mergeDigests.length; i++) {
+    assert.equal(mergeDigests[i], mergeDigests[0], `CP-0.9 merge permutation #${i} diverged`);
+  }
+  const mergedSample = JSON.parse(mergeDigests[0]);
+  assert.equal(mergedSample.m2S, 120, 'Legacy mode2FsrsStabilityDays must remain preserved at 120');
+  assert.equal(mergedSample.m2Word, 12, 'Legacy mode2WordMemory must survive 3-way merge');
+  assert.ok(mergedSample.m1S < 10, `Active mode1FsrsStabilityDays must NOT inherit legacy 120d Mode 2 stability (got ${mergedSample.m1S})`);
+
+  // Suite 37: sanitizeClocks preserves earned multi-year active stabilities (365 < S <= 1825) on reload
+  const multiYearSave = createEmptySaveData();
+  multiYearSave.progress['駅'] = {
+    ...createEmptyKanjiProgress('駅'),
+    seenCount: 25,
+    correctCount: 25,
+    lastSeenAt: t0,
+    mode1FsrsStabilityDays: 720,
+    retrievalV1: {
+      meaning: { seen: t0, tested: t0, stability: 720 },
+      reading: { seen: t0, tested: t0, stability: 540 },
+    },
+  };
+  const reloadedMulti = decodeLocalSave(encodeLocalSave(multiYearSave), true);
+  assert.equal(reloadedMulti.progress['駅']?.retrievalV1?.meaning?.stability, 720);
+  assert.equal(reloadedMulti.progress['駅']?.retrievalV1?.reading?.stability, 540);
+
+  // Suite 38: Forensic Dossier preserves historical mode2_story events & legacyArchiveSummary while keeping active stability null
+  const dossierWithLegacy = buildItemForensicDossier('kanji:駅', legacyOnlySave, [mode2Event], t0);
+  assert.equal(dossierWithLegacy.events.length, 1, 'Historical mode2_story event stays intact in raw dossier timeline');
+  assert.equal(dossierWithLegacy.stability90Days, null, 'Active stability90Days must remain null when no active learning evidence exists');
+  assert.equal(dossierWithLegacy.currentRetrievability, null);
+  assert.equal(dossierWithLegacy.legacyArchiveSummary?.mode2Attempts, 40);
+  assert.equal(dossierWithLegacy.legacyArchiveSummary?.legacyEventsCount, 1);
+  assert.equal(dossierWithLegacy.legacyArchiveSummary?.legacyStabilityDays, 120);
+});
+
+test('Stage 3 Suites 39–44: Kiwami/Aura Decoupling, Adaptive Rituals, 7-Facet Portfolio, 8-Studio Observatory, AI.RI Analyst, Pure XP Cutover & 3-Device Merge', async () => {
+  const { isKanjiMode3Eligible, getMode3ReadinessPercent } = await import('./scoring');
+  const { evaluateLiveKanjiAura2 } = await import('./aura2Engine');
+  const {
+    applyRestSealToDay,
+    buildJourneyCalendarMonth,
+    buildWeeklySynthesisDeck,
+    evaluateDailyRituals,
+    recordWeeklySynthesisCompletion,
+    setRitualWorkloadTier,
+    syncRitualMilestones,
+  } = await import('./ritualEngine');
+  const {
+    claimCapabilityWaymark,
+    computeHeritageCrestArchive,
+    computeMasteryPortfolio,
+    setEquippedHeritageCrestRank,
+  } = await import('./portfolioEngine');
+  const { buildObservatoryFullSnapshot } = await import('./observatoryAnalytics');
+  const {
+    buildAiriPeriodBriefing,
+    buildFocusPacketFromDossier,
+    sanitizeGeminiAnalystResponse,
+    synthesizeAiriAnalystBriefing,
+  } = await import('./airiAnalystEngine');
+  const { buildItemForensicDossier } = await import('./observatoryQueries');
+  const { addStudyDays, computeStudyDayKey, getLocalTzOffsetMin } = await import('./hlcClock');
+  const { createEmptyKanjiProgress, createEmptySaveData, encodeLocalSave, decodeLocalSave } = await import('./storage');
+  const { mergeProfileArchives } = await import('./profileMerge');
+  const { buildFullProfileArchive } = await import('./profileArchive');
+  const { LifelongVault, createBackingMemoryState } = await import('./lifelongIdb');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  const nowMs = Date.UTC(2026, 4, 15, 14, 0, 0); // 2026-05-15 14:00 UTC
+  const today = computeStudyDayKey(nowMs, getLocalTzOffsetMin(nowMs), 4);
+
+  // ---------------------------------------------------------------------------
+  // Suite 39: Mode 3 Kiwami & Aura 2.0 Decoupling from Deprecated Legacy Mode 2
+  // ---------------------------------------------------------------------------
+  const activeOnlyKanji = {
+    ...createEmptyKanjiProgress('駅'),
+    seenCount: 8,
+    correctCount: 8,
+    totalScore: 736,
+    bestScore: 92,
+    mode1Attempts: 6,
+    mode2Attempts: 0,
+    mode2BestScore: 0,
+    livingRoutesCompleted: 2,
+    writingBlindExamPasses: 2,
+    typedWordIds: ['w1', 'w2'],
+    masteredReadings: ['えき'],
+    masteredMeanings: ['station'],
+    mode1FsrsStabilityDays: 28,
+    streak: 5,
+    lastSeenAt: nowMs,
+  };
+  assert.equal(isKanjiMode3Eligible(activeOnlyKanji), true, 'Active Living/Fude/Forge evidence must unlock Mode 3 Kiwami with 0 Mode 2 attempts');
+  assert.equal(getMode3ReadinessPercent(activeOnlyKanji), 100, 'Active contextual evidence must yield 100% Kiwami readiness');
+
+  const legacyMode2Kanji = {
+    ...createEmptyKanjiProgress('山'),
+    seenCount: 5,
+    correctCount: 5,
+    totalScore: 450,
+    bestScore: 90,
+    mode2Attempts: 3,
+    mode2Correct: 3,
+    mode2TotalScore: 258,
+    mode2BestScore: 86,
+    solvedSentenceIds: ['s1', 's2'],
+  };
+  assert.equal(isKanjiMode3Eligible(legacyMode2Kanji), true, 'Legacy Mode 2 saves must remain backward-compatible for Mode 3 Kiwami');
+
+  const auraEval = evaluateLiveKanjiAura2('駅', activeOnlyKanji);
+  assert.ok(auraEval.tiers.sakura >= 1, `Sakura Aura 2.0 must awaken via active Living/Forge/Blind evidence (got tier ${auraEval.tiers.sakura})`);
+
+  // ---------------------------------------------------------------------------
+  // Suite 40: Adaptive 3-of-4 Daily Commissions, Rest Seals & Weekly Synthesis
+  // ---------------------------------------------------------------------------
+  let ritualSave = createEmptySaveData();
+  ritualSave.progress['駅'] = activeOnlyKanji;
+  ritualSave.progress['日'] = {
+    ...createEmptyKanjiProgress('日'),
+    seenCount: 4,
+    correctCount: 4,
+    bestScore: 90,
+    mode1FsrsStabilityDays: 12,
+    lastSeenAt: nowMs - 14 * 86_400_000,
+  };
+
+  // Light vs Standard vs Deep target scaling & strict zero Mode 2 routing
+  const lightSave = setRitualWorkloadTier(ritualSave, 'light');
+  const deepSave = setRitualWorkloadTier(ritualSave, 'deep');
+  const lightRit = evaluateDailyRituals(lightSave, [], nowMs);
+  const deepRit = evaluateDailyRituals(deepSave, [], nowMs);
+  assert.equal(lightRit.commissions.length, 4);
+  assert.ok(lightRit.commissions[0].target < deepRit.commissions[0].target, 'Deep workload tier must exceed Light target');
+  const allowedKinds = new Set(['mode1', 'fude_dojo', 'mode3', 'living', 'field_archive']);
+  for (const c of [...lightRit.commissions, ...deepRit.commissions]) {
+    assert.ok(allowedKinds.has(c.launchTarget.kind), `Commission ${c.id} routed to disallowed target ${c.launchTarget.kind}`);
+  }
+
+  // Build 4 active study days in the current week, with today sealing 3 of 4 commissions on Light tier
+  const dMinus1 = addStudyDays(today, -1);
+  const dMinus2 = addStudyDays(today, -2);
+  const dMinus3 = addStudyDays(today, -3);
+  const makeRollup = (day: string, opts?: { heavyToday?: boolean }): import('../types/lifelongProfile').DailyLedgerRollupV2 => ({
+    day,
+    sessionsCount: opts?.heavyToday ? 2 : 1,
+    activeSec: opts?.heavyToday ? 720 : 240,
+    promptsTotal: opts?.heavyToday ? 14 : 5,
+    byTier: [0, opts?.heavyToday ? 6 : 3, 0, opts?.heavyToday ? 4 : 2, 0, opts?.heavyToday ? 2 : 0],
+    outcomes: [opts?.heavyToday ? 10 : 4, 1, 0, opts?.heavyToday ? 3 : 0],
+    facetCleanCounts: {
+      orthography: opts?.heavyToday ? 2 : 1,
+      reading: opts?.heavyToday ? 4 : 1,
+      vocabulary: opts?.heavyToday ? 2 : 1,
+      grammar: opts?.heavyToday ? 2 : 0,
+      comprehension: opts?.heavyToday ? 2 : 0,
+      transfer: opts?.heavyToday ? 2 : 0,
+      retention: opts?.heavyToday ? 4 : 1,
+    },
+    arenasMask: opts?.heavyToday ? 0b1111 : 0b0001,
+    activeSecByArena: opts?.heavyToday ? { mode1: 300, fude_dojo: 180, living_lesson: 240 } : { mode1: 240 },
+    delayedRecalls: [opts?.heavyToday ? 4 : 1, 0, 0, 0],
+    delayedAttempts: [opts?.heavyToday ? 5 : 1, 0, 0, 0],
+    kintsugiRecoveries: opts?.heavyToday ? 2 : 0,
+    fudeBlindGraduations: opts?.heavyToday ? 1 : 0,
+    provenance: 'recorded',
+  });
+
+  ritualSave = setRitualWorkloadTier(ritualSave, 'light');
+  ritualSave.ledger = {
+    ...ritualSave.ledger!,
+    rollups: {
+      [today]: makeRollup(today, { heavyToday: true }),
+      [dMinus1]: makeRollup(dMinus1),
+      [dMinus2]: makeRollup(dMinus2),
+      [dMinus3]: makeRollup(dMinus3),
+    },
+    monthlySnapshots: [],
+  };
+
+  ritualSave = syncRitualMilestones(ritualSave, [], nowMs);
+  const syncedRit = evaluateDailyRituals(ritualSave, [], nowMs);
+  assert.equal(syncedRit.daySealed, true, 'Completing >= 3 of 4 commissions must seal the study day');
+  assert.ok(syncedRit.completedCount >= 3);
+  assert.ok(syncedRit.weekActiveDays >= 4 || syncedRit.restSeals >= 1, 'Active study days must track cleanly across the study week');
+
+  // Grant & spend a Rest Seal on a missed day without fabricating rollup prompts/time
+  const missedDay = addStudyDays(today, -4);
+  ritualSave = {
+    ...ritualSave,
+    rituals: {
+      ...(ritualSave.rituals ?? {
+        schema: 1,
+        workloadTier: 'light',
+        restSeals: 0,
+        restSealDays: [],
+        restSealAwardedWeeks: [],
+        sealedDays: [],
+        dailyHistory: {},
+        weeklySynthesis: {},
+      }),
+      restSeals: 2,
+    },
+  };
+  const afterRestSeal = applyRestSealToDay(ritualSave, missedDay);
+  assert.equal(afterRestSeal.rituals?.restSeals, 1);
+  assert.ok(afterRestSeal.rituals?.restSealDays.includes(missedDay));
+  assert.equal(afterRestSeal.ledger?.rollups[missedDay], undefined, 'Applying a Rest Seal must NEVER fabricate ledger study rollups');
+
+  // Weekly Synthesis deck renders real Japanese sentences (never sense-key slugs)
+  const synthDeck = buildWeeklySynthesisDeck(ritualSave);
+  assert.equal(synthDeck.length, 4, 'Weekly Synthesis deck must generate 4 cross-skill prompts');
+  for (const p of synthDeck) {
+    assert.ok(!/now station to exist|before at wait/.test(p.japanese), `Weekly Synthesis exposed raw sense slug: ${p.japanese}`);
+    assert.ok(p.choices.includes(p.correctChoice), `Weekly Synthesis prompt ${p.id} missing correct choice`);
+  }
+  const synthDone = recordWeeklySynthesisCompletion(ritualSave, { passedCount: 4, totalCount: 4, nowMs });
+  assert.equal(synthDone.record.scorePct, 100);
+  assert.ok(!synthDone.record.airiLineEn.includes('—'), 'Weekly Synthesis AI.RI line must contain zero em-dashes');
+
+  // ---------------------------------------------------------------------------
+  // Suite 41: Seven-Facet Portfolio, 15 Capability Waymarks & Heritage Crests
+  // ---------------------------------------------------------------------------
+  const portfolio = computeMasteryPortfolio(ritualSave, [], nowMs);
+  assert.equal(portfolio.facets.length, 7, 'Mastery Portfolio must contain all 7 competencies');
+  assert.equal(portfolio.waymarks.length, 15, 'Mastery Portfolio must contain all 15 Capability Waymarks');
+  const unlockedWaymark = portfolio.waymarks.find((w) => w.unlocked);
+  assert.ok(unlockedWaymark, 'Active kanji/ritual profile must unlock at least one Capability Waymark');
+
+  const claimedOnce = claimCapabilityWaymark(ritualSave, unlockedWaymark!.id, [], nowMs);
+  assert.ok(claimedOnce.claimed, 'First claim must return ClaimedWaymarkRecord');
+  assert.ok(claimedOnce.memory, 'Claiming a Waymark must mint a permanent AI.RI Breakthrough Memory');
+  assert.ok(!claimedOnce.memory!.airiEn.includes('—'), 'Breakthrough memory must contain zero em-dashes');
+  const claimedTwice = claimCapabilityWaymark(claimedOnce.save, unlockedWaymark!.id, [], nowMs);
+  assert.equal(claimedTwice.claimed, null, 'Re-claiming an already claimed Waymark must be idempotent');
+
+  const veteranSave = {
+    ...claimedOnce.save,
+    career: {
+      ...(claimedOnce.save.career ?? { schema: 1 as const, evidence: {}, history: [] }),
+      rank: 3,
+      legacy: 5,
+    },
+  };
+  const heritage = computeHeritageCrestArchive(veteranSave);
+  assert.equal(heritage.frozenAtRank, 5, 'Frozen Heritage Crest rank must preserve max(legacy, career)');
+  assert.equal(heritage.earnedProfiles.length, 5, 'Earned frozen Heritage Crests must match frozenAtRank');
+  assert.equal(heritage.legacyProfiles.length, 5, 'Legacy crest archive must preserve earned legacy tiers');
+  const equippedSave = setEquippedHeritageCrestRank(veteranSave, 3);
+  assert.equal(equippedSave.waymarks?.equippedHeritageCrestRank, 3);
+
+  // ---------------------------------------------------------------------------
+  // Suite 42: Full 8-Studio Observatory (A-H, 54 Visualizations) & Calendar
+  // ---------------------------------------------------------------------------
+  // Inject BOTH a legacy Mode 2 only kanji (火) and a mixed kanji (水) to prove zero Mode 2 inflation across Studios A-H
+  const obsSave = {
+    ...claimedOnce.save,
+    progress: {
+      ...claimedOnce.save.progress,
+      '火': {
+        ...createEmptyKanjiProgress('火'),
+        seenCount: 0,
+        correctCount: 0,
+        mode2Attempts: 35,
+        mode2BestScore: 98,
+        mode2FsrsStabilityDays: 180,
+      },
+      '水': {
+        ...createEmptyKanjiProgress('水'),
+        seenCount: 2,
+        correctCount: 1,
+        mode1FsrsStabilityDays: 2.5,
+        mode2Attempts: 35,
+        mode2BestScore: 98,
+        mode2FsrsStabilityDays: 180,
+      },
+    },
+  };
+  const fullSnap = buildObservatoryFullSnapshot(obsSave, [], nowMs);
+  assert.equal(fullSnap.portfolio.facets.length, 7);
+  assert.equal(fullSnap.studioD.stageMatrix.length, 7);
+  assert.ok(fullSnap.studioE.particleMatrix.length >= 18);
+  assert.equal(fullSnap.studioF.f5Subskills.unlocked, false, 'Studio F must honestly mark M3 reading subskills locked with 0 readingDiagnostics');
+  assert.ok(fullSnap.studioH.rankedGaps.length >= 0 && fullSnap.studioH.stageFacetHeatmap.length === 7, 'Studio H must generate full 7-stage heatmap');
+  const fireInSelectable = fullSnap.studioB.selectableItems.find((i) => i.uri === 'kanji:火');
+  assert.equal(fireInSelectable, undefined, 'Legacy Mode 2 only kanji must NOT enter active Observatory selectable readiness items');
+  const waterInSelectable = fullSnap.studioB.selectableItems.find((i) => i.uri === 'kanji:水');
+  assert.ok(waterInSelectable && waterInSelectable.stability90 < 10, 'Mixed kanji must use active Mode 1 stability (2.5d), NEVER legacy Mode 2 stability (180d)');
+
+  const calMonth = buildJourneyCalendarMonth(afterRestSeal, today.slice(0, 7), nowMs);
+  const todayCell = calMonth.cells.find((c) => c.day === today);
+  assert.ok(todayCell && todayCell.sealed && todayCell.glyphs.includes('金'), 'Calendar cell must show sealed status and semantic discipline glyphs');
+  const restCell = calMonth.cells.find((c) => c.day === missedDay);
+  if (restCell) {
+    assert.equal(restCell.hasRestSeal, true);
+    assert.ok(restCell.glyphs.includes('休'), 'Rest Seal day must display 休 glyph without fabricating prompts');
+    assert.equal(restCell.promptsTotal, 0);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Suite 43: AI.RI Resident Intelligence Analyst (Offline + Sanitizer Hygiene)
+  // ---------------------------------------------------------------------------
+  for (const horizon of ['daily', 'weekly', 'monthly', 'lifetime'] as const) {
+    const brief = buildAiriPeriodBriefing(horizon, obsSave, fullSnap, nowMs);
+    assert.equal(brief.source, 'offline_deterministic');
+    assert.ok(!brief.jpLead.includes('—') && !brief.enMeaning.includes('—') && !brief.enUncertainty.includes('—'), `Em-dash leaked in ${horizon} briefing`);
+    assert.ok(!/Ai\.ri|AI\.ri/.test(brief.enMeaning), `Case typo leaked in ${horizon} briefing`);
+    assert.ok(!/JLPT N[1-5] ready|guarantees? JLPT/i.test(brief.enMeaning), `Unsubstantiated JLPT claim in ${horizon} briefing`);
+    assert.ok(brief.evidenceChips.length >= 1, `${horizon} briefing must include evidence chips`);
+  }
+
+  const dossier = buildItemForensicDossier('kanji:駅', obsSave, [], nowMs);
+  const dossierFocus = buildFocusPacketFromDossier(dossier, '駅');
+  const dossierBrief = synthesizeAiriAnalystBriefing(dossierFocus, fullSnap);
+  assert.equal(dossierBrief.source, 'offline_deterministic');
+  assert.ok(!dossierBrief.enMeaning.includes('—'));
+
+  const sanitized = sanitizeGeminiAnalystResponse(
+    {
+      jpLead: '記録を確認した—次はここ。',
+      enMeaning: 'You are JLPT N2 ready — incredible progress!',
+      enUncertainty: 'Small sample — monitor over 7 days.',
+    },
+    dossierBrief
+  );
+  assert.equal(sanitized.source, 'gemini_deep');
+  assert.ok(!sanitized.jpLead.includes('—') && !sanitized.enMeaning.includes('—') && !sanitized.enUncertainty.includes('—'));
+  assert.ok(!/JLPT/i.test(sanitized.enMeaning), 'Gemini sanitizer must strip JLPT certification claims');
+
+  // ---------------------------------------------------------------------------
+  // Suite 44: Stage 3 UI Pure XP Cutover, Slider Rule, Mode 2 Demotion & Merge
+  // ---------------------------------------------------------------------------
+  const obsDir = path.resolve(process.cwd(), 'src/components/observatory');
+  const obsFiles = fs.readdirSync(obsDir).filter((f) => f.endsWith('.tsx'));
+  assert.ok(obsFiles.length >= 7, 'All Stage 3 Observatory components must exist');
+  for (const file of obsFiles) {
+    const src = fs.readFileSync(path.join(obsDir, file), 'utf8');
+    assert.ok(!/<input[^>]+type=["']range["']/i.test(src), `${file} must use FluxVolumeSlider instead of raw range input`);
+    assert.ok(!/\b(Ai\.ri|AI\.ri)\b/.test(src), `${file} must always spell AI.RI in uppercase`);
+  }
+
+  const stripSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ui/Profile2TelemetryStrip.tsx'), 'utf8');
+  assert.ok(!/\bLV\s+\{/.test(stripSrc) && !/>\s*XP\s*</.test(stripSrc), 'Profile2TelemetryStrip must complete pure visible XP/LV cutover');
+  const hubSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/skins/OgProfile2Hub.tsx'), 'utf8');
+  assert.ok(hubSrc.includes('Living Japanese') && hubSrc.includes('生きた日本語') && hubSrc.includes('Field Archive') && hubSrc.includes('言葉の採集'), 'Primary Noir Hub must surface Living Japanese & Field Archive in Section 2');
+  assert.ok(!hubSrc.includes('Living Context &amp; Bishoujo Worlds'), 'Primary Noir Hub must demote Legacy Mode 2 Bishoujo Worlds');
+  const summarySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/RoundSummary.tsx'), 'utf8');
+  assert.ok(!summarySrc.includes('Mastery XP Earned') && summarySrc.includes('Capability &amp; Daily Ritual Impact'), 'RoundSummary must replace visible XP ledger with Capability & Daily Ritual Impact');
+  const livingHeaderSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LivingJapanese.tsx'), 'utf8');
+  assert.ok(!livingHeaderSrc.includes('<OdometerCounter value={save.totalXp} suffix=" XP" />'), 'LivingJapanese header must retire visible XP counter');
+  const fieldHeaderSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FieldArchiveStudio.tsx'), 'utf8');
+  assert.ok(!fieldHeaderSrc.includes('{save.totalXp.toLocaleString()} XP'), 'FieldArchiveStudio header must retire visible XP counter');
+
+  // Round-trip save encoding preserves rituals, waymarks & observatory prefs
+  const saveWithPrefs = {
+    ...equippedSave,
+    observatory: {
+      schema: 1 as const,
+      pinnedMetrics: ['A1', 'B2', 'D1'],
+      defaultHorizon: '90D' as const,
+      stabilityAxisMode: 'half_life_50' as const,
+    },
+  };
+  const decodedStage3 = decodeLocalSave(encodeLocalSave(saveWithPrefs), true);
+  assert.equal(decodedStage3.rituals?.workloadTier, 'light');
+  assert.ok(decodedStage3.waymarks?.claimed[unlockedWaymark!.id]);
+  assert.equal(decodedStage3.observatory?.stabilityAxisMode, 'half_life_50');
+
+  // 6-permutation commutative 3-device merge of Stage 3 rituals, waymarks & observatory state
+  const makeArch = async (mutate: (s: typeof saveWithPrefs) => typeof saveWithPrefs) => {
+    const v = new LifelongVault({
+      useBrowserIdb: false,
+      sharedMemory: createBackingMemoryState(),
+    });
+    const s = mutate(JSON.parse(JSON.stringify(saveWithPrefs)));
+    s.profileMeta = {
+      ...(s.profileMeta ?? {
+        schema: 1,
+        profileId: 'prof-stage3-merge',
+        createdAt: nowMs - 10_000,
+        saveRevision: 2,
+        lastHlc: '000000000000000:00000:init',
+        syncVector: {},
+        rolloverHour: 4,
+      }),
+      profileId: 'prof-stage3-merge',
+    };
+    return buildFullProfileArchive({ vault: v, save: s });
+  };
+  const archA = await makeArch((s) => ({
+    ...s,
+    rituals: {
+      ...s.rituals!,
+      sealedDays: [today],
+      restSealDays: [missedDay],
+    },
+  }));
+  const archB = await makeArch((s) => ({
+    ...s,
+    rituals: {
+      ...s.rituals!,
+      sealedDays: [dMinus1],
+      restSealAwardedWeeks: ['2026-W20'],
+    },
+  }));
+  const archC = await makeArch((s) => ({
+    ...s,
+    waymarks: {
+      ...s.waymarks!,
+      claimed: {
+        ...s.waymarks!.claimed,
+        second_wm: {
+          id: 'second_wm',
+          claimedAt: nowMs + 500,
+          facet: 'vocabulary',
+          evidenceCount: 10,
+          airiMemoryJp: '語彙が定着してきたね。',
+          airiMemoryEn: 'Active vocabulary has consolidated.',
+        },
+      },
+    },
+  }));
+
+  const perms = [
+    [archA, archB, archC],
+    [archA, archC, archB],
+    [archB, archA, archC],
+    [archB, archC, archA],
+    [archC, archA, archB],
+    [archC, archB, archA],
+  ] as const;
+  const digests = perms.map(([x, y, z]) => {
+    const merged = mergeProfileArchives(mergeProfileArchives(x, y).mergedArchive, z).mergedArchive;
+    return JSON.stringify({
+      sealed: merged.playerSave.rituals?.sealedDays,
+      restDays: merged.playerSave.rituals?.restSealDays,
+      weeks: merged.playerSave.rituals?.restSealAwardedWeeks,
+      claimedKeys: Object.keys(merged.playerSave.waymarks?.claimed ?? {}).sort(),
+      memoriesCount: merged.playerSave.waymarks?.breakthroughMemories.length ?? 0,
+    });
+  });
+  for (let i = 1; i < digests.length; i++) {
+    assert.equal(digests[i], digests[0], `Stage 3 3-device merge permutation #${i} diverged`);
+  }
+  const sampleMerged = JSON.parse(digests[0]);
+  assert.deepEqual(sampleMerged.sealed, [dMinus1, today]);
+  assert.ok(sampleMerged.claimedKeys.includes('second_wm'));
+  assert.ok(sampleMerged.claimedKeys.includes(unlockedWaymark!.id));
+});
+
+
+
 
 
 

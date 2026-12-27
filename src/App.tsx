@@ -8,6 +8,8 @@ import {
 } from './engine/masteryRanks';
 import { FieldArchiveLaunch } from './components/FieldArchiveLaunch';
 import { LivingLaunch } from './components/LivingLaunch';
+import { ObservatoryLaunchCard } from './components/observatory/ObservatoryLaunchCard';
+import type { ObservatoryMainTab } from './components/observatory/ObservatoryStudio';
 import { PromotionStudio } from './components/ui/PromotionStudio';
 import { getFieldArchiveFocusKanji } from './engine/fieldArchiveEngine';
 import type { Milestone } from './engine/masteryCareer';
@@ -35,6 +37,7 @@ import {
   applySpecializedOutcome,
   applyWritingDojoOutcome,
   createEmptySaveData,
+  encodeLocalSave,
   readPlayerSave,
   decodeLocalSave,
   removeSavedAiriNote,
@@ -42,6 +45,21 @@ import {
   setAiriPreferredOutfit,
   toggleSavedAiriNote,
 } from './engine/storage';
+import { getDefaultLifelongVault } from './engine/lifelongIdb';
+import {
+  applyStagedProfileArchive,
+  buildFullProfileArchive,
+  inspectProfileArchiveJson,
+  recoverInterruptedImport,
+} from './engine/profileArchive';
+import { commitSaveMutation } from './engine/profileMerge';
+import type {
+  ActiveLaunchTarget,
+  CommitReceipt,
+  ObservatoryStudioId,
+  ProfileProtectionReason,
+} from './types/lifelongProfile';
+import { ProfileVaultModal } from './components/ui/ProfileVaultModal';
 import { useColorMode } from './engine/colorMode';
 import { loadSavedUiSkin, saveUiSkin, UiSkinId } from './engine/uiSkin';
 import {
@@ -66,6 +84,11 @@ import { VoiceCastToggle } from './components/ui/VoiceCastToggle';
 import { LiquidGlassFilterDefs } from './components/ui/LiquidButton';
 
 // Code-split heavy non-initial arenas, modals, and alternate UI skins via React.lazy
+const ObservatoryStudio = lazy(() =>
+  import('./components/observatory/ObservatoryStudio').then((m) => ({
+    default: m.ObservatoryStudio,
+  }))
+);
 const FieldArchiveStudio = lazy(() =>
   import('./components/FieldArchiveStudio').then((m) => ({ default: m.FieldArchiveStudio }))
 );
@@ -147,13 +170,21 @@ function StudioSuspenseFallback() {
 type ActiveScreen =
   | { view: 'hub' }
   | {
+      view: 'observatory';
+      initialTab?: ObservatoryMainTab;
+      initialStudio?: ObservatoryStudioId;
+      launchNonce?: number;
+    }
+  | {
       view: 'field_archive';
+      initialTab?: 'collection' | 'intake' | 'study';
       launchNonce?: number;
     }
   | {
       view: 'living';
       initialRouteId?: string;
       initialSnippetId?: string;
+      initialView?: 'stories' | 'grammar' | 'immersion' | 'index';
       launchNonce?: number;
     }
   | { view: 'mode2_workspace'; initialTab: Mode2WorkspaceTab; focusKanjiChar?: string | null }
@@ -187,8 +218,14 @@ type ActiveScreen =
 
 export default function App() {
   const [initial] = useState(() => readPlayerSave());
+  const [vault] = useState(() => getDefaultLifelongVault({ encodeMirror: encodeLocalSave }));
   const [save, setSave] = useState<PlayerSaveData>(initial.save);
   const [protectedSave, setProtectedSave] = useState(initial.protectedSave);
+  const [protectedReason, setProtectedReason] = useState<ProfileProtectionReason>(initial.protectedReason);
+  const [commitReceipt, setCommitReceipt] = useState<CommitReceipt | null>(null);
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const applyingRemoteRef = useRef(false);
+  const persistentRequestedRef = useRef(false);
   const [selectedStage, setSelectedStage] = useState<StageNumber>(save.lastPlayedStage);
   const [uiSkin, setUiSkin] = useState<UiSkinId>(() => loadSavedUiSkin());
   const { resolvedTheme } = useColorMode();
@@ -233,10 +270,131 @@ export default function App() {
     [save.progress]
   );
 
-  // Persist locally on every save update
+  // Phase 0 Transactional Boot Reconciliation, Interrupted-Import Recovery & Multi-Tab Sync
   useEffect(() => {
-    if (!protectedSave && save !== initial.save) setStorageFull(!savePlayerSave(save));
-  }, [save, protectedSave, initial]);
+    let active = true;
+    const bootstrap = async () => {
+      try {
+        const rec = await recoverInterruptedImport({ vault });
+        if (active && rec.recovered && rec.restoredSave) {
+          applyingRemoteRef.current = true;
+          setSave(rec.restoredSave);
+          setProtectedSave(false);
+          setProtectedReason(null);
+          return;
+        }
+        await vault.drainLocalWalToIdb();
+        const auth = await vault.readAuthoritativeProfile();
+        if (!active) return;
+
+        if (initial.protectedSave) {
+          if (initial.rawBytes && initial.protectedReason === 'corrupt') {
+            vault.quarantineCorruptRaw(initial.rawBytes);
+          }
+          return;
+        }
+
+        if (initial.rawBytes && initial.save.profileMeta?.migratedFromVersion) {
+          const existingSnaps = await vault.listRecoverySnapshots();
+          const hasPreMig = existingSnaps.some((s) => s.kind === 'pre_migration');
+          if (!hasPreMig) {
+            await vault.writeRecoverySnapshot({
+              kind: 'pre_migration',
+              payloadJson: initial.rawBytes,
+              profileId: initial.save.profileMeta.profileId,
+              saveRevision: 0,
+              label: `Pre-Migration v${initial.save.profileMeta.migratedFromVersion} -> v6 Backup`,
+              customId: `pre_migration_v${initial.save.profileMeta.migratedFromVersion}_to_v6`,
+            });
+          }
+        }
+
+        const localRev = initial.save.profileMeta?.saveRevision ?? 0;
+        if (auth && auth.saveRevision > localRev) {
+          applyingRemoteRef.current = true;
+          setSave(auth.save);
+        } else if (!auth) {
+          await commitSaveMutation(vault, () => initial.save, initial.save);
+        }
+      } catch {
+        // Fallback to localStorage mirror already in state
+      }
+    };
+    void bootstrap();
+
+    const unsub = vault.subscribeRemoteCommits(async (msg) => {
+      try {
+        const auth = await vault.readAuthoritativeProfile();
+        if (active && auth && auth.saveRevision >= msg.saveRevision) {
+          applyingRemoteRef.current = true;
+          setSave(auth.save);
+        }
+      } catch {
+        // Ignore transient sibling read error
+      }
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [vault, initial]);
+
+  // Persist transactionally into Authoritative IDB + WAL / Protected Halt on every save update
+  useEffect(() => {
+    if (applyingRemoteRef.current) {
+      applyingRemoteRef.current = false;
+      return;
+    }
+    if (protectedSave || save === initial.save) return;
+
+    let cancelled = false;
+    void commitSaveMutation(vault, () => save, save)
+      .then(async ({ save: committedSave, events, receipt }) => {
+        if (cancelled) return;
+        setCommitReceipt(receipt);
+        setStorageFull(receipt.level === 'PROTECTED_VOLATILE_HALT');
+        if (receipt.level === 'PROTECTED_VOLATILE_HALT') {
+          setProtectedReason('storage_halt');
+        }
+        if (events.length > 0 && !persistentRequestedRef.current) {
+          persistentRequestedRef.current = true;
+          void vault.requestPersistentStorage();
+        }
+        if (receipt.level === 'DURABLE_LOCAL_TRANSACTIONAL' && events.length > 0) {
+          const archive = await buildFullProfileArchive({ vault, save: committedSave });
+          const payloadJson = JSON.stringify(archive);
+          await vault.writeNextShadowSlot({
+            payloadJson,
+            profileId: archive.manifest.profileId,
+            saveRevision: receipt.saveRevision,
+            rolloverHour: committedSave.profileMeta?.rolloverHour ?? 4,
+            preferences: archive.preferences,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          const ok = savePlayerSave(save);
+          setStorageFull(!ok);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [save, protectedSave, initial, vault]);
+
+  // Arm browser beforeunload prompt whenever storage is halted in RAM
+  useEffect(() => {
+    if (commitReceipt?.level !== 'PROTECTED_VOLATILE_HALT') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [commitReceipt?.level]);
 
   useEffect(() => {
     saveUiSkin(uiSkin);
@@ -317,6 +475,96 @@ export default function App() {
       }
     },
     [save.progress, combinedFocusChars, startSpecializedLesson]
+  );
+
+  const openObservatory = useCallback(
+    (tab: ObservatoryMainTab = 'pulse', studio?: ObservatoryStudioId) => {
+      setScreen({
+        view: 'observatory',
+        initialTab: tab,
+        initialStudio: studio,
+        launchNonce: Date.now(),
+      });
+      window.scrollTo(0, 0);
+    },
+    []
+  );
+
+  const handleLaunchActiveTarget = useCallback(
+    (target: ActiveLaunchTarget) => {
+      const toStage = (n?: number): StageNumber =>
+        n && n >= 1 && n <= 7 ? (n as StageNumber) : selectedStage;
+
+      if (target.kind === 'living') {
+        setScreen({
+          view: 'living',
+          initialRouteId: target.routeId,
+          initialSnippetId: target.snippetId,
+          initialView: target.tab,
+          launchNonce: Date.now(),
+        });
+        window.scrollTo(0, 0);
+        return;
+      }
+      if (target.kind === 'field_archive') {
+        setScreen({
+          view: 'field_archive',
+          initialTab: target.tab,
+          launchNonce: Date.now(),
+        });
+        window.scrollTo(0, 0);
+        return;
+      }
+      if (target.kind === 'fude_dojo') {
+        const entry = target.focusChar
+          ? ALL_KANJI.find((k) => k.char === target.focusChar) ?? null
+          : null;
+        const st = entry?.stage ?? toStage(target.stage);
+        setSelectedStage(st);
+        setScreen({
+          view: 'fude_dojo',
+          stage: st,
+          focusKanji: entry,
+          launchNonce: Date.now(),
+        });
+        return;
+      }
+      if (target.kind === 'mode3') {
+        const st = toStage(target.stage);
+        startMode(st, 'mode3', 3);
+        return;
+      }
+      // Mode 1 Kanji Forge (with optional focus kanji queued front-of-line)
+      const firstFocus = target.focusChars?.[0];
+      const entry = firstFocus ? ALL_KANJI.find((k) => k.char === firstFocus) ?? null : null;
+      const st = entry?.stage ?? toStage(target.stage);
+      const stageKanji = KANJI_BY_STAGE[st];
+      const priorityChars = [...(target.focusChars ?? []), ...combinedFocusChars];
+      const baseQueue = selectMode1RoundQueue(
+        stageKanji,
+        save.progress,
+        STAGE_METADATA[st].defaultRounds,
+        Date.now(),
+        Math.random,
+        priorityChars
+      );
+      const queue = entry
+        ? [entry, ...baseQueue.filter((k) => k.char !== entry.char)].slice(
+            0,
+            STAGE_METADATA[st].defaultRounds
+          )
+        : baseQueue;
+      setSelectedStage(st);
+      setScreen({
+        view: 'mode1',
+        stage: st,
+        queue,
+        roundCount: queue.length,
+        initialPhase: 'setup',
+        launchNonce: Date.now(),
+      });
+    },
+    [selectedStage, save.progress, combinedFocusChars, startMode]
   );
 
   // Support ?autostart=1 to jump straight into Stage 1 Mode 1 gameplay
@@ -677,19 +925,55 @@ export default function App() {
   );
 
   const handleExportSave = () => {
-    const blob = new Blob([JSON.stringify(save, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `kurogane-kanji-save-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    void buildFullProfileArchive({ vault, save })
+      .then((archive) => {
+        const blob = new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `kurogane-profile-${new Date().toISOString().slice(0, 10)}.kurogane-profile.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setSave((prev) => ({
+          ...prev,
+          profileMeta: prev.profileMeta
+            ? { ...prev.profileMeta, lastExternalBackupAt: archive.manifest.exportedAt }
+            : prev.profileMeta,
+        }));
+      })
+      .catch(() => {
+        const blob = new Blob([JSON.stringify(save, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `kurogane-kanji-save-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
   };
 
   const handleImportSave = (jsonText: string): boolean => {
     try {
+      const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+      if (parsed && parsed.format === 'kurogane.lifelong.profile.v1') {
+        void inspectProfileArchiveJson(jsonText).then(async (res) => {
+          if (!res.ok) return;
+          await applyStagedProfileArchive({
+            vault,
+            targetArchive: res.archive,
+            currentSave: save,
+            replaceEvents: true,
+          });
+          applyingRemoteRef.current = true;
+          setSave(res.archive.playerSave);
+          setProtectedSave(false);
+          setProtectedReason(null);
+        });
+        return true;
+      }
       setSave(decodeLocalSave(jsonText, true));
       setProtectedSave(false);
+      setProtectedReason(null);
       return true;
     } catch {
       return false;
@@ -700,14 +984,17 @@ export default function App() {
     const empty = createEmptySaveData();
     setSave(empty);
     setProtectedSave(false);
+    setProtectedReason(null);
   };
 
   const activeScreenLabel =
-    screen.view === 'field_archive'
-      ? 'Field Archive · 言葉の採集'
-      : screen.view === 'living'
-        ? 'Living Japanese'
-        : screen.view === 'mode1'
+    screen.view === 'observatory'
+      ? 'Intelligence Observatory · 観測所'
+      : screen.view === 'field_archive'
+        ? 'Field Archive · 言葉の採集'
+        : screen.view === 'living'
+          ? 'Living Japanese'
+          : screen.view === 'mode1'
       ? `Kanji Forge · ${STAGE_METADATA[screen.stage].shortCode}`
       : screen.view === 'mode2_workspace'
         ? 'Bishoujo Studio · Story & Reverse'
@@ -741,12 +1028,61 @@ export default function App() {
       className="metallic-canvas min-h-screen text-[#e8ecf2]"
     >
       <LiquidGlassFilterDefs />
-      {(storageFull || protectedSave) && <div role="alert" className="fixed bottom-4 left-4 right-4 z-[250] mx-auto max-w-xl rounded-xl border border-amber-400 bg-slate-950 p-4 text-amber-100 shadow-xl">
-        {protectedSave
-          ? 'The saved profile could not be loaded. Autosave is paused to protect the original. Export this session before leaving.'
-          : 'Browser storage is unavailable. Export your progress before closing this page.'}
-        <button className="ml-3 underline" onClick={handleExportSave}>Export save</button>
-      </div>}
+      {(storageFull || protectedSave || commitReceipt?.level === 'DEGRADED_LOCAL_WAL_COMPLETE' || commitReceipt?.level === 'PROTECTED_VOLATILE_HALT') && (
+        <div
+          role="alert"
+          className={`fixed bottom-4 left-4 right-4 z-[250] mx-auto max-w-xl rounded-xl border p-4 shadow-xl ${
+            commitReceipt?.level === 'PROTECTED_VOLATILE_HALT' || protectedSave
+              ? 'border-rose-400 bg-rose-950/95 text-rose-100'
+              : 'border-amber-400 bg-slate-950 text-amber-100'
+          }`}
+        >
+          {protectedReason === 'newer_version'
+            ? 'This profile was saved by a newer version of Kurogane. Autosave is paused so your newer data is untouched.'
+            : protectedSave
+              ? 'The saved profile could not be loaded cleanly. Autosave is paused to protect original bytes.'
+              : commitReceipt?.level === 'PROTECTED_VOLATILE_HALT'
+                ? `Storage unavailable — ${commitReceipt.unarchivedEventCount} raw events are preserved safely in memory. Export your portable profile before closing this tab.`
+                : `Degraded storage mode (IndexedDB offline) — ${commitReceipt?.unarchivedEventCount ?? 0} raw events preserved in Local WAL.`}
+          <button className="ml-3 font-semibold underline" onClick={handleExportSave}>
+            Export Full Profile
+          </button>
+          <button className="ml-3 font-semibold underline" onClick={() => setVaultOpen(true)}>
+            Open Vault
+          </button>
+        </div>
+      )}
+      <ProfileVaultModal
+        open={vaultOpen}
+        onClose={() => setVaultOpen(false)}
+        vault={vault}
+        save={save}
+        receipt={commitReceipt}
+        protectedReason={protectedReason}
+        onApplySave={(next) => {
+          applyingRemoteRef.current = true;
+          setSave(next);
+          setProtectedSave(false);
+          setProtectedReason(null);
+          setStorageFull(false);
+        }}
+        onChangeRolloverHour={(hour) => {
+          setSave((prev) => ({
+            ...prev,
+            profileMeta: prev.profileMeta
+              ? { ...prev.profileMeta, rolloverHour: hour }
+              : prev.profileMeta,
+          }));
+        }}
+        onExternalBackupRecorded={(exportedAt) => {
+          setSave((prev) => ({
+            ...prev,
+            profileMeta: prev.profileMeta
+              ? { ...prev.profileMeta, lastExternalBackupAt: exportedAt }
+              : prev.profileMeta,
+          }));
+        }}
+      />
       {uiSkin === 'reflect' && (
         <ReflectCosmicBackdrop variant={screen.view === 'hub' ? 'hub' : 'arena'} />
       )}
@@ -848,6 +1184,8 @@ export default function App() {
                 setScreen({ view: 'mode2_workspace', initialTab }),
               onOpenFieldArchive: () => setScreen({ view: 'field_archive', launchNonce: Date.now() }),
               onOpenLiving: () => setScreen({ view: 'living', launchNonce: Date.now() }),
+              onOpenObservatory: openObservatory,
+              onOpenVault: () => setVaultOpen(true),
               onStartSpecialized: startSpecializedLesson,
               onOpenCodex: (
                 focusChar?: string | null,
@@ -870,11 +1208,13 @@ export default function App() {
               onResetProgress: handleResetProgress,
             };
             if (uiSkin === 'reflect') return <ReflectStageHub {...hubProps} />;
-            if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} promotion={snapshot => <>
-              {promotion(snapshot)}
-              <FieldArchiveLaunch save={save} open={() => setScreen({ view: 'field_archive', launchNonce: Date.now() })} />
-              <LivingLaunch save={save} open={() => setScreen({ view: 'living', launchNonce: Date.now() })} />
-            </>} />;
+            if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} promotion={() => (
+              <ObservatoryLaunchCard
+                save={save}
+                onOpenObservatory={(tab) => openObservatory(tab)}
+                onLaunchTarget={handleLaunchActiveTarget}
+              />
+            )} />;
             if (uiSkin === 'profile3') return <OgProfile3Hub {...hubProps} />;
             if (uiSkin === 'profile2_bs1') return <Profile2BlackShader1Hub {...hubProps} />;
             if (uiSkin === 'profile2_bs2') return <Profile2BlackShader2Hub {...hubProps} />;
@@ -884,11 +1224,30 @@ export default function App() {
             return <OgProfile1Hub {...hubProps} />;
           })()}
 
+        {screen.view === 'observatory' && (
+          <ObservatoryStudio
+            key={screen.launchNonce ?? 0}
+            save={save}
+            vault={vault}
+            initialTab={screen.initialTab}
+            initialStudio={screen.initialStudio}
+            onUpdateSave={setSave}
+            onLaunchTarget={handleLaunchActiveTarget}
+            onOpenVault={() => setVaultOpen(true)}
+            onClose={() => {
+              setScreen({ view: 'hub' });
+              window.scrollTo(0, 0);
+            }}
+          />
+        )}
+
         {screen.view === 'field_archive' && (
           <FieldArchiveStudio
             key={screen.launchNonce ?? 0}
             save={save}
             update={setSave}
+            initialTab={screen.initialTab}
+            openObservatory={openObservatory}
             close={() => {
               setScreen({ view: 'hub' });
               window.scrollTo(0, 0);
@@ -912,6 +1271,8 @@ export default function App() {
         {screen.view === 'living' && <LivingJapanese key={screen.launchNonce ?? 0} save={save} update={setSave}
           initialRouteId={screen.initialRouteId}
           initialSnippetId={screen.initialSnippetId}
+          initialView={screen.initialView}
+          openObservatory={openObservatory}
           close={()=>{setScreen({view:'hub'});window.scrollTo(0,0)}}
           openCodex={ch=>{setCodexChar(ch);setCodexTab('kanji');setCodexStageFilter(0);setCodexOpen(true)}}
           openFudeDojo={ch=>{
@@ -1066,13 +1427,14 @@ export default function App() {
             results={screen.results}
             progressMap={save.progress}
             save={save}
-            promotion={screen.mode === 'specialized' ? null : promotion()}
+            promotion={null}
             dailyStreak={save.dailyStreak}
             strugglingCount={strugglingCount}
             airiDebrief={screen.airiDebrief}
             airiOutfit={save.airiMemory?.preferredOutfit ?? 'tactical_operator'}
             survivalMeta={screen.survivalMeta}
             onOpenSessionHistory={() => setHistoryOpen(true)}
+            onOpenObservatory={openObservatory}
             onStartSpecialized={startSpecializedLesson}
             onRetryMissedKanji={(missedKanji) => {
               if (missedKanji.length === 0) return;
@@ -1194,7 +1556,7 @@ export default function App() {
       )}
 
       {/* Universal User Display & Kanji Size Tweaker Pill + Japanese Voice Cast Pill */}
-      {screen.view !== 'living' && screen.view !== 'field_archive' && <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
+      {screen.view !== 'living' && screen.view !== 'field_archive' && screen.view !== 'observatory' && <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
         {screen.view !== 'hub' && (
           <DisplayTweakerToggle popoverDirection="up" popoverAlign="left" variant="pill" />
         )}

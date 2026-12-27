@@ -1,15 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  BookOpen,
   ChevronDown,
   ChevronUp,
-  Compass,
   Crosshair,
+  Database,
   Download,
   Flame,
   History,
-  Layers,
   Lock,
+  MessagesSquare,
   PenTool,
   RotateCcw,
   SlidersHorizontal,
@@ -18,15 +19,17 @@ import {
   Upload,
   Zap,
 } from 'lucide-react';
-import { ALL_STARTER_WORDS } from '../../data/characterWorlds/characterWorlds';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../../data/kanjiCatalog';
+import { allRoutes as LIVING_ROUTES } from '../../data/livingPlans';
+import { IMMERSION_SNIPPETS } from '../../data/livingImmersionData';
 import { useColorMode } from '../../engine/colorMode';
 import { lockDevMode, useDevModeUnlocked } from '../../engine/devAuth';
+import { getFieldArchiveStats } from '../../engine/fieldArchiveEngine';
+import { skill as livingSkill } from '../../engine/livingJapanese';
 import {
   computeMasteryTelemetrySnapshot,
   MasteryRankProfile,
 } from '../../engine/masteryRanks';
-import { getEligibleMode25Memories } from '../../engine/mode2SmartEngine';
 import {
   openEffectsEditor,
   updateEffectsRuntime,
@@ -42,6 +45,7 @@ import { playSound } from '../../engine/soundEngine';
 import { UiSkinId } from '../../engine/uiSkin';
 import { GameMode, PlayerSaveData, StageNumber } from '../../types/kanji';
 import { Mode2WorkspaceTab } from '../Mode2Workspace';
+import type { ObservatoryMainTab } from '../observatory/ObservatoryStudio';
 import { SkinSwitcherBar } from '../SkinSwitcherBar';
 import { Profile2ButtonSandbox } from '../ui/ButtonSandboxPack';
 import { DevOnlyPinModal } from '../ui/DevOnlyPinModal';
@@ -68,6 +72,10 @@ interface OgProfile2HubProps {
   onSelectStage: (stage: StageNumber) => void;
   onStartMode: (stage: StageNumber, mode: GameMode, roundCount: number) => void;
   onOpenMode2Workspace: (initialTab: Mode2WorkspaceTab) => void;
+  onOpenLiving?: () => void;
+  onOpenFieldArchive?: () => void;
+  onOpenObservatory?: (tab?: ObservatoryMainTab) => void;
+  onOpenVault?: () => void;
   onStartSpecialized: () => void;
   onOpenCodex: (focusChar?: string | null, initialTab?: 'kanji' | 'lexicon', stageFilter?: StageNumber | 0) => void;
   onOpenAuraShowcase: () => void;
@@ -87,6 +95,10 @@ export function OgProfile2Hub({
   onSelectStage,
   onStartMode,
   onOpenMode2Workspace,
+  onOpenLiving,
+  onOpenFieldArchive,
+  onOpenObservatory,
+  onOpenVault,
   onStartSpecialized,
   onOpenCodex,
   onOpenAuraShowcase,
@@ -218,11 +230,15 @@ export function OgProfile2Hub({
   const activeStats = stageStats[selectedStage];
   const mode3Unlocked = activeStats.mode3Ready >= 1;
   const allEligibleSealed = activeStats.unsealedEligible === 0 && activeStats.mastered > 0;
-  const mode2SolvedWordCount = useMemo(
-    () => Object.values(save.mode2WordMemory ?? {}).filter((m) => m.correctCount > 0).length,
-    [save.mode2WordMemory]
+  const livingCompletedRoutes = useMemo(
+    () => LIVING_ROUTES.filter((r) => livingSkill(save, r, 'transfer')?.complete).length,
+    [save]
   );
-  const earnedMode25Count = useMemo(() => getEligibleMode25Memories(save).length, [save]);
+  const livingImmersionRead = useMemo(
+    () => IMMERSION_SNIPPETS.filter((s) => save.living?.items[`${s.id}/immersion`]?.complete).length,
+    [save.living?.items]
+  );
+  const fieldStats = useMemo(() => getFieldArchiveStats(save), [save]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -258,6 +274,8 @@ export function OgProfile2Hub({
       <Profile2TelemetryStrip
         snapshot={telemetrySnapshot}
         dailyStreak={save.dailyStreak}
+        save={save}
+        onOpenObservatory={onOpenObservatory}
         onOpenTab={(tab) => {
           playSound('modalOpen');
           setTelemetryTab(tab);
@@ -324,7 +342,7 @@ export function OgProfile2Hub({
                       isLight ? 'text-slate-500' : 'text-[#8994a9]'
                     }`}
                   >
-                    Visual Memory + Timed Sprint · Bonus XP
+                    Visual Memory + Timed Sprint · Mastery Recovery
                   </span>
                 </div>
 
@@ -571,103 +589,98 @@ export function OgProfile2Hub({
             </FlameHoverCard>
           </div>
 
-          {/* SECTION 2: LIVING CONTEXT & REVERSE RECALL (Symmetrical 2-Col Row) */}
+          {/* SECTION 2: AI.RI ACTIVE STUDIOS (Living Japanese & Field Archive — Replaces Retired Mode 2) */}
           <div className="space-y-2">
             <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#7c869b] px-0.5">
-              Living Context &amp; Bishoujo Worlds
+              AI.RI Active Studios · Sentence Craft &amp; Real-World Immersion
             </div>
 
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
               <FlameHoverCard
-                targetId="mode-2"
-                targetLabel="Mode 2.0 · Living Context"
-                className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#7dd3fc]/22 p-4 h-full"
+                targetId="living-japanese-card"
+                targetLabel="Living Japanese Studio"
+                className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#7dd3fc]/25 p-4 h-full"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 min-w-0">
-                      <Layers className="w-4 h-4 text-[#7dd3fc] shrink-0" />
-                      <span className="truncate">Mode 2.0 · Context</span>
+                    <h3 className="font-[var(--font-display)] text-[14.5px] font-semibold text-white flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <MessagesSquare className="w-4 h-4 text-[#7dd3fc] shrink-0" />
+                      <span>Living Japanese</span>
+                      <span className="font-[var(--font-jp)] text-[10.5px] text-[#7dd3fc]/85 shrink-0" lang="ja">
+                        生きた日本語
+                      </span>
                     </h3>
-                    <button
-                      type="button"
-                      data-testid="launch-mode2-worlds-btn"
-                      onClick={() => {
-                        playSound('uiClick');
-                        onOpenMode2Workspace('worlds');
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[#f5d076]/35 text-[10.5px] font-mono font-semibold text-[#f5d076] shrink-0 cursor-pointer transition-colors"
-                    >
-                      <Compass className="w-3 h-3 shrink-0" />
-                      <span>Worlds</span>
-                    </button>
+                    <span className="px-2 py-0.5 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/35 text-[10px] font-mono text-[#7dd3fc] tabular-nums shrink-0">
+                      {livingCompletedRoutes}/{LIVING_ROUTES.length}
+                    </span>
                   </div>
                   <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                    Bishoujo story sentences with adaptive difficulty, Type-Bar Promotion Trials, and Mode-2 Auras.
+                    Magnetic sentence craft, Grammar Lab, i+1 Immersion Feed, and AI.RI native-voiced situational coaching.
                   </p>
                   <div className="text-[11px] text-[#8fa4c6] font-mono tabular-nums">
-                    {mode2SolvedWordCount} solved · {ALL_STARTER_WORDS.length.toLocaleString()} words · {globalStats.acquainted} synced
+                    {livingImmersionRead}/{IMMERSION_SNIPPETS.length} immersion read · {globalStats.acquainted} kanji synced
                   </div>
                 </div>
 
                 <FlameInteractiveTile
                   pill
                   track2D={false}
-                  data-testid="launch-mode2-play-btn"
+                  data-testid="living-open"
                   data-sfx="custom"
-                  targetId="btn-play-mode2"
-                  targetLabel="Play Mode 2.0 Button"
+                  targetId="btn-open-living"
+                  targetLabel="Open Living Japanese Studio"
                   onClick={() => {
                     playSound('modeLaunch');
-                    onOpenMode2Workspace('play');
+                    onOpenLiving?.();
                   }}
                   wrapperClassName="w-full"
                   className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
                 >
-                  <span>Play Mode 2.0</span>
+                  <span>Open Living Studio</span>
                 </FlameInteractiveTile>
               </FlameHoverCard>
 
               <FlameHoverCard
-                targetId="mode-25"
-                targetLabel="Mode 2.5 · Reverse Match"
-                className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#22d3ee]/22 p-4 h-full"
+                targetId="field-archive-card"
+                targetLabel="Field Archive Studio"
+                className="profile2-outline-box rounded-[18px] bg-[#121620] border border-[#c084fc]/25 p-4 h-full"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white flex items-center gap-1.5 min-w-0">
-                      <Sparkles className="w-4 h-4 text-[#22d3ee] shrink-0" />
-                      <span className="truncate">Mode 2.5 · Reverse</span>
+                      <BookOpen className="w-4 h-4 text-[#c084fc] shrink-0" />
+                      <span className="truncate">Field Archive</span>
+                      <span className="font-[var(--font-jp)] text-[11px] text-[#c084fc]/85 shrink-0" lang="ja">
+                        言葉の採集
+                      </span>
                     </h3>
-                    <span className="px-2 py-0.5 rounded-full bg-[#22d3ee]/12 border border-[#22d3ee]/30 text-[10px] font-mono text-[#7dd3fc] tabular-nums shrink-0">
-                      {earnedMode25Count} ready
+                    <span className="px-2 py-0.5 rounded-full bg-[#a855f7]/14 border border-[#c084fc]/35 text-[10px] font-mono text-[#e9d5ff] tabular-nums shrink-0">
+                      {fieldStats.due} due
                     </span>
                   </div>
                   <p className="text-xs text-[#9aa5ba] leading-relaxed">
-                    Match standalone kanji back to earned bishoujo sentences, summon hints, and awaken Resonance Echo.
+                    Paste real news, X posts, and reading encounters into your personal FSRS specimen desk with AI.RI.
                   </p>
-                  <div className="text-[11px] text-[#7bc7d4] font-mono tabular-nums">
-                    {earnedMode25Count > 0
-                      ? `${earnedMode25Count} earned sentence${earnedMode25Count === 1 ? '' : 's'} queued`
-                      : 'Solve a Mode 2.0 sentence to earn cards'}
+                  <div className="text-[11px] text-[#b4a3d8] font-mono tabular-nums">
+                    {fieldStats.total} specimens · {fieldStats.mastered} mastered · {fieldStats.kanjiBridged} kanji linked
                   </div>
                 </div>
 
                 <FlameInteractiveTile
                   pill
                   track2D={false}
-                  data-testid="launch-mode25-btn"
+                  data-testid="field-archive-open"
                   data-sfx="custom"
-                  targetId="btn-play-mode25"
-                  targetLabel="Play Mode 2.5 Button"
+                  targetId="btn-open-field-archive"
+                  targetLabel="Open Field Archive Studio"
                   onClick={() => {
                     playSound('modeLaunch');
-                    onOpenMode2Workspace('mode25');
+                    onOpenFieldArchive?.();
                   }}
                   wrapperClassName="w-full"
                   className="w-full py-2.5 px-4 text-xs font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
                 >
-                  <span>Play Mode 2.5</span>
+                  <span>Open Field Archive</span>
                 </FlameInteractiveTile>
               </FlameHoverCard>
             </div>
@@ -688,9 +701,9 @@ export function OgProfile2Hub({
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-[#f3cf7c] flex items-center gap-1.5 min-w-0">
+                    <h3 className="font-[var(--font-display)] text-[14.5px] font-semibold text-[#f3cf7c] flex items-center gap-1.5 min-w-0">
                       <Award className="w-4 h-4 text-[#d9a441] shrink-0" />
-                      <span className="truncate">Mode 3 · Kiwami 「極」</span>
+                      <span className="whitespace-nowrap">Mode 3 · Kiwami 「極」</span>
                     </h3>
                     {!mode3Unlocked ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.10] text-[10px] font-mono text-[#8d98ad] shrink-0">
@@ -711,7 +724,7 @@ export function OgProfile2Hub({
                       ? `All eligible kanji sealed · ${activeStats.mastered} mastered`
                       : mode3Unlocked
                         ? `${activeStats.unsealedEligible} eligible · ${activeStats.mastered} mastered`
-                        : 'Requires ≥85% Mode 1 & ≥80% Mode 2'}
+                        : 'Requires ≥85% Mode 1 & ≥2 Living/Field/Blind context'}
                   </div>
                 </div>
 
@@ -854,6 +867,18 @@ export function OgProfile2Hub({
                 <ChevronDown className="w-3.5 h-3.5 opacity-80" />
               ))}
           </button>
+
+          {onOpenVault && (
+            <button
+              type="button"
+              data-testid="hub-open-vault-btn"
+              onClick={onOpenVault}
+              className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] text-[#cbd5e1] hover:text-white whitespace-nowrap cursor-pointer"
+            >
+              <Database className="w-3.5 h-3.5 text-[#34d399]" />
+              Profile Vault
+            </button>
+          )}
 
           <button
             type="button"
@@ -1072,20 +1097,44 @@ export function OgProfile2Hub({
           {devTab === 'banner' && <NeonKatakanaBottomEditor />}
 
           {devTab === 'profiles' && (
-            <div
-              className={`rounded-[8px] border p-4 flex flex-wrap items-center justify-between gap-3 ${
-                isLight ? 'bg-white border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
-              }`}
-            >
-              <div>
-                <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8994a9]">
-                  UI Skin Profiles &amp; Checkpoints
+            <div className="space-y-3">
+              <div
+                className={`rounded-[8px] border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                  isLight ? 'bg-white border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
+                }`}
+              >
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8994a9]">
+                    UI Skin Profiles &amp; Checkpoints
+                  </div>
+                  <div className="text-xs font-semibold text-white mt-0.5">
+                    Switch active UI profile or jump into any saved Black Shader snapshot
+                  </div>
                 </div>
-                <div className="text-xs font-semibold text-white mt-0.5">
-                  Switch active UI profile or jump into any saved Black Shader snapshot
-                </div>
+                <SkinSwitcherBar activeSkin={activeSkin} onSelectSkin={onSelectSkin} />
               </div>
-              <SkinSwitcherBar activeSkin={activeSkin} onSelectSkin={onSelectSkin} />
+
+              <div
+                className={`rounded-[8px] border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                  isLight ? 'bg-white border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
+                }`}
+              >
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8994a9]">
+                    Legacy Archive · Deprecated Mode 2
+                  </div>
+                  <div className="text-xs text-[#9aa5ba] mt-0.5">
+                    Retired prototype mode preserved strictly for historical save inspection. Excluded from active proficiency.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenMode2Workspace('play')}
+                  className="px-3 py-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08] text-xs font-mono text-[#a1a1aa] hover:text-white cursor-pointer"
+                >
+                  Inspect Legacy Mode 2
+                </button>
+              </div>
             </div>
           )}
         </section>
