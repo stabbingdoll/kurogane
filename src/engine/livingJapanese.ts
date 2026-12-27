@@ -504,6 +504,37 @@ export function recordLivingLearnedWords(
   return { ...save, living };
 }
 
+/** Each checked Sentence Forge drill teaches words. The last drill also
+ * completes Build, so only that drill goes through the full skill reducer.
+ * Earlier guided prompts stay visible if the player leaves partway through. */
+export function recordCompletedBuildDrill(
+  save: PlayerSaveData,
+  sub: Submission,
+  words: string[],
+  index: number,
+  count: number,
+): PlayerSaveData {
+  if (sub.step !== 'build' || !routes.includes(sub.route) || sub.id !== (save.living?.serial ?? 0) + 1 ||
+      !validCount(index) || !validCount(count) || index >= count || !validTime(sub.now)) return save;
+  const learned = recordLivingLearnedWords(save, words, sub.now);
+  if (index === count - 1) return recordLiving(learned, sub);
+
+  const primaryUri = routeUri(sub.route.id, 'build');
+  const elapsedMs = sub.drillElapsedMs ?? sub.elapsedMs;
+  const engaged = computeEngagedActiveMs({ rawElapsedMs: elapsedMs, modality: 'kumi_tiles' });
+  return attachLedgerDrafts({ ...learned }, {
+    sessionId: `living_${Math.floor(sub.now / 1_800_000)}`,
+    attemptIndexInSession: index + 1,
+    attemptNumberOnItem: (skill(save, sub.route, 'build')?.attempts ?? 0) + 1,
+    ts: sub.now, arena: 'living_route', contentRevision: Number(contentRevision) || 1,
+    modality: 'kumi_tiles', tier: 'E1_SCAFFOLDED', outcome: 'assisted',
+    wrongAttempts: 0, aidsUsed: sub.aids, primaryUri,
+    facets: [{ facet: 'grammar', uri: primaryUri }],
+    activeMs: engaged.activeMs, elapsedMs, timingProvenance: engaged.timingProvenance,
+    grammarDiagnostics: { productionConstraint: 'walkthrough' },
+  });
+}
+
 export const modelParts = (r: Route) => r.model.split(' ').map(id => senses[id]);
 export function modelText(r:Route) {
   const breaks: Record<string,number> = {
@@ -762,6 +793,8 @@ export interface Submission {
   studied?: boolean;
   now: number;
   elapsedMs: number;
+  /** The ledger times just this drill. Existing skill scoring times the full Build step. */
+  drillElapsedMs?: number;
   /** Phase 0 v2.2: Permits monotonic HLC clamping when negative cross-device clock skew <= 24h occurs */
   allowClockSkewClamp?: boolean;
   /** Optional 2-Tier Smart Grader override (accepts valid creative Japanese & branch detection) */
@@ -1185,8 +1218,9 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
       : step === 'immersion'
         ? immersionUri(itemId.replace(/\/immersion$/, ''))
         : routeUri(meta?.route?.id ?? itemId.split('/')[0], step);
+  const ledgerElapsedMs = step === 'build' ? sub.drillElapsedMs ?? event.elapsedMs : event.elapsedMs;
   const engaged = computeEngagedActiveMs({
-    rawElapsedMs: event.elapsedMs,
+    rawElapsedMs: ledgerElapsedMs,
     modality,
     clockSkewAdjusted: clockSkewMs > 0,
   });
@@ -1227,7 +1261,7 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
       ...(trap ? [{ facet: 'grammar' as const, uri: grammarUri(trap.tag) }] : []),
     ],
     activeMs: engaged.activeMs,
-    elapsedMs: event.elapsedMs,
+    elapsedMs: ledgerElapsedMs,
     timingProvenance: engaged.timingProvenance,
     ...(clockSkewMs > 0 ? { clockSkewMs } : {}),
     ...(trap ? { errorDiagnostics: { trapTag: trap.tag, confusionKind: 'particle_role' } } : {}),

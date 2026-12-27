@@ -134,7 +134,7 @@ export const SOUND_CATALOG: SoundCatalogItem[] = [
   { id: 'kanjiRescued', category: 'learning', label: 'Kanji Rescued', trigger: 'Failing kanji fixed in Rescue', vibe: 'Warm restorative harp-bell lift' },
   { id: 'nuanceUnlock', category: 'learning', label: 'Nuance Unlocked', trigger: 'New meaning nuance in Mode 1', vibe: 'Quick 2-note Y2K digital glint' },
   // 6. Ranks, Seals & Grades
-  { id: 'xpGainTick', category: 'ranks', label: 'XP Gain Tick', trigger: 'XP rolling into rank bar', vibe: 'Tiny bright bubbly glass pip' },
+  { id: 'xpGainTick', category: 'ranks', label: 'Progress Tick', trigger: 'Progress rising', vibe: 'Tiny bright bubbly glass pip' },
   { id: 'rankUpStandard', category: 'ranks', label: 'Rank Up (Ranks 2–6)', trigger: 'Mastery Rank promotion 2–6', vibe: 'Sparkling 2000s RPG fanfare' },
   { id: 'rankUpPrestige', category: 'ranks', label: 'Prestige Rank Up (7–12)', trigger: 'High-tier Prestige Rank 7–12', vibe: 'Deep analog bloom + soaring chord' },
   { id: 'kiwamiSealUnlock', category: 'ranks', label: 'Kiwami Seal 「極」', trigger: 'Mode 3 Crucible Seal earned', vibe: 'Ceremonial bell + synthwave chord' },
@@ -146,7 +146,7 @@ export const SOUND_CATALOG: SoundCatalogItem[] = [
   { id: 'correct', category: 'gameplay', label: 'Correct Answer', trigger: 'Standard right answer', vibe: 'Glossy 2-note glass + Rhodes chime' },
   { id: 'perfect', category: 'gameplay', label: 'Perfect Recall', trigger: 'Zero-hint 1st-try solve', vibe: 'Sparkling 3-note Frutiger Aero crit' },
   { id: 'wrong', category: 'gameplay', label: 'Wrong Attempt', trigger: 'Wrong choice or typing guess', vibe: 'Muted lo-fi low synth double-blip' },
-  { id: 'roundLost', category: 'gameplay', label: 'Round Lost / Give Up', trigger: '0 pts / 0 XP loss', vibe: 'Detuned low chime tape sigh' },
+  { id: 'roundLost', category: 'gameplay', label: 'Round Lost / Give Up', trigger: 'Zero-point loss', vibe: 'Detuned low chime tape sigh' },
   { id: 'hintBishoujo', category: 'gameplay', label: 'Bishoujo Hint', trigger: 'Hint or companion tip summoned', vibe: 'Cozy dating-sim celesta twinkle' },
   { id: 'forgeOpen', category: 'gameplay', label: 'Golden Forge Open', trigger: 'Active Recall Forge triggers', vibe: 'Warm glossy chime sweep' },
   { id: 'forgeAccept', category: 'gameplay', label: 'Golden Forge Lock', trigger: 'Typing Forge nailed!', vibe: 'Glassy bell ring + dreamy chord' },

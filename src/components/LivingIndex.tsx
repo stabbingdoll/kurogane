@@ -50,6 +50,7 @@ import {
 import { inspectJapaneseWord } from '../engine/lexiconInspector';
 import { playSound } from '../engine/soundEngine';
 import { COGNITIVE_STATES, decodeKanjiViterbi } from '../engine/viterbiCognitiveEngine';
+import { resolveActiveKanjiStability } from '../engine/learningLedger';
 import type { KanjiEntry, KanjiProgress, PlayerSaveData, StageNumber } from '../types/kanji';
 import {
   applyHiraganaModifier,
@@ -1280,10 +1281,11 @@ function computeKanjiTelemetry(char: string, save: PlayerSaveData, now: number) 
 
   let viterbiStateId: 0 | 1 | 2 | 3 | 4 | 5 = mastered ? 4 : seenCount > 0 ? 2 : 0;
   let retrievabilityPct = mastered ? 92 : accuracyPct;
-  let stabilityDays = prog?.mode1FsrsStabilityDays ?? prog?.mode2FsrsStabilityDays ?? 0;
+  let stabilityDays = resolveActiveKanjiStability(prog).primaryStabilityDays ?? 0;
+  const history = prog?.viterbiHistory?.filter(obs => obs.mode !== 'mode2' && obs.mode !== 'mode25');
 
-  if (prog?.viterbiHistory && prog.viterbiHistory.length > 0) {
-    const decoded = decodeKanjiViterbi(prog.viterbiHistory, { nowMs: now });
+  if (history?.length) {
+    const decoded = decodeKanjiViterbi(history, { nowMs: now });
     viterbiStateId = decoded.projectedCurrentState;
     retrievabilityPct = Math.round(decoded.currentRetrievability * 100);
     stabilityDays = decoded.coupledFsrsStabilityDays;
@@ -1348,7 +1350,7 @@ export function LivingIndex({
       const p = save.progress[entry.char];
       if (!p) continue;
       if (p.mastered) mastered += 1;
-      else if (p.seenCount > 0 || p.mode2Attempts > 0) studying += 1;
+      else if (resolveActiveKanjiStability(p).hasActiveEvidence) studying += 1;
       if (isKanjiWeak(p)) weak += 1;
     }
     return {
@@ -1371,7 +1373,7 @@ export function LivingIndex({
       for (const entry of entries) {
         const p = save.progress[entry.char];
         if (p?.mastered) mastered += 1;
-        else if (p && (p.seenCount > 0 || p.mode2Attempts > 0)) studying += 1;
+        else if (p && (resolveActiveKanjiStability(p).hasActiveEvidence)) studying += 1;
         if (kanjiRoutes.has(entry.char)) inLiving += 1;
       }
 
@@ -1398,7 +1400,7 @@ export function LivingIndex({
           name: entry.meaning,
           jp: `${entry.char} · ${primaryRead}`,
           meta: `${entry.jlpt} · ${wCount}w`,
-          status: p?.mastered ? 'done' : p?.seenCount || p?.mode2Attempts ? 'active' : 'new',
+          status: p?.mastered ? 'done' : resolveActiveKanjiStability(p).hasActiveEvidence ? 'active' : 'new',
         };
       });
 
@@ -1474,7 +1476,7 @@ export function LivingIndex({
     for (const g of base) {
       const p = save.progress[g.char];
       if (p?.mastered) mastered += 1;
-      else if (p && (p.seenCount > 0 || p.mode2Attempts > 0)) studying += 1;
+      else if (p && (resolveActiveKanjiStability(p).hasActiveEvidence)) studying += 1;
       if (kanjiRoutes.has(g.char)) inLiving += 1;
       if (selectedSet.has(g.char)) selected += 1;
       if (isKanjiWeak(p)) needsWork += 1;
@@ -1551,7 +1553,7 @@ export function LivingIndex({
     const weakPicks = pool.filter((g) => !focusSet.has(g.char) && isKanjiWeak(save.progress[g.char]));
     const studyingPicks = pool.filter((g) => {
       const p = save.progress[g.char];
-      return !focusSet.has(g.char) && p && (p.seenCount > 0 || p.mode2Attempts > 0) && !p.mastered;
+      return !focusSet.has(g.char) && p && (resolveActiveKanjiStability(p).hasActiveEvidence) && !p.mastered;
     });
     const fallbackCore = pool.filter((g) => !focusSet.has(g.char) && (kanjiWords.get(g.char)?.length ?? 0) > 0);
     const combined = [...weakPicks, ...studyingPicks, ...fallbackCore].slice(0, 10);
@@ -2231,7 +2233,7 @@ export function LivingIndex({
                     ? 'mastered'
                     : weak
                       ? 'weak'
-                      : prog?.seenCount || prog?.mode2Attempts
+                      : resolveActiveKanjiStability(prog).hasActiveEvidence
                         ? 'seen'
                         : undefined;
                   return (

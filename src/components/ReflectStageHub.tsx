@@ -330,7 +330,7 @@ export function ReflectStageHub({
           <div className="inline-flex items-center gap-2 px-3.5 py-1 reflect-badge">
             <Sparkles className="w-3.5 h-3.5 text-[#cfb8ff]" />
             <span className="text-xs font-medium reflect-badge-text">
-              Rank {rankInfo.rankIndex + 1} · {rankInfo.title} ({rankInfo.japaneseTitle}) · {rankInfo.currentXp.toLocaleString()} XP
+              Rank {rankInfo.rankIndex + 1} · {rankInfo.title} ({rankInfo.japaneseTitle})
             </span>
           </div>
 
@@ -870,9 +870,6 @@ export function ReflectStageHub({
                   <div data-testid="mastery-rank-card" className="space-y-2">
                     <div className="flex items-center justify-between text-[11px] font-mono">
                       <span className="text-[#cfb8ff]">RANK {rankInfo.rankIndex + 1} / 12</span>
-                      <span className="text-[#f5d076] tabular-nums">
-                        {rankInfo.currentXp.toLocaleString()} XP
-                      </span>
                     </div>
                     <div className="text-sm font-medium text-white">
                       {rankInfo.title}{' '}
@@ -880,16 +877,7 @@ export function ReflectStageHub({
                         {rankInfo.japaneseTitle}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#712fff] via-[#ba9cff] to-[#e59cff] transition-all duration-300"
-                        style={{
-                          width: `${Math.max(rankInfo.progressPct, rankInfo.currentXp > 0 ? 6 : 2)}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-[10px] font-mono text-[#efedfd]/50 tabular-nums">
-                      <span>{rankInfo.progressPct}% to next</span>
+                    <div className="text-[10px] font-mono text-[#efedfd]/50">
                       <span>{save.dailyStreak > 0 ? `${save.dailyStreak}d streak` : 'Day 1'}</span>
                     </div>
                   </div>

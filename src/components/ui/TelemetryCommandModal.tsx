@@ -255,7 +255,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                           }}
                         >
                           <Zap className="w-3.5 h-3.5" />
-                          {rankProfile.perkTitle}
+                          Heritage crest
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-mono text-[11px] border ${
@@ -266,24 +266,12 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                         >
                           <Flame className="w-3 h-3" />
                           {dailyStreak > 0 ? `${dailyStreak}d Streak` : 'Day 1'}
-                          {snapshot.streakBonusPct > 0 ? ` (+${snapshot.streakBonusPct}% XP)` : ''}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Right: XP & Preview Rank-Up FX */}
                   <div className="flex flex-col sm:items-end justify-between gap-3 shrink-0">
-                    <div className="sm:text-right">
-                      <div className={`font-mono tabular-nums text-2xl font-bold ${isLight ? 'text-amber-600' : 'text-[#f5d076]'}`}>
-                        {rankInfo.currentXp.toLocaleString()} XP
-                      </div>
-                      <div className={`text-xs font-mono tabular-nums ${mutedText}`}>
-                        {nextRankProfile
-                          ? `LV ${snapshot.career.level} · ${rankInfo.progressPct}% to ${nextRankProfile.title}`
-                          : 'Maximum Rank Achieved'}
-                      </div>
-                    </div>
 
                     <button
                       type="button"
@@ -307,27 +295,6 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                   </div>
                 </div>
 
-                {/* Progress Bar inside Hero */}
-                <div className="relative z-10 mt-4 pt-3 border-t border-white/[0.08] space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
-                    <span>
-                      Persistent perks · strongest per mode · +{Math.round((snapshot.rankMultiplier - 1) * 100)}% global ·{' '}
-                      <strong style={{ color: rankAccent }}>{rankProfile.perkSummary}</strong>
-                    </span>
-                    <span style={{ color: rankAccent }} className="font-bold">
-                      {rankInfo.progressPct}%
-                    </span>
-                  </div>
-                  <div className={`h-2 w-full rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/[0.08]'}`}>
-                    <div
-                      className="h-full rounded-full transition-all duration-500"
-                      style={{
-                        width: `${rankInfo.progressPct}%`,
-                        background: `linear-gradient(90deg, ${rankAccent}, ${rankProfile.secondaryHex})`,
-                      }}
-                    />
-                  </div>
-                </div>
               </div>
 
               {/* How Everything Feeds Your Mastery Rank (4-Mode Live Synergy Matrix) */}
@@ -503,7 +470,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                               className="text-[10px] font-mono truncate"
                               style={{ color: isUnlocked ? tierColor : undefined }}
                             >
-                              {tier.perkTitle}
+                              {tier.japaneseTitle}
                             </span>
                             <span className={`text-[9px] font-mono shrink-0 opacity-0 group-hover:opacity-100 transition-opacity ${mutedText}`}>
                               Preview FX ↗
@@ -1033,9 +1000,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
 
                           <div className="flex items-center gap-3 font-mono tabular-nums text-[11px] shrink-0">
                             <span>{sess.averageScore}% avg</span>
-                            {typeof sess.xpEarned === 'number' && sess.xpEarned > 0 && (
-                              <span className="text-[#f5d076] font-semibold">+{sess.xpEarned} XP</span>
-                            )}
+                            <span className="text-[#f5d076] font-semibold">{sess.rounds} rounds</span>
                           </div>
                         </div>
                       );

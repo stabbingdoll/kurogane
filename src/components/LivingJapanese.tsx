@@ -6,7 +6,7 @@ import { instructions, allRoutes as routes, senses, type Route } from '../data/l
 import { IMMERSION_SNIPPETS } from '../data/livingImmersionData';
 import { labels, modelParts, modelText, progressFor, prompt, recommend,
   interval, formatRecallInterval, focusKanji, getGrammarCoachingCue, getTopGrammarWeaknesses,
-  recordLiving, recordLivingLearnedWords, noteAid, resumeLesson, skill, steps, type Step, type Submission } from '../engine/livingJapanese';
+  recordLiving, recordCompletedBuildDrill, noteAid, resumeLesson, skill, steps, type Step, type Submission } from '../engine/livingJapanese';
 import { getRouteKanjiReadiness } from '../engine/livingBridge';
 import { toggleSavedAiriNote } from '../engine/storage';
 import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
@@ -872,6 +872,8 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
     build && !revisiting ? 'examples' : 'forge'
   );
   const [drillIdx, setDrillIdx] = useState(0);
+  const drillStarted = useRef(started);
+  const drillChecked = useRef(false);
   const [drillRoundSet, setDrillRoundSet] = useState(1);
   const [drillCompletedCount, setDrillCompletedCount] = useState(0);
   const [drillError, setDrillError] = useState<string | null>(null);
@@ -1009,6 +1011,8 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
   // Sync audio-first peek, scroll position & reshuffle cleanly whenever moving to a new Build drill
   useEffect(() => {
     if (!build || !activeDrill) return;
+    drillStarted.current = Date.now();
+    drillChecked.current = false;
     setShuffledDrillOrder(shuffled(activeDrill.bankTiles.length));
     setPlacedTileIds([]);
     setDrillError(null);
@@ -1058,7 +1062,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
   }, [activeDrill, placedTileIds]);
 
   function checkCurrentBuildDrill() {
-    if (!activeDrill || drillPassedCurrent) return;
+    if (!activeDrill || drillPassedCurrent || drillChecked.current) return;
     const evalRes = evaluateBuildForgeAssembly(r, activeDrill, placedTiles);
 
     if (evalRes.ok) {
@@ -1071,7 +1075,14 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
       // Record every tile in this completed drill as learned in session + persistent Living save!
       const learnedNow = activeDrill.correctTiles.map((t) => t.text);
       setSessionLearnedWords((prev) => [...new Set([...prev, ...learnedNow])]);
-      update((prev) => recordLivingLearnedWords(prev, learnedNow));
+      drillChecked.current = true;
+      const now = Date.now();
+      const sub: Submission = {
+        id: (save.living?.serial ?? 0) + 1, route: r, step: 'build',
+        answer: modelText(r), now, elapsedMs: now - started,
+        drillElapsedMs: Math.max(0, now - drillStarted.current), aids, studied: false,
+      };
+      update(prev => recordCompletedBuildDrill(prev, sub, learnedNow, drillIdx, briefing.drills.length));
       // Speak the completed natural Japanese sentence in AI.RI's dictionary_crisp voice!
       speakAiriVoice(evalRes.assembledSentence, {
         emotion: 'normal',
@@ -1079,21 +1090,8 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
         force: true,
       });
 
-      // Completing the last drill of set 1 marks the Build step complete in save!
       if (drillIdx >= briefing.drills.length - 1 && !finished) {
-        const now = Date.now();
         const evaluated = evaluateLivingTier1(r, 'build', modelText(r), save);
-        const sub: Submission = {
-          id: (save.living?.serial ?? 0) + 1,
-          route: r,
-          step: 'build',
-          answer: modelText(r),
-          now,
-          elapsedMs: now - started,
-          aids,
-          studied: false,
-        };
-        update((prev) => recordLiving(prev, sub));
         setFeedback({ ...evaluated, studied: false });
       }
       return;

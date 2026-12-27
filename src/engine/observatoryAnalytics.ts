@@ -98,6 +98,10 @@ export interface ObservatoryFullSnapshot {
       prior14dConsolidationsPerHr: number;
       deltaPct: number;
       plateauFlag: boolean;
+      recentSamples: number;
+      delayedSamples: number;
+      hasRate: boolean;
+      hasComparison: boolean;
       plateauNote: string;
     };
     rollingConsistency28d: Array<{ day: string; activeInWindow: number }>;
@@ -410,28 +414,28 @@ export function buildObservatoryFullSnapshot(
   };
 
   // Growth velocity (last 14d vs prior 14d E4 consolidations per active hour)
-  let rec14Consol = 0;
-  let rec14Sec = 0;
-  let rec14Fail = 0;
-  let prev14Consol = 0;
-  let prev14Sec = 0;
-  for (let i = 0; i < 14; i++) {
-    const rA = rollups[addStudyDays(studyDay, -i)];
-    if (rA) {
-      rec14Consol += rA.byTier[4] + rA.byTier[5] + rA.delayedRecalls[0] + rA.delayedRecalls[1];
-      rec14Sec += rA.activeSec;
-      rec14Fail += rA.outcomes[2];
-    }
-    const rB = rollups[addStudyDays(studyDay, -(14 + i))];
-    if (rB) {
-      prev14Consol += rB.byTier[4] + rB.byTier[5] + rB.delayedRecalls[0] + rB.delayedRecalls[1];
-      prev14Sec += rB.activeSec;
-    }
-  }
-  const recRate = rec14Sec > 60 ? Number((rec14Consol / (rec14Sec / 3600)).toFixed(1)) : 0;
-  const prevRate = prev14Sec > 60 ? Number((prev14Consol / (prev14Sec / 3600)).toFixed(1)) : 0;
-  const velDelta = prevRate > 0 ? Math.round(((recRate - prevRate) / prevRate) * 100) : 0;
-  const plateauFlag = rec14Sec >= 1800 && rec14Consol <= 2 && rec14Fail >= 10;
+  // One interaction can claim multiple facets. Count a delayed success once,
+  // using raw, active observations only. Empty days are not successful recalls.
+  const recentStart = addStudyDays(studyDay, -13);
+  const priorStart = addStudyDays(studyDay, -27);
+  const recent = activeEvents.filter(ev => ev.studyDay >= recentStart && ev.studyDay <= studyDay);
+  const prior = activeEvents.filter(ev => ev.studyDay >= priorStart && ev.studyDay < recentStart);
+  const velocity = (rows: typeof recent) => {
+    const seconds = rows.reduce((sum, ev) => sum + ev.activeMs / 1000, 0);
+    const delayed = rows.filter(ev => ev.tier === 'E4_DELAYED_RECALL' || ev.tier === 'E5_FAR_TRANSFER');
+    const successes = delayed.filter(ev => ev.outcome === 'clean').length;
+    return { seconds, delayed: delayed.length, successes,
+      rate: seconds > 60 ? Number((successes / (seconds / 3600)).toFixed(1)) : 0 };
+  };
+  const nowRate = velocity(recent);
+  const thenRate = velocity(prior);
+  const recRate = nowRate.rate;
+  const prevRate = thenRate.rate;
+  const hasRate = nowRate.delayed > 0 && nowRate.seconds > 60;
+  const hasComparison = hasRate && thenRate.seconds > 60 && prevRate > 0;
+  const velDelta = hasComparison ? Math.round(((recRate - prevRate) / prevRate) * 100) : 0;
+  const plateauFlag = hasRate && nowRate.seconds >= 1800 && nowRate.successes <= 2 &&
+    recent.filter(ev => ev.outcome === 'failed').length >= 10;
 
   // Rolling 28-day consistency wave
   const rollingConsistency28d = Array.from({ length: 28 }, (_, idx) => {
@@ -1070,7 +1074,7 @@ export function buildObservatoryFullSnapshot(
   // Maintenance vs Growth & Post-remediation observed trend
   const maintEvents = activeEvents.filter((e) => e.tier === 'E4_DELAYED_RECALL' || e.attemptNumberOnItem >= 3).length;
   const acqEvents = Math.max(0, activeEvents.length - maintEvents);
-  const maintenanceSharePct = activeEvents.length > 0 ? Math.round((maintEvents / activeEvents.length) * 100) : 50;
+  const maintenanceSharePct = activeEvents.length > 0 ? Math.round((maintEvents / activeEvents.length) * 100) : 0;
   const recoveredPass = activeEvents.filter((e) => e.outcome === 'recovered' || (e.arena === 'specialized_rescue' && e.outcome === 'clean')).length;
   const recoveredTotal = activeEvents.filter((e) => e.outcome === 'recovered' || e.arena === 'specialized_rescue').length;
 
@@ -1273,9 +1277,16 @@ export function buildObservatoryFullSnapshot(
         prior14dConsolidationsPerHr: prevRate,
         deltaPct: velDelta,
         plateauFlag,
+        recentSamples: recent.length,
+        delayedSamples: nowRate.delayed,
+        hasRate,
+        hasComparison,
         plateauNote: plateauFlag
           ? 'High active effort with low delayed consolidation over the past 14 days. Shift to spacing recovery before adding new load.'
-          : 'Consolidation velocity is healthy relative to engaged study time.',
+          : !recent.length ? 'No active interactions in the past 14 days. There is no consolidation trend to assess.'
+          : !nowRate.delayed ? 'No delayed recall or transfer evidence yet. Return after a spacing interval.'
+          : nowRate.seconds <= 60 ? 'More than a minute of engaged practice is needed to estimate an hourly rate.'
+          : `${nowRate.successes} clean delayed recalls or transfers across ${recent.length} active prompts.`,
       },
       rollingConsistency28d,
       milestones,
@@ -1407,7 +1418,7 @@ export function buildObservatoryFullSnapshot(
       })),
       burdenAndRemediation: {
         maintenanceSharePct,
-        acquisitionSharePct: 100 - maintenanceSharePct,
+        acquisitionSharePct: activeEvents.length ? 100 - maintenanceSharePct : 0,
         remediatedItemsCount: kintsugiGenealogies.length,
         postRemediationPassRate: computeWilsonInterval90(recoveredPass, recoveredTotal),
         honestCaveat: 'Observed post-practice change only. Natural spacing and item familiarity confound strict causal claims.',

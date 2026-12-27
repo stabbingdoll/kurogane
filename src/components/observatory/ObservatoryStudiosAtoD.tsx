@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, AlertTriangle, CheckCircle2, Sparkles } from 'lucide-react';
+import { ArrowUpRight, AlertTriangle, Sparkles } from 'lucide-react';
 import type {
   ActiveLaunchTarget,
   AnalystFocusPacket,
@@ -340,12 +340,12 @@ export const ObservatoryStudiosAtoD: React.FC<StudiosAtoDProps> = ({
               vizId: 'A6',
               title: 'Growth Velocity & Consolidation Plateau Detector',
               summaryMetrics: {
-                Recent14dPerHr: snapshot.studioA.velocity.recent14dConsolidationsPerHr,
-                Prior14dPerHr: snapshot.studioA.velocity.prior14dConsolidationsPerHr,
-                DeltaPct: `${snapshot.studioA.velocity.deltaPct}%`,
-                Plateau: snapshot.studioA.velocity.plateauFlag ? 'Flagged' : 'Clear',
+                Recent14dPerHr: snapshot.studioA.velocity.hasRate ? snapshot.studioA.velocity.recent14dConsolidationsPerHr : 'Pending',
+                Prior14dPerHr: snapshot.studioA.velocity.hasComparison ? snapshot.studioA.velocity.prior14dConsolidationsPerHr : 'Pending',
+                DeltaPct: snapshot.studioA.velocity.hasComparison ? `${snapshot.studioA.velocity.deltaPct}%` : 'Pending',
+                Plateau: snapshot.studioA.velocity.plateauFlag ? 'Flagged' : 'No conclusion',
               },
-              sampleSize: 28,
+              sampleSize: snapshot.studioA.velocity.recentSamples,
               provenance: 'recorded',
               confidenceNote: snapshot.studioA.velocity.plateauNote,
             })
@@ -359,18 +359,15 @@ export const ObservatoryStudiosAtoD: React.FC<StudiosAtoDProps> = ({
             <span className="obs-viz-badge tier-m1">M1</span>
           </div>
           <div className="flex items-center gap-4">
-            <div className="text-3xl font-mono font-bold text-[#34d399]">
-              {snapshot.studioA.velocity.recent14dConsolidationsPerHr}
-              <span className="text-xs font-normal obs-muted"> / hr</span>
-            </div>
-            <div className="text-xs space-y-1">
-              <div className="font-mono">
-                Prior 14d: {snapshot.studioA.velocity.prior14dConsolidationsPerHr}/hr ({snapshot.studioA.velocity.deltaPct >= 0 ? '+' : ''}{snapshot.studioA.velocity.deltaPct}%)
-              </div>
-              <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono ${snapshot.studioA.velocity.plateauFlag ? 'bg-amber-500/15 text-amber-300' : 'bg-emerald-500/15 text-emerald-300'}`}>
-                {snapshot.studioA.velocity.plateauFlag ? <AlertTriangle className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
-                {snapshot.studioA.velocity.plateauFlag ? 'Churn Plateau Detected' : 'Healthy Consolidation'}
-              </div>
+            {snapshot.studioA.velocity.hasRate && (
+              <div className="text-2xl font-mono">{snapshot.studioA.velocity.recent14dConsolidationsPerHr} / hr</div>
+            )}
+            <div className="text-xs obs-muted">
+              {snapshot.studioA.velocity.hasComparison && <div>Prior 14d · {snapshot.studioA.velocity.prior14dConsolidationsPerHr}/hr ({snapshot.studioA.velocity.deltaPct}%)</div>}
+              {snapshot.studioA.velocity.plateauFlag
+                ? <span className="text-amber-300 inline-flex gap-2"><AlertTriangle size={14}/>Churn plateau detected</span>
+                : !snapshot.studioA.velocity.delayedSamples ? 'Awaiting delayed evidence'
+                : snapshot.studioA.velocity.delayedSamples + ' delayed observations'}
             </div>
           </div>
           <p className="text-[11px] obs-muted mt-3">{snapshot.studioA.velocity.plateauNote}</p>
@@ -390,7 +387,7 @@ export const ObservatoryStudiosAtoD: React.FC<StudiosAtoDProps> = ({
                 CadenceStreak: `${snapshot.rituals.cadenceStreakDays}d`,
                 RestSealsHeld: snapshot.rituals.restSeals,
               },
-              sampleSize: 28,
+              sampleSize: snapshot.studioA.rollingConsistency28d.at(-1)?.activeInWindow ?? 0,
               provenance: 'recorded',
             })
           }

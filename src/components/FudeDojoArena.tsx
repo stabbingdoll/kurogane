@@ -88,6 +88,7 @@ export interface WritingOutcomePayload {
   strictness: StrokeStrictness;
   xpEarned: number;
   isClean: boolean;
+  skipped?: boolean;
   sessionKind: 'practice_drill' | 'blind_exam';
   examPromptType?: 'meaning' | 'hiragana';
   examPassed?: boolean;
@@ -678,7 +679,7 @@ export function FudeDojoArena({
     setPadResetKey((k) => k + 1);
   }, []);
 
-  const handleNextCard = useCallback(() => {
+  const handleNextCard = useCallback((completed = results) => {
     playSound('uiClick');
     const nextIdx = index + 1;
     if (nextIdx >= queue.length) {
@@ -691,7 +692,7 @@ export function FudeDojoArena({
           return;
         }
       }
-      onFinishSession(stage, results);
+      onFinishSession(stage, completed);
       return;
     }
     setIndex(nextIdx);
@@ -713,8 +714,13 @@ export function FudeDojoArena({
     if (!currentKanji) return;
     playSound('uiClick');
     setCombo(0);
-    setResults((prev) => [
-      ...prev,
+    onRecordWritingOutcome({
+      char: currentKanji.char, avgAccuracy: 0, mistakes: 0, isClean: false,
+      strictness: activeStrictness, xpEarned: 0, skipped: true,
+      sessionKind: isBlindExam ? 'blind_exam' : 'practice_drill',
+    });
+    const completed: RoundResultItem[] = [
+      ...results,
       {
         kanji: currentKanji,
         score: 0,
@@ -725,8 +731,9 @@ export function FudeDojoArena({
         skipped: true,
         xpEarned: 0,
       },
-    ]);
-    handleNextCard();
+    ];
+    setResults(completed);
+    handleNextCard(completed);
   };
 
   const drillBlockFinished = !isBlindExam && repStamps.length >= config.repsPerKanji;
@@ -1387,7 +1394,7 @@ export function FudeDojoArena({
             </span>
           )}
           <span className="px-2.5 py-1 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/30 text-[#7dd3fc]">
-            +{sessionXp} XP
+            {results.length} completed
           </span>
           {(results.length > 0 || (!isBlindExam && config.endless)) && (
             <button
@@ -1587,7 +1594,7 @@ export function FudeDojoArena({
                       {examResult.label}
                     </span>
                     <span className="font-mono font-bold text-white">
-                      {examResult.passed ? `${examResult.avgAccuracy}% · +${examResult.xpEarned} XP` : '0 XP'}
+                      {examResult.avgAccuracy}% accuracy
                     </span>
                   </div>
 
@@ -1621,7 +1628,7 @@ export function FudeDojoArena({
                     <button
                       type="button"
                       data-testid="fude-dojo-next-kanji"
-                      onClick={handleNextCard}
+                      onClick={() => handleNextCard()}
                       style={{
                         background: 'linear-gradient(135deg, #38bdf8 0%, #34d399 100%)',
                       }}
@@ -1653,7 +1660,7 @@ export function FudeDojoArena({
                 <div className="rounded-[12px] bg-[#081a24] border border-[#38bdf8]/40 px-3 py-2 flex items-center justify-between text-xs">
                   <span className="font-semibold text-[#7dd3fc]">{lastRepOutcome.label}</span>
                   <span className="font-mono font-bold text-white">
-                    {lastRepOutcome.acc}% · +{lastRepOutcome.xpEarned} XP
+                    {lastRepOutcome.acc}% accuracy
                   </span>
                 </div>
 
@@ -1687,7 +1694,7 @@ export function FudeDojoArena({
                       <button
                         type="button"
                         data-testid="fude-dojo-next-kanji"
-                        onClick={handleNextCard}
+                        onClick={() => handleNextCard()}
                         style={{
                           background: 'linear-gradient(135deg, #38bdf8 0%, #34d399 100%)',
                         }}

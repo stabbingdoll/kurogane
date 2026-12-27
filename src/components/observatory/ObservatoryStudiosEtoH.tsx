@@ -679,7 +679,7 @@ export const ObservatoryStudiosEtoH: React.FC<StudiosEtoHProps> = ({
                 SealedDays14d: g.ritualHistory.filter((r) => r.sealed).length,
                 RestSealsUsed14d: g.ritualHistory.filter((r) => r.restSeal).length,
               },
-              sampleSize: 14,
+              sampleSize: g.ritualHistory.filter(r => r.activeMin > 0 || r.completedCount || r.restSeal || r.sealed).length,
               provenance: 'recorded',
             })
           }
@@ -828,7 +828,7 @@ export const ObservatoryStudiosEtoH: React.FC<StudiosEtoHProps> = ({
           <span className="obs-viz-badge tier-m1">M1</span>
         </div>
         {h.rankedGaps.length === 0 ? (
-          <p className="text-xs obs-muted py-3">No critical bottlenecks detected yet. Keep building ledger evidence across Mode 1, Fude, Living Japanese, and Field Archive.</p>
+          <p className="text-xs obs-muted py-3">{snapshot.activeEventCount ? 'No gaps ranked for the current evidence.' : 'No active evidence yet. Complete a prompt to start the diagnostic record.'}</p>
         ) : (
           <div className="space-y-2.5">
             {h.rankedGaps.map((gap) => (

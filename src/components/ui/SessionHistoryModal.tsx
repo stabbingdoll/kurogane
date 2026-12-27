@@ -287,9 +287,9 @@ export function SessionHistoryModal({
               </div>
             </div>
             <div className="rounded-[12px] border border-white/[0.08] bg-[#08090f] p-3">
-              <div className="text-[11px] text-[#8994a9]">Logged XP</div>
+              <div className="text-[11px] text-[#8994a9]">Session rounds</div>
               <div className="font-mono text-xl font-bold text-[#7dd3fc] mt-0.5">
-                +{(overview.totalXp + livingStats.totalLivingXp).toLocaleString()}
+                {overview.totalRounds.toLocaleString()}
               </div>
             </div>
           </div>
@@ -317,7 +317,7 @@ export function SessionHistoryModal({
                     isLight ? 'text-[#047857]' : 'text-[#6ee7b7]'
                   }`}
                 >
-                  +{livingStats.totalLivingXp} practice XP
+                  {livingStats.recentEvents.length} recent attempts
                 </span>
               </div>
               <div
@@ -460,9 +460,6 @@ export function SessionHistoryModal({
                           {ev.aids.length > 0 && <span>· aids: {ev.aids.join(', ')}</span>}
                         </div>
                       </div>
-                      <span className="text-xs font-mono font-semibold text-[#6ee7b7] shrink-0">
-                        +{ev.xp} XP
-                      </span>
                     </article>
                   );
                 })}
@@ -521,9 +518,6 @@ export function SessionHistoryModal({
                             <span className="text-[#68e6b0]">
                               {session.perfectCount}/{session.rounds} flawless
                             </span>
-                            {typeof session.xpEarned === 'number' && session.xpEarned > 0 && (
-                              <span className="text-[#f5d076]">+{session.xpEarned} XP</span>
-                            )}
                             {typeof session.durationSec === 'number' && (
                               <span className="inline-flex items-center gap-1 text-[#8994a9]">
                                 <Clock className="w-3 h-3" />

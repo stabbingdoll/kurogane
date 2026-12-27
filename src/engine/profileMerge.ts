@@ -975,6 +975,8 @@ export async function commitSaveMutation(
     let working = rawNext;
     const finalizedEvents: LedgerEventV2[] = [];
     for (const draft of drafts) {
+      // Reject a replay before it consumes a device sequence or advances HLC.
+      if (draft.dedupNonce && working.ledger?.recentDedupNonces.includes(draft.dedupNonce)) continue;
       const ev = materializeLedgerEvent(working, draft, ctx);
       const res = ingestLedgerEvent(working, ev);
       if (res.accepted) {

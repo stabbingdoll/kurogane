@@ -112,7 +112,7 @@ interface RippleBurst {
 
 /**
  * Revamped Specialized Situational Rescue Arena (Girl-Free, Zero Abstract Mnemonics):
- * - Phase 0 (Setup): Customize batch size, difficulty (Guided / Adaptive / Blitz +35% XP),
+ * - Phase 0 (Setup): Customize batch size, difficulty (Guided / Adaptive / Blitz),
  *   10/12 tile grid density, and Phase 1 Situational Lock-In toggle.
  * - Phase 1 (Mode 2 Situational Lock-In): Ties every failing kanji directly to a real
  *   Mode 2 Japanese situation/scene & living sentence (with ZERO girls or distracting banter).
@@ -594,7 +594,7 @@ export function SpecializedLessonArena({
       },
       {
         id: 'blitz',
-        label: 'Blitz Overdrive (+35% XP)',
+        label: 'Blitz Overdrive',
         sub: '9s timer · 2 attempts max · Romaji OFF · Max speed rush',
         accent: '#fb7185',
       },
@@ -777,13 +777,13 @@ export function SpecializedLessonArena({
 
             <div className="space-y-2">
               <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
-                2. Sprint Tile Grid (Shannon XP)
+                2. Sprint Tile Grid
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
-                    { id: 10 as SpecializedGridSize, label: '10 Tiles', sub: '1.00× base' },
-                    { id: 12 as SpecializedGridSize, label: '12 Tiles', sub: '×1.20 XP' },
+                    { id: 10 as SpecializedGridSize, label: '10 Tiles', sub: 'Standard' },
+                    { id: 12 as SpecializedGridSize, label: '12 Tiles', sub: 'Expanded' },
                   ] as const
                 ).map((g) => {
                   const active = config.gridSize === g.id;
@@ -961,7 +961,6 @@ export function SpecializedLessonArena({
           {phase === 'sprint' ? (
             <>
               <span className="text-[#9ad8ff]">{totalPoints} pts</span>
-              <span className="text-[#f5d076]">+{totalXp} XP</span>
             </>
           ) : (
             <span className="text-[#fbbf24]">{activeQueue.length} flagged</span>
@@ -1451,9 +1450,6 @@ export function SpecializedLessonArena({
                   <span aria-hidden="true" className="text-[#6d7688]">·</span>
                   <span className="font-mono tabular-nums text-sm font-semibold text-[#9ad8ff]">
                     {resolved.evaluation.totalScore} pts
-                  </span>
-                  <span className="font-mono tabular-nums text-sm font-semibold text-[#f5d076]">
-                    +{resolved.evaluation.xpEarned} XP
                   </span>
                   {resolved.evaluation.speedBonus > 0 && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#38bdf8]/16 border border-[#38bdf8]/40 text-[#7dd3fc]">

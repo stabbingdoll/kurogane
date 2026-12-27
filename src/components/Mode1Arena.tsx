@@ -471,6 +471,7 @@ export function Mode1Arena({
   airiEngineMetaRef.current = airiEngineMeta;
   const currentCardKeyRef = useRef<string>('');
   const questionStartRef = useRef<number>(Date.now());
+  const questionFinalized = useRef(false);
   const lossStreakRef = useRef<number>(0);
   const progressMapRef = useRef(progressMap);
   progressMapRef.current = progressMap;
@@ -2164,6 +2165,7 @@ export function Mode1Arena({
     setLastWrongShake(null);
     setCardHadFastSlip(false);
     setResolved(null);
+    questionFinalized.current = false;
     setShowWritingPad(false);
     setStudyFirstOpen(false);
     setTraceChargeOpen(false);
@@ -2191,7 +2193,9 @@ export function Mode1Arena({
     gaveUp: boolean;
     partialMatchedMeanings?: string[];
   }) => {
-    if (!currentKanji || !question) return;
+    if (!currentKanji || !question || questionFinalized.current) return;
+    // Multiple controls can submit before React renders the resolved state.
+    questionFinalized.current = true;
     clearHesitationTimer();
     hesitationFiredRef.current = true;
     cancelInFlightGeminiHint({ refundIfPending: true, reasonLabel: 'Hint Refund' });
@@ -2271,18 +2275,18 @@ export function Mode1Arena({
         notes.push(`${effectiveChoiceCount}-choice density ×${evaluation.choiceMultiplier.toFixed(2)}`);
       }
       if (config.difficulty === 'hard') {
-        notes.push('Hard Crucible +35% XP');
+        notes.push('Hard Crucible');
       }
       if (isSurvivalMode) {
-        notes.push('Iron Crucible Survival ×1.45 XP');
+        notes.push('Iron Crucible Survival');
       }
     } else {
       notes.splice(
         0,
         notes.length,
         evaluation.gaveUp
-          ? 'Gave up after attempting — 0 pts · 0 XP (FSRS lapse logged)'
-          : `All ${maxAttempts} attempts used — 0 pts · 0 XP (FSRS lapse logged)`
+          ? 'Gave up after attempting — 0 pts (FSRS lapse logged)'
+          : `All ${maxAttempts} attempts used — 0 pts (FSRS lapse logged)`
       );
     }
 
@@ -3208,7 +3212,7 @@ export function Mode1Arena({
       },
       {
         id: 'hard',
-        label: 'Hard Crucible (+35% XP)',
+        label: 'Hard Crucible',
         sub: '2 attempts max · Hints locked · More Select-All',
         accent: '#fb7185',
       },
@@ -3283,12 +3287,9 @@ export function Mode1Arena({
             </div>
 
             <div className="rounded-[10px] border border-white/[0.10] bg-black/50 px-3.5 py-2.5 text-right font-mono text-xs">
-              <div className="text-[#8994a9]">Speed Par · Multiplier</div>
+              <div className="text-[#8994a9]">Speed Par</div>
               <div className="text-white font-bold mt-0.5">
-                {(parMs / 1000).toFixed(1)}s par ·{' '}
-                <span className="text-[#f5d076]">
-                  ×{(choiceMult * (config.difficulty === 'hard' ? 1.35 : config.difficulty === 'guided' ? 0.92 : 1)).toFixed(2)} XP
-                </span>
+                {(parMs / 1000).toFixed(1)}s per answer
               </div>
             </div>
           </div>
@@ -3662,7 +3663,7 @@ export function Mode1Arena({
 
             <div className="space-y-2">
               <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
-                3. Choice Density (Shannon XP Scaling)
+                3. Choice Density
               </div>
               <div className="grid grid-cols-3 gap-1.5">
                 {densityOptions.map((opt) => {
@@ -3686,7 +3687,7 @@ export function Mode1Arena({
                     >
                       <div className="text-xs font-semibold truncate">{opt.label}</div>
                       <div className="text-[10px] font-mono opacity-80">
-                        {opt.mult > 1 ? `×${opt.mult.toFixed(2)} XP` : '1.00× base'}
+                        {opt.count - 1} other choices
                       </div>
                     </button>
                   );
@@ -3847,7 +3848,7 @@ export function Mode1Arena({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#fda4af]">
                     <Heart className="w-3.5 h-3.5 fill-current text-[#fb7185]" />
-                    Iron Crucible Survival ({SURVIVAL_STARTING_LIVES} ♥ · ×1.45 XP)
+                    Iron Crucible Survival ({SURVIVAL_STARTING_LIVES} ♥)
                   </span>
                   {isSurvivalMode && <Check className="w-3.5 h-3.5 text-[#fb7185]" />}
                 </div>
@@ -3949,7 +3950,6 @@ export function Mode1Arena({
   if (!currentKanji || !question) return null;
 
   const progressPct = ((index + (resolved ? 1 : 0)) / activeQueue.length) * 100;
-  const resolvedTotalXp = (resolved?.xpBreakdown.totalXp ?? 0) + forgeSessionXp;
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 animate-fade-up">
@@ -4068,7 +4068,6 @@ export function Mode1Arena({
             <span className="text-[10px] font-normal text-[#7dd3fc]">{LUMEN_CURRENCY_NAME}</span>
           </span>
           <span className="text-[#9ad8ff]">{totalSessionPoints} pts</span>
-          <span className="text-[#f5d076]">+{totalSessionXp} XP</span>
         </div>
       </div>
 
@@ -4263,7 +4262,6 @@ export function Mode1Arena({
             )}
           </div>
 
-          {/* Instant Psychometric Feedback, Points, XP, POS Clarity & Interactive Ask-AI.RI — Always ABOVE bought clues when round ends! */}
           {resolved && (
             <div
               data-testid="mode1-result-card-panel"
@@ -4294,12 +4292,6 @@ export function Mode1Arena({
                     >
                       {resolved.evaluation.totalScore} pts
                     </span>
-                    <span
-                      data-testid="mode1-result-xp"
-                      className="font-mono tabular-nums text-sm font-semibold text-[#f5d076]"
-                    >
-                      +{resolvedTotalXp} XP
-                    </span>
                     {resolved.evaluation.speedBonus > 0 && (
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#38bdf8]/16 border border-[#38bdf8]/40 text-[#7dd3fc]">
                         <Zap className="w-2.5 h-2.5" />
@@ -4310,11 +4302,6 @@ export function Mode1Arena({
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#34d399]/18 border border-[#34d399]/40 text-[#68e6b0]">
                         <Sparkles className="w-2.5 h-2.5" />
                         Acquainted!
-                      </span>
-                    )}
-                    {forgeSessionXp > 0 && (
-                      <span className="font-mono text-[11px] text-[#fde68a]">
-                        (+{forgeSessionXp} Forge)
                       </span>
                     )}
                   </div>
@@ -4600,8 +4587,8 @@ export function Mode1Arena({
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>
                         {isHiraganaPrompt
-                          ? 'Select-All Japanese Readings & Words (+48 XP)'
-                          : 'Select-All Multi-Meaning Bonus (+48 XP)'}
+                          ? 'Select-All Japanese Readings & Words'
+                        : 'Select-All Meanings'}
                       </span>
                     </div>
                     <h2 className="font-[var(--font-display)] text-base sm:text-lg font-medium text-white">
@@ -4783,9 +4770,6 @@ export function Mode1Arena({
                   <span aria-hidden="true" className="text-[#6d7688]">·</span>
                   <span className="font-mono tabular-nums font-semibold text-[#9ad8ff]">
                     {resolved.evaluation.totalScore} pts
-                  </span>
-                  <span className="font-mono tabular-nums font-semibold text-[#f5d076]">
-                    +{resolvedTotalXp} XP
                   </span>
                 </div>
 
@@ -5111,8 +5095,8 @@ export function Mode1Arena({
                   {isSelectAll && lockedCorrectMulti.length > 0
                     ? `You already nailed ${lockedCorrectMulti.length} of ${targetMeanings.length} ${isHiraganaPrompt ? 'Japanese readings' : 'meanings'}. Spend ${LUMEN_CURRENCY_NAME} on an AI.RI clue to finish the rest, or claim Partial Credit now?`
                     : hintsAllowed && insightPoints >= 2
-                      ? `Spend ${LUMEN_CURRENCY_NAME} on an AI.RI clue to keep trying, or reveal the answer as a Loss (0 pts · 0 XP)?`
-                      : `Reveal the correct ${isHiraganaPrompt ? 'Japanese reading' : 'meaning'} and log this round as a Loss (0 pts · 0 XP)?`}
+                      ? `Spend ${LUMEN_CURRENCY_NAME} on an AI.RI clue to keep trying, or reveal the answer as a Loss (0 pts)?`
+                      : `Reveal the correct ${isHiraganaPrompt ? 'Japanese reading' : 'meaning'} and log this round as a Loss (0 pts)?`}
                 </p>
                 <div className="flex flex-wrap items-center gap-2.5">
                   {hintsAllowed && insightPoints >= 2 && (

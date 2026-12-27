@@ -329,30 +329,12 @@ export function StageHub({
             </div>
 
             <div className="text-right shrink-0">
-              <div className="font-mono tabular-nums text-sm font-semibold text-[#f5d076]">
-                {rankInfo.currentXp.toLocaleString()} XP
-              </div>
               <div className="text-[11px] font-mono tabular-nums text-[#8d98ad]">
                 {save.dailyStreak > 0 ? `${save.dailyStreak}d streak` : 'Day 1'}
               </div>
             </div>
           </div>
 
-          <div className="space-y-1">
-            <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.max(rankInfo.progressPct, rankInfo.currentXp > 0 ? 4 : 0)}%`,
-                  background: `linear-gradient(90deg, ${rankInfo.accentHex}, #f5d076)`,
-                }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#8994a9]">
-              <span>{rankInfo.progressPct}% to next rank</span>
-              <span>Next level · {rankInfo.nextRankXp.toLocaleString()} XP</span>
-            </div>
-          </div>
         </div>
 
         {/* 3 Companion Mastery Counters */}

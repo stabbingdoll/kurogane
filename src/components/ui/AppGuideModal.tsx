@@ -243,7 +243,7 @@ export const AppGuideModal: React.FC<AppGuideModalProps> = ({ onClose }) => {
                 <div className={`rounded-[10px] border p-3.5 space-y-1 ${cardCls}`}>
                   <div className="font-semibold text-xs text-[#38bdf8]">Pretesting &amp; Real Losses</div>
                   <p className={`text-xs leading-relaxed ${mutedCls}`}>
-                    In Adaptive &amp; Hard modes, you must make at least 1 retrieval attempt before &ldquo;I Don&apos;t Know&rdquo; unlocks. Exhausting attempts or giving up logs a real 0-pt / 0-XP loss and schedules recovery.
+                    In Adaptive &amp; Hard modes, you must make at least 1 retrieval attempt before &ldquo;I Don&apos;t Know&rdquo; unlocks. Exhausting attempts or giving up logs a zero-point loss and schedules recovery.
                   </p>
                 </div>
 
@@ -255,9 +255,9 @@ export const AppGuideModal: React.FC<AppGuideModalProps> = ({ onClose }) => {
                 </div>
 
                 <div className={`rounded-[10px] border p-3.5 space-y-1 ${cardCls}`}>
-                  <div className="font-semibold text-xs text-[#f5d076]">Hick–Hyman Speed Par &amp; Shannon XP</div>
+                  <div className="font-semibold text-xs text-[#f5d076]">Hick–Hyman Speed Par</div>
                   <p className={`text-xs leading-relaxed ${mutedCls}`}>
-                    Target solve par times scale fairly with option count (6 vs 12 vs 16/18 tiles), while larger choice grids reward higher Shannon entropy XP multipliers.
+                    The target solve time adjusts to the number of choices. A larger grid gives you more options to distinguish.
                   </p>
                 </div>
 
@@ -277,12 +277,10 @@ export const AppGuideModal: React.FC<AppGuideModalProps> = ({ onClose }) => {
                 <div className={`rounded-[10px] border p-4 space-y-1.5 ${cardCls}`}>
                   <div className="flex items-center gap-2 font-semibold text-sm">
                     <Trophy className="w-4 h-4 text-[#f5d076]" />
-                    <span>12 Mastery Ranks &amp; Active Perks</span>
+                    <span>Mastery Portfolio &amp; Heritage Crests</span>
                   </div>
                   <p className={`text-xs leading-relaxed ${mutedCls}`}>
-                    Climbing from Rank 01 to Rank 12 evolves your Cyberpunk Rank Crest and unlocks permanent{' '}
-                    <strong>+4% → +50% Mastery XP Resonance</strong> plus mode-specific bonuses. Click the{' '}
-                    <strong>Mastery Rank card</strong> anytime to inspect perks &amp; preview Level-Up FX.
+                    Open the Observatory to see your seven skill facets, daily commissions, and capability waymarks. Heritage Crests preserve earlier achievements.
                   </p>
                 </div>
 

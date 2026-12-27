@@ -75,7 +75,8 @@ export function buildAiriPeriodBriefing(
     delayedTotal += r.delayedAttempts[0] + r.delayedAttempts[1] + r.delayedAttempts[2] + r.delayedAttempts[3];
   }
 
-  const activeMin = Math.round(activeSec / 60);
+  const duration = activeSec < 60 ? `${activeSec}s` : `${Math.round(activeSec / 60)} min`;
+  const promptCount = `${prompts} prompt${prompts === 1 ? '' : 's'}`;
   const cleanPct = prompts > 0 ? Math.round((clean / prompts) * 100) : 0;
   const topGap = snapshot.studioH.rankedGaps[0];
   const cal = snapshot.validation;
@@ -101,7 +102,8 @@ export function buildAiriPeriodBriefing(
   const enMeaning =
     prompts === 0
       ? `${periodLabel}: 0 recorded study interactions so far. Start with any active studio and every clean recall, slip, and recovery will populate this briefing automatically.`
-      : `${periodLabel}: ${activeDays} active day${activeDays === 1 ? '' : 's'}, ${activeMin} engaged min, and ${prompts} total prompts (${cleanPct}% clean unaided, ${failed} misses). Across delayed intervals (>= 18h), observed survival is ${delayedPass}/${delayedTotal}.`;
+      : `${periodLabel} · ${activeDays} active day${activeDays === 1 ? '' : 's'}, ${duration} engaged, ${promptCount} (${cleanPct}% clean unaided, ${failed} ${failed === 1 ? 'miss' : 'misses'}). ` +
+        (delayedTotal ? `Delayed recall after at least 18 hours succeeded ${delayedPass}/${delayedTotal} times.` : 'No delayed recalls yet.');
 
   const uncertaintyParts: string[] = [];
   if (backfilledDays > 0) {
@@ -141,9 +143,9 @@ export function buildAiriPeriodBriefing(
     enUncertainty: stripEmDashes(uncertaintyParts.join(' ')),
     evidenceChips: [
       `${activeDays} active d`,
-      `${activeMin} min`,
-      `${prompts} prompts`,
-      `Delayed ${delayedPass}/${delayedTotal}`,
+      duration,
+      promptCount,
+      delayedTotal ? `Delayed ${delayedPass}/${delayedTotal}` : 'Delayed recall pending',
     ],
     recommendedAction: topGap
       ? {
@@ -172,11 +174,12 @@ export function synthesizeAiriAnalystBriefing(
     .slice(0, 5)
     .map(([k, v]) => `${k}: ${v}`);
 
+  const hasEvidence = packet.sampleSize > 0 && (packet.provenance !== 'recorded' || snapshot.activeEventCount > 0);
   const isSparse = packet.sampleSize < 10;
   const isM3 = packet.provenance === 'm3_locked';
   const isPrior = packet.provenance === 'unvalidated_prior';
 
-  let jpLead = '選択された項目を解析した。傾向は明確。';
+  let jpLead = '選択した項目の記録を確認した。';
   let mood: AiriAnalystBriefing['mood'] = 'explain_holo';
   let voisonaPresetId: AiriAnalystBriefing['voisonaPresetId'] = 'default_deadpan';
 
@@ -184,7 +187,7 @@ export function synthesizeAiriAnalystBriefing(
     jpLead = 'この指標は、対応する長文や自由作文のデータが揃ってから解放する。推測では埋めない。';
     mood = 'thinking_scan';
     voisonaPresetId = 'dictionary_crisp';
-  } else if (packet.sampleSize === 0) {
+  } else if (!hasEvidence) {
     jpLead = 'この領域には、まだ有効な記録がない。一度でも解けば、解析が始まる。';
     mood = 'idle_deadpan';
     voisonaPresetId = 'default_deadpan';
@@ -207,10 +210,12 @@ export function synthesizeAiriAnalystBriefing(
 
   const enMeaning = isM3
     ? `${packet.title} is intentionally withheld under Kurogane's scientific honesty contract. ${packet.confidenceNote ?? ''}`
+    : !hasEvidence ? `${packet.title} has no recorded observations to assess yet.`
     : `${packet.title}: ${metricSummaryText} Based on n=${packet.sampleSize} active observations.`;
 
   const uncertaintyLine = isM3
     ? 'Status: [M3] Requires future curriculum/assessment modality before scoring.'
+    : !hasEvidence ? 'There is not enough evidence to estimate a trend.'
     : isPrior
       ? `Uncertainty: ${packet.confidenceNote ?? snapshot.validation.statusReason}`
       : isSparse
@@ -226,7 +231,7 @@ export function synthesizeAiriAnalystBriefing(
     enUncertainty: stripEmDashes(uncertaintyLine),
     evidenceChips: [
       packet.vizId ? `Viz ${packet.vizId}` : packet.studio.toUpperCase(),
-      `n=${packet.sampleSize}`,
+      `n=${hasEvidence ? packet.sampleSize : 0}`,
       packet.provenance.replace(/_/g, ' '),
     ],
     recommendedAction: packet.recommendedAction,

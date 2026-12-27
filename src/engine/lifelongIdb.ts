@@ -412,6 +412,7 @@ export class LifelongVault {
 
   /** Lossless RAM recovery buffer active only in PROTECTED_VOLATILE_HALT. */
   private volatileSave: PlayerSaveData | null = null;
+  private volatileDevice: DeviceInstallationRecord | null = null;
   private volatileEvents: LedgerEventV2[] = [];
   private volatileOverflowNotes: SavedAiriNote[] = [];
   private volatileHalted = false;
@@ -824,65 +825,67 @@ export class LifelongVault {
    * inside a single transaction; clears WAL chunks ONLY after tx.oncomplete + count match.
    */
   async drainLocalWalToIdb(): Promise<{ drainedCount: number }> {
-    if (this.faults.idbUnavailable) return { drainedCount: 0 };
+    return this.withExclusiveLock(() => this.drainLocalWalUnlocked());
+  }
+
+  private async drainLocalWalUnlocked(): Promise<{ drainedCount: number }> {
+    if (this.faults.idbUnavailable || this.volatileHalted) return { drainedCount: 0 };
     const walEvents = this.readLocalWalEvents();
     if (walEvents.length === 0) return { drainedCount: 0 };
 
-    return this.withExclusiveLock(async () => {
-      if (this.useBrowserIdb) {
-        const db = await this.openBrowserDb();
-        await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction([STORE_LEDGER_EVENTS, STORE_DEVICE_AUTHORITY], 'readwrite');
-          const evStore = tx.objectStore(STORE_LEDGER_EVENTS);
-          for (const ev of walEvents) {
-            evStore.put(ev);
-          }
-          const lsDev = this.readLocalStorageDevice();
-          if (lsDev) {
-            const devStore = tx.objectStore(STORE_DEVICE_AUTHORITY);
-            const req = devStore.get('local');
-            req.onsuccess = () => {
-              const cur = req.result as (DeviceInstallationRecord & { id: string }) | undefined;
-              const mergedSeq = Math.max(cur?.nextSeq ?? 1, lsDev.nextSeq);
-              devStore.put({
-                id: 'local',
-                schema: 1,
-                deviceId: cur?.deviceId ?? lsDev.deviceId,
-                nextSeq: mergedSeq,
-                createdAt: cur?.createdAt ?? lsDev.createdAt,
-              });
-            };
-          }
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error ?? new Error('WAL drain failed'));
-          tx.onabort = () => reject(tx.error ?? new Error('WAL drain aborted'));
-        });
-        // Verify all drained eventUids exist before clearing localStorage WAL chunks
-        const allInIdb = await this.getAllLedgerEventsUnlocked();
-        const idbSet = new Set(allInIdb.map((e) => e.eventUid));
-        if (walEvents.every((e) => idbSet.has(e.eventUid))) {
-          this.clearLocalWalChunks();
-          return { drainedCount: walEvents.length };
+    if (this.useBrowserIdb) {
+      const db = await this.openBrowserDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([STORE_LEDGER_EVENTS, STORE_DEVICE_AUTHORITY], 'readwrite');
+        const evStore = tx.objectStore(STORE_LEDGER_EVENTS);
+        for (const ev of walEvents) {
+          evStore.put(ev);
         }
-        return { drainedCount: 0 };
+        const lsDev = this.readLocalStorageDevice();
+        if (lsDev) {
+          const devStore = tx.objectStore(STORE_DEVICE_AUTHORITY);
+          const req = devStore.get('local');
+          req.onsuccess = () => {
+            const cur = req.result as (DeviceInstallationRecord & { id: string }) | undefined;
+            const mergedSeq = Math.max(cur?.nextSeq ?? 1, lsDev.nextSeq);
+            devStore.put({
+              id: 'local',
+              schema: 1,
+              deviceId: cur?.deviceId ?? lsDev.deviceId,
+              nextSeq: mergedSeq,
+              createdAt: cur?.createdAt ?? lsDev.createdAt,
+            });
+          };
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('WAL drain failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('WAL drain aborted'));
+      });
+      // Verify all drained eventUids exist before clearing localStorage WAL chunks
+      const allInIdb = await this.getAllLedgerEventsUnlocked();
+      const idbSet = new Set(allInIdb.map((e) => e.eventUid));
+      if (walEvents.every((e) => idbSet.has(e.eventUid))) {
+        this.clearLocalWalChunks();
+        return { drainedCount: walEvents.length };
       }
+      return { drainedCount: 0 };
+    }
 
-      // In-memory ACID store drain
-      for (const ev of walEvents) {
-        this.mem.events.set(ev.eventUid, deepClone(ev));
-      }
-      const lsDev = this.readLocalStorageDevice();
-      if (lsDev) {
-        this.mem.device = {
-          schema: 1,
-          deviceId: this.mem.device?.deviceId ?? lsDev.deviceId,
-          nextSeq: Math.max(this.mem.device?.nextSeq ?? 1, lsDev.nextSeq),
-          createdAt: this.mem.device?.createdAt ?? lsDev.createdAt,
-        };
-      }
-      this.clearLocalWalChunks();
-      return { drainedCount: walEvents.length };
-    });
+    // In-memory ACID store drain
+    for (const ev of walEvents) {
+      this.mem.events.set(ev.eventUid, deepClone(ev));
+    }
+    const lsDev = this.readLocalStorageDevice();
+    if (lsDev) {
+      this.mem.device = {
+        schema: 1,
+        deviceId: this.mem.device?.deviceId ?? lsDev.deviceId,
+        nextSeq: Math.max(this.mem.device?.nextSeq ?? 1, lsDev.nextSeq),
+        createdAt: this.mem.device?.createdAt ?? lsDev.createdAt,
+      };
+    }
+    this.clearLocalWalChunks();
+    return { drainedCount: walEvents.length };
   }
 
   // ---------------------------------------------------------------------------
@@ -932,15 +935,22 @@ export class LifelongVault {
     fallbackBaseSave?: PlayerSaveData
   ): Promise<{ save: PlayerSaveData; events: LedgerEventV2[]; receipt: CommitReceipt }> {
     return this.withExclusiveLock(async () => {
-      // 1. Try authoritative IndexedDB transaction first
-      if (!this.faults.idbUnavailable) {
+      // A halted profile has unsaved RAM rows. Keep the export buffer and
+      // its sequence watermark intact until explicit recovery.
+      if (!this.volatileHalted && !this.faults.idbUnavailable) {
         try {
+          // Resume the WAL sequence and raw rows under the same writer lock.
+          // If IDB is still blocked, the command goes through the WAL again.
+          if (this.lastReceipt?.level === 'DEGRADED_LOCAL_WAL_COMPLETE') {
+            await this.drainLocalWalUnlocked();
+          }
           const res = this.useBrowserIdb
             ? await this.commitViaBrowserIdb(command, fallbackBaseSave)
             : await this.commitViaMemoryAcid(command, fallbackBaseSave);
 
           this.volatileHalted = false;
           this.volatileSave = null;
+          this.volatileDevice = null;
           this.projectMirrorToLocalStorage(res.save, res.deviceRec);
 
           const receipt: CommitReceipt = {
@@ -971,7 +981,7 @@ export class LifelongVault {
 
       // 2. Degraded Fallback Path: Lossless Segmented localStorage WAL (ZERO EVENT DROPPING)
       const baseSave = this.volatileSave ?? fallbackBaseSave ?? null;
-      const devRec: DeviceInstallationRecord = this.readLocalStorageDevice() ?? {
+      const devRec: DeviceInstallationRecord = this.volatileDevice ?? this.readLocalStorageDevice() ?? {
         schema: 1,
         deviceId: generateRandomId('dev'),
         nextSeq: 1,
@@ -997,7 +1007,9 @@ export class LifelongVault {
       const cmdRes = command(baseSave, ctx);
       const nextSave = this.finalizeRevisionAndSyncVector(baseSave, cmdRes, currentHlc);
 
-      const walAttempt = this.appendEventsToLocalWal(cmdRes.events, nextSave, workingDev);
+      const walAttempt = this.volatileHalted
+        ? { ok: false, totalWalEvents: 0, errorDetail: 'Export pending recovery data first.' }
+        : this.appendEventsToLocalWal(cmdRes.events, nextSave, workingDev);
       if (walAttempt.ok) {
         const receipt: CommitReceipt = {
           level: 'DEGRADED_LOCAL_WAL_COMPLETE',
@@ -1014,6 +1026,7 @@ export class LifelongVault {
       // NEVER drop raw events — preserve 100% in RAM and signal explicit recovery export!
       this.volatileHalted = true;
       this.volatileSave = deepClone(nextSave);
+      this.volatileDevice = workingDev;
       const existingUids = new Set(this.volatileEvents.map((e) => e.eventUid));
       for (const ev of cmdRes.events) {
         if (!existingUids.has(ev.eventUid)) {
@@ -1495,6 +1508,7 @@ export class LifelongVault {
         this.volatileEvents = [];
         this.volatileOverflowNotes = [];
         this.volatileSave = null;
+        this.volatileDevice = null;
         this.projectMirrorToLocalStorage(params.save, devRec);
 
         const receipt: CommitReceipt = {

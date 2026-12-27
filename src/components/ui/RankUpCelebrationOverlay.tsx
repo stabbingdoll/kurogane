@@ -214,10 +214,10 @@ export const RankUpCelebrationOverlay: React.FC<RankUpCelebrationOverlayProps> =
         >
           <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: accent }}>
             <Zap className="w-3.5 h-3.5 shrink-0" />
-            <span>{isPreview ? 'Crest preview' : 'Crest collected'} · {toProfile.perkTitle}</span>
+            <span>{isPreview ? 'Crest preview' : 'Crest collected'}</span>
           </div>
           <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-slate-600' : 'text-[#cfd6e3]'}`}>
-            {toProfile.perkSummary}
+            {toProfile.title} · {toProfile.japaneseTitle}
           </p>
         </div>
 

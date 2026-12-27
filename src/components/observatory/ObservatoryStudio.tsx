@@ -81,6 +81,9 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
   const [mainTab, setMainTab] = useState<ObservatoryMainTab>(initialTab);
   const [activeStudio, setActiveStudio] = useState<ObservatoryStudioId>(initialStudio);
   const [events, setEvents] = useState<LedgerEventV2[]>([]);
+  const [loadedRevision, setLoadedRevision] = useState<string>();
+  const revision = [save.profileMeta?.profileId, save.profileMeta?.saveRevision].join('/');
+  const hydrated = loadedRevision === revision;
   const [activeHorizon, setActiveHorizon] = useState<BriefingHorizon>('weekly');
   const [focusPacket, setFocusPacket] = useState<AnalystFocusPacket | null>(null);
   const [dossierTarget, setDossierTarget] = useState<{ uri: string; label: string } | null>(null);
@@ -93,15 +96,15 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
     void vault
       .getAllLedgerEvents()
       .then((list) => {
-        if (active) setEvents(list);
+        if (active) { setEvents(list); setLoadedRevision(revision); }
       })
       .catch(() => {
-        if (active) setEvents([]);
+        if (active) { setEvents([]); setLoadedRevision('unavailable'); }
       });
     return () => {
       active = false;
     };
-  }, [vault, save.profileMeta?.saveRevision]);
+  }, [vault, revision]);
 
   const snapshot = useMemo(
     () => buildObservatoryFullSnapshot(save, events),
@@ -110,11 +113,10 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
 
   // Sync newly earned daily seals or 4-day Rest Seals non-destructively
   useEffect(() => {
-    const synced = syncRitualMilestones(save, events);
-    if (synced !== save) {
-      onUpdateSave(() => synced);
-    }
-  }, [save, events, onUpdateSave]);
+    if (!hydrated) return;
+    const now = Date.now();
+    onUpdateSave(prev => syncRitualMilestones(prev, events, now));
+  }, [hydrated, events, onUpdateSave]);
 
   const activeBriefing = useMemo(() => {
     if (focusPacket) return synthesizeAiriAnalystBriefing(focusPacket, snapshot);
@@ -165,7 +167,8 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
               <h1 className="text-sm sm:text-base font-bold truncate">
                 KUROGANE · 観測所{' '}
                 <span className="font-mono text-xs obs-muted font-normal">
-                  ({snapshot.activeEventCount} active events)
+                  {hydrated ? '(' + snapshot.activeEventCount + (snapshot.activeEventCount === 1 ? ' active event)' : ' active events)') :
+                    loadedRevision === 'unavailable' ? 'Ledger unavailable' : 'Reading ledger…'}
                 </span>
               </h1>
             </div>

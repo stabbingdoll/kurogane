@@ -137,7 +137,7 @@ export const DailyRitualsDeck: React.FC<PanelProps> = ({
               {r.cadenceStreakDays}d · {r.weekActiveDays}/4 wk days
             </div>
             <div className="text-[11px] obs-muted mt-0.5">
-              Today: {Math.round(r.todayActiveSec / 60)}m · {r.todayPrompts} prompts
+              Today: {r.todayActiveSec < 60 ? r.todayActiveSec + 's' : Math.round(r.todayActiveSec / 60) + 'm'} · {r.todayPrompts} {r.todayPrompts === 1 ? 'prompt' : 'prompts'}
             </div>
           </div>
 
@@ -749,7 +749,7 @@ export const HeritageCrestsVaultView: React.FC<PanelProps> = ({
             </div>
             <h2 className="text-lg font-bold mt-0.5">Heritage Crests &amp; Preserved Honors</h2>
             <p className="text-xs obs-muted mt-0.5">
-              The legacy XP rank ladder is frozen permanently as commemorative crests. Earned honors, titles, Auras, and memories remain intact forever while forward progression celebrates demonstrated Japanese capabilities.
+              Heritage Crests commemorate earlier ranks. Earned honors, titles, Auras, and memories remain intact forever while forward progression celebrates demonstrated Japanese capabilities.
             </p>
           </div>
           <div className="text-right font-mono text-xs">

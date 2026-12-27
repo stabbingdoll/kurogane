@@ -9163,6 +9163,248 @@ test('Stage 3 Suites 39–44: Kiwami/Aura Decoupling, Adaptive Rituals, 7-Facet 
   assert.ok(sampleMerged.claimedKeys.includes(unlockedWaymark!.id));
 });
 
+import { LiveSaveWriter, resumeInterruptedSave } from './liveSave';
+import { buildObservatoryFullSnapshot as liveSnapshot } from './observatoryAnalytics';
+import { LifelongVault as TestVault, createBackingMemoryState as liveMemory } from './lifelongIdb';
+
+function liveFixture() {
+  const initial = createEmptySaveData();
+  const storage = createMockLocalStorage();
+  const vault = new TestVault({ useBrowserIdb: false, sharedMemory: liveMemory(), storage, encodeMirror: encodeLocalSave });
+  let rendered = initial;
+  const writer = new LiveSaveWriter(vault, initial, next => { rendered = next; }, () => {}, () => {});
+  const answer = (char: string, nowMs: number) => (s: typeof initial) => applyMode1Outcome(s, {
+    char, testedMeanings: [char === '昼' ? 'daytime' : 'station'], score: 100, wrongAttempts: 0,
+    skipped: false, hintsUsed: 0, elapsedMs: 2200, choiceCount: 6, nowMs,
+  });
+  return { initial, vault, writer, answer, read: () => rendered };
+}
+
+test('Live dispatch captures batched Forge answers before AI.RI, summary and non-learning updates', async () => {
+  const { applyAiriMemoryUpdate, applyForgeTriggered } = await import('./storage');
+  const { syncRitualMilestones } = await import('./ritualEngine');
+  const { writer, read, vault, answer } = liveFixture();
+  const now = Date.now();
+  writer.dispatch(answer('昼', now));
+  writer.dispatch(s => applyAiriMemoryUpdate(s, { cleanStreak: 1, phraseUsed: '記録した。' }));
+  writer.dispatch(s => applyForgeTriggered(s, '昼'));
+  writer.dispatch(answer('駅', now));
+  writer.dispatch(s => applySessionCompletion(s, { stage: 1, mode: 'mode1', rounds: 2, averageScore: 100, perfectCount: 2, totalPoints: 200 }));
+  await writer.flush();
+  const raw = await vault.getAllLedgerEvents();
+  assert.equal(raw.length, 2);
+  assert.deepEqual(raw.map(e=>e.deviceSeq), [1,2]);
+  assert.equal(read().progress['昼'].correctCount, 1);
+  assert.equal(read().progress['駅'].correctCount, 1);
+  writer.dispatch(s => syncRitualMilestones(s, raw, now));
+  await writer.flush();
+  const disk = (await vault.readAuthoritativeProfile())!.save;
+  assert.deepEqual(disk.ledger, read().ledger);
+  assert.deepEqual(disk.profileMeta, read().profileMeta);
+  for (const save of [read(), disk, decodeLocalSave(encodeLocalSave(disk))]) {
+    const snap = liveSnapshot(save, raw, now);
+    assert.equal(snap.activeEventCount, 2);
+    assert.equal(snap.rituals.todayPrompts, 2);
+    assert.equal(save.ledger!.rollups[raw[0].studyDay].promptsTotal, 2);
+  }
+  assert.equal((await vault.getAllLedgerEvents()).length, 2);
+});
+
+test('A pending answer survives interruption, an aborted transaction and duplicate recovery', async () => {
+  const { vault, writer, initial, answer } = liveFixture();
+  const now = Date.now();
+  vault.faults.abortNextTransaction = true;
+  writer.dispatch(answer('昼', now));
+  const checkpoint = writer.checkpoint()!;
+  assert.ok(checkpoint);
+  await writer.flush();
+  assert.equal(writer.checkpoint(), undefined);
+  const recovered = await resumeInterruptedSave(vault, initial, checkpoint);
+  assert.equal(recovered.progress['昼'].correctCount, 1);
+  assert.equal((await vault.getAllLedgerEvents()).length, 1);
+  const fresh = liveFixture().vault;
+  const restored = await resumeInterruptedSave(fresh, initial, checkpoint);
+  await resumeInterruptedSave(fresh, restored, checkpoint);
+  assert.equal(restored.progress['昼'].correctCount, 1);
+  const events = await fresh.getAllLedgerEvents();
+  assert.equal(events.length, 1);
+  assert.equal(liveSnapshot(restored, events, now).rituals.todayPrompts, 1);
+});
+
+test('In-flight and concurrent writers preserve earlier rollups and unique sequences', async () => {
+  const { vault, writer, initial, answer } = liveFixture();
+  const other = new LiveSaveWriter(vault, initial, () => {}, () => {}, () => {});
+  const now = Date.now();
+  writer.dispatch(answer('駅',now));
+  await Promise.resolve();
+  other.dispatch(answer('昼',now));
+  writer.dispatch(answer('駅',now + 1000));
+  await Promise.all([writer.flush(), other.flush()]);
+  const events = await vault.getAllLedgerEvents();
+  const saved = (await vault.readAuthoritativeProfile())!.save;
+  assert.deepEqual(events.map(e => e.deviceSeq), [1,2,3]);
+  assert.equal(saved.progress['昼'].correctCount,1);
+  assert.equal(saved.progress['駅'].correctCount,2);
+  assert.equal(liveSnapshot(saved, events, now).rituals.todayPrompts,3);
+});
+
+test('Active studios share the live writer, including multiple same-turn submissions and a WAL reload', async () => {
+  const { applyForgeEntryOutcome, applyWritingDojoOutcome, applyMode3Outcome, applySpecializedOutcome } = await import('./storage');
+  const { recordGrammarPractice } = await import('./livingJapanese');
+  const { addFieldArchiveEntries, recordFieldArchiveReview } = await import('./fieldArchiveEngine');
+  const { vault, writer, read } = liveFixture();
+  vault.faults.idbUnavailable = true;
+  const now = Date.now();
+  const route = routes[0];
+  const word = [...wordBank.values()][0];
+  writer.dispatch(s => applyForgeEntryOutcome(s,{ char:'神', kind:'reading', canonicalId:'かみ', xpAwarded:74, isPerfectScript:true, nowMs:now }));
+  writer.dispatch(s => applyWritingDojoOutcome(s,{ char:'駅', avgAccuracy:94, mistakes:0, strictness:'blind', xpEarned:25, isClean:true, sessionKind:'blind_exam', nowMs:now }));
+  writer.dispatch(s => applyMode3Outcome(s,{ char:'日', score:82, masteryEarned:false, nowMs:now }));
+  writer.dispatch(s => applySpecializedOutcome(s,{ char:'駅', score:80, wrongTaps:0, isFastSolve:true, timedOut:false, nowMs:now }));
+  writer.dispatch(s => recordLiving(s,{route,step:'build',answer:modelText(route),id:1,now,elapsedMs:2500,aids:[]}));
+  writer.dispatch(s => recordWord(s,word.id,{answer:word.reading,id:2,now,elapsedMs:3100,aids:[]}));
+  writer.dispatch(s => recordImmersion(s,IMMERSION_SNIPPETS[0].id,{id:3,now,correct:true,elapsedMs:6000}));
+  writer.dispatch(s => recordGrammarPractice(s,{kind:'quiz',id:'wa',now}).save);
+  writer.dispatch(s => addFieldArchiveEntries(s, [{
+    surface:'物価高',reading:'ぶっかだか',meaning:'high prices',register:'news',sourceTag:'NHK / News',
+    usageNote:'Headline term',kanjiInsight:'物 + 価 + 高',exampleSentenceJp:'物価高が家計に影響している。',exampleSentenceEn:'High prices affect households.',
+  }],now));
+  writer.dispatch(s => recordFieldArchiveReview(s,s.fieldArchive!.entries[0].id,'good',3500,now));
+  writer.dispatch(s => ({...s, lastPlayedStage:2}));
+  await writer.flush();
+  const raw = await vault.getAllLedgerEvents();
+  assert.deepEqual(raw.map(e=>e.arena),['mode1_golden_recall','mode4_fude','mode3_kiwami','specialized_rescue','living_route','living_vocab','living_immersion','living_grammar','field_archive']);
+  assert.equal(liveSnapshot(read(),raw,now).rituals.todayPrompts,9);
+  vault.faults.idbUnavailable=false;
+  await vault.drainLocalWalToIdb();
+  assert.deepEqual((await vault.getAllLedgerEvents()).map(e=>e.eventUid), raw.map(e=>e.eventUid));
+});
+
+test('Empty diagnostics do not assert healthy consolidation or invent maintenance and acquisition shares',()=>{
+  const snap=liveSnapshot(createEmptySaveData(),[]);
+  assert.equal(snap.studioA.velocity.recentSamples,0);
+  assert.equal(snap.studioA.velocity.hasComparison,false);
+  assert.doesNotMatch(snap.studioA.velocity.plateauNote,/healthy|stable|improved/i);
+  assert.equal(snap.studioG.burdenAndRemediation.maintenanceSharePct,0);
+  assert.equal(snap.studioG.burdenAndRemediation.acquisitionSharePct,0);
+});
+
+test('In-flight local updates run once and a promotion summary preserves the last response', async () => {
+  const { writer, read, vault, answer } = liveFixture();
+  const k = ALL_KANJI.find(k => k.char === '日')!;
+  const card = makeExercise({ k, kind: 'meaning' }, read(), 0);
+  writer.dispatch(answer('駅', Date.now()));
+  await Promise.resolve();
+  let attempts = 0;
+  writer.dispatch(s => {
+    attempts++;
+    return scoreExercise(s, card, card.solution, 2600).updated;
+  });
+  writer.dispatch(s => applySessionCompletion(s, {
+    stage: 1, mode: 'mode1', rounds: 1, averageScore: 100, perfectCount: 1, totalPoints: 100,
+  }));
+  await writer.flush();
+  const raw = await vault.getAllLedgerEvents();
+  assert.equal(attempts, 1);
+  assert.equal(raw.length, 2);
+  assert.equal(liveSnapshot(read(), raw).rituals.todayPrompts, 2);
+  assert.equal(read().progress['日'].correctCount, 1);
+});
+
+test('Fude forfeits are prompt exposures without stroke, Sumi, scheduling or commission credit', async () => {
+  const { applyWritingDojoOutcome } = await import('./storage');
+  const { writer, read, vault, initial } = liveFixture();
+  writer.dispatch(s => applyWritingDojoOutcome(s, {
+    char: '日', avgAccuracy: 0, mistakes: 0, isClean: false, strictness: 'blind',
+    skipped: true, xpEarned: 0, sessionKind: 'blind_exam',
+  }));
+  await writer.flush();
+  const raw = await vault.getAllLedgerEvents();
+  assert.equal(raw.length, 1);
+  assert.equal(raw[0].tier, 'E0_EXPOSURE');
+  assert.equal(raw[0].outcome, 'exposed');
+  assert.equal(raw[0].activeMs, 0);
+  assert.equal(raw[0].strokeDiagnostics, undefined);
+  assert.equal(raw[0].fsrsRating, undefined);
+  assert.deepEqual(read().progress, initial.progress);
+  const snap = liveSnapshot(read(), raw);
+  assert.equal(snap.rituals.todayPrompts, 1);
+  assert.equal(snap.studioA.velocity.hasRate, false);
+  assert.deepEqual(snap.rituals.commissions.map(c => c.current), [0, 0, 0, 0]);
+});
+
+test('Transient IDB outage retains raw IDs, progress and rollups on the next successful write', async () => {
+  const { writer, vault, answer, read } = liveFixture();
+  for (const [i, char] of ['昼', '駅', '昼'].entries()) {
+    vault.faults.idbUnavailable = i === 1;
+    writer.dispatch(answer(char, Date.now()));
+    await writer.flush();
+  }
+  const raw = await vault.getAllLedgerEvents();
+  assert.deepEqual(raw.map(e => e.deviceSeq), [1, 2, 3]);
+  assert.equal(read().progress['駅'].correctCount, 1);
+  assert.equal(read().progress['昼'].correctCount, 2);
+  assert.equal(liveSnapshot(read(), raw).rituals.todayPrompts, 3);
+  assert.deepEqual((await vault.readAuthoritativeProfile())!.save.ledger, read().ledger);
+});
+
+test('Consecutive volatile writes preserve unique attempts for a recovery export', async () => {
+  const { writer, vault, answer, read } = liveFixture();
+  writer.dispatch(answer('昼', Date.now()));
+  await writer.flush();
+  vault.faults.idbUnavailable = true;
+  vault.faults.localStorageQuotaBytes = 1;
+  for (const char of ['昼', '駅']) {
+    writer.dispatch(answer(char, Date.now()));
+    await writer.flush();
+  }
+  const buffer = vault.getVolatileRecoveryBuffer();
+  assert.equal(vault.isHalted(), true);
+  assert.deepEqual(buffer.events.map(e => e.deviceSeq), [2, 3]);
+  assert.equal(buffer.save!.progress['昼'].correctCount, 2);
+  assert.deepEqual(buffer.save!.ledger, read().ledger);
+});
+
+test('AI.RI does not describe an empty calendar window as recorded or a clear trend', async () => {
+  const { synthesizeAiriAnalystBriefing } = await import('./airiAnalystEngine');
+  const brief = synthesizeAiriAnalystBriefing({
+    studio: 'A', vizId: 'A7', focusId: 'A7', title: 'Consistency',
+    sampleSize: 28, provenance: 'recorded', summaryMetrics: { days: 0 },
+  }, liveSnapshot(createEmptySaveData(), []));
+  assert.match(brief.enMeaning, /no recorded observations/);
+  assert.ok(brief.evidenceChips.includes('n=0'));
+  assert.doesNotMatch(brief.jpLead, /明確|安定/);
+});
+
+test('Interrupted Sentence Forge keeps scaffolded prompts. The final drill completes Build exactly once', async () => {
+  const { recordCompletedBuildDrill } = await import('./livingJapanese');
+  const { buildLessonBriefing } = await import('./livingBuildDrills');
+  const { vault, writer, read } = liveFixture();
+  const route = routes[0];
+  const { drills } = buildLessonBriefing(route);
+  const now = Date.now();
+  const apply = (index: number) => (s: ReturnType<typeof read>) => recordCompletedBuildDrill(s, {
+    id: 1, route, step: 'build', answer: modelText(route), now, aids: [],
+    elapsedMs: (index + 1) * 2800, drillElapsedMs: 2800,
+  }, drills[index].correctTiles.map(t => t.text), index, drills.length);
+  writer.dispatch(apply(0));
+  await writer.flush();
+  const first = decodeLocalSave(encodeLocalSave(read()));
+  assert.equal(first.living!.serial, 0);
+  assert.equal(first.living!.history.length, 0);
+  assert.equal(liveSnapshot(first, await vault.getAllLedgerEvents(), now).rituals.todayPrompts, 1);
+  writer.hydrate(first);
+  for (let i = 1; i < drills.length; i++) writer.dispatch(apply(i));
+  writer.dispatch(apply(drills.length - 1));
+  await writer.flush();
+  const raw = await vault.getAllLedgerEvents();
+  assert.equal(raw.length, drills.length);
+  assert.equal(read().living!.serial, 1);
+  assert.equal(read().living!.history.length, 1);
+  assert.ok(raw.every(e => e.arena === 'living_route' && e.tier === 'E1_SCAFFOLDED' && e.elapsedMs === 2800));
+  assert.equal(liveSnapshot(read(), raw, now).rituals.todayPrompts, drills.length);
+});
+
 
 
 

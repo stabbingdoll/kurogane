@@ -19,7 +19,7 @@ interface Props {
   save: PlayerSaveData;
   telemetry?: ReturnType<typeof computeMasteryTelemetrySnapshot>;
   stage: StageNumber;
-  update: (next: PlayerSaveData) => void;
+  update: (reduce: (prev: PlayerSaveData) => PlayerSaveData) => void;
   celebrate: (moment: Milestone) => void;
   kiwami: (k: KanjiEntry) => void;
   openAuras: () => void;
@@ -70,7 +70,11 @@ function Practice({ save, plan, update, close, finish }: Pick<Props, 'save' | 'u
   const isLast = index + 1 === cards.length;
   function answer(value: string) {
     if (feedback) return;
-    const result = scoreExercise(save, card, value, Date.now() - start.current);
+    const now = Date.now();
+    const elapsed = now - start.current;
+    const result = scoreExercise(save, card, value, elapsed, now);
+    // Capture the answer's evidence before wrapping up the last card.
+    update(prev => prev === save ? result.updated : scoreExercise(prev, card, value, elapsed, now).updated);
     const marks = [...answers, result.correct];
     setAnswers(marks);
     setFeedback(result);
@@ -78,19 +82,21 @@ function Practice({ save, plan, update, close, finish }: Pick<Props, 'save' | 'u
     if (isLast) {
       const wins = marks.filter(Boolean).length;
       const averageScore = Math.round(100 * wins / cards.length);
-      const next = applySessionCompletion(result.updated, {
-        mode: 'mode1', stage: cards[0].k.stage, rounds: cards.length, averageScore,
-        totalPoints: wins * 100, perfectCount: wins, lostCount: cards.length - wins,
-        xpEarned: result.updated.totalXp - startXp,
-        kanjiHighlights: cards.map(({ k }, i) => ({
-          char: k.char, meaning: k.meaning, score: marks[i] ? 100 : 0, wrongAttempts: marks[i] ? 0 : 1,
-          hintsUsed: 0, lost: !marks[i],
-        })),
+      update(prev => {
+        const next = applySessionCompletion(prev, {
+          mode: 'mode1', stage: cards[0].k.stage, rounds: cards.length, averageScore,
+          totalPoints: wins * 100, perfectCount: wins, lostCount: cards.length - wins,
+          xpEarned: prev.totalXp - startXp,
+          kanjiHighlights: cards.map(({ k }, i) => ({
+            char: k.char, meaning: k.meaning, score: marks[i] ? 100 : 0, wrongAttempts: marks[i] ? 0 : 1,
+            hintsUsed: 0, lost: !marks[i],
+          })),
+        });
+        return plan.trial ? recordTrial(next, plan.trial, cards.map((item, i) => ({
+          char: item.k.char, correct: marks[i],
+        }))) : next;
       });
-      update(plan.trial ? recordTrial(next, plan.trial, cards.map((item, i) => ({
-        char: item.k.char, correct: marks[i],
-      }))) : next);
-    } else update(result.updated);
+    }
   }
   const mood = feedback?.correct ? 'quiet_approve' : feedback ? 'explain_holo' : 'thinking_scan';
   const sprite = getAiriSpriteUrl(save.airiMemory?.preferredOutfit ?? 'tactical_operator', mood);
@@ -104,10 +110,9 @@ function Practice({ save, plan, update, close, finish }: Pick<Props, 'save' | 'u
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
       <span>{index + 1} / {cards.length} · {passed} correct {cut > 0 && ' · Need ' + cut}</span>
-      <span className="text-amber-200">+{xp} XP · LV {status.level}</span>
     </div>
     {summary ? <div className="my-5 space-y-4">
-      <div className="eyebrow">{accountLevel(startXp) < status.level ? 'Level up · ' + status.level : 'Session recorded'}</div>
+      <div className="eyebrow">Session recorded</div>
       <h3 className="text-2xl font-semibold">{earned ? 'Your crest is ready' : plan.trial ? 'Trial complete' : 'Training complete'}</h3>
       <div className="flex items-center gap-3">
         <img alt="" src={sprite} className="w-20 h-20 object-contain" />
@@ -140,7 +145,7 @@ function Practice({ save, plan, update, close, finish }: Pick<Props, 'save' | 'u
         </div>}
       {feedback ? <div aria-live="polite">
         <div className="flex gap-3 mt-5 items-center"><img className="size-16 object-contain" alt="AI.RI" src={sprite} />
-          <div><b className="eyebrow">AI.RI · {feedback.learned} · +{feedback.xp} XP</b>
+          <div><b className="eyebrow">AI.RI · {feedback.learned}</b>
             <div className="mt-1">{feedback.correct ? '「' + card.k.char + '」 · ' : 'One answer is '}{feedback.reveal}</div>
             {card.sentence && <div className="text-xs text-slate-300">{card.sentence.fullHiragana}</div>}
             <p className="mt-2 text-[13px] text-slate-300">{feedback.reflection}</p>
@@ -180,7 +185,7 @@ export function PromotionStudio({ save, telemetry, stage, update, celebrate, kiw
     if (promoted === current) return;
     setRun(undefined);
     setJournal(false);
-    update(promoted);
+    update(prev => prev === current ? promoted : awardPromotion(prev, moment));
     celebrate(moment);
   };
   function start() {
@@ -190,7 +195,7 @@ export function PromotionStudio({ save, telemetry, stage, update, celebrate, kiw
   }
   const label = ready ? trial ? 'Begin trial' : 'Claim rank' :
     plan.kiwami ? 'Enter Kiwami' : !plan.tasks.length ? 'Review pending' : !target ? 'Continue mastery' : 'Train with AI.RI';
-  const customize = (patch: Partial<Career>) => update({ ...save, career: { ...c, ...patch } });
+  const customize = (patch: Partial<Career>) => update(prev => ({ ...prev, career: { ...(prev.career ?? c), ...patch } }));
   const badges: [number, number, string][] = [
     [counts.joyo, JOYO_COUNT, 'Jōyō archivist'], [counts.frontier, FRONTIER_COUNT, 'Frontier explorer'],
     [counts.recovered, 25, 'Second wind'], [save.survivalClears ?? 0, 1, 'Crucible survivor'],
@@ -209,11 +214,9 @@ export function PromotionStudio({ save, telemetry, stage, update, celebrate, kiw
       </button>
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
-          <b className="eyebrow">Level {level}</b>
-          <span className="font-mono text-[10px] text-slate-300">{save.totalXp % LEVEL_XP} / {LEVEL_XP} XP</span>
+          <b className="eyebrow">Heritage crest</b>
         </div>
         {equippedBadge && <p className="text-xs text-amber-200 my-1"><Crown className="inline" size={12} /> {equippedBadge}</p>}
-        <Meter value={100 * (save.totalXp % LEVEL_XP) / LEVEL_XP} />
         <button className="text-xs flex items-center gap-1 mt-1" style={{ color: tint }} onClick={() => setJournal(true)}>
           <Sparkles size={12} /> {frame === legacy ? legacy.title : equipped ? equipped + ' · ' + signature!.count : 'Choose an Aura'} <ChevronRight size={12} />
         </button>
@@ -242,7 +245,7 @@ export function PromotionStudio({ save, telemetry, stage, update, celebrate, kiw
     {journal && <Sheet title="Rank journal" close={() => setJournal(false)}>
       <div className="flex items-center gap-4 mb-5">
         <MasteryRankCrest profile={ranks[c.rank - 1]} size="lg" animated />
-        <div><div className="eyebrow">Level {level} · Rank {c.rank} / 12</div>
+        <div><div className="eyebrow">Rank {c.rank} / 12</div>
           <h3 className="text-2xl font-semibold">{ranks[c.rank - 1].title}</h3>
           <div className="text-sm text-slate-300">{counts.foundations} paired · {counts.verified} verified · {counts.recovered} recovered</div>
         </div>
@@ -265,7 +268,7 @@ export function PromotionStudio({ save, telemetry, stage, update, celebrate, kiw
         <summary>How verification works</summary>
         <p>Complete a training session with a positive score for Rank II. Find both a meaning and a reading for the same kanji on your first try without help. After at least 18 hours away from that kanji, retrieve either one again. Each kanji counts once.</p>
         <p>Hints are for practice. An assisted attempt restarts the interval. For later goals, return 7 or 30 days after verification with at least 18 hours since your last attempt.</p>
-        <p>Produce an exact Forge answer, pass a Type-Bar trial or write flawlessly in a blind exam. For context, solve a Mode 2 or reverse card without aids on the first try. Kiwami seals come from Mode 3. XP increases your level every {LEVEL_XP} points.</p>
+        <p>Use the Forge for active recall. Train writing in blind exams and earn Kiwami seals in Mode 3.</p>
       </details>
       <details>
         <summary>All ranks &amp; crest collection</summary>
@@ -275,7 +278,7 @@ export function PromotionStudio({ save, telemetry, stage, update, celebrate, kiw
           <div className="flex-1"><b>{r.rankNumber} · {r.title}</b>
             <p>{requirements(r.rankNumber).map(g => g.goal + ' ' + g.label.toLowerCase()).join(' · ')}
               {!!trialSize(r.rankNumber) && ' · Trial ' + passMark(r.rankNumber) + '/' + trialSize(r.rankNumber)}</p>
-            <p style={{ color: r.accentHex }}>{r.perkTitle}</p></div>
+            </div>
           {r.rankNumber <= c.rank && <button className="ghost"
             onClick={() => customize({ frame: r.rankNumber, vintage: false })}>{frame === r ? 'Equipped' : 'Equip'}</button>}
         </div>)}

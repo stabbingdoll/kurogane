@@ -2959,6 +2959,7 @@ export function applyWritingDojoOutcome(
     strictness: 'guided' | 'ghost' | 'start_dot' | 'blind';
     xpEarned: number;
     isClean: boolean;
+    skipped?: boolean;
     /** Defaults to 'practice_drill' so non-exam traces NEVER awaken Sumi Aura by accident */
     sessionKind?: 'practice_drill' | 'blind_exam';
     examPromptType?: 'meaning' | 'hiragana';
@@ -2975,6 +2976,19 @@ export function applyWritingDojoOutcome(
 ): PlayerSaveData {
   const now = params.nowMs ?? Date.now();
   const prev = normalizeKanjiProgress(params.char, save.progress[params.char]);
+  if (params.skipped) {
+    // A displayed card is exposure only. No stroke attempt, FSRS rating or Sumi credit.
+    const uri = kanjiUri(params.char);
+    return attachLedgerDrafts({ ...save }, {
+      sessionId: `fude_${Math.floor(now / 1_800_000)}`,
+      attemptIndexInSession: 1,
+      attemptNumberOnItem: (prev.writingSeenCount ?? 0) + 1,
+      ts: now, arena: 'mode4_fude', contentRevision: 1, modality: 'handwriting_svg',
+      tier: 'E0_EXPOSURE', outcome: 'exposed', wrongAttempts: 0, aidsUsed: ['skipped'],
+      primaryUri: uri, facets: [{ facet: 'orthography', uri }],
+      activeMs: 0, elapsedMs: 0, timingProvenance: 'focus_interrupted',
+    });
+  }
   const cleanAccuracy = Math.max(0, Math.min(100, Math.round(params.avgAccuracy)));
   const safeMistakes = Math.max(0, Math.round(params.mistakes));
   const sessionKind = params.sessionKind ?? 'practice_drill';

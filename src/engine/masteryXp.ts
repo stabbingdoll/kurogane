@@ -131,7 +131,7 @@ export function computeMode1MasteryXp(input: Mode1XpInput): MasteryXpBreakdown {
       spacedBonusXp: 0,
       streakBonusXp: 0,
       repeatDecayApplied: false,
-      notes: ['Moved on — 0 XP'],
+      notes: ['Moved on'],
     };
   }
 
@@ -174,12 +174,12 @@ export function computeMode1MasteryXp(input: Mode1XpInput): MasteryXpBreakdown {
   if (englishCrutchMaxed) {
     repeatDecayApplied = true;
     baseRec = Math.max(5, Math.round(baseRec * 0.35));
-    notes.push('English maxed (0 かな) — switch to Hiragana for full XP & Tsukiyomi Aura');
+    notes.push('Meanings covered. Try Hiragana for reading practice and Tsukiyomi Aura.');
   } else if (sameDayRepeats >= 1 && newlyMasteredMeanings.length === 0) {
     repeatDecayApplied = true;
     const decayFactor = sameDayRepeats === 1 ? 0.55 : sameDayRepeats === 2 ? 0.32 : 0.2;
     baseRec = Math.max(5, Math.round(baseRec * decayFactor));
-    notes.push('Repeat decay (try new kanji or Golden Forge for full XP)');
+    notes.push('Recent repeat. Try new kanji or Golden Forge.');
   } else if (prev && prev.correctCount >= 4 && newlyMasteredMeanings.length === 0) {
     const elapsedHours = (now - prev.lastSeenAt) / 3_600_000;
     if (elapsedHours < 4) {
@@ -308,7 +308,7 @@ export function computeRebalancedMode2Xp(params: {
       challengeBonusApplied: false,
       repeatDecayApplied: false,
       effectiveMultiplier: 0,
-      notes: [params.lost ? 'Round lost — 0 XP' : 'Skipped — 0 XP'],
+      notes: [params.lost ? 'Round lost' : 'Skipped'],
     };
   }
 

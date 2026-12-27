@@ -327,7 +327,7 @@ export function Profile2BlackShader4Hub({
                       isLight ? 'text-slate-500' : 'text-[#8994a9]'
                     }`}
                   >
-                    Visual Memory + Timed Sprint · Bonus XP
+                    Visual Memory + Timed Sprint
                   </span>
                 </div>
 

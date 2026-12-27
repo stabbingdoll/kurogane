@@ -306,7 +306,7 @@ export const ViterbiAuraLabPanel: React.FC<ViterbiAuraLabPanelProps> = ({
                     }`}
                   >
                     {kp.char}{' '}
-                    <span className="font-mono text-[9.5px] opacity-75">{kp.kanjiXp}xp</span>
+                    <span className="font-mono text-[9.5px] opacity-75">{kp.seenCount ?? 0} seen</span>
                   </button>
                 ))}
               </div>

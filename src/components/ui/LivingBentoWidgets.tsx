@@ -464,7 +464,7 @@ export function RetentionSemicircleGauge({
 
   const computedStatus =
     statusLabel ??
-    (clamped >= 85 ? 'Strong' : clamped >= 65 ? 'Steady' : clamped > 0 ? 'Building' : 'Ready');
+    (clamped >= 85 ? 'Strong' : clamped >= 65 ? 'Steady' : clamped > 0 ? 'Building' : 'No score');
   const shownFootnote = currentMode?.footnote ?? footnote;
 
   const selectMode = (id: string) => {

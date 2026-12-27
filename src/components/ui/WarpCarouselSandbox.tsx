@@ -179,7 +179,7 @@ export const WarpCarouselSandbox: React.FC<WarpCarouselSandboxProps> = ({
         title: `Mastery Rank ${rankNum}/12\n${snap.rankProfile.title}`,
         value: String(progressPct),
         unit: '%',
-        footer: `${save.totalXp.toLocaleString()} XP · +${snap.rankProfile.xpBonusPct}% Resonance`,
+        footer: 'Heritage crest · ' + snap.rankProfile.japaneseTitle,
         detail: 'slider',
         labels: [
           `R${rankNum}`,

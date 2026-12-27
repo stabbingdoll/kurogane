@@ -41,7 +41,6 @@ import {
   readPlayerSave,
   decodeLocalSave,
   removeSavedAiriNote,
-  savePlayerSave,
   setAiriPreferredOutfit,
   toggleSavedAiriNote,
 } from './engine/storage';
@@ -52,6 +51,7 @@ import {
   inspectProfileArchiveJson,
   recoverInterruptedImport,
 } from './engine/profileArchive';
+import { LiveSaveWriter, resumeInterruptedSave } from './engine/liveSave';
 import { commitSaveMutation } from './engine/profileMerge';
 import type {
   ActiveLaunchTarget,
@@ -219,12 +219,12 @@ type ActiveScreen =
 export default function App() {
   const [initial] = useState(() => readPlayerSave());
   const [vault] = useState(() => getDefaultLifelongVault({ encodeMirror: encodeLocalSave }));
-  const [save, setSave] = useState<PlayerSaveData>(initial.save);
+  const [save, publishSave] = useState<PlayerSaveData>(initial.save);
+  const [ready, setReady] = useState(false);
   const [protectedSave, setProtectedSave] = useState(initial.protectedSave);
   const [protectedReason, setProtectedReason] = useState<ProfileProtectionReason>(initial.protectedReason);
   const [commitReceipt, setCommitReceipt] = useState<CommitReceipt | null>(null);
   const [vaultOpen, setVaultOpen] = useState(false);
-  const applyingRemoteRef = useRef(false);
   const persistentRequestedRef = useRef(false);
   const [selectedStage, setSelectedStage] = useState<StageNumber>(save.lastPlayedStage);
   const [uiSkin, setUiSkin] = useState<UiSkinId>(() => loadSavedUiSkin());
@@ -244,6 +244,32 @@ export default function App() {
   } | null>(null);
   const sessionStart = useRef(save.totalXp);
   const [storageFull, setStorageFull] = useState(false);
+  const [writer] = useState(() => new LiveSaveWriter(
+    vault, initial.save, publishSave,
+    ({ save: committed, events, receipt }) => {
+      setCommitReceipt(receipt);
+      setStorageFull(receipt.level === 'PROTECTED_VOLATILE_HALT');
+      if (receipt.level === 'PROTECTED_VOLATILE_HALT') setProtectedReason('storage_halt');
+      if (events.length && !persistentRequestedRef.current) {
+        persistentRequestedRef.current = true;
+        void vault.requestPersistentStorage();
+      }
+      if (events.length && receipt.level === 'DURABLE_LOCAL_TRANSACTIONAL') {
+        // An optional backup failure must never overwrite the committed mirror.
+        void buildFullProfileArchive({ vault, save: committed }).then(archive =>
+          vault.writeNextShadowSlot({
+            payloadJson: JSON.stringify(archive),
+            profileId: archive.manifest.profileId,
+            saveRevision: archive.playerSave.profileMeta?.saveRevision ?? receipt.saveRevision,
+            rolloverHour: archive.playerSave.profileMeta?.rolloverHour ?? 4,
+            preferences: archive.preferences,
+          })
+        ).catch(() => setStorageFull(true));
+      }
+    },
+    () => setStorageFull(true),
+  ));
+  const setSave = writer.dispatch;
 
   // Global subtle mechanical-glass click SFX for every button/tab that doesn't fire its own custom sound
   useEffect(() => {
@@ -277,17 +303,18 @@ export default function App() {
       try {
         const rec = await recoverInterruptedImport({ vault });
         if (active && rec.recovered && rec.restoredSave) {
-          applyingRemoteRef.current = true;
-          setSave(rec.restoredSave);
+          writer.hydrate(rec.restoredSave);
           setProtectedSave(false);
           setProtectedReason(null);
           return;
         }
-        await vault.drainLocalWalToIdb();
+        // An unavailable IDB must not block loading the lossless local mirror.
+        await vault.drainLocalWalToIdb().catch(() => undefined);
         const auth = await vault.readAuthoritativeProfile();
         if (!active) return;
 
         if (initial.protectedSave) {
+          writer.hydrate(initial.save, true);
           if (initial.rawBytes && initial.protectedReason === 'corrupt') {
             vault.quarantineCorruptRaw(initial.rawBytes);
           }
@@ -309,15 +336,35 @@ export default function App() {
           }
         }
 
+        if (!active) return;
         const localRev = initial.save.profileMeta?.saveRevision ?? 0;
-        if (auth && auth.saveRevision > localRev) {
-          applyingRemoteRef.current = true;
-          setSave(auth.save);
-        } else if (!auth) {
-          await commitSaveMutation(vault, () => initial.save, initial.save);
+        let current = auth?.save;
+        if (!auth || localRev > auth.saveRevision) {
+          // WAL recovery may have restored raw events after a newer mirror.
+          const result = await commitSaveMutation(vault, latest =>
+            (latest.profileMeta?.saveRevision ?? 0) < localRev ? initial.save : latest, initial.save);
+          current = result.save;
+          if (active) setCommitReceipt(result.receipt);
+        }
+        if (!active) return;
+        writer.hydrate(current ?? initial.save);
+        let pending: string | null;
+        try { pending = sessionStorage.getItem('kurogane_pending_save_v1'); }
+        catch { return; }
+        if (pending) {
+          const restored = await resumeInterruptedSave(vault, current ?? initial.save, pending);
+          if (active) {
+            writer.hydrate(restored);
+            sessionStorage.removeItem('kurogane_pending_save_v1');
+          }
         }
       } catch {
-        // Fallback to localStorage mirror already in state
+        if (active) {
+          if (initial.protectedSave) writer.hydrate(initial.save, true);
+          setStorageFull(true);
+        }
+      } finally {
+        if (active) setReady(true);
       }
     };
     void bootstrap();
@@ -326,8 +373,7 @@ export default function App() {
       try {
         const auth = await vault.readAuthoritativeProfile();
         if (active && auth && auth.saveRevision >= msg.saveRevision) {
-          applyingRemoteRef.current = true;
-          setSave(auth.save);
+          writer.receive(auth.save);
         }
       } catch {
         // Ignore transient sibling read error
@@ -338,63 +384,29 @@ export default function App() {
       active = false;
       unsub();
     };
-  }, [vault, initial]);
+  }, [vault, initial, writer]);
 
-  // Persist transactionally into Authoritative IDB + WAL / Protected Halt on every save update
   useEffect(() => {
-    if (applyingRemoteRef.current) {
-      applyingRemoteRef.current = false;
-      return;
-    }
-    if (protectedSave || save === initial.save) return;
-
-    let cancelled = false;
-    void commitSaveMutation(vault, () => save, save)
-      .then(async ({ save: committedSave, events, receipt }) => {
-        if (cancelled) return;
-        setCommitReceipt(receipt);
-        setStorageFull(receipt.level === 'PROTECTED_VOLATILE_HALT');
-        if (receipt.level === 'PROTECTED_VOLATILE_HALT') {
-          setProtectedReason('storage_halt');
-        }
-        if (events.length > 0 && !persistentRequestedRef.current) {
-          persistentRequestedRef.current = true;
-          void vault.requestPersistentStorage();
-        }
-        if (receipt.level === 'DURABLE_LOCAL_TRANSACTIONAL' && events.length > 0) {
-          const archive = await buildFullProfileArchive({ vault, save: committedSave });
-          const payloadJson = JSON.stringify(archive);
-          await vault.writeNextShadowSlot({
-            payloadJson,
-            profileId: archive.manifest.profileId,
-            saveRevision: receipt.saveRevision,
-            rolloverHour: committedSave.profileMeta?.rolloverHour ?? 4,
-            preferences: archive.preferences,
-          });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          const ok = savePlayerSave(save);
-          setStorageFull(!ok);
-        }
-      });
-
-    return () => {
-      cancelled = true;
+    const checkpoint = () => {
+      if (!writer.busy) return true;
+      try {
+        const pending = writer.checkpoint();
+        if (pending) sessionStorage.setItem('kurogane_pending_save_v1', pending);
+        return !!pending;
+      } catch { return false; }
     };
-  }, [save, protectedSave, initial, vault]);
-
-  // Arm browser beforeunload prompt whenever storage is halted in RAM
-  useEffect(() => {
-    if (commitReceipt?.level !== 'PROTECTED_VOLATILE_HALT') return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (commitReceipt?.level !== 'PROTECTED_VOLATILE_HALT' && checkpoint()) return;
       e.preventDefault();
       e.returnValue = '';
     };
+    window.addEventListener('pagehide', checkpoint);
     window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [commitReceipt?.level]);
+    return () => {
+      window.removeEventListener('pagehide', checkpoint);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [writer, commitReceipt?.level]);
 
   useEffect(() => {
     saveUiSkin(uiSkin);
@@ -615,6 +627,7 @@ export default function App() {
       strictness: 'guided' | 'ghost' | 'start_dot' | 'blind';
       xpEarned: number;
       isClean: boolean;
+      skipped?: boolean;
       sessionKind?: 'practice_drill' | 'blind_exam';
       examPromptType?: 'meaning' | 'hiragana';
       examPassed?: boolean;
@@ -958,20 +971,22 @@ export default function App() {
       if (parsed && parsed.format === 'kurogane.lifelong.profile.v1') {
         void inspectProfileArchiveJson(jsonText).then(async (res) => {
           if (!res.ok) return;
+          await writer.flush();
           await applyStagedProfileArchive({
             vault,
             targetArchive: res.archive,
             currentSave: save,
             replaceEvents: true,
           });
-          applyingRemoteRef.current = true;
-          setSave(res.archive.playerSave);
+          writer.hydrate(res.archive.playerSave);
           setProtectedSave(false);
           setProtectedReason(null);
         });
         return true;
       }
-      setSave(decodeLocalSave(jsonText, true));
+      const incoming = decodeLocalSave(jsonText, true);
+      if (protectedSave) writer.hydrate(save);
+      setSave(incoming);
       setProtectedSave(false);
       setProtectedReason(null);
       return true;
@@ -982,6 +997,7 @@ export default function App() {
 
   const handleResetProgress = () => {
     const empty = createEmptySaveData();
+    if (protectedSave) writer.hydrate(save);
     setSave(empty);
     setProtectedSave(false);
     setProtectedReason(null);
@@ -1021,6 +1037,8 @@ export default function App() {
       moment,
     })} />;
 
+  if (!ready) return <div role="status">Opening your Kurogane profile…</div>;
+
   return (
     <div
       data-skin={uiSkin}
@@ -1043,6 +1061,8 @@ export default function App() {
               ? 'The saved profile could not be loaded cleanly. Autosave is paused to protect original bytes.'
               : commitReceipt?.level === 'PROTECTED_VOLATILE_HALT'
                 ? `Storage unavailable — ${commitReceipt.unarchivedEventCount} raw events are preserved safely in memory. Export your portable profile before closing this tab.`
+                : storageFull
+                  ? 'Profile or backup write interrupted. Keep this tab open and export a copy.'
                 : `Degraded storage mode (IndexedDB offline) — ${commitReceipt?.unarchivedEventCount ?? 0} raw events preserved in Local WAL.`}
           <button className="ml-3 font-semibold underline" onClick={handleExportSave}>
             Export Full Profile
@@ -1060,8 +1080,7 @@ export default function App() {
         receipt={commitReceipt}
         protectedReason={protectedReason}
         onApplySave={(next) => {
-          applyingRemoteRef.current = true;
-          setSave(next);
+          writer.hydrate(next);
           setProtectedSave(false);
           setProtectedReason(null);
           setStorageFull(false);

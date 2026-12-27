@@ -179,7 +179,7 @@ export function GoldenTypingBar({
               <span>Golden Active Recall Forge</span>
               <span className="text-[#8e7d55]">·</span>
               <span className="font-mono text-[#fef3c7] tabular-nums whitespace-nowrap">
-                +{totalForgeXp} XP
+                {acceptedEntries.length} recalled
               </span>
             </div>
             <p className="text-xs text-[#d9cfba] leading-relaxed max-w-2xl">
@@ -188,7 +188,7 @@ export function GoldenTypingBar({
               <span className="text-white font-medium">
                 2 Japanese words containing 「{kanji.char}」
               </span>{' '}
-              in romaji, hiragana, or native kanji to earn bonus Mastery XP and evolve{' '}
+              in romaji, hiragana, or native kanji to evolve{' '}
               <span className="text-[#f5d076] font-medium">Scribe&apos;s Gilt「筆」</span>.
             </p>
           </div>
@@ -225,7 +225,6 @@ export function GoldenTypingBar({
           </div>
         </div>
 
-        {/* Non-overlapping Golden +XP Reward Toast positioned cleanly below counters */}
         {floatingPop && (
           <div className="flex justify-end">
             <div
@@ -236,9 +235,6 @@ export function GoldenTypingBar({
             >
               <Sparkles className="w-4 h-4 shrink-0" />
               <div className="leading-tight flex items-center gap-2">
-                <span className="font-mono text-sm font-bold tabular-nums whitespace-nowrap">
-                  +{floatingPop.xp} XP
-                </span>
                 <span className="text-[10px] font-semibold tracking-wide uppercase opacity-85">
                   {floatingPop.headline} · {floatingPop.sublabel}
                 </span>
@@ -348,9 +344,6 @@ export function GoldenTypingBar({
                   </div>
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="font-mono text-xs font-bold text-[#f5d076] tabular-nums">
-                    +{entry.xpAwarded} XP
-                  </div>
                   <div className="text-[10px] text-[#c7b589]">{scriptTierLabel(entry.scriptTier)}</div>
                 </div>
               </div>

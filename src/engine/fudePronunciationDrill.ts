@@ -293,8 +293,8 @@ export function evaluateFudePronunciationInput(params: {
       : `${matched.kana} (${matched.romaji})`;
 
   const feedback = isFirstForTarget
-    ? `${wordPart} · ${kindLabel} linked${xpAwarded > 0 ? ` (+${xpAwarded} XP)` : ''}`
-    : `${wordPart} · Practice rep ×${nextCount}${xpAwarded > 0 ? ` (+${xpAwarded} XP)` : ' · locked in'}`;
+    ? `${wordPart} · ${kindLabel} linked`
+    : `${wordPart} · Practice rep ×${nextCount} · locked in`;
 
   return {
     accepted: true,
