@@ -20,7 +20,16 @@ import type {
   RescueGenre,
   RescueItemHistoryV1,
 } from '../types/kanji';
-import { cleanReading, katakanaToHiragana } from '../utils/japanese';
+import type {
+  ConstituentKanjiReading,
+  RescueBlitzFormat,
+  RescuePracticeConfig,
+  RescueSentenceRecipe,
+  SavedRescueSentenceV1,
+} from '../types/rescueWorkshop';
+import { cleanReading, containsKanji, katakanaToHiragana, romajiToHiragana } from '../utils/japanese';
+import { buildDistractorReadingsForSentence } from './rescueWorkshopEngine';
+import { findTargetVocabSpanInSentence } from './rescueCollectionEngine';
 import { fsrsRetrievability } from './fsrs45';
 import { computeSpecializedMasteryXp } from './masteryXp';
 import { MODE2_PSYCHOMETRIC_CONFIG } from './mode2Psychometrics';
@@ -991,6 +1000,35 @@ export function normalizeRescueHistoryMap(
       seenSentenceIds: Array.isArray(e.seenSentenceIds)
         ? e.seenSentenceIds.filter((s): s is string => typeof s === 'string').slice(-12)
         : [],
+      ...(Array.isArray(e.independentlyRecalledSentenceIds)
+        ? {
+            independentlyRecalledSentenceIds: Array.from(
+              new Set(
+                e.independentlyRecalledSentenceIds.filter(
+                  (s): s is string => typeof s === 'string' && Boolean(s)
+                )
+              )
+            ).slice(-80),
+          }
+        : {}),
+      ...(Array.isArray(e.transferWordsPassed)
+        ? {
+            transferWordsPassed: Array.from(
+              new Set(
+                e.transferWordsPassed.filter((s): s is string => typeof s === 'string' && Boolean(s))
+              )
+            ).slice(-40),
+          }
+        : {}),
+      ...(typeof e.readingChallengesPassed === 'number' && Number.isFinite(e.readingChallengesPassed)
+        ? { readingChallengesPassed: Math.max(0, Math.floor(e.readingChallengesPassed)) }
+        : {}),
+      ...(typeof e.readingChallengesFailed === 'number' && Number.isFinite(e.readingChallengesFailed)
+        ? { readingChallengesFailed: Math.max(0, Math.floor(e.readingChallengesFailed)) }
+        : {}),
+      ...(typeof e.recoveredRescues === 'number' && Number.isFinite(e.recoveredRescues)
+        ? { recoveredRescues: Math.max(0, Math.floor(e.recoveredRescues)) }
+        : {}),
       confusionCounts,
       independentRescues:
         typeof e.independentRescues === 'number' && Number.isFinite(e.independentRescues)
@@ -1020,11 +1058,15 @@ export function updateRescueItemHistory(
     char: string;
     redeemed: boolean;
     independent: boolean;
+    clean?: boolean;
     genre?: RescueGenre;
     clueType?: RescueClueType;
     meaningKey?: string;
     sentenceIdsSeen?: string[];
     confusedChars?: string[];
+    blitzFormat?: RescueBlitzFormat;
+    sentenceId?: string;
+    vocabSurface?: string;
     nowMs: number;
   }
 ): RescueItemHistoryV1 {
@@ -1048,14 +1090,22 @@ export function updateRescueItemHistory(
   const genresPassed = { ...base.genresPassed };
   const cluesPassed = { ...base.cluesPassed };
   const rescuedMeaningSet = new Set(base.rescuedMeaningKeys);
+  const recalledSentenceSet = new Set(base.independentlyRecalledSentenceIds ?? []);
+  const transferWordSet = new Set(base.transferWordsPassed ?? []);
+  let readingChallengesPassed = base.readingChallengesPassed ?? 0;
+  let readingChallengesFailed = base.readingChallengesFailed ?? 0;
+  let recoveredRescues = base.recoveredRescues ?? 0;
 
   let independentRescues = base.independentRescues;
   let assistedRescues = base.assistedRescues;
   let lapsesAfterRescue = base.lapsesAfterRescue;
   let lastRescuedAt = base.lastRescuedAt;
 
+  // Backward-compatible default: when caller omits `clean`, treat `independent` as clean.
+  const isCleanPass = params.clean !== undefined ? params.clean : params.independent;
+
   if (params.redeemed) {
-    if (params.independent) {
+    if (params.independent && isCleanPass) {
       independentRescues += 1;
       if (params.genre) {
         genresPassed[params.genre] = (genresPassed[params.genre] ?? 0) + 1;
@@ -1066,12 +1116,34 @@ export function updateRescueItemHistory(
       if (params.meaningKey) {
         rescuedMeaningSet.add(normalizeMeaningKey(params.meaningKey));
       }
+      if (
+        params.sentenceId &&
+        (params.blitzFormat === 'format1_cloze' ||
+          params.blitzFormat === 'format2_transfer' ||
+          !params.blitzFormat)
+      ) {
+        recalledSentenceSet.add(params.sentenceId);
+      }
+      if (params.blitzFormat === 'format2_transfer' && params.vocabSurface) {
+        transferWordSet.add(params.vocabSurface);
+      }
+      if (params.blitzFormat === 'reading_challenge') {
+        readingChallengesPassed += 1;
+      }
+    } else if (params.independent && !isCleanPass) {
+      // Wrong-then-right recovered pass: record separately, NEVER inflate independent mastery/unlocks!
+      recoveredRescues += 1;
     } else {
       assistedRescues += 1;
     }
     lastRescuedAt = params.nowMs;
-  } else if (base.independentRescues > 0 || base.assistedRescues > 0) {
-    lapsesAfterRescue += 1;
+  } else {
+    if (base.independentRescues > 0 || base.assistedRescues > 0) {
+      lapsesAfterRescue += 1;
+    }
+    if (params.blitzFormat === 'reading_challenge') {
+      readingChallengesFailed += 1;
+    }
   }
 
   return {
@@ -1080,6 +1152,15 @@ export function updateRescueItemHistory(
     genresPassed,
     cluesPassed,
     seenSentenceIds,
+    ...(recalledSentenceSet.size > 0
+      ? { independentlyRecalledSentenceIds: Array.from(recalledSentenceSet).slice(-80) }
+      : {}),
+    ...(transferWordSet.size > 0
+      ? { transferWordsPassed: Array.from(transferWordSet).slice(-40) }
+      : {}),
+    ...(readingChallengesPassed > 0 ? { readingChallengesPassed } : {}),
+    ...(readingChallengesFailed > 0 ? { readingChallengesFailed } : {}),
+    ...(recoveredRescues > 0 ? { recoveredRescues } : {}),
     confusionCounts,
     independentRescues,
     assistedRescues,
@@ -1087,4 +1168,596 @@ export function updateRescueItemHistory(
     lastRescuedAt,
     ...(params.genre ? { lastSentenceGenre: params.genre } : base.lastSentenceGenre ? { lastSentenceGenre: base.lastSentenceGenre } : {}),
   };
+}
+
+// =============================================================================
+// RESCUE WORKSHOP BLITZ ROUND BUILDER (FORMAT 1 / FORMAT 2 / READING CHALLENGE)
+// =============================================================================
+
+export interface WorkshopBlitzTile {
+  id: string;
+  label: string;
+  isCorrect: boolean;
+  /** Non-empty only for kanji cloze/transfer tiles */
+  kanjiChar?: string;
+  sublabel?: string;
+  trapReason?: string;
+}
+
+export interface WorkshopBlitzRound {
+  id: string;
+  format: RescueBlitzFormat;
+  sentence: SavedRescueSentenceV1;
+  lockedRecipe: RescueSentenceRecipe;
+  /** Target kanji blanked in Format 1/2, or null for kana-only items */
+  targetKanji: string | null;
+  isKanaOnly: boolean;
+  vocabSurface: string;
+  correctAnswer: string;
+  /** Sentence split into prefix + blank/highlight + suffix for crisp uniform rendering */
+  promptPrefix: string;
+  promptTarget: string;
+  promptSuffix: string;
+  tiles: WorkshopBlitzTile[];
+  constituentReadings: ConstituentKanjiReading[];
+}
+
+function deterministicShuffle<T>(arr: T[], seed: number): T[] {
+  const out = [...arr];
+  let s = seed | 0;
+  for (let i = out.length - 1; i > 0; i--) {
+    s = (s * 1664525 + 1013904223) | 0;
+    const j = Math.abs(s) % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+const KANA_DISTRACTOR_POOL: readonly string[] = [
+  'ちょっと', 'やっぱり', 'さっそく', 'ちゃんと', 'なかなか', 'とりあえず',
+  'ゆっくり', 'はっきり', 'ちょうど', 'ぴったり', 'すっきり', 'うっかり',
+  'わざわざ', 'せっかく', 'いきなり', 'ようやく', 'もちろん', 'たぶん',
+];
+
+/**
+ * Builds a single uniform Blitz round strictly from a saved personal sentence and locked recipe.
+ * - `format1_cloze`: Uniform timed cloze (target kanji blanked inside sentence, 10 or 12 tiles).
+ * - `format2_transfer`: Contextual transfer cloze using a DIFFERENT word containing targetKanji.
+ * - `reading_challenge`: Contextual furigana selection (vocabSurface shown, reading blanked).
+ */
+export function buildWorkshopBlitzRound(params: {
+  format: RescueBlitzFormat;
+  sentence: SavedRescueSentenceV1;
+  lockedRecipe: RescueSentenceRecipe;
+  gridSize?: 10 | 12;
+  allKanjiPool?: KanjiEntry[];
+  seed?: number;
+}): WorkshopBlitzRound {
+  const { format, sentence, lockedRecipe } = params;
+  const gridSize = params.gridSize === 12 ? 12 : 10;
+  const seed = params.seed ?? 42;
+  const jp = sentence.sentenceJp;
+  const vocab = sentence.vocabSurface;
+
+  if (format === 'reading_challenge') {
+    const span = findTargetVocabSpanInSentence(
+      jp,
+      vocab,
+      sentence.targetKanji,
+      sentence.isKanaOnly
+    );
+    const promptPrefix = span ? jp.slice(0, span.start) : '';
+    const promptTarget = span ? span.matchedText : vocab;
+    const promptSuffix = span ? jp.slice(span.end) : '';
+    const correctReading = katakanaToHiragana(sentence.vocabReading);
+    const distractors = buildDistractorReadingsForSentence({
+      vocabSurface: vocab,
+      vocabReading: correctReading,
+      existing: sentence.distractorReadings,
+    });
+    const rawTiles: WorkshopBlitzTile[] = [
+      { id: `rc-ok-${correctReading}`, label: correctReading, isCorrect: true },
+      ...distractors.slice(0, 7).map((d, i) => ({
+        id: `rc-d-${i}-${d}`,
+        label: d,
+        isCorrect: false,
+      })),
+    ];
+    return {
+      id: `wb-${format}-${sentence.id}`,
+      format,
+      sentence,
+      lockedRecipe: { ...lockedRecipe },
+      targetKanji: sentence.targetKanji,
+      isKanaOnly: sentence.isKanaOnly,
+      vocabSurface: vocab,
+      correctAnswer: correctReading,
+      promptPrefix,
+      promptTarget,
+      promptSuffix,
+      tiles: deterministicShuffle(rawTiles, seed + sentence.id.length),
+      constituentReadings: sentence.constituentReadings,
+    };
+  }
+
+  // Format 1 Cloze & Format 2 Transfer Cloze (blank out exact targetKanji or kana-only vocab)
+  if (sentence.isKanaOnly || (!lockedRecipe.targetKanji && !sentence.targetKanji) || !containsKanji(vocab)) {
+    const span = findTargetVocabSpanInSentence(jp, vocab, null, true);
+    const promptPrefix = span ? jp.slice(0, span.start) : '';
+    const promptTarget = span ? span.matchedText : vocab;
+    const promptSuffix = span ? jp.slice(span.end) : '';
+    const distractors = KANA_DISTRACTOR_POOL.filter((w) => w !== vocab).slice(0, gridSize - 1);
+    const rawTiles: WorkshopBlitzTile[] = [
+      { id: `kana-ok-${vocab}`, label: vocab, isCorrect: true },
+      ...distractors.map((w, i) => ({ id: `kana-d-${i}-${w}`, label: w, isCorrect: false })),
+    ];
+    return {
+      id: `wb-${format}-${sentence.id}`,
+      format,
+      sentence,
+      lockedRecipe: { ...lockedRecipe },
+      targetKanji: null,
+      isKanaOnly: true,
+      vocabSurface: vocab,
+      correctAnswer: vocab,
+      promptPrefix,
+      promptTarget,
+      promptSuffix,
+      tiles: deterministicShuffle(rawTiles, seed + vocab.length),
+      constituentReadings: [],
+    };
+  }
+
+  // CRITICAL INTEGRITY: Format 2 MUST assess lockedRecipe.targetKanji INSIDE vocabSurface (never 駅 when testing 待!)
+  const targetChar =
+    format === 'format2_transfer'
+      ? lockedRecipe.targetKanji ?? sentence.targetKanji!
+      : sentence.targetKanji ?? lockedRecipe.targetKanji!;
+  if (!vocab.includes(targetChar)) {
+    throw new Error(
+      `Transfer target integrity violation: vocabulary 「${vocab}」 does not contain target kanji 「${targetChar}」.`
+    );
+  }
+  const targetEntry = KANJI_BY_CHAR[targetChar];
+  // Locate targetChar strictly inside the matched vocab span (supporting inflected forms like 待って!)
+  const span = findTargetVocabSpanInSentence(jp, vocab, targetChar, false);
+  if (!span) {
+    throw new Error(
+      `Playability violation: sentence 「${jp}」 does not contain playable vocabulary 「${vocab}」 for 「${targetChar}」.`
+    );
+  }
+  const charInSpanIdx = span.matchedText.indexOf(targetChar);
+  const blankIdx = span.start + charInSpanIdx;
+
+  const promptPrefix = jp.slice(0, blankIdx);
+  const promptTarget = targetChar;
+  const promptSuffix = jp.slice(blankIdx + targetChar.length);
+
+  let gridTiles: KanjiEntry[] = [];
+  let trapReasons: Record<string, string> = {};
+  if (targetEntry) {
+    const grid = buildConfusionPairRescueGrid({
+      target: targetEntry,
+      gridSize,
+      allKanji: params.allKanjiPool ?? Object.values(KANJI_BY_CHAR),
+      clueType: format === 'format2_transfer' ? 'transfer_cloze' : 'sentence_cloze',
+    });
+    gridTiles = grid.tiles;
+    trapReasons = grid.trapReasonByChar;
+  }
+
+  const tiles: WorkshopBlitzTile[] = gridTiles.map((k) => ({
+    id: `k-${k.char}`,
+    label: k.char,
+    kanjiChar: k.char,
+    isCorrect: k.char === targetChar,
+    ...(trapReasons[k.char] ? { trapReason: trapReasons[k.char] } : {}),
+  }));
+
+  return {
+    id: `wb-${format}-${sentence.id}`,
+    format,
+    sentence,
+    lockedRecipe: { ...lockedRecipe },
+    targetKanji: targetChar,
+    isKanaOnly: false,
+    vocabSurface: vocab,
+    correctAnswer: targetChar,
+    promptPrefix,
+    promptTarget,
+    promptSuffix,
+    tiles,
+    constituentReadings: sentence.constituentReadings,
+  };
+}
+
+export type WorkshopAiriEvent =
+  | 'workshop_open'
+  | 'generated'
+  | 'refined_simpler'
+  | 'refined_harder'
+  | 'saved'
+  | 'feedback_saved'
+  | 'recipe_locked'
+  | 'format1_start'
+  | 'format2_start'
+  | 'reading_start'
+  | 'correct_fast'
+  | 'correct'
+  | 'wrong'
+  | 'timeout';
+
+const WORKSHOP_AIRI_LINES: Record<WorkshopAiriEvent, readonly string[]> = {
+  workshop_open: [
+    '「設計開始。……単語と水準を、正確に決めて。」',
+    '「準備完了。欲しい文を、自分で組もう。」',
+  ],
+  generated: [
+    '「生成完了。……響きと意味、確かめて。」',
+    '「新しい一文、用意した。次はどうする？」',
+  ],
+  refined_simpler: [
+    '「少し軽くした。……条件はそのまま。」',
+    '「文法を整理した。読みやすくなったはず。」',
+  ],
+  refined_harder: [
+    '「密度を上げた。……試してみる？」',
+    '「もう一段、深くした。条件は固定のまま。」',
+  ],
+  saved: [
+    '「記録済み。……保存だけでは、習得扱いじゃないよ。」',
+    '「保管した。本番の想起で、証明して。」',
+  ],
+  feedback_saved: [
+    '「評価、受け取った。次回の調整に参考にする。」',
+    '「記録した。……難易度設定は、君の選択が優先。」',
+  ],
+  recipe_locked: [
+    '「条件固定。……途中で逃げ道はないよ。」',
+    '「レシピ確定。集中して。」',
+  ],
+  format1_start: [
+    '「形式一。……穴埋めに、迷わず答えて。」',
+    '「開始。空欄に入る一字を見抜いて。」',
+  ],
+  format2_start: [
+    '「形式二。……別の語彙でも、同じ漢字を捉えて。」',
+    '「応用転移。文脈が変わっても、見失わないで。」',
+  ],
+  reading_start: [
+    '「読み挑戦。……文脈に合った仮名を選んで。」',
+    '「漢字は出ている。正しい音だけ、引き出して。」',
+  ],
+  correct_fast: [
+    '「速い。……計算通り。」',
+    '「即答。いい反応。」',
+    '「正確、かつ迅速。」',
+  ],
+  correct: [
+    '「正解。次。」',
+    '「よし、通った。」',
+    '「的確。その調子。」',
+  ],
+  wrong: [
+    '「違う。……もう一度。」',
+    '「外したね。形と文脈、見て。」',
+    '「惜しい。落ち着いて。」',
+  ],
+  timeout: [
+    '「時間切れ。……次は迷わず。」',
+    '「遅れた。記録したよ。」',
+  ],
+};
+
+export function getWorkshopAiriLine(event: WorkshopAiriEvent, seed: number = 0): string {
+  const pool = WORKSHOP_AIRI_LINES[event];
+  return pool[Math.abs(seed) % pool.length];
+}
+
+// =============================================================================
+// UNTIMED PRE-BLITZ PRACTICE MODE ENGINE (ZERO LEARNING-ENGINE CREDIT)
+// =============================================================================
+
+export interface PracticeDrillCard {
+  id: string;
+  sentence: SavedRescueSentenceV1;
+  targetKanji: string | null;
+  vocabSurface: string;
+  matchedSpanText: string;
+  promptPrefix: string;
+  /** Visible text inside the blank slot BEFORE answering (empty when blanked) */
+  promptBlankDisplay: string;
+  promptSuffix: string;
+  expectedAnswer: string;
+  acceptedTypedAnswers: string[];
+  tiles: WorkshopBlitzTile[];
+  constituentReadings: ConstituentKanjiReading[];
+  config: RescuePracticeConfig;
+  effectiveBlankScope: RescuePracticeConfig['blankScope'];
+}
+
+/**
+ * Deterministic shuffle + greedy largest-remaining-bucket ordering so the exact
+ * same `vocabSurface` NEVER appears back-to-back when >= 2 distinct words exist.
+ * The same `targetKanji` MAY appear consecutively across different words.
+ */
+export function orderPracticeSentencesNoConsecutiveWord(
+  sentences: SavedRescueSentenceV1[],
+  seed: number = 17
+): SavedRescueSentenceV1[] {
+  if (sentences.length <= 1) return [...sentences];
+  const buckets = new Map<string, SavedRescueSentenceV1[]>();
+  for (const s of deterministicShuffle(sentences, seed)) {
+    const key = s.vocabSurface.trim() || s.id;
+    const list = buckets.get(key);
+    if (list) list.push(s);
+    else buckets.set(key, [s]);
+  }
+  const hasMultipleWords = buckets.size >= 2;
+  const out: SavedRescueSentenceV1[] = [];
+  let prevWord = '';
+  let prevId = '';
+  let s = seed | 0;
+  const nextRand = () => {
+    s = (s * 1664525 + 1013904223) | 0;
+    return Math.abs(s);
+  };
+
+  while (out.length < sentences.length) {
+    const availableKeys = Array.from(buckets.entries())
+      .filter(([, list]) => list.length > 0)
+      .map(([key, list]) => ({ key, list, count: list.length }));
+    if (availableKeys.length === 0) break;
+
+    let pool = hasMultipleWords
+      ? availableKeys.filter((b) => b.key !== prevWord)
+      : availableKeys;
+    if (pool.length === 0) pool = availableKeys;
+
+    // Pick from the largest remaining buckets to maximize anti-repeat feasibility
+    const maxCount = Math.max(...pool.map((b) => b.count));
+    const topBuckets = pool.filter((b) => b.count === maxCount);
+    const chosen = topBuckets[nextRand() % topBuckets.length];
+
+    // Also avoid back-to-back identical sentence id within the bucket when possible
+    let pickIdx = 0;
+    if (chosen.list.length > 1 && chosen.list[0].id === prevId) {
+      pickIdx = 1;
+    }
+    const [item] = chosen.list.splice(pickIdx, 1);
+    out.push(item);
+    prevWord = chosen.key;
+    prevId = item.id;
+  }
+
+  return out;
+}
+
+const FALLBACK_FULL_WORD_DISTRACTORS: readonly string[] = [
+  '時間', '予定', '約束', '確認', '連絡', '準備', '変更', '到着', '出発', '相談',
+  '説明', '注意', '期待', '招待', '待機', '質問', '理解', '方法', '場所', '言葉',
+];
+
+function buildFullWordDistractors(
+  vocab: string,
+  targetKanji: string | null,
+  seed: number
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>([vocab]);
+  const push = (w: string) => {
+    const clean = w.trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  };
+
+  if (targetKanji && KANJI_BY_CHAR[targetKanji]) {
+    const dict = buildRescueDictionaryForKanji(KANJI_BY_CHAR[targetKanji], undefined, 8);
+    for (const d of dict) push(d.word);
+  }
+  for (const w of deterministicShuffle([...FALLBACK_FULL_WORD_DISTRACTORS], seed)) {
+    if (out.length >= 7) break;
+    push(w);
+  }
+  return out.slice(0, 7);
+}
+
+/**
+ * Builds an untimed Practice Mode drill deck honoring script (kanji/kana),
+ * input mode (select/type), blank scope (kanji_only/full_word), and reading highlight toggle.
+ * Never mutates saves or learning engines.
+ */
+export function buildPracticeDrillDeck(params: {
+  sentences: SavedRescueSentenceV1[];
+  config: RescuePracticeConfig;
+  allKanjiPool?: KanjiEntry[];
+  seed?: number;
+}): PracticeDrillCard[] {
+  const { config } = params;
+  const seed = params.seed ?? 31;
+  const ordered = orderPracticeSentencesNoConsecutiveWord(params.sentences, seed);
+  const allKanji = params.allKanjiPool ?? Object.values(KANJI_BY_CHAR);
+
+  return ordered.map((sentence, idx) => {
+    const jp = sentence.sentenceJp;
+    const vocab = sentence.vocabSurface;
+    const targetChar = sentence.isKanaOnly ? null : sentence.targetKanji;
+    const span = findTargetVocabSpanInSentence(jp, vocab, targetChar, sentence.isKanaOnly);
+    const spanStart = span ? span.start : 0;
+    const spanEnd = span ? span.end : vocab.length;
+    const matchedSpanText = span ? span.matchedText : vocab;
+
+    // Kana-only vocabulary automatically uses full_word scope
+    const effectiveBlankScope: RescuePracticeConfig['blankScope'] =
+      sentence.isKanaOnly || !targetChar ? 'full_word' : config.blankScope;
+
+    if (config.answerScript === 'kanji' && effectiveBlankScope === 'kanji_only' && targetChar) {
+      const charOffset = matchedSpanText.indexOf(targetChar);
+      const blankIdx = charOffset >= 0 ? spanStart + charOffset : jp.indexOf(targetChar);
+      const promptPrefix = blankIdx >= 0 ? jp.slice(0, blankIdx) : '';
+      const promptSuffix = blankIdx >= 0 ? jp.slice(blankIdx + targetChar.length) : '';
+      const targetEntry = KANJI_BY_CHAR[targetChar];
+      let tiles: WorkshopBlitzTile[] = [{ id: `pk-${targetChar}`, label: targetChar, kanjiChar: targetChar, isCorrect: true }];
+      if (targetEntry) {
+        const grid = buildConfusionPairRescueGrid({
+          target: targetEntry,
+          allKanji,
+          gridSize: 10,
+          clueType: 'sentence_cloze',
+        });
+        tiles = grid.tiles.map((k) => ({
+          id: `pk-${k.char}`,
+          label: k.char,
+          kanjiChar: k.char,
+          isCorrect: k.char === targetChar,
+        }));
+      }
+      return {
+        id: `pr-${idx}-${sentence.id}`,
+        sentence,
+        targetKanji: targetChar,
+        vocabSurface: vocab,
+        matchedSpanText,
+        promptPrefix,
+        promptBlankDisplay: '',
+        promptSuffix,
+        expectedAnswer: targetChar,
+        acceptedTypedAnswers: [targetChar],
+        tiles,
+        constituentReadings: sentence.constituentReadings,
+        config,
+        effectiveBlankScope,
+      };
+    }
+
+    if (config.answerScript === 'kanji' && effectiveBlankScope === 'full_word') {
+      const promptPrefix = span ? jp.slice(0, spanStart) : '';
+      const promptSuffix = span ? jp.slice(spanEnd) : '';
+      const distractors = buildFullWordDistractors(vocab, targetChar, seed + idx * 17);
+      const rawTiles: WorkshopBlitzTile[] = [
+        { id: `pfw-ok-${matchedSpanText}`, label: matchedSpanText, isCorrect: true },
+        ...distractors.slice(0, 7).map((w, i) => ({
+          id: `pfw-d-${i}-${w}`,
+          label: w,
+          isCorrect: false,
+        })),
+      ];
+      return {
+        id: `pr-${idx}-${sentence.id}`,
+        sentence,
+        targetKanji: targetChar,
+        vocabSurface: vocab,
+        matchedSpanText,
+        promptPrefix,
+        promptBlankDisplay: '',
+        promptSuffix,
+        expectedAnswer: matchedSpanText,
+        acceptedTypedAnswers: Array.from(new Set([matchedSpanText, vocab])),
+        tiles: deterministicShuffle(rawTiles, seed + idx * 23),
+        constituentReadings: sentence.constituentReadings,
+        config,
+        effectiveBlankScope,
+      };
+    }
+
+    if (config.answerScript === 'kana' && effectiveBlankScope === 'kanji_only' && targetChar) {
+      const constituent = sentence.constituentReadings.find(
+        (c) => !c.isWholeWordIrregular && c.char === targetChar && Boolean(c.reading)
+      );
+      const wholeWordIrreg = sentence.constituentReadings.find((c) => c.isWholeWordIrregular);
+      const expectedReading = katakanaToHiragana(
+        constituent?.reading ?? wholeWordIrreg?.reading ?? sentence.vocabReading
+      );
+      const charOffset = matchedSpanText.indexOf(targetChar);
+      const highlightIdx = charOffset >= 0 ? spanStart + charOffset : jp.indexOf(targetChar);
+      const promptPrefix = highlightIdx >= 0 ? jp.slice(0, highlightIdx) : '';
+      const promptSuffix = highlightIdx >= 0 ? jp.slice(highlightIdx + targetChar.length) : '';
+      const distractors = buildDistractorReadingsForSentence({
+        vocabSurface: targetChar,
+        vocabReading: expectedReading,
+        existing: sentence.distractorReadings,
+      });
+      const rawTiles: WorkshopBlitzTile[] = [
+        { id: `pkk-ok-${expectedReading}`, label: expectedReading, isCorrect: true },
+        ...distractors.slice(0, 7).map((d, i) => ({
+          id: `pkk-d-${i}-${d}`,
+          label: d,
+          isCorrect: false,
+        })),
+      ];
+      return {
+        id: `pr-${idx}-${sentence.id}`,
+        sentence,
+        targetKanji: targetChar,
+        vocabSurface: vocab,
+        matchedSpanText,
+        promptPrefix,
+        promptBlankDisplay: wholeWordIrreg ? vocab : targetChar,
+        promptSuffix,
+        expectedAnswer: expectedReading,
+        acceptedTypedAnswers: [expectedReading],
+        tiles: deterministicShuffle(rawTiles, seed + idx * 29),
+        constituentReadings: sentence.constituentReadings,
+        config,
+        effectiveBlankScope: wholeWordIrreg ? 'full_word' : effectiveBlankScope,
+      };
+    }
+
+    // kana + full_word
+    const expectedReading = katakanaToHiragana(sentence.vocabReading);
+    const distractors = buildDistractorReadingsForSentence({
+      vocabSurface: vocab,
+      vocabReading: expectedReading,
+      existing: sentence.distractorReadings,
+    });
+    const rawTiles: WorkshopBlitzTile[] = [
+      { id: `pkf-ok-${expectedReading}`, label: expectedReading, isCorrect: true },
+      ...distractors.slice(0, 7).map((d, i) => ({
+        id: `pkf-d-${i}-${d}`,
+        label: d,
+        isCorrect: false,
+      })),
+    ];
+    return {
+      id: `pr-${idx}-${sentence.id}`,
+      sentence,
+      targetKanji: targetChar,
+      vocabSurface: vocab,
+      matchedSpanText,
+      promptPrefix: span ? jp.slice(0, spanStart) : '',
+      promptBlankDisplay: matchedSpanText,
+      promptSuffix: span ? jp.slice(spanEnd) : '',
+      expectedAnswer: expectedReading,
+      acceptedTypedAnswers: [expectedReading],
+      tiles: deterministicShuffle(rawTiles, seed + idx * 31),
+      constituentReadings: sentence.constituentReadings,
+      config,
+      effectiveBlankScope: 'full_word',
+    };
+  });
+}
+
+/**
+ * Evaluates typed answers in Practice Mode.
+ * For `kana` mode, accepts hiragana, katakana, or ASCII romaji seamlessly.
+ */
+export function evaluatePracticeTypedAnswer(
+  rawInput: string,
+  card: Pick<PracticeDrillCard, 'acceptedTypedAnswers' | 'config'>
+): boolean {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return false;
+  if (card.config.answerScript === 'kana') {
+    const asHira = katakanaToHiragana(trimmed.replace(/\s+/g, ''));
+    const asRomajiHira = /^[A-Za-z\s'-]+$/.test(trimmed)
+      ? katakanaToHiragana(romajiToHiragana(trimmed.toLowerCase().replace(/\s+/g, '')))
+      : '';
+    return card.acceptedTypedAnswers.some((ans) => {
+      const normAns = katakanaToHiragana(ans.trim());
+      return asHira === normAns || (Boolean(asRomajiHira) && asRomajiHira === normAns);
+    });
+  }
+  const clean = trimmed.replace(/\s+/g, '');
+  return card.acceptedTypedAnswers.some((ans) => clean === ans.trim());
 }

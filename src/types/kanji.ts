@@ -670,6 +670,8 @@ export type RescueGenre =
 
 export type RescueClueType =
   | 'sentence_cloze'
+  | 'transfer_cloze'
+  | 'reading_challenge'
   | 'compound_slot'
   | 'reading_to_kanji'
   | 'meaning_to_kanji';
@@ -684,6 +686,15 @@ export interface RescueItemHistoryV1 {
   cluesPassed: Partial<Record<RescueClueType, number>>;
   /** Rolling window of last 12 sentence IDs shown (prevents repetition) */
   seenSentenceIds: string[];
+  /** Distinct saved/cached sentence IDs independently recalled (clean first-attempt only; unlocks Format 2 Transfer) */
+  independentlyRecalledSentenceIds?: string[];
+  /** Distinct transfer words independently passed in Format 2 */
+  transferWordsPassed?: string[];
+  /** Independent Reading Challenge outcomes (unlocked separately from Lv.1-5) */
+  readingChallengesPassed?: number;
+  readingChallengesFailed?: number;
+  /** Wrong-then-right recovered passes (kept strictly separate from independentRescues) */
+  recoveredRescues?: number;
   /** Exact confusion partners observed during sprints (distractor char -> count) */
   confusionCounts: Record<string, number>;
   /** Independent vs assisted counters (strictly separated for Observatory) */
@@ -700,6 +711,8 @@ export interface PlayerSaveData {
   fieldArchive?: import('../engine/fieldArchiveEngine').FieldArchiveRecord;
   /** Rescue Mode 2.0 per-kanji genre, meaning, clue, anti-repeat & confusion history */
   rescueHistory?: Record<string, RescueItemHistoryV1>;
+  /** Lifelong personal Rescue sentence collection (variants, revisions, feedback, recallStats) */
+  rescueSentences?: import('./rescueWorkshop').RescueSentenceCollectionV1;
   /** Versioned independently of the existing portable save envelope. */
   career?: import('../engine/masteryCareer').Career;
   version: number;

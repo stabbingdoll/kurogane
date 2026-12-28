@@ -31,6 +31,7 @@ import {
 import { tokenizeWordWithBlank } from '../data/sentenceEngine';
 import type { FieldArchiveRegister, FieldArchiveSourceTag } from './fieldArchiveEngine';
 import { getLivingMatchesForWord } from './livingBridge';
+import type { ConstituentKanjiReading, KanjiReadingKind } from '../types/rescueWorkshop';
 
 export type RescueWordPos =
   | 'noun'
@@ -815,7 +816,8 @@ export function buildRescueDictionaryForKanji(
 
 /**
  * Separates a kanji's readings cleanly into Everyday Standalone words vs Compounds
- * without dry textbook Kun/On labels.
+ * without dry textbook Kun/On labels. Only attaches a word to a reading bucket when
+ * morphological verification confirms that kanji actually takes that reading in the word.
  */
 export function buildKanjiReadingSplit(
   kanji: KanjiEntry,
@@ -825,8 +827,9 @@ export function buildKanjiReadingSplit(
   const compoundMap = new Map<string, KanjiReadingSplitItem>();
 
   for (const w of words) {
-    const key = katakanaToHiragana(cleanReading(w.targetReading || w.reading));
-    if (!key) continue;
+    const check = classifyKanjiReadingInWord(kanji, w.word, w.reading);
+    if (!check.verified || !check.reading) continue;
+    const key = check.reading;
     const map = w.readingRole === 'standalone' ? standaloneMap : compoundMap;
     const existing = map.get(key);
     const sample = { word: w.word, reading: w.reading, meaning: w.meaning };
@@ -860,6 +863,389 @@ export function buildKanjiReadingSplit(
   return {
     standalone: [...standaloneMap.values()].slice(0, 4),
     compounds: [...compoundMap.values()].slice(0, 4),
+  };
+}
+
+// =============================================================================
+// ACCURATE ON'YOMI / KUN'YOMI / IRREGULAR READING CLASSIFIER
+// =============================================================================
+
+export interface ClassifiedKanjiReadingItem {
+  reading: string;
+  romaji: string;
+  readingType: KanjiReadingKind;
+  sampleWords: Array<{ word: string; reading: string; meaning: string }>;
+}
+
+export interface AccurateKanjiReadingBreakdown {
+  on: ClassifiedKanjiReadingItem[];
+  kun: ClassifiedKanjiReadingItem[];
+  irregular: ClassifiedKanjiReadingItem[];
+}
+
+/** Well-known jukujikun / irregular words whose reading belongs to the whole compound. */
+const KNOWN_IRREGULAR_WORDS: Record<string, string> = {
+  今日: 'きょう',
+  明日: 'あした',
+  昨日: 'きのう',
+  大人: 'おとな',
+  一人: 'ひとり',
+  二人: 'ふたり',
+  二十歳: 'はたち',
+  下手: 'へた',
+  上手: 'じょうず',
+  お土産: 'おみやげ',
+  土産: 'みやげ',
+  時計: 'とけい',
+  景色: 'けしき',
+  田舎: 'いなか',
+  風邪: 'かぜ',
+  眼鏡: 'めがね',
+  紅葉: 'もみじ',
+  桜: 'さくら',
+  部屋: 'へや',
+  果物: 'くだもの',
+  五月雨: 'さみだれ',
+  梅雨: 'つゆ',
+  海苔: 'のり',
+  相撲: 'すもう',
+  素直: 'すなお',
+  真面目: 'まじめ',
+  今朝: 'けさ',
+  今年: 'ことし',
+  一昨日: 'おととい',
+  明後日: 'あさって',
+  お母さん: 'おかあさん',
+  お父さん: 'おとうさん',
+  お兄さん: 'おにいさん',
+  お姉さん: 'おねえさん',
+  弟: 'おとうと',
+  妹: 'いもうと',
+  友達: 'ともだち',
+};
+
+const RENDAKU_MAP: Record<string, string[]> = {
+  か: ['が'], き: ['ぎ'], く: ['ぐ'], け: ['げ'], こ: ['ご'],
+  さ: ['ざ'], し: ['じ'], す: ['ず'], せ: ['ぜ'], そ: ['ぞ'],
+  た: ['だ'], ち: ['ぢ', 'じ'], つ: ['づ', 'ず'], て: ['で'], と: ['ど'],
+  は: ['ば', 'ぱ'], ひ: ['び', 'ぴ'], ふ: ['ぶ', 'ぷ'], へ: ['べ', 'ぺ'], ほ: ['ぼ', 'ぽ'],
+};
+
+function expandReadingVariants(base: string): string[] {
+  const clean = katakanaToHiragana(cleanReading(base));
+  if (!clean) return [];
+  const variants = new Set<string>([clean]);
+  const first = clean[0];
+  const rest = clean.slice(1);
+  if (RENDAKU_MAP[first]) {
+    for (const r of RENDAKU_MAP[first]) variants.add(r + rest);
+  }
+  const last = clean[clean.length - 1];
+  const head = clean.slice(0, -1);
+  if (['つ', 'ち', 'く', 'き'].includes(last) && head.length >= 1) {
+    variants.add(head + 'っ');
+    if (RENDAKU_MAP[first]) {
+      for (const r of RENDAKU_MAP[first]) variants.add(r + head.slice(1) + 'っ');
+    }
+  }
+  return Array.from(variants);
+}
+
+/**
+ * Authoritative on'yomi / kun'yomi overrides for catalog kanji whose Sino-Japanese
+ * readings were misfiled into `kun` (e.g. `期` has on'yomi キ・ゴ, NOT kun'yomi).
+ */
+const KANJI_READING_TYPE_OVERRIDES: Record<string, { on: string[]; kun: string[] }> = {
+  期: { on: ['き', 'ご'], kun: [] },
+  駅: { on: ['えき'], kun: [] },
+  気: { on: ['き', 'け'], kun: [] },
+  本: { on: ['ほん'], kun: ['もと'] },
+  日: { on: ['にち', 'じつ'], kun: ['ひ', 'び', 'か'] },
+  時: { on: ['じ'], kun: ['とき'] },
+  間: { on: ['かん', 'けん'], kun: ['あいだ', 'ま'] },
+};
+
+function getAuthoritativeReadingLists(kanji: KanjiEntry): { on: string[]; kun: string[] } {
+  const override = KANJI_READING_TYPE_OVERRIDES[kanji.char];
+  if (override) {
+    return override;
+  }
+  return {
+    on: kanji.on.map((r) => katakanaToHiragana(cleanReading(r))).filter(Boolean),
+    kun: kanji.kun.map((r) => katakanaToHiragana(cleanReading(r.split('.')[0]))).filter(Boolean),
+  };
+}
+
+/**
+ * Classifies how `kanji` is actually read inside `word` (`wordReading`).
+ * Never claims a reading applies to a compound unless morphologically matched.
+ */
+export function classifyKanjiReadingInWord(
+  kanji: KanjiEntry,
+  word: string,
+  wordReading: string
+): { reading: string; readingType: KanjiReadingKind; verified: boolean; isWholeWordIrregular?: boolean } {
+  const cleanWord = word.trim();
+  const cleanRead = katakanaToHiragana(cleanReading(wordReading));
+  if (!cleanWord || !cleanWord.includes(kanji.char) || !cleanRead) {
+    return { reading: '', readingType: 'irregular', verified: false };
+  }
+
+  // Known jukujikun / irregular whole-word reading
+  const irregularRead = KNOWN_IRREGULAR_WORDS[cleanWord];
+  if (irregularRead && irregularRead === cleanRead) {
+    return {
+      reading: cleanRead,
+      readingType: 'irregular',
+      verified: true,
+      isWholeWordIrregular: extractKanjiChars(cleanWord).length > 1,
+    };
+  }
+
+  const { on: onStems, kun: kunStems } = getAuthoritativeReadingLists(kanji);
+
+  // Single-kanji word (with optional okurigana prefix/suffix)
+  const kChars = extractKanjiChars(cleanWord);
+  if (kChars.length === 1 && kChars[0] === kanji.char) {
+    const idx = cleanWord.indexOf(kanji.char);
+    const prefix = katakanaToHiragana(cleanWord.slice(0, idx));
+    const suffix = katakanaToHiragana(cleanWord.slice(idx + 1));
+    if (
+      cleanRead.startsWith(prefix) &&
+      cleanRead.endsWith(suffix) &&
+      cleanRead.length >= prefix.length + suffix.length
+    ) {
+      const stem = cleanRead.slice(prefix.length, cleanRead.length - suffix.length);
+      if (stem) {
+        if (kunStems.some((k) => expandReadingVariants(k).includes(stem))) {
+          return { reading: stem, readingType: 'kun', verified: true };
+        }
+        if (onStems.some((o) => expandReadingVariants(o).includes(stem))) {
+          return { reading: stem, readingType: 'on', verified: true };
+        }
+        return { reading: stem, readingType: 'irregular', verified: true };
+      }
+    }
+  }
+
+  // Multi-kanji compound: match exact aligned segment using constituent decomposition
+  const decomposed = analyzeCompoundConstituentReadings(cleanWord, cleanRead);
+  const wholeHit = decomposed.find((d) => d.isWholeWordIrregular);
+  if (wholeHit) {
+    return {
+      reading: wholeHit.reading,
+      readingType: 'irregular',
+      verified: true,
+      isWholeWordIrregular: true,
+    };
+  }
+  const hit = decomposed.find((d) => d.char === kanji.char);
+  if (hit && hit.verifiedInWord) {
+    return { reading: hit.reading, readingType: hit.readingType, verified: true };
+  }
+
+  // Conservative fallback: do not fabricate a match if alignment is uncertain
+  const fallbackOn = onStems.find((o) => expandReadingVariants(o).some((v) => cleanRead.includes(v)));
+  if (fallbackOn) {
+    return { reading: fallbackOn, readingType: 'on', verified: false };
+  }
+  const fallbackKun = kunStems.find((k) => expandReadingVariants(k).some((v) => cleanRead.includes(v)));
+  if (fallbackKun) {
+    return { reading: fallbackKun, readingType: 'kun', verified: false };
+  }
+  return { reading: cleanRead, readingType: 'irregular', verified: false };
+}
+
+/**
+ * Decomposes a Japanese word into every constituent kanji's exact contextual reading
+ * and accurate `on` / `kun` / `irregular` classification via backtracking alignment.
+ * Whole-word jukujikun (e.g. `大人` = `おとな`, `今日` = `きょう`) emit ONE single
+ * `isWholeWordIrregular: true` entry rather than falsely duplicating the whole reading
+ * onto each individual constituent kanji!
+ */
+export function analyzeCompoundConstituentReadings(
+  word: string,
+  wordReading: string
+): ConstituentKanjiReading[] {
+  const cleanWord = word.trim();
+  const cleanRead = katakanaToHiragana(cleanReading(wordReading));
+  const chars = Array.from(cleanWord);
+  const kanjiPositions = chars
+    .map((ch, idx) => ({ ch, idx }))
+    .filter(({ ch }) => containsKanji(ch));
+  if (kanjiPositions.length === 0 || !cleanRead) return [];
+
+  // Whole-word jukujikun check: emit ONE unified entry, never duplicate across both kanji!
+  const knownIrreg = KNOWN_IRREGULAR_WORDS[cleanWord];
+  if (knownIrreg && knownIrreg === cleanRead && kanjiPositions.length > 1) {
+    return [
+      {
+        char: cleanWord,
+        reading: cleanRead,
+        readingType: 'irregular',
+        verifiedInWord: true,
+        isWholeWordIrregular: true,
+      },
+    ];
+  }
+
+  const isMultiKanjiPureJukugo =
+    kanjiPositions.length >= 2 && chars.every((ch) => containsKanji(ch));
+
+  type Cand = { surface: string; base: string; type: KanjiReadingKind };
+  const charCandidates = (idx: number): Cand[] => {
+    const ch = chars[idx];
+    if (!containsKanji(ch)) {
+      const k = katakanaToHiragana(ch);
+      return [{ surface: k, base: k, type: 'kun' }];
+    }
+    const entry = KANJI_BY_CHAR[ch];
+    if (!entry) return [];
+    const { on: onList, kun: kunList } = getAuthoritativeReadingLists(entry);
+    const list: Cand[] = [];
+    const seen = new Set<string>();
+    const add = (base: string, type: KanjiReadingKind) => {
+      const cleanBase = katakanaToHiragana(cleanReading(base.split('.')[0]));
+      if (!cleanBase) return;
+      for (const variant of expandReadingVariants(cleanBase)) {
+        const key = `${variant}:${type}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        list.push({ surface: variant, base: cleanBase, type });
+      }
+    };
+    for (const o of onList) add(o, 'on');
+    for (const k of kunList) add(k, 'kun');
+    // For multi-kanji jukugo, prefer on'yomi over kun'yomi; otherwise prefer longest exact match
+    return list.sort((a, b) => {
+      if (isMultiKanjiPureJukugo && a.type !== b.type) {
+        return a.type === 'on' ? -1 : 1;
+      }
+      return b.surface.length - a.surface.length;
+    });
+  };
+
+  const candsPerChar = chars.map((_, idx) => charCandidates(idx));
+  const path: Cand[] = [];
+
+  const solve = (i: number, pos: number): boolean => {
+    if (i === chars.length) return pos === cleanRead.length;
+    const cands = candsPerChar[i];
+    for (const c of cands) {
+      if (cleanRead.startsWith(c.surface, pos)) {
+        path.push(c);
+        if (solve(i + 1, pos + c.surface.length)) return true;
+        path.pop();
+      }
+    }
+    return false;
+  };
+
+  if (solve(0, 0)) {
+    return kanjiPositions.map(({ ch, idx }) => {
+      const matched = path[idx];
+      return {
+        char: ch,
+        reading: matched.surface,
+        readingType: matched.type,
+        verifiedInWord: true,
+      };
+    });
+  }
+
+  // Fallback when alignment fails for a multi-kanji word: report whole-word irregular
+  if (kanjiPositions.length > 1) {
+    return [
+      {
+        char: cleanWord,
+        reading: cleanRead,
+        readingType: 'irregular',
+        verifiedInWord: false,
+        isWholeWordIrregular: true,
+      },
+    ];
+  }
+  return kanjiPositions.map(({ ch }) => ({
+    char: ch,
+    reading: cleanRead,
+    readingType: 'irregular',
+    verifiedInWord: false,
+  }));
+}
+
+/**
+ * Builds an accurate, color-codeable reading map for a kanji.
+ * STRICT RULE: A word is attached to a reading bucket ONLY when morphological
+ * classification confirms that kanji actually takes that exact reading inside that word.
+ * Whole-word jukujikun are placed in `irregular` with the whole word intact (never claiming
+ * `おとな` is a standalone reading of `大` or `人`).
+ */
+export function buildAccurateKanjiReadingMap(
+  kanji: KanjiEntry,
+  words: RescueDictionaryWord[]
+): AccurateKanjiReadingBreakdown {
+  const buckets: Record<KanjiReadingKind, Map<string, ClassifiedKanjiReadingItem>> = {
+    on: new Map(),
+    kun: new Map(),
+    irregular: new Map(),
+  };
+
+  const ensureBucket = (type: KanjiReadingKind, reading: string) => {
+    const key = katakanaToHiragana(cleanReading(reading));
+    if (!key) return null;
+    const map = buckets[type];
+    let item = map.get(key);
+    if (!item) {
+      item = {
+        reading: key,
+        romaji: kanaToRomaji(key).trim(),
+        readingType: type,
+        sampleWords: [],
+      };
+      map.set(key, item);
+    }
+    return item;
+  };
+
+  // Seed canonical readings using authoritative overrides (fixes misfiled entries like 期)
+  const { on: onList, kun: kunList } = getAuthoritativeReadingLists(kanji);
+  for (const on of onList) ensureBucket('on', on);
+  for (const kun of kunList) ensureBucket('kun', kun);
+
+  for (const w of words) {
+    const res = classifyKanjiReadingInWord(kanji, w.word, w.reading);
+    if (!res.verified || !res.reading) continue;
+    if (res.isWholeWordIrregular) {
+      const bucketKey = `${w.word} (${res.reading})`;
+      const map = buckets.irregular;
+      if (!map.has(bucketKey)) {
+        map.set(bucketKey, {
+          reading: res.reading,
+          romaji: `${kanaToRomaji(res.reading).trim()} · whole word`,
+          readingType: 'irregular',
+          sampleWords: [{ word: w.word, reading: w.reading, meaning: w.meaning }],
+        });
+      }
+      continue;
+    }
+    const targetBucket = ensureBucket(res.readingType, res.reading);
+    if (!targetBucket) continue;
+    if (
+      targetBucket.sampleWords.length < 4 &&
+      !targetBucket.sampleWords.some((s) => s.word === w.word)
+    ) {
+      targetBucket.sampleWords.push({
+        word: w.word,
+        reading: w.reading,
+        meaning: w.meaning,
+      });
+    }
+  }
+
+  return {
+    on: Array.from(buckets.on.values()),
+    kun: Array.from(buckets.kun.values()),
+    irregular: Array.from(buckets.irregular.values()),
   };
 }
 

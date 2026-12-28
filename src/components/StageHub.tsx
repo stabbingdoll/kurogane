@@ -111,7 +111,12 @@ export function StageHub({
     () => getStrugglingKanji(ALL_KANJI, save.progress),
     [save.progress]
   );
-  const specializedUnlocked = strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD;
+  const savedRescueSentenceCount = useMemo(
+    () => (save.rescueSentences?.items ?? []).filter((it) => !it.deletedAt).length,
+    [save.rescueSentences]
+  );
+  const specializedUnlocked =
+    strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD || savedRescueSentenceCount > 0;
 
   const rankInfo = useMemo(() => careerStatus(save).rankInfo, [save]);
 

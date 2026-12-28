@@ -17,6 +17,7 @@
  */
 
 import type { KanjiProgress, PlayerSaveData, SavedAiriNote } from '../types/kanji';
+import type { SavedRescueSentenceV1 } from '../types/rescueWorkshop';
 import {
   LIFELONG_ARCHIVE_FORMAT,
   MIN_COMPATIBLE_READER_VERSION,
@@ -937,6 +938,50 @@ export function mergeProfileArchives(
                 seenSentenceIds: Array.from(
                   new Set([...older.seenSentenceIds, ...latest.seenSentenceIds])
                 ).slice(-12),
+                ...(a.independentlyRecalledSentenceIds || b.independentlyRecalledSentenceIds
+                  ? {
+                      independentlyRecalledSentenceIds: Array.from(
+                        new Set([
+                          ...(a.independentlyRecalledSentenceIds ?? []),
+                          ...(b.independentlyRecalledSentenceIds ?? []),
+                        ])
+                      ).sort(),
+                    }
+                  : {}),
+                ...(a.transferWordsPassed || b.transferWordsPassed
+                  ? {
+                      transferWordsPassed: Array.from(
+                        new Set([
+                          ...(a.transferWordsPassed ?? []),
+                          ...(b.transferWordsPassed ?? []),
+                        ])
+                      ).sort(),
+                    }
+                  : {}),
+                ...(Math.max(a.readingChallengesPassed ?? 0, b.readingChallengesPassed ?? 0) > 0
+                  ? {
+                      readingChallengesPassed: Math.max(
+                        a.readingChallengesPassed ?? 0,
+                        b.readingChallengesPassed ?? 0
+                      ),
+                    }
+                  : {}),
+                ...(Math.max(a.readingChallengesFailed ?? 0, b.readingChallengesFailed ?? 0) > 0
+                  ? {
+                      readingChallengesFailed: Math.max(
+                        a.readingChallengesFailed ?? 0,
+                        b.readingChallengesFailed ?? 0
+                      ),
+                    }
+                  : {}),
+                ...(Math.max(a.recoveredRescues ?? 0, b.recoveredRescues ?? 0) > 0
+                  ? {
+                      recoveredRescues: Math.max(
+                        a.recoveredRescues ?? 0,
+                        b.recoveredRescues ?? 0
+                      ),
+                    }
+                  : {}),
                 confusionCounts: mergeNumMap(a.confusionCounts, b.confusionCounts) as Record<
                   string,
                   number
@@ -951,6 +996,86 @@ export function mergeProfileArchives(
               };
             }
             return out;
+          })(),
+        }
+      : {}),
+    ...(localSave.rescueSentences || remoteSave.rescueSentences
+      ? {
+          rescueSentences: (() => {
+            const byId = new Map<string, SavedRescueSentenceV1>();
+            const listA = localSave.rescueSentences?.items ?? [];
+            const listB = remoteSave.rescueSentences?.items ?? [];
+            const mapA = new Map(listA.map((x) => [x.id, x]));
+            const mapB = new Map(listB.map((x) => [x.id, x]));
+            const allIds = Array.from(new Set([...mapA.keys(), ...mapB.keys()])).sort();
+            for (const id of allIds) {
+              const a = mapA.get(id);
+              const b = mapB.get(id);
+              if (!a) {
+                if (b) byId.set(id, b);
+                continue;
+              }
+              if (!b) {
+                byId.set(id, a);
+                continue;
+              }
+              const winner =
+                a.updatedAt !== b.updatedAt
+                  ? a.updatedAt > b.updatedAt
+                    ? a
+                    : b
+                  : a.id >= b.id
+                    ? a
+                    : b;
+              const revMap = new Map<string, SavedRescueSentenceV1['revisions'][number]>();
+              for (const rev of [...a.revisions, ...b.revisions]) {
+                revMap.set(`${rev.editedAt}:${rev.field}:${rev.prevJapanese}`, rev);
+              }
+              const mergedRevs = Array.from(revMap.values())
+                .sort((x, y) => x.editedAt - y.editedAt)
+                .slice(-30);
+              const mergedFeedback =
+                a.feedback && b.feedback
+                  ? a.feedback.updatedAt >= b.feedback.updatedAt
+                    ? a.feedback
+                    : b.feedback
+                  : a.feedback ?? b.feedback;
+              const lastRecalled = Math.max(
+                a.recallStats.lastIndependentlyRecalledAt ?? 0,
+                b.recallStats.lastIndependentlyRecalledAt ?? 0
+              );
+              const deletedAt =
+                a.deletedAt && b.deletedAt
+                  ? Math.max(a.deletedAt, b.deletedAt)
+                  : winner.deletedAt;
+              byId.set(id, {
+                ...winner,
+                revisions: mergedRevs,
+                ...(mergedFeedback ? { feedback: mergedFeedback } : {}),
+                recallStats: {
+                  clozePasses: Math.max(a.recallStats.clozePasses, b.recallStats.clozePasses),
+                  clozeFails: Math.max(a.recallStats.clozeFails, b.recallStats.clozeFails),
+                  transferPasses: Math.max(a.recallStats.transferPasses, b.recallStats.transferPasses),
+                  transferFails: Math.max(a.recallStats.transferFails, b.recallStats.transferFails),
+                  readingPasses: Math.max(a.recallStats.readingPasses, b.recallStats.readingPasses),
+                  readingFails: Math.max(a.recallStats.readingFails, b.recallStats.readingFails),
+                  ...(Math.max(a.recallStats.recoveredPasses ?? 0, b.recallStats.recoveredPasses ?? 0) > 0
+                    ? {
+                        recoveredPasses: Math.max(
+                          a.recallStats.recoveredPasses ?? 0,
+                          b.recallStats.recoveredPasses ?? 0
+                        ),
+                      }
+                    : {}),
+                  ...(lastRecalled > 0 ? { lastIndependentlyRecalledAt: lastRecalled } : {}),
+                },
+                ...(deletedAt ? { deletedAt } : {}),
+              });
+            }
+            const items = Array.from(byId.values()).sort((x, y) =>
+              y.createdAt !== x.createdAt ? y.createdAt - x.createdAt : x.id.localeCompare(y.id)
+            );
+            return { schema: 1 as const, items };
           })(),
         }
       : {}),

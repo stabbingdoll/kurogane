@@ -85,6 +85,7 @@ import { ReflectCosmicBackdrop } from './components/ReflectCosmicBackdrop';
 import { SkinSwitcherBar } from './components/SkinSwitcherBar';
 import { OgProfile2Hub } from './components/skins/OgProfile2Hub';
 import { DisplayTweakerToggle } from './components/ui/DisplayTweakerToggle';
+import { SoundToggle } from './components/ui/SoundToggle';
 import { VoiceCastToggle } from './components/ui/VoiceCastToggle';
 import { LiquidGlassFilterDefs } from './components/ui/LiquidButton';
 
@@ -443,10 +444,19 @@ export default function App() {
         ? focusChars.filter((c): c is string => typeof c === 'string' && c.length > 0)
         : [];
       const unified = collectUnifiedRescueCandidates(ALL_KANJI, save, safeFocus, 30);
-      const queue =
-        unified.length > 0
-          ? unified
+      const savedChars = new Set<string>();
+      for (const it of save.rescueSentences?.items ?? []) {
+        if (!it.deletedAt && it.targetKanji) savedChars.add(it.targetKanji);
+      }
+      for (const ch of Object.keys(save.rescueHistory ?? {})) savedChars.add(ch);
+      const savedEntries = Array.from(savedChars)
+        .map((ch) => ALL_KANJI.find((k) => k.char === ch))
+        .filter((k): k is KanjiEntry => Boolean(k));
+      const fallbackQueue =
+        savedEntries.length > 0
+          ? savedEntries
           : selectSpecializedLessonQueue(ALL_KANJI, save.progress, 30);
+      const queue = unified.length > 0 ? unified : fallbackQueue;
       if (queue.length === 0) {
         setScreen({ view: 'hub' });
         return;
@@ -1469,6 +1479,7 @@ export default function App() {
             savedAiriNotes={save.savedAiriNotes ?? []}
             sessionCount={save.sessions.length}
             onSelectAiriOutfit={handleSelectAiriOutfit}
+            onUpdateSave={(updater) => setSave((prev) => updater(prev))}
             onToggleSaveNote={handleToggleSaveAiriNote}
             onOpenSessionHistory={() => setHistoryOpen(true)}
             onSaveWordToFieldArchive={(candidate) => {
@@ -1651,13 +1662,19 @@ export default function App() {
         />
       )}
 
-      {/* Universal User Display & Kanji Size Tweaker Pill + Japanese Voice Cast Pill */}
-      {screen.view !== 'living' && screen.view !== 'field_archive' && screen.view !== 'observatory' && <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
-        {screen.view !== 'hub' && (
-          <DisplayTweakerToggle popoverDirection="up" popoverAlign="left" variant="pill" />
+      {/* Universal User Display & Kanji Size Tweaker Pill + Japanese Voice Cast Pill + Volume */}
+      {screen.view !== 'living' &&
+        screen.view !== 'field_archive' &&
+        screen.view !== 'observatory' &&
+        screen.view !== 'specialized' && (
+          <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
+            {screen.view !== 'hub' && (
+              <DisplayTweakerToggle popoverDirection="up" popoverAlign="left" variant="pill" />
+            )}
+            <SoundToggle />
+            <VoiceCastToggle popoverDirection="up" popoverAlign="left" />
+          </div>
         )}
-        <VoiceCastToggle popoverDirection="up" popoverAlign="left" />
-      </div>}
 
       {/* Persistent In-Editor Studio across Main Menu AND All Kanji Lessons on Profile 2 & Saved Snapshots #2–#5 */}
       {(uiSkin === 'profile2' ||

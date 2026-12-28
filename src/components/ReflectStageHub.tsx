@@ -132,7 +132,12 @@ export function ReflectStageHub({
     () => getStrugglingKanji(ALL_KANJI, save.progress),
     [save.progress]
   );
-  const specializedUnlocked = strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD;
+  const savedRescueSentenceCount = useMemo(
+    () => (save.rescueSentences?.items ?? []).filter((it) => !it.deletedAt).length,
+    [save.rescueSentences]
+  );
+  const specializedUnlocked =
+    strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD || savedRescueSentenceCount > 0;
 
   const rankInfo = useMemo(() => careerStatus(save).rankInfo, [save]);
   const earnedMode25Count = useMemo(() => getEligibleMode25Memories(save).length, [save]);
@@ -403,12 +408,21 @@ export function ReflectStageHub({
                     </h2>
                   </div>
                   <p className="text-xs sm:text-sm text-[#efedfd]/75 leading-relaxed">
-                    Our smart tracker gathered{' '}
-                    <span className="font-mono font-semibold text-[#fde047]">
-                      {strugglingKanji.length} repeatedly missed kanji
-                    </span>{' '}
-                    ({strugglingKanji.slice(0, 6).map((k) => k.char).join(' ')}
-                    {strugglingKanji.length > 6 ? '…' : ''}). Lock them in with animated visual scenes and a 10-kanji timed sprint!
+                    {strugglingKanji.length > 0 ? (
+                      <>
+                        Our smart tracker gathered{' '}
+                        <span className="font-mono font-semibold text-[#fde047]">
+                          {strugglingKanji.length} repeatedly missed kanji
+                        </span>{' '}
+                        ({strugglingKanji.slice(0, 6).map((k) => k.char).join(' ')}
+                        {strugglingKanji.length > 6 ? '…' : ''}).
+                      </>
+                    ) : (
+                      <>Your personal Rescue library stays ready for review.</>
+                    )}
+                    {savedRescueSentenceCount > 0 ? (
+                      <> {savedRescueSentenceCount} saved sentence{savedRescueSentenceCount === 1 ? '' : 's'} accessible anytime.</>
+                    ) : null}
                   </p>
                 </div>
 

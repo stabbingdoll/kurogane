@@ -23,6 +23,10 @@ import {
   updateRescueItemHistory,
 } from './specializedSmartEngine';
 import {
+  normalizeRescueSentenceCollection,
+} from './rescueCollectionEngine';
+import type { ConstituentKanjiReading, RescueBlitzFormat } from '../types/rescueWorkshop';
+import {
   createDefaultBehaviorProfile,
   normalizeBehaviorProfile,
   normalizeLivingMemorySummary,
@@ -91,6 +95,7 @@ const KNOWN_SAVE_KEYS = new Set<string>([
   'living',
   'fieldArchive',
   'rescueHistory',
+  'rescueSentences',
   'career',
   'progress',
   'packedProgress',
@@ -788,6 +793,9 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
     fieldArchive: restoreFieldArchive(parsed.fieldArchive),
     ...(parsed.rescueHistory
       ? { rescueHistory: normalizeRescueHistoryMap(parsed.rescueHistory) }
+      : {}),
+    ...(parsed.rescueSentences
+      ? { rescueSentences: normalizeRescueSentenceCollection(parsed.rescueSentences) }
       : {}),
     career: restoredCareer,
     progress: normalizedProgress,
@@ -1781,16 +1789,23 @@ export function applySpecializedOutcome(
     sameSessionBrief?: boolean;
     elapsedMs?: number;
     gridSize?: number;
+    blitzFormat?: RescueBlitzFormat;
+    sentenceId?: string;
+    vocabSurface?: string;
+    isKanaOnly?: boolean;
+    constituentReadings?: ConstituentKanjiReading[];
   }
 ): PlayerSaveData {
   const now = params.nowMs ?? Date.now();
-  const prev = normalizeKanjiProgress(params.char, save.progress[params.char]);
   const isLost = Boolean(params.timedOut || params.lost || params.score <= 0);
   const redeemed = !isLost;
   const isSameSessionAssisted = Boolean(redeemed && params.sameSessionBrief);
-  const isIndependentRescue = redeemed && !isSameSessionAssisted;
-  const normalizedRecentScore = isLost ? 0 : Math.min(100, Math.round((params.score / 125) * 100));
-  const nextRecent = [...prev.recentScores, normalizedRecentScore].slice(-5);
+  const isCleanIndependent = redeemed && !isSameSessionAssisted && params.wrongTaps === 0;
+  const isRecoveredPass = redeemed && !isSameSessionAssisted && params.wrongTaps > 0;
+  const isIndependentRescue = isCleanIndependent;
+  const blitzFormat: RescueBlitzFormat | undefined = params.blitzFormat;
+  const isReadingChallenge = blitzFormat === 'reading_challenge';
+  const isTransferFormat = blitzFormat === 'format2_transfer';
 
   const { dailyStreak, activeDate } = computeNextDailyStreak(
     save.lastActiveDate,
@@ -1810,54 +1825,156 @@ export function applySpecializedOutcome(
         });
   const xpDelta = isLost ? 0 : applyRankXpBonus(rawXp, save, 'specialized');
 
+  // Helper: update recallStats strictly distinguishing clean first-attempt vs recovered wrong-then-right!
+  const updateSavedSentenceRecall = (baseSave: PlayerSaveData): PlayerSaveData => {
+    if (!params.sentenceId || !baseSave.rescueSentences || isSameSessionAssisted) {
+      return baseSave;
+    }
+    const items = baseSave.rescueSentences.items;
+    const idx = items.findIndex((it) => it.id === params.sentenceId && !it.deletedAt);
+    if (idx < 0) return baseSave;
+    const cur = items[idx];
+    const rs = { ...cur.recallStats };
+    if (isRecoveredPass) {
+      rs.recoveredPasses = (rs.recoveredPasses ?? 0) + 1;
+    } else if (isReadingChallenge) {
+      if (isCleanIndependent) rs.readingPasses += 1;
+      else rs.readingFails += 1;
+    } else if (isTransferFormat) {
+      if (isCleanIndependent) rs.transferPasses += 1;
+      else rs.transferFails += 1;
+    } else {
+      if (isCleanIndependent) rs.clozePasses += 1;
+      else rs.clozeFails += 1;
+    }
+    if (isCleanIndependent) {
+      rs.lastIndependentlyRecalledAt = now;
+    }
+    const nextItems = [...items];
+    nextItems[idx] = { ...cur, recallStats: rs, updatedAt: now };
+    return {
+      ...baseSave,
+      rescueSentences: { schema: 1, items: nextItems },
+    };
+  };
+
+  // KANA-ONLY VOCABULARY: record word-level ledger evidence + sentence recallStats
+  // without inventing a fake kanji entry inside save.progress!
+  if (params.isKanaOnly && params.vocabSurface) {
+    const rawElapsedMs =
+      typeof params.elapsedMs === 'number' && Number.isFinite(params.elapsedMs) && params.elapsedMs > 0
+        ? Math.round(params.elapsedMs)
+        : 3200;
+    const engaged = computeEngagedActiveMs({ rawElapsedMs, modality: 'mcq_k' });
+    const wUri = wordUri(params.vocabSurface);
+    let kanaSave = updateSavedSentenceRecall({
+      ...save,
+      totalXp: save.totalXp + xpDelta,
+      dailyStreak,
+      lastActiveDate: activeDate,
+    });
+    return attachLedgerDrafts(kanaSave, {
+      sessionId: `rescue_${Math.floor(now / 1_800_000)}`,
+      attemptIndexInSession: 1,
+      attemptNumberOnItem: 1,
+      ts: now,
+      arena: 'specialized_rescue',
+      contentRevision: 3,
+      modality: 'mcq_k',
+      choiceSpace: { k: params.gridSize ?? 10 },
+      tier: isSameSessionAssisted ? 'E1_SCAFFOLDED' : 'E2_RECOGNITION',
+      outcome: isLost
+        ? 'failed'
+        : isSameSessionAssisted
+          ? 'assisted'
+          : params.wrongTaps === 0
+            ? 'clean'
+            : 'recovered',
+      fsrsRating: isLost ? 'again' : isSameSessionAssisted || isRecoveredPass ? 'hard' : 'good',
+      wrongAttempts: params.wrongTaps,
+      aidsUsed: isSameSessionAssisted ? ['same_session_brief'] : [],
+      primaryUri: wUri,
+      facets: [{ facet: isReadingChallenge ? 'reading' : 'vocabulary', uri: wUri }],
+      activeMs: engaged.activeMs,
+      elapsedMs: rawElapsedMs,
+      timingProvenance: engaged.timingProvenance,
+    });
+  }
+
+  const prev = normalizeKanjiProgress(params.char, save.progress[params.char]);
+  const normalizedRecentScore = isLost ? 0 : Math.min(100, Math.round((params.score / 125) * 100));
+  const nextRecent = [...prev.recentScores, normalizedRecentScore].slice(-5);
+
   // Synchronize redemption or lapse strictly into active Mode 1 Bayesian/EWMA/FSRS memory
   // (Legacy Mode 2 archival metrics are preserved untouched per CP-0.9).
+  // STRICT FACET SEPARATION:
+  //   - Reading Challenge assesses contextual READING only (never inflates meaning FSRS/Beta!).
+  //   - Format 1 Cloze credits ONLY the blanked target kanji's recognition/meaning facet.
+  //   - Format 2 Transfer credits transfer/context clock without duplicating meaning credit.
   const cfg = MODE2_PSYCHOMETRIC_CONFIG;
   const prevM1A = prev.mode1BetaAlpha ?? cfg.priorAlpha;
   const prevM1B = prev.mode1BetaBeta ?? cfg.priorBeta;
   const prevM1S = prev.mode1FsrsStabilityDays ?? cfg.initialStabilityDays;
 
-  const cleanRescue = isIndependentRescue && params.wrongTaps === 0;
-  // Anti-inflation safeguard: same-session brief recall gives light rehearsal credit without
-  // inflating multi-day recall confidence; independent fresh-sentence rescues lift recovery cleanly.
-  const m1AlphaNext = Number(
-    (
-      prevM1A +
-      (cleanRescue ? 1.65 : isIndependentRescue ? 1.05 : isSameSessionAssisted ? 0.35 : 0)
-    ).toFixed(3)
-  );
-  const m1BetaNext = Number(
-    (isLost
-      ? prevM1B + 0.9
-      : cleanRescue
-        ? Math.max(cfg.priorBeta * 0.85, prevM1B * 0.72)
-        : isIndependentRescue
-          ? Math.max(cfg.priorBeta * 0.95, prevM1B * 0.84)
-          : Math.max(cfg.priorBeta * 0.95, prevM1B * 0.94)
-    ).toFixed(3)
-  );
+  const cleanRescue = isCleanIndependent;
+  const m1AlphaNext = isReadingChallenge
+    ? prevM1A
+    : Number(
+        (
+          prevM1A +
+          (cleanRescue ? 1.65 : isRecoveredPass ? 0.35 : isSameSessionAssisted ? 0.35 : 0)
+        ).toFixed(3)
+      );
+  const m1BetaNext = isReadingChallenge
+    ? prevM1B
+    : Number(
+        (isLost
+          ? prevM1B + 0.9
+          : cleanRescue
+            ? Math.max(cfg.priorBeta * 0.85, prevM1B * 0.72)
+            : isRecoveredPass
+              ? Number((prevM1B + 0.15).toFixed(3))
+              : Math.max(cfg.priorBeta * 0.95, prevM1B * 0.94)
+        ).toFixed(3)
+      );
 
-  const m1EwmaNext = Number(
-    (isLost
-      ? (prev.mode1EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) + 2.5 * cfg.ewmaLambda
-      : cleanRescue
-        ? Math.min(0.85, (prev.mode1EwmaMisses ?? 0) * 0.42)
-        : isIndependentRescue
-          ? Math.min(1.1, (prev.mode1EwmaMisses ?? 0) * 0.62 + params.wrongTaps * 0.12)
-          : Math.min(1.4, (prev.mode1EwmaMisses ?? 0) * 0.88)
-    ).toFixed(3)
-  );
+  const m1EwmaNext = isReadingChallenge
+    ? prev.mode1EwmaMisses ?? 0
+    : Number(
+        (isLost
+          ? (prev.mode1EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) + 2.5 * cfg.ewmaLambda
+          : cleanRescue
+            ? Math.min(0.85, (prev.mode1EwmaMisses ?? 0) * 0.42)
+            : isRecoveredPass
+              ? Math.min(1.4, (prev.mode1EwmaMisses ?? 0) * 0.86 + params.wrongTaps * 0.12)
+              : Math.min(1.4, (prev.mode1EwmaMisses ?? 0) * 0.88)
+        ).toFixed(3)
+      );
 
   // Update Rescue Mode 2.0 persistent history (genres, clues, meanings, seenSentenceIds, confusionCounts)
+  const effectiveClueType: RescueClueType | undefined =
+    params.clueType ??
+    (blitzFormat === 'format2_transfer'
+      ? 'transfer_cloze'
+      : blitzFormat === 'reading_challenge'
+        ? 'reading_challenge'
+        : blitzFormat === 'format1_cloze'
+          ? 'sentence_cloze'
+          : undefined);
+
   const nextRescueItem = updateRescueItemHistory(save.rescueHistory?.[params.char], {
     char: params.char,
     redeemed,
-    independent: isIndependentRescue,
+    independent: !isSameSessionAssisted && redeemed,
+    clean: isCleanIndependent,
     genre: params.genre,
-    clueType: params.clueType,
+    clueType: effectiveClueType,
     meaningKey: params.meaningKey,
     sentenceIdsSeen: params.sentenceIdsSeen,
     confusedChars: params.confusedChars,
+    blitzFormat,
+    sentenceId: params.sentenceId,
+    vocabSurface: params.vocabSurface,
     nowMs: now,
   });
 
@@ -1884,37 +2001,137 @@ export function applySpecializedOutcome(
     nextConfusions = confCopy.slice(-80);
   }
 
-  // Rescue informs active diagnostics without granting spaced credit to unrelated facets.
+  // Track exact reading facet outcomes (for Tsukiyomi Aura & Reading Intelligence)
+  const nextReadingSeen = (prev.readingSeenCount ?? 0) + (isReadingChallenge ? 1 : 0);
+  const nextReadingCorrect = (prev.readingCorrectCount ?? 0) + (isReadingChallenge && redeemed ? 1 : 0);
+  const nextReadingWrong = (prev.readingWrongCount ?? 0) + (isReadingChallenge && isLost ? 1 : 0);
+
+  // Per-facet retrieval clock updates (zero cross-facet contamination)
+  let nextRetrievalV1 = prev.retrievalV1;
+  if (isIndependentRescue) {
+    if (isReadingChallenge) {
+      nextRetrievalV1 = recordClock(prev, 'reading', now, prevM1S, cleanRescue);
+    } else if (isTransferFormat) {
+      nextRetrievalV1 = recordClock(prev, 'context', now, prevM1S, cleanRescue);
+    } else {
+      nextRetrievalV1 = recordClock(prev, 'meaning', now, prevM1S, cleanRescue);
+    }
+  }
+
+  const nextProgressMap: Record<string, KanjiProgress> = { ...save.progress };
+
+  // When Reading Challenge tests a compound word, record ONLY the verified contextual reading
+  // for each assessed constituent kanji (zero meaning/orthography credit on companion kanji!).
+  // Whole-word jukujikun readings emit ONE word-level reading URI and NEVER pollute individual kanji typedReadings!
+  const ledgerFacets: Array<{ facet: 'reading' | 'transfer' | 'retention'; uri: string }> = [];
+  if (isReadingChallenge && params.constituentReadings && params.constituentReadings.length > 0) {
+    for (const cr of params.constituentReadings) {
+      if (!cr.char || !cr.reading) continue;
+      if (cr.isWholeWordIrregular) {
+        ledgerFacets.push({ facet: 'reading', uri: readingUri(params.char, 'word', cr.reading) });
+        continue;
+      }
+      const rUri = readingUri(
+        cr.char,
+        cr.readingType === 'on' ? 'on' : cr.readingType === 'kun' ? 'kun' : 'word',
+        cr.reading
+      );
+      ledgerFacets.push({ facet: 'reading', uri: rUri });
+      if (isCleanIndependent && cr.char !== params.char) {
+        const companionPrev = normalizeKanjiProgress(cr.char, nextProgressMap[cr.char]);
+        const nextTyped = Array.from(new Set([...(companionPrev.typedReadings ?? []), cr.reading]));
+        const nextMasteredRd = Array.from(new Set([...(companionPrev.masteredReadings ?? []), cr.reading]));
+        nextProgressMap[cr.char] = {
+          ...companionPrev,
+          readingSeenCount: (companionPrev.readingSeenCount ?? 0) + 1,
+          readingCorrectCount: (companionPrev.readingCorrectCount ?? 0) + 1,
+          typedReadings: nextTyped,
+          masteredReadings: nextMasteredRd,
+          retrievalV1: recordClock(companionPrev, 'reading', now, companionPrev.mode1FsrsStabilityDays ?? 1, true),
+          lastSeenAt: now,
+        };
+      }
+    }
+  }
+
+  if (ledgerFacets.length === 0) {
+    if (isReadingChallenge) {
+      ledgerFacets.push({ facet: 'reading', uri: kanjiUri(params.char) });
+    } else if (isTransferFormat) {
+      ledgerFacets.push({ facet: 'transfer', uri: kanjiUri(params.char) });
+    } else {
+      ledgerFacets.push({ facet: 'retention', uri: kanjiUri(params.char) });
+    }
+  }
+
+  const primaryTypedReadings =
+    isReadingChallenge && isCleanIndependent && params.constituentReadings
+      ? Array.from(
+          new Set([
+            ...prev.typedReadings,
+            ...params.constituentReadings
+              .filter((c) => !c.isWholeWordIrregular && c.char === params.char && c.reading)
+              .map((c) => c.reading),
+          ])
+        )
+      : prev.typedReadings;
+  const primaryMasteredReadings =
+    isReadingChallenge && isCleanIndependent && params.constituentReadings
+      ? Array.from(
+          new Set([
+            ...(prev.masteredReadings ?? []),
+            ...params.constituentReadings
+              .filter((c) => !c.isWholeWordIrregular && c.char === params.char && c.reading)
+              .map((c) => c.reading),
+          ])
+        )
+      : prev.masteredReadings ?? [];
+
   const updated: KanjiProgress = {
     ...prev,
-    seenCount: Math.max(1, prev.seenCount),
-    correctCount: prev.correctCount + (redeemed ? 1 : 0),
-    recentScores: nextRecent,
-    streak: cleanRescue
-      ? Math.max(2, prev.streak + 1)
-      : isIndependentRescue
-        ? prev.streak + 1
-        : isSameSessionAssisted
+    seenCount: isReadingChallenge ? prev.seenCount : Math.max(1, prev.seenCount),
+    correctCount: prev.correctCount + (!isReadingChallenge && isCleanIndependent ? 1 : 0),
+    recentScores: isReadingChallenge ? prev.recentScores : nextRecent,
+    streak: isReadingChallenge
+      ? prev.streak
+      : cleanRescue
+        ? Math.max(2, prev.streak + 1)
+        : isRecoveredPass || isSameSessionAssisted
           ? prev.streak
           : 0,
-    consecutiveFailures: isIndependentRescue ? 0 : isSameSessionAssisted ? prev.consecutiveFailures : prev.consecutiveFailures + 1,
-    historicalStrugglePeak: Math.max(prev.historicalStrugglePeak, 2),
-    specializedCompletions: prev.specializedCompletions + (redeemed ? 1 : 0),
-    fastSolveCount: prev.fastSolveCount + (isIndependentRescue && params.isFastSolve ? 1 : 0),
-    lastStruggleClearedAt: isIndependentRescue ? now : prev.lastStruggleClearedAt,
+    consecutiveFailures: isReadingChallenge
+      ? prev.consecutiveFailures
+      : isCleanIndependent
+        ? 0
+        : isRecoveredPass || isSameSessionAssisted
+          ? prev.consecutiveFailures
+          : prev.consecutiveFailures + 1,
+    historicalStrugglePeak: Math.max(prev.historicalStrugglePeak, isReadingChallenge ? prev.historicalStrugglePeak : 2),
+    specializedCompletions: prev.specializedCompletions + (isCleanIndependent ? 1 : 0),
+    fastSolveCount: prev.fastSolveCount + (isCleanIndependent && params.isFastSolve ? 1 : 0),
+    lastStruggleClearedAt: !isReadingChallenge && isCleanIndependent ? now : prev.lastStruggleClearedAt,
     lastSeenAt: now,
     kanjiXp: prev.kanjiXp + xpDelta,
-    mode1ConsecutiveLosses: isIndependentRescue
-      ? 0
-      : isSameSessionAssisted
-        ? (prev.mode1ConsecutiveLosses ?? 0)
-        : (prev.mode1ConsecutiveLosses ?? 0) + 1,
+    mode1ConsecutiveLosses: isReadingChallenge
+      ? prev.mode1ConsecutiveLosses ?? 0
+      : isCleanIndependent
+        ? 0
+        : isRecoveredPass || isSameSessionAssisted
+          ? (prev.mode1ConsecutiveLosses ?? 0)
+          : (prev.mode1ConsecutiveLosses ?? 0) + 1,
     mode1BetaAlpha: m1AlphaNext,
     mode1BetaBeta: m1BetaNext,
     mode1EwmaMisses: m1EwmaNext,
+    readingSeenCount: nextReadingSeen,
+    readingCorrectCount: nextReadingCorrect,
+    readingWrongCount: nextReadingWrong,
+    typedReadings: primaryTypedReadings,
+    masteredReadings: primaryMasteredReadings,
+    ...(nextRetrievalV1 ? { retrievalV1: nextRetrievalV1 } : {}),
     viterbiHistory: appendViterbiObs(prev, {
       timestamp: now,
       mode: 'rescue',
+      responseModality: 'mcq_k',
       correct: redeemed,
       wrongAttempts: params.wrongTaps,
       lost: isLost,
@@ -1926,9 +2143,11 @@ export function applySpecializedOutcome(
     }),
   };
 
-  const nextSave: PlayerSaveData = {
+  nextProgressMap[params.char] = updated;
+
+  const nextSave: PlayerSaveData = updateSavedSentenceRecall({
     ...save,
-    career: observe(save, params.char, now, { miss: isLost }),
+    career: observe(save, params.char, now, { miss: isLost, ...(isTransferFormat ? { context: cleanRescue } : {}) }),
     totalXp: save.totalXp + xpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
@@ -1940,17 +2159,17 @@ export function applySpecializedOutcome(
       ...(save.rescueHistory ?? {}),
       [params.char]: nextRescueItem,
     },
-    progress: {
-      ...save.progress,
-      [params.char]: updated,
-    },
-  };
+    progress: nextProgressMap,
+  });
 
   const rawElapsedMs =
     typeof params.elapsedMs === 'number' && Number.isFinite(params.elapsedMs) && params.elapsedMs > 0
       ? Math.round(params.elapsedMs)
       : 3600;
-  const engaged = computeEngagedActiveMs({ rawElapsedMs, modality: 'mcq_k' });
+  const engaged = computeEngagedActiveMs({
+    rawElapsedMs,
+    modality: 'mcq_k',
+  });
   const primary = kanjiUri(params.char);
   const primaryConfused = uniqueConfused[0];
   const targetEntry = KANJI_BY_CHAR[params.char];
@@ -1970,7 +2189,7 @@ export function applySpecializedOutcome(
     attemptNumberOnItem: updated.specializedCompletions + 1,
     ts: now,
     arena: 'specialized_rescue',
-    contentRevision: 2,
+    contentRevision: 3,
     modality: 'mcq_k',
     choiceSpace: { k: params.gridSize ?? 10 },
     tier: isSameSessionAssisted ? 'E1_SCAFFOLDED' : 'E2_RECOGNITION',
@@ -1981,11 +2200,11 @@ export function applySpecializedOutcome(
         : params.wrongTaps === 0
           ? 'clean'
           : 'recovered',
-    fsrsRating: isLost ? 'again' : isSameSessionAssisted ? 'hard' : 'good',
+    fsrsRating: isLost ? 'again' : isSameSessionAssisted || isRecoveredPass ? 'hard' : 'good',
     wrongAttempts: params.wrongTaps,
     aidsUsed: isSameSessionAssisted ? ['same_session_brief'] : [],
     primaryUri: primary,
-    facets: [{ facet: 'retention', uri: primary }],
+    facets: ledgerFacets,
     activeMs: engaged.activeMs,
     elapsedMs: rawElapsedMs,
     timingProvenance: engaged.timingProvenance,
@@ -1994,18 +2213,20 @@ export function applySpecializedOutcome(
           errorDiagnostics: {
             chosenDistractorUri: kanjiUri(primaryConfused),
             confusionKind,
-            trapTag: params.clueType ?? 'sentence_cloze',
+            trapTag: effectiveClueType ?? 'sentence_cloze',
           },
         }
       : {}),
-    ...(params.genre || params.clueType
+    ...(params.genre || effectiveClueType
       ? {
           rescueDiagnostics: {
             genre: params.genre ?? 'essay_note',
-            clueType: params.clueType ?? 'sentence_cloze',
+            clueType: effectiveClueType ?? 'sentence_cloze',
             ...(isSameSessionAssisted ? { sameSessionBrief: true } : {}),
             ...(params.meaningKey ? { meaningKey: params.meaningKey } : {}),
-            ...(params.featuredWord ? { featuredWord: params.featuredWord } : {}),
+            ...(params.featuredWord || params.vocabSurface
+              ? { featuredWord: params.vocabSurface ?? params.featuredWord }
+              : {}),
           },
         }
       : {}),

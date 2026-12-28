@@ -18,13 +18,18 @@ import {
 } from 'lucide-react';
 import {
   countQuickNoteWords,
+  createQuickNoteDocument,
+  deleteQuickNoteDocument,
   loadQuickNoteState,
   QUICKNOTE_DEFAULT_FONT_SIZE,
   QUICKNOTE_MAX_FONT_SIZE,
   QUICKNOTE_MIN_FONT_SIZE,
   QUICKNOTE_STORAGE_KEY,
+  renameQuickNoteDocument,
   sanitizeQuickNoteHtml,
   saveQuickNoteState,
+  selectQuickNoteDocument,
+  updateActiveQuickNoteDocument,
   type QuickNoteChecklistItem,
   type QuickNoteStateV1,
 } from '../../engine/quickNoteStore';
@@ -72,23 +77,25 @@ export const QuickNoteOverlay: React.FC<QuickNoteOverlayProps> = ({ onOpenFeedba
   const [tagDraft, setTagDraft] = useState('');
   const [listActive, setListActive] = useState(false);
   const [nowTick, setNowTick] = useState(Date.now);
+  const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   const editorRef = useRef<HTMLDivElement | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
 
-  // Hydrate contentEditable innerHTML once whenever window opens/un-minimizes
-  const hydratedOpenRef = useRef(false);
+  // Hydrate contentEditable innerHTML whenever window opens/un-minimizes OR active document changes
+  const hydratedKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!note.open || note.minimized) {
-      hydratedOpenRef.current = false;
+      hydratedKeyRef.current = null;
       return;
     }
-    if (editorRef.current && !hydratedOpenRef.current) {
+    if (editorRef.current && hydratedKeyRef.current !== note.activeDocumentId) {
       editorRef.current.innerHTML = note.bodyHtml;
-      hydratedOpenRef.current = true;
+      hydratedKeyRef.current = note.activeDocumentId;
     }
-  }, [note.open, note.minimized, note.bodyHtml]);
+  }, [note.open, note.minimized, note.activeDocumentId, note.bodyHtml]);
 
   // Update relative saved timestamp gently every 15s while open
   useEffect(() => {
@@ -152,7 +159,7 @@ export const QuickNoteOverlay: React.FC<QuickNoteOverlayProps> = ({ onOpenFeedba
       // Avoid overwriting active editor text while user is focused inside QuickNote
       if (editorRef.current && document.activeElement === editorRef.current) return;
       setNote(loadQuickNoteState());
-      hydratedOpenRef.current = false;
+      hydratedKeyRef.current = null;
     };
     window.addEventListener('beforeunload', flushAutoSave);
     document.addEventListener('visibilitychange', onVisibility);
@@ -164,10 +171,24 @@ export const QuickNoteOverlay: React.FC<QuickNoteOverlayProps> = ({ onOpenFeedba
     };
   }, [isDirty]);
 
+  const flushEditorIntoState = useCallback((base: QuickNoteStateV1): QuickNoteStateV1 => {
+    if (!editorRef.current) return base;
+    const html = sanitizeQuickNoteHtml(editorRef.current.innerHTML);
+    return updateActiveQuickNoteDocument(base, { bodyHtml: html });
+  }, []);
+
   const commitState = useCallback(
     (updater: (prev: QuickNoteStateV1) => QuickNoteStateV1, touchSavedAt = true) => {
       setNote((prev) => {
-        const updated = updater(prev);
+        const updatedRaw = updater(prev);
+        const updated = touchSavedAt
+          ? updateActiveQuickNoteDocument(updatedRaw, {
+              title: updatedRaw.title,
+              tags: updatedRaw.tags,
+              bodyHtml: updatedRaw.bodyHtml,
+              checklist: updatedRaw.checklist,
+            })
+          : updatedRaw;
         const shouldPersist = !touchSavedAt || updated.autoSave;
         const next: QuickNoteStateV1 =
           touchSavedAt && updated.autoSave ? { ...updated, savedAt: Date.now() } : updated;
@@ -184,11 +205,62 @@ export const QuickNoteOverlay: React.FC<QuickNoteOverlayProps> = ({ onOpenFeedba
     []
   );
 
+  const handleSelectDocument = useCallback(
+    (docId: string) => {
+      if (docId === noteRef.current.activeDocumentId) return;
+      setNote((prev) => {
+        const flushed = flushEditorIntoState(prev);
+        const next = selectQuickNoteDocument(flushed, docId);
+        saveQuickNoteState(next);
+        return next;
+      });
+      setIsDirty(false);
+      playSound('uiClick');
+    },
+    [flushEditorIntoState]
+  );
+
+  const handleCreateDocument = useCallback(() => {
+    setNote((prev) => {
+      const flushed = flushEditorIntoState(prev);
+      const next = createQuickNoteDocument(flushed);
+      saveQuickNoteState(next);
+      return next;
+    });
+    setIsDirty(false);
+    playSound('uiClick');
+  }, [flushEditorIntoState]);
+
+  const handleDeleteDocument = useCallback(
+    (docId: string) => {
+      setNote((prev) => {
+        if (prev.documents.length <= 1) return prev;
+        const flushed = flushEditorIntoState(prev);
+        const next = deleteQuickNoteDocument(flushed, docId);
+        saveQuickNoteState(next);
+        return next;
+      });
+      setIsDirty(false);
+      playSound('uiClick');
+    },
+    [flushEditorIntoState]
+  );
+
+  const handleCommitRename = useCallback((docId: string, nextTitle: string) => {
+    const clean = nextTitle.trim() || 'Untitled Note';
+    setNote((prev) => {
+      const next = renameQuickNoteDocument(prev, docId, clean);
+      saveQuickNoteState(next);
+      return next;
+    });
+    setRenamingDocId(null);
+  }, []);
+
   const handleExplicitSave = useCallback(() => {
     const html = editorRef.current ? sanitizeQuickNoteHtml(editorRef.current.innerHTML) : noteRef.current.bodyHtml;
+    const synced = updateActiveQuickNoteDocument(noteRef.current, { bodyHtml: html });
     const next: QuickNoteStateV1 = {
-      ...noteRef.current,
-      bodyHtml: html,
+      ...synced,
       savedAt: Date.now(),
     };
     setNote(next);
@@ -577,6 +649,78 @@ export const QuickNoteOverlay: React.FC<QuickNoteOverlayProps> = ({ onOpenFeedba
           {/* Collapsible Body + Footer */}
           {!note.minimized && (
             <div className="flex-1 flex flex-col min-h-0">
+              {/* Multi-Document Tab Switcher Strip */}
+              <div
+                data-testid="quicknote-doc-strip"
+                className="flex items-center gap-1 px-2.5 py-1 border-b border-white/[0.07] bg-black/35 overflow-x-auto shrink-0"
+              >
+                {note.documents.map((doc) => {
+                  const isActive = doc.id === note.activeDocumentId;
+                  const isRenaming = renamingDocId === doc.id;
+                  return (
+                    <div
+                      key={doc.id}
+                      data-testid={`quicknote-doc-tab-${doc.id}`}
+                      onClick={() => !isRenaming && handleSelectDocument(doc.id)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setRenamingDocId(doc.id);
+                        setRenameDraft(doc.title);
+                      }}
+                      title="Click to open · Double-click to rename"
+                      className={`group inline-flex items-center gap-1 max-w-[132px] px-2 py-0.5 rounded-md border text-[10px] shrink-0 cursor-pointer transition-colors ${
+                        isActive
+                          ? 'bg-[#00F0FF]/[0.12] border-[#00F0FF]/40 text-white font-medium'
+                          : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.07] text-white/60 hover:text-white'
+                      }`}
+                    >
+                      {isRenaming ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onBlur={() => handleCommitRename(doc.id, renameDraft)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleCommitRename(doc.id, renameDraft);
+                            } else if (e.key === 'Escape') {
+                              setRenamingDocId(null);
+                            }
+                          }}
+                          className="w-20 bg-transparent text-white text-[10px] focus:outline-none"
+                        />
+                      ) : (
+                        <span className="truncate">{doc.title || 'Untitled'}</span>
+                      )}
+                      {note.documents.length > 1 && !isRenaming && (
+                        <button
+                          type="button"
+                          aria-label={`Delete ${doc.title}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteDocument(doc.id);
+                          }}
+                          className="opacity-45 hover:opacity-100 hover:text-[#fb7185] cursor-pointer"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  data-testid="quicknote-new-doc-btn"
+                  title="New note"
+                  onClick={handleCreateDocument}
+                  className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-white/[0.05] hover:bg-[#00F0FF]/[0.16] border border-white/[0.09] hover:border-[#00F0FF]/40 text-white/75 hover:text-[#7DF9FF] shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </div>
+
               {/* Compact Inline Font Size Editor (Uses FluxVolumeSlider) */}
               {fontOpen && (
                 <div

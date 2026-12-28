@@ -10009,6 +10009,7 @@ test('Rescue Mode 2.0: zero Mode 2 coupling, 6-genre non-repeating sentences, Di
   assert.notEqual(sprintPick.sentence.id, firstPick.id);
 
   // 4. Confusion-Pair Trap Grid includes observed confusions + visual twins with zero duplicates
+  // Wrong tap then right tap (wrongTaps: 1) records confusion trap AND is classified as recovered (NOT clean pass!)
   const now = 1_750_000_100_000;
   save = applySpecializedOutcome(save, {
     char: targetKanji.char,
@@ -10026,6 +10027,26 @@ test('Rescue Mode 2.0: zero Mode 2 coupling, 6-genre non-repeating sentences, Di
     elapsedMs: 4200,
     gridSize: 10,
     nowMs: now,
+  });
+  assert.equal(save.rescueHistory?.[targetKanji.char]?.recoveredRescues, 1, 'wrongTaps:1 must log recoveredRescues, NOT clean independentRescues');
+  assert.equal(save.rescueHistory?.[targetKanji.char]?.independentRescues ?? 0, 0);
+
+  // Clean first-attempt pass (wrongTaps: 0) marks sentence_cloze as passed so mixed rotation moves on
+  save = applySpecializedOutcome(save, {
+    char: targetKanji.char,
+    score: 120,
+    wrongTaps: 0,
+    isFastSolve: true,
+    timedOut: false,
+    genre: 'x_social',
+    clueType: 'sentence_cloze',
+    meaningKey: targetKanji.meaning,
+    featuredWord: dictAfter[0].word,
+    sentenceIdsSeen: [firstPick.id, sprintPick.sentence.id],
+    sameSessionBrief: false,
+    elapsedMs: 2800,
+    gridSize: 10,
+    nowMs: now + 5_000,
   });
   const trapGrid = buildConfusionPairRescueGrid({
     target: targetKanji,
@@ -10383,6 +10404,1136 @@ test('Rescue Mode Zero-Mad-Libs Audit: exact 場 defect fixed, varied rerolls, 1
   const shokuPool = buildRescueSentencePoolForKanji(KANJI_BY_CHAR['食']!);
   const atsuiShoku = shokuPool.find((s) => s.sentence.fullJapanese.includes('気をつけて食べてね'));
   assert.equal(atsuiShoku?.targetReading, 'た');
+});
+
+test('Rescue Core Overhaul: 5-level difficulty rubric, mocked Gemini Workshop + refinement + locked recipe, lifelong personal collection CRUD/revisions/feedback/archive/merge, Format 2 & Reading Challenge unlocks, strict compound/kana-only evidence, accurate reading color-coding, and Multi-Document QuickNote', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { KANJI_BY_CHAR } = await import('../data/kanjiCatalog');
+  const { RESCUE_WORKSHOP_DIFFICULTY_SPECS } = await import('../types/rescueWorkshop');
+  const {
+    buildRescueSenseKey,
+    deleteRescueSentenceVariant,
+    editRescueSentenceVariant,
+    evaluateFormat2TransferUnlock,
+    evaluateReadingChallengeUnlock,
+    findMatchingSavedSentences,
+    findTransferSavedSentencesForKanji,
+    restoreRescueSentenceRevision,
+    saveRescueSentenceVariant,
+    summarizeFeedbackForGemini,
+    updateRescueSentenceFeedback,
+  } = await import('./rescueCollectionEngine');
+  const {
+    generateTransferSentence,
+    generateWorkshopSentences,
+    refineWorkshopSentence,
+    validateGeneratedWorkshopSentence,
+  } = await import('./rescueWorkshopEngine');
+  const {
+    analyzeCompoundConstituentReadings,
+    buildAccurateKanjiReadingMap,
+    classifyKanjiReadingInWord,
+  } = await import('./rescueDictionaryEngine');
+  const { buildWorkshopBlitzRound } = await import('./specializedSmartEngine');
+  const { getAttachedLedgerDrafts } = await import('./learningLedger');
+  const { buildFullProfileArchive, BUNDLED_PREFERENCE_KEYS } = await import('./profileArchive');
+  const { mergeProfileArchives } = await import('./profileMerge');
+  const { LifelongVault, createBackingMemoryState } = await import('./lifelongIdb');
+  const { encodeLocalSave, decodeLocalSave } = await import('./storage');
+  const {
+    createQuickNoteDocument,
+    deleteQuickNoteDocument,
+    loadQuickNoteState,
+    normalizeQuickNoteState,
+    renameQuickNoteDocument,
+    saveQuickNoteState,
+    selectQuickNoteDocument,
+    updateActiveQuickNoteDocument,
+  } = await import('./quickNoteStore');
+
+  // 1. Hygiene check across all new Rescue Workshop files (zero em-dashes, canonical AI.RI, zero GlowingEffect)
+  const newFiles = [
+    'src/types/rescueWorkshop.ts',
+    'src/engine/rescueCollectionEngine.ts',
+    'src/engine/rescueWorkshopEngine.ts',
+    'src/components/KanjiReadingVisualizer.tsx',
+    'src/components/RescueRadialDifficultyDial.tsx',
+    'src/components/RescueSentenceWorkshop.tsx',
+    'src/components/RescueSprintTile.tsx',
+    'src/components/SprintCountdownBar.tsx',
+    'src/components/SpecializedLessonArena.tsx',
+  ];
+  for (const rel of newFiles) {
+    const src = fs.readFileSync(path.resolve(rel), 'utf8');
+    assert.equal(src.includes('\u2014'), false, `${rel} contains forbidden em-dash`);
+    assert.equal(/<GlowingEffect/.test(src), false, `${rel} contains legacy GlowingEffect`);
+    assert.equal(/\bAi\.ri\b|\bAI\.ri\b/.test(src), false, `${rel} misspells AI.RI`);
+  }
+
+  // 2. Five distinct difficulty rubrics
+  const diffSummaries = new Set([1, 2, 3, 4, 5].map((l) => RESCUE_WORKSHOP_DIFFICULTY_SPECS[l as 1 | 2 | 3 | 4 | 5].summary));
+  assert.equal(diffSummaries.size, 5, 'All 5 difficulty levels must have distinct rubrics');
+
+  // 3. Mocked Gemini Workshop generation, refinement (locked recipe preserved!), kana-only & transfer (0 live quota)
+  const waitRecipe = {
+    targetKanji: '待',
+    vocabSurface: '待つ',
+    vocabReading: 'まつ',
+    intendedMeaning: 'wait for someone',
+    meaningKey: 'wait_for_someone',
+    isKanaOnly: false,
+    length: 'medium' as const,
+    difficulty: 2 as const,
+    register: 'unrestricted' as const,
+    optionalContext: '',
+  };
+
+  const mockFetch = (async (url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    if (String(url).includes('/workshop-generate')) {
+      return {
+        json: async () => ({
+          ok: true,
+          modelLabel: 'Mock Gemini',
+          sentences: [
+            {
+              sentenceJp: body.recipe.isKanaOnly
+                ? 'やっぱりあしたもいくことにした。'
+                : 'えきのまえでともだちを待つよ。',
+              fullHiragana: body.recipe.isKanaOnly
+                ? 'やっぱりあしたもいくことにした。'
+                : 'えきのまえでともだちをまつよ。',
+              english: body.recipe.isKanaOnly
+                ? 'After all, I decided to go tomorrow too.'
+                : 'I will wait for my friend in front of the station.',
+              contextNote: 'Natural spoken remark.',
+              usageLabels: [],
+              vocabReading: body.recipe.vocabReading,
+              constituentReadings: body.recipe.isKanaOnly
+                ? []
+                : [{ char: '待', reading: 'ま', readingType: 'kun' }],
+              distractorReadings: body.recipe.isKanaOnly ? ['さっぱり', 'ぴったり'] : ['もつ', 'たつ', 'うつ'],
+            },
+          ],
+        }),
+      } as Response;
+    }
+    if (String(url).includes('/workshop-refine')) {
+      return {
+        json: async () => ({
+          ok: true,
+          modelLabel: 'Mock Gemini',
+          sentence: {
+            sentenceJp: '駅の改札前で、遅れている友人を待つことにした。',
+            fullHiragana: 'えきのかいさつまえで、おくれているゆうじんをまつことにした。',
+            english: 'I decided to wait in front of the ticket gate for my friend who is running late.',
+            contextNote: 'Polite narrative phrasing.',
+            usageLabels: [],
+            vocabReading: 'まつ',
+            constituentReadings: [{ char: '待', reading: 'ま', readingType: 'kun' }],
+            distractorReadings: ['もつ', 'たつ', 'かつ'],
+          },
+        }),
+      } as Response;
+    }
+    return {
+      json: async () => ({
+        ok: true,
+        modelLabel: 'Mock Gemini',
+        sentence: {
+          vocabSurface: '期待',
+          vocabReading: 'きたい',
+          intendedMeaning: 'expectation',
+          sentenceJp: '次の発表に大きな期待をしている。',
+          fullHiragana: 'つぎのはっぴょうにおおきなきたいをしている。',
+          english: 'I have high expectations for the next announcement.',
+          contextNote: 'Everyday optimistic comment.',
+          usageLabels: [],
+          constituentReadings: [
+            { char: '期', reading: 'き', readingType: 'on' },
+            { char: '待', reading: 'たい', readingType: 'on' },
+          ],
+          distractorReadings: ['きじ', 'ごたい', 'きま'],
+        },
+      }),
+    } as Response;
+  }) as typeof fetch;
+
+  const genRes = await generateWorkshopSentences({ recipe: waitRecipe, fetchImpl: mockFetch });
+  assert.equal(genRes.ok, true);
+  assert.equal(genRes.sentences.length, 1);
+  assert.deepEqual(genRes.sentences[0].usageLabels, [], 'Unmarked ordinary Japanese must have empty usageLabels');
+
+  // Reject payload containing kanji inside fullHiragana
+  const badPayload = validateGeneratedWorkshopSentence(
+    { sentenceJp: '駅で待つ。', fullHiragana: '駅でまつ。', english: 'Wait at station.' },
+    waitRecipe
+  );
+  assert.equal(badPayload, null, 'fullHiragana containing kanji must be rejected');
+
+  // Kana-only vocabulary generation
+  const kanaRes = await generateWorkshopSentences({
+    recipe: {
+      targetKanji: null,
+      vocabSurface: 'やっぱり',
+      vocabReading: 'やっぱり',
+      intendedMeaning: 'as expected / after all',
+      meaningKey: 'as_expected',
+      isKanaOnly: true,
+      length: 'short',
+      difficulty: 1,
+      register: 'unrestricted',
+      optionalContext: '',
+    },
+    fetchImpl: mockFetch,
+  });
+  assert.equal(kanaRes.ok, true);
+  assert.equal(kanaRes.sentences[0].constituentReadings.length, 0);
+
+  // Refinement does NOT mutate locked recipe difficulty
+  const refined = await refineWorkshopSentence({
+    direction: 'harder',
+    currentSentence: {
+      sentenceJp: genRes.sentences[0].sentenceJp,
+      fullHiragana: genRes.sentences[0].fullHiragana,
+      english: genRes.sentences[0].english,
+      contextNote: genRes.sentences[0].contextNote,
+      difficulty: 2,
+    },
+    recipe: waitRecipe,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(refined.ok, true);
+  assert.equal(refined.lockedRecipe?.difficulty, 2, 'Refinement must never silently mutate locked recipe difficulty');
+  assert.equal(refined.sentences[0].refinementApplied, 'harder');
+
+  // 4. Lifelong personal collection CRUD + revisions + feedback + ZERO passive credit
+  let save = createEmptySaveData();
+  const baseXp = save.totalXp;
+  const { save: s1, saved: v1 } = saveRescueSentenceVariant(
+    save,
+    { recipe: waitRecipe, ...genRes.sentences[0] },
+    1_770_000_001_000
+  );
+  save = s1;
+  assert.equal(save.totalXp, baseXp, 'Saving a sentence must grant ZERO XP or mastery credit');
+  assert.equal(save.progress['待'], undefined, 'Saving a sentence must not create passive kanji progress');
+  assert.equal(v1.recallStats.clozePasses, 0);
+
+  const { save: s2, saved: v2 } = saveRescueSentenceVariant(
+    save,
+    { recipe: waitRecipe, ...refined.sentences[0] },
+    1_770_000_002_000
+  );
+  save = s2;
+  assert.equal(findMatchingSavedSentences(save, waitRecipe).length, 2);
+
+  // Independent manual edit + revision preservation + restore
+  save = editRescueSentenceVariant(
+    save,
+    v1.id,
+    { english: 'I am waiting by the station entrance for my friend.' },
+    1_770_000_003_000
+  );
+  const editedV1 = save.rescueSentences!.items.find((x) => x.id === v1.id)!;
+  assert.equal(editedV1.revisions.length, 1);
+  assert.equal(editedV1.revisions[0].prevEnglish, v1.english);
+  save = restoreRescueSentenceRevision(save, v1.id, 0, 1_770_000_004_000);
+  const restoredV1 = save.rescueSentences!.items.find((x) => x.id === v1.id)!;
+  assert.equal(restoredV1.english, v1.english);
+  assert.equal(restoredV1.revisions.length, 2);
+
+  // Per-sentence feedback informs summary WITHOUT overwriting recipe.difficulty
+  save = updateRescueSentenceFeedback(
+    save,
+    v1.id,
+    { perceivedDifficulty: 4, naturalness: 'slightly_stiff', translationAccuracy: 'minor_nuance', comment: 'Slightly abrupt ending' },
+    1_770_000_005_000
+  );
+  const fbSummary = summarizeFeedbackForGemini(save, waitRecipe);
+  assert.equal(fbSummary?.advisoryOnly, true);
+  assert.equal(fbSummary?.avgPerceivedDifficulty, 4);
+  assert.equal(save.rescueSentences!.items.find((x) => x.id === v1.id)!.recipe.difficulty, 2);
+
+  // Reload round-trip preserves rescueSentences
+  const reloadedSave = decodeLocalSave(encodeLocalSave(save));
+  assert.equal(reloadedSave.rescueSentences?.items.length, 2);
+  assert.equal(reloadedSave.rescueSentences?.items.find((x) => x.id === v1.id)?.feedback?.perceivedDifficulty, 4);
+
+  // Archive bundles kurogane_quicknote_v1
+  assert.ok(BUNDLED_PREFERENCE_KEYS.includes('kurogane_quicknote_v1'));
+
+  // Multi-device merge converges rescueSentences commutatively
+  const sharedA = createBackingMemoryState();
+  const sharedB = createBackingMemoryState();
+  const lsA = createMockLocalStorage();
+  const lsB = createMockLocalStorage();
+  const vaultA = new LifelongVault({ useBrowserIdb: false, sharedMemory: sharedA, storage: lsA, encodeMirror: encodeLocalSave, tabId: 'r_A' });
+  const vaultB = new LifelongVault({ useBrowserIdb: false, sharedMemory: sharedB, storage: lsB, encodeMirror: encodeLocalSave, tabId: 'r_B' });
+  const saveB = deleteRescueSentenceVariant(
+    { ...save },
+    v2.id,
+    1_770_000_009_000
+  );
+  const archA = await buildFullProfileArchive({ vault: vaultA, save, storage: createMockLocalStorage() });
+  const archB = await buildFullProfileArchive({ vault: vaultB, save: saveB, storage: createMockLocalStorage() });
+  const merged = mergeProfileArchives(archA, archB);
+  const mergedV2 = merged.mergedArchive.playerSave.rescueSentences?.items.find((x) => x.id === v2.id);
+  assert.ok(mergedV2?.deletedAt, 'Tombstone deletion must survive commutative merge');
+
+  // 5. Unlock conditions & strict compound/reading/kana-only evidence accounting
+  assert.equal(evaluateFormat2TransferUnlock(save, '待').unlocked, false);
+  assert.equal(evaluateReadingChallengeUnlock(save, '待').unlocked, false);
+
+  // Format 1 clean independent recall on 1st sentence -> still locked (1/2)
+  save = applySpecializedOutcome(save, {
+    char: '待',
+    score: 120,
+    wrongTaps: 0,
+    isFastSolve: true,
+    timedOut: false,
+    blitzFormat: 'format1_cloze',
+    sentenceId: v1.id,
+    vocabSurface: '待つ',
+    nowMs: 1_770_000_010_000,
+  });
+  assert.equal(evaluateFormat2TransferUnlock(save, '待').unlocked, false);
+  assert.equal(save.rescueSentences!.items.find((x) => x.id === v1.id)!.recallStats.clozePasses, 1);
+
+  // Format 1 clean independent recall on 2nd distinct sentence -> Format 2 Transfer UNLOCKS!
+  save = applySpecializedOutcome(save, {
+    char: '待',
+    score: 110,
+    wrongTaps: 0,
+    isFastSolve: false,
+    timedOut: false,
+    blitzFormat: 'format1_cloze',
+    sentenceId: v2.id,
+    vocabSurface: '待つ',
+    nowMs: 1_770_000_020_000,
+  });
+  assert.equal(evaluateFormat2TransferUnlock(save, '待').unlocked, true);
+  assert.equal(evaluateReadingChallengeUnlock(save, '待').unlocked, true, 'Reading challenge unlocks independently of Lv.1-5');
+
+  // Generate transfer sentence (different word 期待) and verify Reading Challenge credits ONLY reading facet!
+  const transferGen = await generateTransferSentence({
+    targetKanji: '待',
+    excludeVocabSurfaces: ['待つ'],
+    difficulty: 2,
+    register: 'unrestricted',
+    fetchImpl: mockFetch,
+  });
+  assert.equal(transferGen.ok, true);
+  const { save: s3, saved: vTransfer } = saveRescueSentenceVariant(
+    save,
+    {
+      recipe: {
+        ...waitRecipe,
+        vocabSurface: transferGen.sentences[0].transferVocabSurface!,
+        vocabReading: transferGen.sentences[0].vocabReading,
+        intendedMeaning: transferGen.sentences[0].transferIntendedMeaning!,
+        meaningKey: 'expectation',
+      },
+      ...transferGen.sentences[0],
+    },
+    1_770_000_030_000
+  );
+  save = s3;
+  assert.ok(findTransferSavedSentencesForKanji(save, '待', '待つ').length >= 1);
+
+  const betaAlphaBeforeRc = save.progress['待'].mode1BetaAlpha;
+  const kiProgressBeforeRc = save.progress['期'];
+  const rcRound = buildWorkshopBlitzRound({
+    format: 'reading_challenge',
+    sentence: vTransfer,
+    lockedRecipe: waitRecipe,
+    seed: 7,
+  });
+  assert.equal(rcRound.correctAnswer, 'きたい');
+  assert.ok(rcRound.tiles.some((t) => t.isCorrect && t.label === 'きたい'));
+  assert.ok(rcRound.tiles.length >= 4);
+
+  save = applySpecializedOutcome(save, {
+    char: '待',
+    score: 115,
+    wrongTaps: 0,
+    isFastSolve: true,
+    timedOut: false,
+    blitzFormat: 'reading_challenge',
+    sentenceId: vTransfer.id,
+    vocabSurface: '期待',
+    constituentReadings: [
+      { char: '期', reading: 'き', readingType: 'on', verifiedInWord: true },
+      { char: '待', reading: 'たい', readingType: 'on', verifiedInWord: true },
+    ],
+    nowMs: 1_770_000_040_000,
+  });
+  assert.equal(save.progress['待'].mode1BetaAlpha, betaAlphaBeforeRc, 'Reading Challenge must NOT inflate meaning Beta-Binomial confidence');
+  assert.ok(save.progress['待'].typedReadings.includes('たい'));
+  assert.ok(save.progress['期'].typedReadings.includes('き'));
+  assert.equal(kiProgressBeforeRc, undefined);
+  assert.equal(save.progress['期'].correctCount, 0, 'Companion kanji gets reading credit ONLY, zero meaning/correctCount credit');
+  const rcDrafts = getAttachedLedgerDrafts(save);
+  assert.ok(rcDrafts.some((d) => d.rescueDiagnostics?.clueType === 'reading_challenge' && d.facets.every((f) => f.facet === 'reading')));
+
+  // Kana-only outcome never fabricates a kanji entry in save.progress
+  const kanaSave = applySpecializedOutcome(save, {
+    char: 'やっぱり',
+    score: 100,
+    wrongTaps: 0,
+    isFastSolve: false,
+    timedOut: false,
+    blitzFormat: 'format1_cloze',
+    vocabSurface: 'やっぱり',
+    isKanaOnly: true,
+    nowMs: 1_770_000_050_000,
+  });
+  assert.equal(kanaSave.progress['やっぱり'], undefined);
+  assert.equal(buildRescueSenseKey(null, 'やっぱり', 'as_expected'), 'kana::やっぱり::as_expected');
+
+  // 6. Accurate Color-Coded Kanji Reading Visualization (On / Kun / Irregular)
+  const kyouCheck = classifyKanjiReadingInWord(KANJI_BY_CHAR['今']!, '今日', 'きょう');
+  assert.equal(kyouCheck.readingType, 'irregular');
+  assert.equal(kyouCheck.verified, true);
+  const otonaSplit = analyzeCompoundConstituentReadings('大人', 'おとな');
+  assert.ok(otonaSplit.every((c) => c.readingType === 'irregular' && c.verifiedInWord));
+  const jikanSplit = analyzeCompoundConstituentReadings('時間', 'じかん');
+  assert.equal(jikanSplit[0].reading, 'じ');
+  assert.equal(jikanSplit[0].readingType, 'on');
+  assert.equal(jikanSplit[1].reading, 'かん');
+  assert.equal(jikanSplit[1].readingType, 'on');
+  const waitMap = buildAccurateKanjiReadingMap(KANJI_BY_CHAR['待']!, [
+    {
+      word: '今日',
+      reading: 'きょう',
+      romaji: 'kyou',
+      meaning: 'today',
+      pos: 'noun',
+      semanticClass: 'time_period',
+      genre: 'line_casual',
+      registerTag: '会話',
+      usageNote: 'unrelated',
+      readingRole: 'compound',
+      targetReading: 'たい',
+      inFieldArchive: false,
+      prioritySource: 'example',
+      kanjiChars: ['今', '日'],
+    },
+  ]);
+  assert.ok(
+    waitMap.on.every((item) => !item.sampleWords.some((s) => s.word === '今日')),
+    'Reading visualizer must never attribute a word to a kanji reading that does not apply'
+  );
+
+  // 7. Multi-Document QuickNote upgrade + lossless legacy migration
+  const qnStorage = createMockLocalStorage();
+  const migrated = normalizeQuickNoteState({
+    schema: 1,
+    open: true,
+    title: 'Legacy Title',
+    tags: ['#old'],
+    bodyHtml: '<p>Keep me safe</p>',
+    checklist: [{ id: 'c1', text: 'item', checked: false }],
+    savedAt: 1_770_000_000_000,
+  });
+  assert.equal(migrated.documents.length, 1);
+  assert.equal(migrated.title, 'Legacy Title');
+  assert.equal(migrated.bodyHtml, '<p>Keep me safe</p>');
+
+  let qn = createQuickNoteDocument(migrated, 'Grammar Lab', 1_770_000_001_000);
+  assert.equal(qn.documents.length, 2);
+  qn = updateActiveQuickNoteDocument(qn, { bodyHtml: '<b>は vs が</b>' }, 1_770_000_002_000);
+  qn = renameQuickNoteDocument(qn, qn.activeDocumentId, 'Particles Deep Dive', 1_770_000_003_000);
+  assert.equal(saveQuickNoteState(qn, qnStorage), true);
+
+  const qnReloaded = loadQuickNoteState(qnStorage);
+  assert.equal(qnReloaded.documents.length, 2);
+  assert.equal(qnReloaded.title, 'Particles Deep Dive');
+  assert.equal(qnReloaded.bodyHtml, '<b>は vs が</b>');
+  const switchedBack = selectQuickNoteDocument(qnReloaded, migrated.activeDocumentId);
+  assert.equal(switchedBack.title, 'Legacy Title');
+  assert.equal(switchedBack.bodyHtml, '<p>Keep me safe</p>');
+  const afterDelete = deleteQuickNoteDocument(switchedBack, qnReloaded.activeDocumentId);
+  assert.equal(afterDelete.documents.length, 1);
+  assert.equal(deleteQuickNoteDocument(afterDelete, afterDelete.activeDocumentId).documents.length, 1, 'Never leaves 0 documents');
+});
+
+test('Rescue QA Hardening: recipe fidelity, Format 2 target integrity, lifetime access after clearance/export/import, clean vs recovered evidence, reading classifier + whole-word irregulars, kana/edit validation, zero visible XP, and 5-level controlled rubric audit', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { ALL_KANJI, KANJI_BY_CHAR } = await import('../data/kanjiCatalog');
+  const {
+    collectSavedKanaVocab,
+    collectWorkshopAccessibleKanji,
+    evaluateFormat2TransferUnlock,
+    evaluateReadingChallengeUnlock,
+    findEligibleBlitzSentences,
+    findMatchingSavedSentences,
+    findTargetVocabSpanInSentence,
+    findTransferSavedSentencesForKanji,
+    isValidPureKanaReading,
+    matchesLockedRecipe,
+    saveRescueSentenceVariant,
+    validateAndEditRescueSentenceVariant,
+  } = await import('./rescueCollectionEngine');
+  const {
+    analyzeCompoundConstituentReadings,
+    buildAccurateKanjiReadingMap,
+    classifyKanjiReadingInWord,
+  } = await import('./rescueDictionaryEngine');
+  const {
+    generateWorkshopSentences,
+    validateGeneratedWorkshopSentence,
+  } = await import('./rescueWorkshopEngine');
+  const { buildWorkshopBlitzRound } = await import('./specializedSmartEngine');
+  const {
+    classifyLedgerEventCommissionSlots,
+    getAttachedLedgerDrafts,
+  } = await import('./learningLedger');
+  const {
+    buildFullProfileArchive,
+    inspectProfileArchiveJson,
+  } = await import('./profileArchive');
+  const { LifelongVault, createBackingMemoryState } = await import('./lifelongIdb');
+  const { encodeLocalSave, decodeLocalSave } = await import('./storage');
+
+  // --- DEFECT 1: Recipe Fidelity (All Levels browse NEVER leaks Lv.5 into Lv.2 Blitz) ---
+  let save = createEmptySaveData();
+  const baseRecipeLv2 = {
+    targetKanji: '待',
+    vocabSurface: '待つ',
+    vocabReading: 'まつ',
+    intendedMeaning: 'wait',
+    meaningKey: 'wait',
+    isKanaOnly: false,
+    length: 'medium' as const,
+    difficulty: 2 as const,
+    register: 'polite' as const,
+    optionalContext: 'station platform',
+  };
+  const recipeLv5 = { ...baseRecipeLv2, difficulty: 5 as const };
+  const recipeWrongLen = { ...baseRecipeLv2, length: 'long' as const };
+  const recipeWrongReg = { ...baseRecipeLv2, register: 'casual' as const };
+  const recipeWrongCtx = { ...baseRecipeLv2, optionalContext: 'coffee shop' };
+
+  const sLv2 = saveRescueSentenceVariant(
+    save,
+    {
+      recipe: baseRecipeLv2,
+      sentenceJp: '駅のホームで電車を待ちます。',
+      fullHiragana: 'えきのほーむででんしゃをまちます。',
+      english: 'I wait for the train on the station platform.',
+      contextNote: 'Polite everyday sentence.',
+      distractorReadings: ['もつ', 'たつ', 'うつ'],
+    },
+    1_770_100_001_000
+  );
+  save = sLv2.save;
+  const sLv5 = saveRescueSentenceVariant(
+    save,
+    {
+      recipe: recipeLv5,
+      sentenceJp: '終電が到着するまで、静かなホームで淡々と待つことにした。',
+      fullHiragana: 'しゅうでんがとうちゃくするまで、しずかなほーむでたんたんとまつことにした。',
+      english: 'I decided to calmly wait on the quiet platform until the last train arrived.',
+      contextNote: 'Literary narrative.',
+      distractorReadings: ['もつ', 'たつ', 'うつ'],
+    },
+    1_770_100_002_000
+  );
+  save = sLv5.save;
+  save = saveRescueSentenceVariant(save, {
+    recipe: recipeWrongLen,
+    sentenceJp: '駅のホームでずっと電車を待ちます。',
+    fullHiragana: 'えきのほーむでずっとでんしゃをまちます。',
+    english: 'I wait a long time for the train.',
+    contextNote: 'Long version.',
+  }, 1_770_100_003_000).save;
+  save = saveRescueSentenceVariant(save, {
+    recipe: recipeWrongReg,
+    sentenceJp: 'ホームで電車を待つよ。',
+    fullHiragana: 'ほーむででんしゃをまつよ。',
+    english: 'Wait for the train on the platform.',
+    contextNote: 'Casual version.',
+  }, 1_770_100_004_000).save;
+  save = saveRescueSentenceVariant(save, {
+    recipe: recipeWrongCtx,
+    sentenceJp: 'カフェで友達を待ちます。',
+    fullHiragana: 'かふぇでともだちをまちます。',
+    english: 'I wait for my friend at the cafe.',
+    contextNote: 'Cafe context.',
+  }, 1_770_100_005_000).save;
+
+  // Collection browsing with All Levels returns all 5 variants
+  assert.equal(findMatchingSavedSentences(save, baseRecipeLv2, { includeAllDifficulties: true }).length, 5);
+  // Eligible Blitz list enforces ALL locked recipe fields (difficulty, length, register, optionalContext)
+  const eligibleLv2 = findEligibleBlitzSentences(save, baseRecipeLv2);
+  assert.equal(eligibleLv2.length, 1);
+  assert.equal(eligibleLv2[0].id, sLv2.saved.id);
+  assert.equal(matchesLockedRecipe(sLv5.saved, baseRecipeLv2), false);
+
+  // --- DEFECT 2: Format 2 Transfer Target Integrity (待 elsewhere in 駅 sentence MUST be excluded) ---
+  const ekiSentence = saveRescueSentenceVariant(
+    save,
+    {
+      recipe: {
+        ...baseRecipeLv2,
+        targetKanji: '駅',
+        vocabSurface: '駅',
+        vocabReading: 'えき',
+        intendedMeaning: 'station',
+        meaningKey: 'station',
+      },
+      sentenceJp: '駅のまえでともだちを待つ。',
+      fullHiragana: 'えきのまえでともだちをまつ。',
+      english: 'I wait for my friend in front of the station.',
+      contextNote: 'Everyday station phrasing.',
+    },
+    1_770_100_006_000
+  );
+  save = ekiSentence.save;
+
+  const transferCandidates = findTransferSavedSentencesForKanji(save, '待', '待つ', {
+    difficulty: 2,
+    length: 'medium',
+    register: 'polite',
+    optionalContext: 'station platform',
+  });
+  assert.equal(
+    transferCandidates.some((c) => c.id === ekiSentence.saved.id),
+    false,
+    'Sentence for 駅 must NEVER enter Format 2 Transfer for 待 just because 待 appears elsewhere'
+  );
+  assert.throws(
+    () =>
+      buildWorkshopBlitzRound({
+        format: 'format2_transfer',
+        sentence: ekiSentence.saved,
+        lockedRecipe: baseRecipeLv2,
+        seed: 3,
+      }),
+    /target integrity violation/i,
+    'Format 2 round builder must reject a sentence whose vocabSurface omits locked targetKanji'
+  );
+
+  // --- DEFECT 4: Clean vs Recovered Learning Evidence (Wrong tap then Right tap != Clean Recall!) ---
+  const recSave = applySpecializedOutcome(save, {
+    char: '待',
+    score: 80,
+    wrongTaps: 1,
+    isFastSolve: false,
+    timedOut: false,
+    blitzFormat: 'format1_cloze',
+    sentenceId: sLv2.saved.id,
+    vocabSurface: '待つ',
+    nowMs: 1_770_100_010_000,
+  });
+  const recItem = recSave.rescueSentences!.items.find((x) => x.id === sLv2.saved.id)!;
+  assert.equal(recItem.recallStats.clozePasses, 0, 'Wrong-then-right must NOT increment clean clozePasses');
+  assert.equal(recItem.recallStats.recoveredPasses, 1, 'Wrong-then-right must increment recoveredPasses');
+  assert.equal(recSave.rescueHistory?.['待']?.independentRescues ?? 0, 0);
+  assert.equal(recSave.rescueHistory?.['待']?.recoveredRescues, 1);
+  assert.equal(evaluateFormat2TransferUnlock(recSave, '待').unlocked, false);
+  assert.equal(evaluateReadingChallengeUnlock(recSave, '待').unlocked, false);
+
+  const recDrafts = getAttachedLedgerDrafts(recSave);
+  const recEv = recDrafts.find((d) => d.arena === 'specialized_rescue');
+  assert.equal(recEv?.outcome, 'recovered');
+  assert.equal(recEv?.fsrsRating, 'hard');
+  const recCommSlots = classifyLedgerEventCommissionSlots({
+    ...(recEv as any),
+    eventUid: 'ev_rec_test',
+    hlc: '0001',
+    deviceId: 'd1',
+    deviceSeq: 1,
+    schemaVersion: 2,
+    skillUris: [recEv!.primaryUri],
+    studyDay: '2026-12-28',
+    tzOffsetMin: -300,
+  });
+  assert.equal(recCommSlots.remedy, 0, 'Recovered wrong-then-right Rescue attempt must NOT earn Remedy commission credit');
+
+  // Seed failing state to verify recovered does NOT reset consecutiveFailures, then clean pass DOES clear it
+  let strugglingSave = recSave;
+  strugglingSave = {
+    ...strugglingSave,
+    progress: {
+      ...strugglingSave.progress,
+      '待': { ...strugglingSave.progress['待'], consecutiveFailures: 3, wrongCount: 5, seenCount: 6 },
+    },
+  };
+  const afterRecovered = applySpecializedOutcome(strugglingSave, {
+    char: '待',
+    score: 60,
+    wrongTaps: 1,
+    isFastSolve: false,
+    timedOut: false,
+    blitzFormat: 'format1_cloze',
+    sentenceId: sLv2.saved.id,
+    vocabSurface: '待つ',
+    nowMs: 1_770_100_012_000,
+  });
+  assert.equal(afterRecovered.progress['待'].consecutiveFailures, 3, 'Recovered pass must NOT clear consecutiveFailures');
+
+  // --- DEFECT 3: Lifetime Collection Accessibility After Clean Rescue Clearance, Reload & Export/Import ---
+  let clearedSave = applySpecializedOutcome(afterRecovered, {
+    char: '待',
+    score: 120,
+    wrongTaps: 0,
+    isFastSolve: true,
+    timedOut: false,
+    blitzFormat: 'format1_cloze',
+    sentenceId: sLv2.saved.id,
+    vocabSurface: '待つ',
+    nowMs: 1_770_100_020_000,
+  });
+  // Save a 2nd Lv.2 matching variant (using legitimate inflection 待って) and cleanly pass it to unlock Format 2
+  const sLv2b = saveRescueSentenceVariant(
+    clearedSave,
+    {
+      recipe: baseRecipeLv2,
+      sentenceJp: '駅のホームで友達を待っています。',
+      fullHiragana: 'えきのほーむでともだちをまっています。',
+      english: 'I am waiting for my friend on the station platform.',
+      contextNote: 'Polite progressive form.',
+    },
+    1_770_100_021_000
+  );
+  clearedSave = applySpecializedOutcome(sLv2b.save, {
+    char: '待',
+    score: 115,
+    wrongTaps: 0,
+    isFastSolve: false,
+    timedOut: false,
+    blitzFormat: 'format1_cloze',
+    sentenceId: sLv2b.saved.id,
+    vocabSurface: '待つ',
+    nowMs: 1_770_100_025_000,
+  });
+  assert.equal(clearedSave.progress['待'].consecutiveFailures, 0, 'Clean pass clears leech status');
+  assert.equal(evaluateFormat2TransferUnlock(clearedSave, '待').unlocked, true);
+
+  // Offline reload + full profile archive export/import round-trip (待 is NO LONGER in struggling queue!)
+  const reloadedCleared = decodeLocalSave(encodeLocalSave(clearedSave));
+  const vault = new LifelongVault({
+    useBrowserIdb: false,
+    sharedMemory: createBackingMemoryState(),
+    storage: createMockLocalStorage(),
+    encodeMirror: encodeLocalSave,
+    tabId: 'qa_lib',
+  });
+  const exported = await buildFullProfileArchive({
+    vault,
+    save: reloadedCleared,
+    storage: createMockLocalStorage(),
+  });
+  const verifiedImport = await inspectProfileArchiveJson(JSON.stringify(exported));
+  assert.equal(verifiedImport.ok, true);
+  const importedSave = verifiedImport.ok ? verifiedImport.archive.playerSave : reloadedCleared;
+
+  const accessibleAfterClear = collectWorkshopAccessibleKanji(importedSave, [], ALL_KANJI);
+  assert.ok(
+    accessibleAfterClear.combined.some((k) => k.char === '待'),
+    'Cleared kanji 待 must remain permanently accessible in Workshop after reload and export/import'
+  );
+  assert.equal(evaluateFormat2TransferUnlock(importedSave, '待').unlocked, true);
+
+  // Kana-only saved vocabulary stays accessible via collectSavedKanaVocab
+  const kanaSaved = saveRescueSentenceVariant(
+    importedSave,
+    {
+      recipe: {
+        targetKanji: null,
+        vocabSurface: 'やっぱり',
+        vocabReading: 'やっぱり',
+        intendedMeaning: 'after all',
+        meaningKey: 'after_all',
+        isKanaOnly: true,
+        length: 'short',
+        difficulty: 1,
+        register: 'casual',
+        optionalContext: '',
+      },
+      sentenceJp: 'やっぱり雨だね。',
+      fullHiragana: 'やっぱりあめだね。',
+      english: 'It really is raining after all.',
+      contextNote: 'Casual observation.',
+    },
+    1_770_100_026_000
+  ).save;
+  assert.ok(collectSavedKanaVocab(kanaSaved).some((k) => k.vocabSurface === 'やっぱり'));
+
+  // --- DEFECT 5: Linguistic Correctness (期 on'yomi, whole-word irregulars, kana & edit validation) ---
+  const kitaiSplit = analyzeCompoundConstituentReadings('期待', 'きたい');
+  assert.equal(kitaiSplit.length, 2);
+  assert.equal(kitaiSplit[0].char, '期');
+  assert.equal(kitaiSplit[0].reading, 'き');
+  assert.equal(kitaiSplit[0].readingType, 'on', '期 in 期待 MUST be classified as on\'yomi, NOT kun\'yomi');
+  assert.equal(kitaiSplit[1].char, '待');
+  assert.equal(kitaiSplit[1].readingType, 'on');
+
+  const otonaSplit = analyzeCompoundConstituentReadings('大人', 'おとな');
+  assert.equal(otonaSplit.length, 1, 'Whole-word irregular 大人 must emit ONE unified entry, not duplicate onto 大 and 人');
+  assert.equal(otonaSplit[0].char, '大人');
+  assert.equal(otonaSplit[0].reading, 'おとな');
+  assert.equal(otonaSplit[0].isWholeWordIrregular, true);
+
+  // Reading Challenge on whole-word irregular must NOT pollute 大 or 人 typedReadings
+  const afterOtonaRc = applySpecializedOutcome(importedSave, {
+    char: '大',
+    score: 110,
+    wrongTaps: 0,
+    isFastSolve: false,
+    timedOut: false,
+    blitzFormat: 'reading_challenge',
+    vocabSurface: '大人',
+    constituentReadings: otonaSplit,
+    nowMs: 1_770_100_030_000,
+  });
+  assert.equal(afterOtonaRc.progress['大'].typedReadings.includes('おとな'), false);
+  assert.equal(afterOtonaRc.progress['人'], undefined);
+
+  const daiMap = buildAccurateKanjiReadingMap(KANJI_BY_CHAR['大']!, [
+    {
+      word: '大人', reading: 'おとな', romaji: 'otona', meaning: 'adult', pos: 'noun',
+      semanticClass: 'person_role', genre: 'line_casual', registerTag: '会話', usageNote: 'whole word',
+      readingRole: 'compound', targetReading: 'おとな', inFieldArchive: false, prioritySource: 'example', kanjiChars: ['大', '人'],
+    },
+  ]);
+  assert.equal(daiMap.irregular.some((it) => it.romaji.includes('whole word')), true);
+  assert.equal(classifyKanjiReadingInWord(KANJI_BY_CHAR['期']!, '期待', 'きたい').readingType, 'on');
+
+  // Strict pure kana validator rejects kanji, letters, digits, empty
+  assert.equal(isValidPureKanaReading('えきのまえでまつ。'), true);
+  assert.equal(isValidPureKanaReading('駅でまつ。'), false);
+  assert.equal(isValidPureKanaReading('matsu'), false);
+  assert.equal(isValidPureKanaReading('123'), false);
+  assert.equal(isValidPureKanaReading(''), false);
+
+  // Inflection-aware span matching accepts legitimate verb forms (待っています / 待った)
+  assert.ok(findTargetVocabSpanInSentence('駅のホームで待っています。', '待つ', '待', false));
+  assert.ok(findTargetVocabSpanInSentence('昨日ずっと待ったよ。', '待つ', '待', false));
+  assert.equal(findTargetVocabSpanInSentence('駅のまえでコーヒーを飲んだ。', '待つ', '待', false), null);
+
+  // Edit validation blocks unplayable edits (target word removed / kanji inside fullHiragana) & preserves revisions on valid inflection edits
+  const badEditMissingWord = validateAndEditRescueSentenceVariant(clearedSave, sLv2.saved.id, {
+    sentenceJp: '駅のホームで電車を見る。',
+  });
+  assert.equal(badEditMissingWord.ok, false);
+  const badEditKanjiHira = validateAndEditRescueSentenceVariant(clearedSave, sLv2.saved.id, {
+    fullHiragana: '駅でまちます。',
+  });
+  assert.equal(badEditKanjiHira.ok, false);
+  const goodInflectedEdit = validateAndEditRescueSentenceVariant(clearedSave, sLv2.saved.id, {
+    sentenceJp: '駅のホームで電車を待っていました。',
+    fullHiragana: 'えきのほーむででんしゃをまっていました。',
+  });
+  assert.equal(goodInflectedEdit.ok, true);
+  assert.equal(
+    goodInflectedEdit.save.rescueSentences!.items.find((x) => x.id === sLv2.saved.id)!.revisions.length,
+    1
+  );
+
+  // --- DEFECT 6: Zero Visible Legacy XP Counter in Blitz ---
+  const arenaSrc = fs.readFileSync(path.resolve('src/components/SpecializedLessonArena.tsx'), 'utf8');
+  assert.equal(/\+\{totalXp\}\s*XP/.test(arenaSrc), false, 'Blitz HUD must NOT display legacy +{totalXp} XP');
+  assert.equal(/\btotalXp\b/.test(arenaSrc), false, 'SpecializedLessonArena must remove obsolete totalXp counter state');
+
+  // --- 5-LEVEL CONTROLLED DIFFICULTY RUBRICS (0 Live Gemini Quota) ---
+  const controlledByLevel: Record<number, { sentenceJp: string; fullHiragana: string; english: string }> = {
+    1: { sentenceJp: 'ここで待つよ。', fullHiragana: 'ここでまつよ。', english: 'I will wait here.' },
+    2: { sentenceJp: '駅のまえで友達を待ちます。', fullHiragana: 'えきのまえでともだちをまちます。', english: 'I wait for my friend in front of the station.' },
+    3: { sentenceJp: '改札の近くで待ってるから、急がなくていいよ。', fullHiragana: 'かいさつのちかくでまってるから、いそがなくていいよ。', english: 'I am waiting near the gate, so no need to rush.' },
+    4: { sentenceJp: '雨で電車が遅れているみたいなので、カフェの中で待つことにした。', fullHiragana: 'あめででんしゃがおくれているみたいなので、かふぇのなかでまつことにした。', english: 'Since the train seems delayed by rain, I decided to wait inside the cafe.' },
+    5: { sentenceJp: '連絡が途絶えたまま一時間が経過したが、状況を把握するまで静かに待つよりほかない。', fullHiragana: 'れんらくがとだえたままいちじかんがけいかしたが、じょうきょうをはあくするまでしずかにまつよりほかない。', english: 'An hour has passed without word, yet there is no choice but to wait quietly until we grasp the situation.' },
+  };
+  const kanjiDensity = (s: string) =>
+    Array.from(s).filter((ch) => /[\u4e00-\u9faf]/.test(ch)).length / Math.max(1, Array.from(s).length);
+
+  const mockFiveLevelFetch = (async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    const lvl = Number(body.recipe?.difficulty ?? 1);
+    const sample = controlledByLevel[lvl];
+    return {
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          ok: true,
+          modelLabel: 'Controlled Rubric Test',
+          sentences: [
+            {
+              ...sample,
+              contextNote: `Lv.${lvl} natural situation.`,
+              usageLabels: [],
+              vocabReading: 'まつ',
+              constituentReadings: [{ char: '待', reading: 'ま', readingType: 'kun' }],
+              distractorReadings: ['もつ', 'たつ', 'うつ'],
+            },
+          ],
+        }),
+    } as Response;
+  }) as typeof fetch;
+
+  const densities: number[] = [];
+  for (const lvl of [1, 2, 3, 4, 5] as const) {
+    const res = await generateWorkshopSentences({
+      recipe: { ...baseRecipeLv2, difficulty: lvl },
+      fetchImpl: mockFiveLevelFetch,
+    });
+    assert.equal(res.ok, true);
+    assert.ok(validateGeneratedWorkshopSentence(res.sentences[0], { ...baseRecipeLv2, difficulty: lvl }));
+    densities.push(kanjiDensity(res.sentences[0].sentenceJp));
+  }
+  assert.ok(densities[4] > densities[0], 'Lv.5 kanji density must exceed Lv.1 kana-light sentence');
+  assert.ok(
+    controlledByLevel[5].sentenceJp.length > controlledByLevel[3].sentenceJp.length &&
+      controlledByLevel[3].sentenceJp.length > controlledByLevel[1].sentenceJp.length
+  );
+});
+
+test('Rescue Same-Recipe Batch (1/3/5) & Untimed Pre-Blitz Practice Mode: batch deduplication, anti-back-to-back word ordering, all 4 drill modes, typed romaji/kana/kanji evaluation, and zero learning-engine isolation', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { generateWorkshopSentences } = await import('./rescueWorkshopEngine');
+  const { saveRescueSentenceVariant } = await import('./rescueCollectionEngine');
+  const {
+    buildPracticeDrillDeck,
+    evaluatePracticeTypedAnswer,
+    orderPracticeSentencesNoConsecutiveWord,
+  } = await import('./specializedSmartEngine');
+
+  // 1. Hygiene & zero-algorithm-credit isolation on RescuePracticeStage.tsx
+  const practiceSrc = fs.readFileSync(path.resolve('src/components/RescuePracticeStage.tsx'), 'utf8');
+  assert.equal(practiceSrc.includes('\u2014'), false, 'RescuePracticeStage must have zero em-dashes');
+  assert.equal(/<GlowingEffect/.test(practiceSrc), false, 'RescuePracticeStage must have zero GlowingEffect');
+  const practiceCodeOnly = practiceSrc.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  assert.equal(/\bonRecordSprintOutcome\b|\bapplySpecializedOutcome\b|\brecallStats\b/.test(practiceCodeOnly), false, 'Practice Mode must never mutate learning engines or recallStats');
+
+  // 2. Same-Recipe Batch generation (count: 5) with duplicate filtering + zero passive XP credit
+  const recipe = {
+    targetKanji: '待',
+    vocabSurface: '待つ',
+    vocabReading: 'まつ',
+    intendedMeaning: 'wait',
+    meaningKey: 'wait',
+    isKanaOnly: false,
+    length: 'medium' as const,
+    difficulty: 2 as const,
+    register: 'unrestricted' as const,
+    optionalContext: '',
+  };
+  let seenRequestedCount = 0;
+  const mockBatchFetch = (async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    seenRequestedCount = body.count;
+    return {
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          ok: true,
+          modelLabel: 'Mock Batch Gemini',
+          sentences: [
+            { sentenceJp: '駅の前で友達を待つ。', fullHiragana: 'えきのまえでともだちをまつ。', english: 'I wait for my friend in front of the station.', contextNote: 'Everyday.', usageLabels: [], vocabReading: 'まつ', constituentReadings: [{ char: '待', reading: 'ま', readingType: 'kun' }], distractorReadings: ['もつ', 'たつ'] },
+            { sentenceJp: '駅の前で友達を待つ。', fullHiragana: 'えきのまえでともだちをまつ。', english: 'Duplicate should be stripped.', contextNote: 'Dup.', usageLabels: [], vocabReading: 'まつ', constituentReadings: [{ char: '待', reading: 'ま', readingType: 'kun' }], distractorReadings: ['もつ', 'たつ'] },
+            { sentenceJp: 'バスが来るまでここで待つ。', fullHiragana: 'ばすがくるまでここでまつ。', english: 'Wait here until the bus comes.', contextNote: 'Transit.', usageLabels: [], vocabReading: 'まつ', constituentReadings: [{ char: '待', reading: 'ま', readingType: 'kun' }], distractorReadings: ['もつ', 'たつ'] },
+            { sentenceJp: '雨がやむまで店で待っています。', fullHiragana: 'あめがやむまでみせでまっています。', english: 'Waiting in the shop until rain stops.', contextNote: 'Cafe.', usageLabels: [], vocabReading: 'まつ', constituentReadings: [{ char: '待', reading: 'ま', readingType: 'kun' }], distractorReadings: ['もつ', 'たつ'] },
+            { sentenceJp: '連絡が来るまで静かに待つよ。', fullHiragana: 'れんらくがくるまでしずかにまつよ。', english: 'I will wait quietly for a message.', contextNote: 'Casual.', usageLabels: [], vocabReading: 'まつ', constituentReadings: [{ char: '待', reading: 'ま', readingType: 'kun' }], distractorReadings: ['もつ', 'たつ'] },
+          ],
+        }),
+    } as Response;
+  }) as typeof fetch;
+
+  const batchRes = await generateWorkshopSentences({ recipe, count: 5, fetchImpl: mockBatchFetch });
+  assert.equal(seenRequestedCount, 5, 'Client must forward count: 5');
+  assert.equal(batchRes.ok, true);
+  assert.equal(batchRes.sentences.length, 4, 'Exact duplicate sentenceJp must be deduplicated cleanly');
+  assert.equal(batchRes.lockedRecipe?.difficulty, 2);
+
+  // Save all variants + build multi-word deck for same kanji 待
+  let save = createEmptySaveData();
+  const baseXp = save.totalXp;
+  for (const s of batchRes.sentences) {
+    save = saveRescueSentenceVariant(save, { recipe, ...s }, 1_770_200_000_000).save;
+  }
+  assert.equal(save.totalXp, baseXp, 'Batch saving awards ZERO XP');
+
+  // 3. Anti-back-to-back word randomizer: 6 sentences across 3 words sharing targetKanji 待
+  const mkWord = (id: string, vocabSurface: string, vocabReading: string, jp: string, hira: string, constituents: any[]) => ({
+    id,
+    senseKey: `待::${vocabSurface}::s`,
+    targetKanji: '待',
+    vocabSurface,
+    vocabReading,
+    isKanaOnly: false,
+    intendedMeaning: 'sense',
+    meaningKey: 's',
+    difficulty: 2 as const,
+    recipe: { ...recipe, vocabSurface, vocabReading },
+    sentenceJp: jp,
+    fullHiragana: hira,
+    english: 'Sample sentence.',
+    contextNote: 'Daily.',
+    usageLabels: [],
+    constituentReadings: constituents,
+    distractorReadings: ['もつ', 'たつ', 'うつ', 'かつ'],
+    revisions: [],
+    recallStats: { clozePasses: 0, clozeFails: 0, transferPasses: 0, transferFails: 0, readingPasses: 0, readingFails: 0 },
+    createdAt: 1000,
+    updatedAt: 1000,
+  });
+  const pool6 = [
+    mkWord('m1', '待つ', 'まつ', '駅で待つ。', 'えきでまつ。', [{ char: '待', reading: 'ま', readingType: 'kun' }]),
+    mkWord('m2', '待つ', 'まつ', 'ここで待ってる。', 'ここでまってる。', [{ char: '待', reading: 'ま', readingType: 'kun' }]),
+    mkWord('k1', '期待', 'きたい', '結果に期待する。', 'けっかにきたいする。', [{ char: '期', reading: 'き', readingType: 'on' }, { char: '待', reading: 'たい', readingType: 'on' }]),
+    mkWord('k2', '期待', 'きたい', '大きな期待がある。', 'おおきなきたいがある。', [{ char: '期', reading: 'き', readingType: 'on' }, { char: '待', reading: 'たい', readingType: 'on' }]),
+    mkWord('s1', '招待', 'しょうたい', '友達を招待する。', 'ともだちをしょうたいする。', [{ char: '招', reading: 'しょう', readingType: 'on' }, { char: '待', reading: 'たい', readingType: 'on' }]),
+    mkWord('s2', '招待', 'しょうたい', 'パーティーに招待した。', 'ぱーてぃーにしょうたいした。', [{ char: '招', reading: 'しょう', readingType: 'on' }, { char: '待', reading: 'たい', readingType: 'on' }]),
+  ];
+
+  for (let seed = 1; seed <= 12; seed++) {
+    const ordered = orderPracticeSentencesNoConsecutiveWord(pool6, seed * 19);
+    assert.equal(ordered.length, 6);
+    for (let i = 1; i < ordered.length; i++) {
+      assert.notEqual(
+        ordered[i].vocabSurface,
+        ordered[i - 1].vocabSurface,
+        `Seed ${seed}: exact same word ${ordered[i].vocabSurface} repeated back-to-back at index ${i}`
+      );
+    }
+  }
+
+  // 4. All 4 Practice drill combinations + typed romaji/kana/kanji evaluation
+  const kOnly = buildPracticeDrillDeck({
+    sentences: [pool6[2]],
+    config: { answerScript: 'kanji', inputMode: 'type', blankScope: 'kanji_only', highlightReadings: true },
+  })[0];
+  assert.equal(kOnly.expectedAnswer, '待');
+  assert.equal(evaluatePracticeTypedAnswer('待', kOnly), true);
+  assert.equal(evaluatePracticeTypedAnswer('期', kOnly), false);
+
+  const kFull = buildPracticeDrillDeck({
+    sentences: [pool6[1]],
+    config: { answerScript: 'kanji', inputMode: 'select', blankScope: 'full_word', highlightReadings: true },
+  })[0];
+  assert.equal(kFull.expectedAnswer, '待ってる');
+  assert.equal(evaluatePracticeTypedAnswer('待つ', kFull), true, 'Full word accepts dictionary form too');
+  assert.ok(kFull.tiles.some((t) => t.isCorrect && t.label === '待ってる'));
+
+  const kanaOnly = buildPracticeDrillDeck({
+    sentences: [pool6[2]],
+    config: { answerScript: 'kana', inputMode: 'type', blankScope: 'kanji_only', highlightReadings: true },
+  })[0];
+  assert.equal(kanaOnly.expectedAnswer, 'たい');
+  assert.equal(evaluatePracticeTypedAnswer('tai', kanaOnly), true, 'Romaji accepted in kana Practice mode');
+  assert.equal(evaluatePracticeTypedAnswer('タイ', kanaOnly), true, 'Katakana accepted in kana Practice mode');
+  assert.equal(evaluatePracticeTypedAnswer('たい', kanaOnly), true);
+
+  const kanaFull = buildPracticeDrillDeck({
+    sentences: [pool6[2]],
+    config: { answerScript: 'kana', inputMode: 'select', blankScope: 'full_word', highlightReadings: false },
+  })[0];
+  assert.equal(kanaFull.expectedAnswer, 'きたい');
+  assert.equal(evaluatePracticeTypedAnswer('kitai', kanaFull), true);
+  assert.ok(kanaFull.tiles.some((t) => t.isCorrect && t.label === 'きたい'));
+});
+
+test('Rescue multi-target batch generation: up to 5 words/kanji in 1 request, per-target routing, dedupe, 0 XP, Practice pool', async () => {
+  const { generateWorkshopSentences } = await import('./rescueWorkshopEngine');
+  const { saveRescueSentenceVariant, buildRescueSenseKey } = await import('./rescueCollectionEngine');
+  const { buildPracticeDrillDeck, orderPracticeSentencesNoConsecutiveWord } = await import('./specializedSmartEngine');
+
+  const baseRecipe = {
+    targetKanji: '待',
+    vocabSurface: '待つ',
+    vocabReading: 'まつ',
+    intendedMeaning: 'to wait',
+    meaningKey: 'to-wait',
+    isKanaOnly: false,
+    length: 'medium' as const,
+    difficulty: 2 as const,
+    register: 'polite' as const,
+    optionalContext: '',
+  };
+
+  const targets = [
+    { targetKanji: '待', vocabSurface: '待つ', vocabReading: 'まつ', intendedMeaning: 'to wait', meaningKey: 'to-wait', isKanaOnly: false },
+    { targetKanji: '待', vocabSurface: '期待', vocabReading: 'きたい', intendedMeaning: 'expectation', meaningKey: 'expectation', isKanaOnly: false },
+    { targetKanji: '駅', vocabSurface: '駅前', vocabReading: 'えきまえ', intendedMeaning: 'in front of the station', meaningKey: 'in-front-of-the-station', isKanaOnly: false },
+    { targetKanji: null, vocabSurface: 'やっぱり', vocabReading: 'やっぱり', intendedMeaning: 'as expected / after all', meaningKey: 'as-expected-after-all', isKanaOnly: true },
+  ];
+
+  let capturedBody: Record<string, unknown> | null = null;
+  const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    return {
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          ok: true,
+          modelLabel: 'Mock Multi-Target Gemini',
+          sentences: [
+            { targetIndex: 0, vocabSurface: '待つ', sentenceJp: 'ここでバスを待つ。', fullHiragana: 'ここでばすをまつ。', english: 'I wait for the bus here.', contextNote: 'Transit.', usageLabels: [], vocabReading: 'まつ', constituentReadings: [{ char: '待', reading: 'ま', readingType: 'kun' }], distractorReadings: ['もつ', 'たつ'] },
+            // Duplicate of target 0 must be stripped
+            { targetIndex: 0, vocabSurface: '待つ', sentenceJp: 'ここでバスを待つ。', fullHiragana: 'ここでばすをまつ。', english: 'Duplicate.', contextNote: 'Dup.', usageLabels: [], vocabReading: 'まつ', constituentReadings: [{ char: '待', reading: 'ま', readingType: 'kun' }], distractorReadings: ['もつ', 'たつ'] },
+            { targetIndex: 1, vocabSurface: '期待', sentenceJp: '明日の試合に期待している。', fullHiragana: 'あしたのしあいにきたいしている。', english: 'I am looking forward to tomorrow.', contextNote: 'Sports.', usageLabels: [], vocabReading: 'きたい', constituentReadings: [{ char: '期', reading: 'き', readingType: 'on' }, { char: '待', reading: 'たい', readingType: 'on' }], distractorReadings: ['ごたい', 'きじ'] },
+            { targetIndex: 2, vocabSurface: '駅前', sentenceJp: '駅前のカフェで会おう。', fullHiragana: 'えきまえのかふぇであおう。', english: 'Let us meet at the cafe by the station.', contextNote: 'Hangout.', usageLabels: [], vocabReading: 'えきまえ', constituentReadings: [{ char: '駅', reading: 'えき', readingType: 'on' }, { char: '前', reading: 'まえ', readingType: 'kun' }], distractorReadings: ['えきぜん'] },
+            // Mismatched sentence lacking 駅前 must be rejected
+            { targetIndex: 2, vocabSurface: '駅前', sentenceJp: '家でゆっくり休む。', fullHiragana: 'いえでゆっくりやすむ。', english: 'Missing target word.', contextNote: 'Bad.', usageLabels: [], vocabReading: 'えきまえ', constituentReadings: [], distractorReadings: [] },
+            { targetIndex: 3, vocabSurface: 'やっぱり', sentenceJp: 'やっぱり今日は雨だったね。', fullHiragana: 'やっぱりきょうはあめだったね。', english: 'It really did rain today, as expected.', contextNote: 'Casual.', usageLabels: [], vocabReading: 'やっぱり', constituentReadings: [], distractorReadings: ['やっぱし'] },
+          ],
+        }),
+    } as Response;
+  }) as typeof fetch;
+
+  // Passing count: 1 with 4 targets MUST floor count up to 4
+  const res = await generateWorkshopSentences({
+    recipe: baseRecipe,
+    targets,
+    count: 1,
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal((capturedBody as Record<string, unknown> | null)?.count, 4, 'Client must floor count to targets.length');
+  assert.equal(Array.isArray((capturedBody as Record<string, unknown> | null)?.targets), true);
+  assert.equal(((capturedBody as Record<string, unknown> | null)?.targets as unknown[]).length, 4);
+  assert.equal(res.sentences.length, 4, 'Duplicate and mismatched sentences must be filtered out');
+  assert.deepEqual(res.sentences.map((s) => s.targetIndex), [0, 1, 2, 3]);
+  assert.equal(res.sentences[3].matchedTarget?.isKanaOnly, true);
+
+  let save = createEmptySaveData();
+  const baseXp = save.totalXp;
+  for (const gen of res.sentences) {
+    const t = gen.matchedTarget!;
+    const tRecipe = { ...baseRecipe, ...t };
+    save = saveRescueSentenceVariant(save, { recipe: tRecipe, ...gen }, 1_770_300_000_000).save;
+  }
+  assert.equal(save.totalXp, baseXp, 'Multi-target batch saving awards ZERO passive XP');
+  const savedItems = (save.rescueSentences?.items ?? []).filter((it) => !it.deletedAt);
+  assert.equal(savedItems.length, 4);
+
+  const expectedSenseKeys = new Set(
+    targets.map((t) => buildRescueSenseKey(t.targetKanji, t.vocabSurface, t.meaningKey))
+  );
+  assert.deepEqual(new Set(savedItems.map((it) => it.senseKey)), expectedSenseKeys);
+  assert.equal(savedItems.every((it) => it.difficulty === 2 && it.recipe.register === 'polite'), true);
+
+  // Feed multi-target pool into Practice deck & anti-consecutive ordering
+  const doubled = [...savedItems, ...savedItems.map((it, idx) => ({ ...it, id: `${it.id}-b-${idx}` }))];
+  const ordered = orderPracticeSentencesNoConsecutiveWord(doubled, 77);
+  assert.equal(ordered.length, 8);
+  for (let i = 1; i < ordered.length; i++) {
+    assert.notEqual(ordered[i].vocabSurface, ordered[i - 1].vocabSurface);
+  }
+  const deck = buildPracticeDrillDeck({
+    sentences: ordered,
+    config: { answerScript: 'kanji', inputMode: 'select', blankScope: 'kanji_only', highlightReadings: true },
+  });
+  assert.ok(deck.length >= 6, 'Practice deck builds cleanly across mixed kanji + kana-only multi-target pool');
 });
 
 

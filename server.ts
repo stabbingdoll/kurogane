@@ -2137,6 +2137,571 @@ async function startServer() {
     }
   });
 
+  // 10b. Rescue Mode Workshop: Unrestricted Gemini Sentence Generation, Refinement & Transfer
+  const buildWorkshopDifficultyRubric = (level: number): string => {
+    switch (level) {
+      case 1:
+        return 'Lv.1: Short, memorable single-clause Japanese. Predominantly hiragana outside the exact target word. Use only ultra-basic particles and simple predicates.';
+      case 2:
+        return 'Lv.2: Natural everyday spoken Japanese with common supporting kanji (e.g. 今日, 見る, 行く, 時間, 人) and straightforward grammar.';
+      case 3:
+        return 'Lv.3: Authentic conversational Japanese with natural contractions (e.g. ちゃう, てる, んだ where natural), realistic particle flow, and casual phrasing when appropriate.';
+      case 4:
+        return 'Lv.4: Richer multi-clause Japanese with varied constructions, subordinate clauses, conditionals, reasons, or nuanced endings across authentic situations.';
+      default:
+        return 'Lv.5: Complex native Japanese with nuanced meanings, sophisticated syntax, idiomatic phrasing, and greater kanji density where natural.';
+    }
+  };
+
+  const formatWorkshopFeedbackNote = (raw: unknown): string => {
+    if (!raw || typeof raw !== 'object') return '';
+    const fb = raw as Record<string, unknown>;
+    const lines: string[] = [];
+    if (typeof fb.perceivedBias === 'string') {
+      lines.push(`Player perceived recent sentences as: ${fb.perceivedBias.replaceAll('_', ' ')}.`);
+    }
+    if (Array.isArray(fb.naturalnessIssues) && fb.naturalnessIssues.length > 0) {
+      lines.push(`Naturalness flags: ${fb.naturalnessIssues.slice(0, 4).map(String).join(' | ')}`);
+    }
+    if (Array.isArray(fb.translationNotes) && fb.translationNotes.length > 0) {
+      lines.push(`Translation nuance notes: ${fb.translationNotes.slice(0, 4).map(String).join(' | ')}`);
+    }
+    if (Array.isArray(fb.playerComments) && fb.playerComments.length > 0) {
+      lines.push(`Learner comments: ${fb.playerComments.slice(0, 4).map(String).join(' | ')}`);
+    }
+    if (lines.length === 0) return '';
+    return [
+      'ADVISORY PLAYER FEEDBACK (use to improve phrasing/explanation quality ONLY):',
+      ...lines,
+      'IMPORTANT: Do NOT override the requested difficulty level, do NOT override the target word or intended meaning, and do NOT treat subjective player comments as objective linguistic truth.',
+    ].join('\n');
+  };
+
+  const normalizeWorkshopJsonSentence = (
+    raw: unknown,
+    expectedVocab: string,
+    opts?: { allowDifferentVocab?: boolean; targetKanji?: string }
+  ) => {
+    if (!raw || typeof raw !== 'object') return null;
+    const item = raw as Record<string, unknown>;
+    const clean = (v: unknown, max: number) =>
+      typeof v === 'string' ? v.replaceAll('\u2014', ',').trim().slice(0, max) : '';
+    const sentenceJp = clean(item.sentenceJp, 200).replace(/(?<=[\u3000-\u9faf])\s+(?=[\u3000-\u9faf])/g, '');
+    const fullHiragana = clean(item.fullHiragana, 320).replace(/(?<=[\u3000-\u9faf])\s+(?=[\u3000-\u9faf])/g, '');
+    const english = clean(item.english, 320);
+    const contextNote = clean(item.contextNote, 240);
+    const vocabSurface = opts?.allowDifferentVocab ? clean(item.vocabSurface, 32) : expectedVocab;
+    const vocabReading = clean(item.vocabReading, 64);
+    if (!sentenceJp || !fullHiragana || !english || !vocabSurface) return null;
+    if (/[\u4e00-\u9faf\u3400-\u4dbf]/.test(fullHiragana)) return null;
+    if (!sentenceJp.includes(vocabSurface)) return null;
+    if (opts?.allowDifferentVocab && opts.targetKanji && !vocabSurface.includes(opts.targetKanji)) {
+      return null;
+    }
+    const usageLabels = Array.isArray(item.usageLabels)
+      ? Array.from(new Set(item.usageLabels.map((l) => clean(l, 40)).filter(Boolean))).slice(0, 5)
+      : [];
+    const constituentReadings = Array.isArray(item.constituentReadings)
+      ? item.constituentReadings
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((c) => {
+            const ch = clean(c.char, 4);
+            const rd = clean(c.reading, 24);
+            const rt =
+              c.readingType === 'on' || c.readingType === 'kun' || c.readingType === 'irregular'
+                ? c.readingType
+                : 'irregular';
+            return { char: ch, reading: rd, readingType: rt, verifiedInWord: true };
+          })
+          .filter((c) => Boolean(c.char && c.reading))
+      : [];
+    const distractorReadings = Array.isArray(item.distractorReadings)
+      ? Array.from(
+          new Set(
+            item.distractorReadings
+              .map((d) => clean(d, 48))
+              .filter((d) => Boolean(d) && d !== vocabReading && !/[\u4e00-\u9faf\u3400-\u4dbf]/.test(d))
+          )
+        ).slice(0, 6)
+      : [];
+    const grammarNote = clean(item.grammarNote, 260);
+    const intendedMeaning = opts?.allowDifferentVocab ? clean(item.intendedMeaning, 100) : '';
+    return {
+      ...(opts?.allowDifferentVocab ? { vocabSurface, intendedMeaning } : {}),
+      sentenceJp,
+      fullHiragana,
+      english,
+      contextNote: contextNote || 'Natural modern Japanese usage.',
+      usageLabels,
+      vocabReading,
+      constituentReadings,
+      distractorReadings,
+      ...(grammarNote ? { grammarNote } : {}),
+    };
+  };
+
+  app.post('/api/rescue/workshop-generate', async (req, res) => {
+    const clientAbort = new AbortController();
+    const onClientClose = () => clientAbort.abort();
+    res.on('close', onClientClose);
+    try {
+      const cfg = resolveAiriGeminiConfig();
+      if (!cfg.apiKey) {
+        res.json({ ok: false, reason: 'no_api_key', error: 'Gemini API key is not configured.' });
+        return;
+      }
+      const body = req.body ?? {};
+      const recipe = body.recipe ?? {};
+      const str = (v: unknown, max = 180) =>
+        typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max) : '';
+
+      const vocabSurface = str(recipe.vocabSurface, 32);
+      const vocabReading = str(recipe.vocabReading, 64);
+      const intendedMeaning = str(recipe.intendedMeaning, 120);
+      const isKanaOnly = Boolean(recipe.isKanaOnly);
+      const targetKanji = isKanaOnly ? null : str(recipe.targetKanji, 4) || null;
+      const difficulty = Math.max(1, Math.min(5, Math.round(Number(recipe.difficulty) || 2)));
+      const length = recipe.length === 'short' || recipe.length === 'long' ? recipe.length : 'medium';
+      const register =
+        recipe.register === 'casual' ||
+        recipe.register === 'polite' ||
+        recipe.register === 'formal' ||
+        recipe.register === 'literary'
+          ? recipe.register
+          : 'unrestricted';
+      const optionalContext = str(recipe.optionalContext, 220);
+      const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+      const seenTargetKeys = new Set<string>();
+      const normalizedTargets: Array<{
+        targetKanji: string | null;
+        vocabSurface: string;
+        vocabReading: string;
+        intendedMeaning: string;
+        meaningKey: string;
+        isKanaOnly: boolean;
+      }> = [];
+      for (const rt of rawTargets) {
+        if (!rt || typeof rt !== 'object') continue;
+        const tObj = rt as Record<string, unknown>;
+        const tIsKana = Boolean(tObj.isKanaOnly);
+        const tSurface = str(tObj.vocabSurface, 32);
+        const tMeaning = str(tObj.intendedMeaning, 120);
+        const tReading = str(tObj.vocabReading, 64);
+        const tKanji = tIsKana ? null : str(tObj.targetKanji, 4) || null;
+        const tMeaningKey = str(tObj.meaningKey, 64);
+        if (!tSurface || !tMeaning) continue;
+        const tKey = `${tIsKana ? 'kana' : tKanji ?? ''}::${tSurface}::${tMeaningKey || tMeaning.toLowerCase()}`;
+        if (seenTargetKeys.has(tKey)) continue;
+        seenTargetKeys.add(tKey);
+        normalizedTargets.push({
+          targetKanji: tKanji,
+          vocabSurface: tSurface,
+          vocabReading: tReading,
+          intendedMeaning: tMeaning,
+          meaningKey: tMeaningKey,
+          isKanaOnly: tIsKana,
+        });
+        if (normalizedTargets.length >= 5) break;
+      }
+
+      const isMultiTarget = normalizedTargets.length >= 2;
+      const rawCount = Math.max(1, Math.min(5, Math.round(Number(body.count) || 1)));
+      const count = isMultiTarget
+        ? Math.min(5, Math.max(rawCount, normalizedTargets.length))
+        : rawCount;
+      const maxTokens = isMultiTarget
+        ? count >= 4
+          ? 2100
+          : count >= 3
+            ? 1550
+            : 960
+        : count >= 4
+          ? 1950
+          : count >= 3
+            ? 1500
+            : 960;
+      const avoidSentences = Array.isArray(body.avoidSentences)
+        ? body.avoidSentences.map((s: unknown) => str(s, 140)).filter(Boolean).slice(0, 10)
+        : [];
+      const feedbackNote = formatWorkshopFeedbackNote(body.feedbackSummary);
+
+      if (!isMultiTarget && (!vocabSurface || !intendedMeaning)) {
+        res.status(400).json({ ok: false, error: 'Missing vocabSurface or intendedMeaning.' });
+        return;
+      }
+
+      const { GoogleGenAI } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+      const allConfigured = [...new Set([...cfg.fallbackList, cfg.primaryModel])].filter(Boolean);
+      const plan = AIRI_MODEL_ROUTER.resolvePlan(
+        allConfigured[0] ?? cfg.primaryModel,
+        allConfigured.slice(1)
+      );
+      const candidates = plan.orderedModels.length > 0 ? plan.orderedModels : allConfigured;
+
+      const slotAssignments = isMultiTarget
+        ? Array.from({ length: count }, (_, i) => i % normalizedTargets.length)
+        : [];
+
+      const sysInstruction = [
+        'You are AI.RI (白神 アイリ / 愛理), Kurogane Kanji\'s precision Japanese sentence architect.',
+        isMultiTarget
+          ? `Generate ${count} authentic, idiomatic modern Japanese sentences covering MULTIPLE distinct target words/kanji listed below (one sentence per slot).`
+          : `Generate ${count} authentic, idiomatic modern Japanese sentence(s) for the exact target vocabulary and intended meaning.`,
+        isMultiTarget
+          ? [
+              'Targets:',
+              ...normalizedTargets.map(
+                (t, idx) =>
+                  `  targetIndex ${idx}: vocabSurface="${t.vocabSurface}"${t.vocabReading ? ` (${t.vocabReading})` : ''}, meaning="${t.intendedMeaning}", ${t.isKanaOnly ? 'KANA-ONLY (constituentReadings: [])' : `targetKanji="${t.targetKanji ?? ''}"`}`
+              ),
+              `Slot assignments (follow exactly): ${slotAssignments.map((ti, si) => `slot ${si + 1} -> targetIndex ${ti} ("${normalizedTargets[ti].vocabSurface}")`).join(', ')}.`,
+              'Every sentence must be genuinely distinct in situation, phrasing, and structure with zero near-duplicates.',
+            ].join('\n')
+          : count > 1
+            ? `Generate ${count} genuinely distinct sentences for this EXACT same recipe: vary the organic situation, phrasing, and structure across every sentence with zero near-duplicates.`
+            : '',
+        buildWorkshopDifficultyRubric(difficulty),
+        `Length preference: ${length} (proportion guidance only; NEVER distort authentic Japanese to chase an artificial character count).`,
+        register === 'unrestricted'
+          ? 'Register: unrestricted. Choose whatever register fits the word and organic situation best.'
+          : `Register: ${register}. Use authentic ${register} Japanese phrasing.`,
+        optionalContext
+          ? `Requested context: ${optionalContext}`
+          : 'Context: UNRESTRICTED. Pick the most natural organic real-world situation freely. Do NOT restrict yourself to LINE, X, news, or textbook scripts.',
+        feedbackNote,
+        'Strict Rules:',
+        isMultiTarget
+          ? '- Each returned object MUST include its matching integer "targetIndex" and exact "vocabSurface", and its sentenceJp MUST contain that exact vocabSurface used in that target\'s intendedMeaning.'
+          : `- Every sentenceJp MUST contain the exact string "${vocabSurface}" used strictly in the sense "${intendedMeaning}".`,
+        isMultiTarget
+          ? '- For KANA-ONLY targets, keep the word written in kana naturally and return constituentReadings: []. For kanji targets, provide accurate constituentReadings for every kanji character inside that target\'s vocabSurface, distinguishing "on", "kun", and "irregular".'
+          : isKanaOnly
+            ? '- This target vocabulary is KANA-ONLY: keep it written in kana naturally and return constituentReadings: [].'
+            : '- Provide accurate constituentReadings for every kanji character inside vocabSurface, accurately distinguishing "on" (on\'yomi), "kun" (kun\'yomi), and "irregular" (jukujikun/ateji/contextual). NEVER mislabel an irregular or kun reading as on.',
+        '- ZERO ASCII spaces inside Japanese text (sentenceJp and fullHiragana). Use natural Japanese punctuation (、。) only.',
+        '- Prefer natural Japanese aspect (e.g. 待っている / 待ってる for ongoing waiting, not awkward bare dictionary form) when translating progressive English; keep exact kanji/stem intact.',
+        '- fullHiragana MUST be pure hiragana + Japanese punctuation (ZERO kanji, ZERO romaji).',
+        '- usageLabels MUST be [] for ordinary unmarked Japanese. ONLY include labels like "Casual slang", "Keigo / Formal", "Literary", or "Specialized" when genuinely applicable.',
+        '- contextNote: 1 short sentence explaining where/when this expression naturally occurs.',
+        '- distractorReadings: 4 to 6 plausible but WRONG contextual hiragana readings for vocabSurface (for a reading challenge quiz).',
+        '- NEVER use em-dashes anywhere.',
+        isMultiTarget
+          ? '- Return strict JSON only: {"sentences":[{"targetIndex":0,"vocabSurface":"...","sentenceJp":"...","fullHiragana":"...","english":"...","contextNote":"...","usageLabels":[],"vocabReading":"...","constituentReadings":[{"char":"...","reading":"...","readingType":"on|kun|irregular"}],"distractorReadings":["..."],"grammarNote":"..."}]}'
+          : '- Return strict JSON only: {"sentences":[{"sentenceJp":"...","fullHiragana":"...","english":"...","contextNote":"...","usageLabels":[],"vocabReading":"...","constituentReadings":[{"char":"...","reading":"...","readingType":"on|kun|irregular"}],"distractorReadings":["..."],"grammarNote":"..."}]}',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const userPrompt = isMultiTarget
+        ? JSON.stringify({
+            targets: normalizedTargets.map((t, targetIndex) => ({ targetIndex, ...t })),
+            slotAssignments,
+            count,
+            difficulty,
+            length,
+            register,
+            optionalContext: optionalContext || undefined,
+            avoidSentences: avoidSentences.length > 0 ? avoidSentences : undefined,
+          })
+        : JSON.stringify({
+            targetKanji,
+            vocabSurface,
+            vocabReading: vocabReading || undefined,
+            intendedMeaning,
+            isKanaOnly,
+            difficulty,
+            length,
+            register,
+            optionalContext: optionalContext || undefined,
+            avoidSentences: avoidSentences.length > 0 ? avoidSentences : undefined,
+          });
+
+      for (const candidateModel of candidates) {
+        if (clientAbort.signal.aborted) return;
+        try {
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: userPrompt,
+            config: {
+              systemInstruction: sysInstruction,
+              abortSignal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(isMultiTarget ? 18_000 : 14_000)]),
+              responseMimeType: 'application/json',
+              temperature: 0.72,
+              maxOutputTokens: maxTokens,
+            },
+          });
+          const parsed = JSON.parse((response.text ?? '').trim()) as { sentences?: unknown[] };
+          const rawList = Array.isArray(parsed.sentences) ? parsed.sentences : [];
+          const seenJp = new Set<string>();
+          const validated = rawList
+            .map((item) => {
+              if (!isMultiTarget) {
+                return normalizeWorkshopJsonSentence(item, vocabSurface);
+              }
+              if (!item || typeof item !== 'object') return null;
+              const obj = item as Record<string, unknown>;
+              const rawIdx = typeof obj.targetIndex === 'number' && Number.isInteger(obj.targetIndex)
+                ? obj.targetIndex
+                : -1;
+              const rawSurface = str(obj.vocabSurface, 32);
+              let matchedIdx = rawIdx >= 0 && rawIdx < normalizedTargets.length ? rawIdx : -1;
+              if (matchedIdx < 0 && rawSurface) {
+                matchedIdx = normalizedTargets.findIndex((t) => t.vocabSurface === rawSurface);
+              }
+              if (matchedIdx < 0) return null;
+              const target = normalizedTargets[matchedIdx];
+              const norm = normalizeWorkshopJsonSentence(item, target.vocabSurface);
+              if (!norm) return null;
+              return {
+                ...norm,
+                targetIndex: matchedIdx,
+                vocabSurface: target.vocabSurface,
+              };
+            })
+            .filter((x): x is NonNullable<typeof x> => {
+              if (!x) return false;
+              const key = x.sentenceJp.replace(/\s+/g, '');
+              if (seenJp.has(key)) return false;
+              seenJp.add(key);
+              return true;
+            });
+          if (validated.length === 0) throw new Error('No valid workshop sentences returned');
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+          res.json({
+            ok: true,
+            sentences: validated.slice(0, count),
+            modelLabel: formatAiriModelLabel(candidateModel),
+            lockedRecipe: recipe,
+            ...(isMultiTarget ? { targets: normalizedTargets } : {}),
+          });
+          return;
+        } catch (err) {
+          if (clientAbort.signal.aborted) return;
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, classifyGeminiError(err));
+        }
+      }
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, reason: 'models_exhausted', error: 'All Gemini models are currently busy.' });
+      }
+    } catch {
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, reason: 'workshop_gen_error', error: 'Failed to generate workshop sentence.' });
+      }
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
+  app.post('/api/rescue/workshop-refine', async (req, res) => {
+    const clientAbort = new AbortController();
+    const onClientClose = () => clientAbort.abort();
+    res.on('close', onClientClose);
+    try {
+      const cfg = resolveAiriGeminiConfig();
+      if (!cfg.apiKey) {
+        res.json({ ok: false, reason: 'no_api_key', error: 'Gemini API key is not configured.' });
+        return;
+      }
+      const body = req.body ?? {};
+      const direction = body.direction === 'harder' ? 'harder' : 'simpler';
+      const recipe = body.recipe ?? {};
+      const current = body.currentSentence ?? {};
+      const str = (v: unknown, max = 220) =>
+        typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max) : '';
+
+      const vocabSurface = str(recipe.vocabSurface, 32);
+      const intendedMeaning = str(recipe.intendedMeaning, 120);
+      const currentJp = str(current.sentenceJp, 200);
+      if (!vocabSurface || !intendedMeaning || !currentJp) {
+        res.status(400).json({ ok: false, error: 'Missing recipe or currentSentence.' });
+        return;
+      }
+      const feedbackNote = formatWorkshopFeedbackNote(body.feedbackSummary);
+
+      const { GoogleGenAI } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+      const allConfigured = [...new Set([...cfg.fallbackList, cfg.primaryModel])].filter(Boolean);
+      const plan = AIRI_MODEL_ROUTER.resolvePlan(
+        allConfigured[0] ?? cfg.primaryModel,
+        allConfigured.slice(1)
+      );
+      const candidates = plan.orderedModels.length > 0 ? plan.orderedModels : allConfigured;
+
+      const sysInstruction = [
+        'You are AI.RI (白神 アイリ / 愛理), Kurogane Kanji\'s precision Japanese sentence architect.',
+        direction === 'simpler'
+          ? 'Refine the provided Japanese sentence to be ONE clear step SIMPLER: lighter grammar, simpler supporting vocabulary, fewer clauses, more hiragana outside the target word, while staying genuinely natural Japanese.'
+          : 'Refine the provided Japanese sentence to be ONE clear step HARDER: richer clause structure, more authentic native phrasing, natural kanji density and nuance, while keeping it idiomatic.',
+        `Preserve the exact target word "${vocabSurface}" with intended meaning "${intendedMeaning}".`,
+        feedbackNote,
+        'Return strict JSON only: {"sentence":{"sentenceJp":"...","fullHiragana":"...","english":"...","contextNote":"...","usageLabels":[],"vocabReading":"...","constituentReadings":[{"char":"...","reading":"...","readingType":"on|kun|irregular"}],"distractorReadings":["..."],"grammarNote":"..."}}',
+        'fullHiragana must contain ZERO kanji. NEVER use em-dashes.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      for (const candidateModel of candidates) {
+        if (clientAbort.signal.aborted) return;
+        try {
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: JSON.stringify({
+              direction,
+              currentSentence: {
+                sentenceJp: currentJp,
+                english: str(current.english, 320),
+                contextNote: str(current.contextNote, 240),
+              },
+              recipe: {
+                vocabSurface,
+                intendedMeaning,
+                isKanaOnly: Boolean(recipe.isKanaOnly),
+                register: str(recipe.register, 24) || 'unrestricted',
+                optionalContext: str(recipe.optionalContext, 220) || undefined,
+              },
+            }),
+            config: {
+              systemInstruction: sysInstruction,
+              abortSignal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(14_000)]),
+              responseMimeType: 'application/json',
+              temperature: 0.55,
+              maxOutputTokens: 760,
+            },
+          });
+          const parsed = JSON.parse((response.text ?? '').trim()) as { sentence?: unknown };
+          const valid = normalizeWorkshopJsonSentence(parsed.sentence, vocabSurface);
+          if (!valid) throw new Error('Invalid refined workshop sentence');
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+          res.json({
+            ok: true,
+            sentence: valid,
+            modelLabel: formatAiriModelLabel(candidateModel),
+            lockedRecipe: recipe,
+            refinementApplied: direction,
+          });
+          return;
+        } catch (err) {
+          if (clientAbort.signal.aborted) return;
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, classifyGeminiError(err));
+        }
+      }
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, reason: 'models_exhausted', error: 'All Gemini models are currently busy.' });
+      }
+    } catch {
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, reason: 'workshop_refine_error', error: 'Failed to refine sentence.' });
+      }
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
+  app.post('/api/rescue/transfer-generate', async (req, res) => {
+    const clientAbort = new AbortController();
+    const onClientClose = () => clientAbort.abort();
+    res.on('close', onClientClose);
+    try {
+      const cfg = resolveAiriGeminiConfig();
+      if (!cfg.apiKey) {
+        res.json({ ok: false, reason: 'no_api_key', error: 'Gemini API key is not configured.' });
+        return;
+      }
+      const body = req.body ?? {};
+      const str = (v: unknown, max = 180) =>
+        typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max) : '';
+
+      const targetKanji = str(body.targetKanji, 4);
+      if (!targetKanji) {
+        res.status(400).json({ ok: false, error: 'Missing targetKanji.' });
+        return;
+      }
+      const excludeVocabSurfaces = Array.isArray(body.excludeVocabSurfaces)
+        ? body.excludeVocabSurfaces.map((v: unknown) => str(v, 32)).filter(Boolean).slice(0, 20)
+        : [];
+      const difficulty = Math.max(1, Math.min(5, Math.round(Number(body.difficulty) || 2)));
+      const register =
+        body.register === 'casual' ||
+        body.register === 'polite' ||
+        body.register === 'formal' ||
+        body.register === 'literary'
+          ? body.register
+          : 'unrestricted';
+      const optionalContext = str(body.optionalContext, 220);
+      const feedbackNote = formatWorkshopFeedbackNote(body.feedbackSummary);
+
+      const { GoogleGenAI } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+      const allConfigured = [...new Set([...cfg.fallbackList, cfg.primaryModel])].filter(Boolean);
+      const plan = AIRI_MODEL_ROUTER.resolvePlan(
+        allConfigured[0] ?? cfg.primaryModel,
+        allConfigured.slice(1)
+      );
+      const candidates = plan.orderedModels.length > 0 ? plan.orderedModels : allConfigured;
+
+      const sysInstruction = [
+        'You are AI.RI (白神 アイリ / 愛理), Kurogane Kanji\'s precision Japanese sentence architect.',
+        `Create ONE contextual transfer sentence featuring a DIFFERENT real Japanese word containing "${targetKanji}".`,
+        excludeVocabSurfaces.length > 0
+          ? `Do NOT use these already-practiced words: ${excludeVocabSurfaces.join(', ')}.`
+          : '',
+        buildWorkshopDifficultyRubric(difficulty),
+        register === 'unrestricted'
+          ? 'Register: unrestricted.'
+          : `Register: ${register}.`,
+        optionalContext ? `Requested context: ${optionalContext}` : 'Context: UNRESTRICTED organic situation.',
+        feedbackNote,
+        'Return strict JSON only: {"sentence":{"vocabSurface":"...","vocabReading":"...","intendedMeaning":"...","sentenceJp":"...","fullHiragana":"...","english":"...","contextNote":"...","usageLabels":[],"constituentReadings":[{"char":"...","reading":"...","readingType":"on|kun|irregular"}],"distractorReadings":["..."],"grammarNote":"..."}}',
+        'fullHiragana must contain ZERO kanji. NEVER use em-dashes.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      for (const candidateModel of candidates) {
+        if (clientAbort.signal.aborted) return;
+        try {
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: JSON.stringify({ targetKanji, excludeVocabSurfaces, difficulty, register }),
+            config: {
+              systemInstruction: sysInstruction,
+              abortSignal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(14_000)]),
+              responseMimeType: 'application/json',
+              temperature: 0.72,
+              maxOutputTokens: 780,
+            },
+          });
+          const parsed = JSON.parse((response.text ?? '').trim()) as { sentence?: unknown };
+          const valid = normalizeWorkshopJsonSentence(parsed.sentence, targetKanji, {
+            allowDifferentVocab: true,
+            targetKanji,
+          });
+          if (!valid) throw new Error('Invalid transfer sentence');
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+          res.json({
+            ok: true,
+            sentence: valid,
+            modelLabel: formatAiriModelLabel(candidateModel),
+          });
+          return;
+        } catch (err) {
+          if (clientAbort.signal.aborted) return;
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, classifyGeminiError(err));
+        }
+      }
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, reason: 'models_exhausted', error: 'All Gemini models are currently busy.' });
+      }
+    } catch {
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, reason: 'transfer_gen_error', error: 'Failed to generate transfer sentence.' });
+      }
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
   // 11. Triple Japanese Seiyuu / VoiSona Talk (Ui) + VOICEVOX + Free Neural TTS Engine
   const jpTtsEngine = new JpTtsServerEngine(
     path.resolve(__dirname, '.kurogane-tts-cache'),

@@ -457,9 +457,9 @@ export function classifyLedgerEventCommissionSlots(ev: LedgerEventV2): DailyComm
         : 0,
     remedy:
       ev.arena === 'mode4_fude' ||
-      ev.arena === 'specialized_rescue' ||
+      (ev.arena === 'specialized_rescue' && ev.outcome === 'clean') ||
       ev.arena === 'living_grammar' ||
-      ev.outcome === 'recovered'
+      (ev.arena !== 'specialized_rescue' && ev.outcome === 'recovered')
         ? 1
         : 0,
     output:
