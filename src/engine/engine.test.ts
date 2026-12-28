@@ -9748,6 +9748,645 @@ test('QuickNote Global Notepad: persists notes, tags, checklists, sanitization, 
   assert.equal(loadQuickNoteState(storage).title, 'Study Notes');
 });
 
+test('Field Archive VoiSona Ui reliability: bound-kanji & symbol resolution, kana fallback retry, anti-poisoning cache, and Daily Commission auto-speak', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { JpTtsServerEngine, resolveVoiSonaSpeakableText } = await import('../server/jpTtsServer');
+  const { DEFAULT_VOISONA_PRESETS } = await import('./voisonaPresets');
+  const { getFieldArchiveCuratedBakeItems } = await import('./fieldArchiveEngine');
+
+  // 1. Bare bound-kanji announcement sentence prepares guaranteed-safe kana fallbacks
+  const boundRes = resolveVoiSonaSpeakableText('曖。読み方は、あい。', 'sentence');
+  assert.equal(boundRes.primaryText, '曖。読み方は、あい。');
+  assert.ok(boundRes.fallbackKanaText && !boundRes.fallbackKanaText.includes('曖'));
+  assert.equal(boundRes.strippedSymbolText, 'あい。');
+
+  // 2. Pasted social/news symbols produce a clean strippedSymbolText candidate for VoiSona
+  const symRes = resolveVoiSonaSpeakableText('推し活（最高）〜 #神回・記録！', 'sentence');
+  assert.ok(symRes.strippedSymbolText && !/[（）#・〜]/.test(symRes.strippedSymbolText));
+
+  // 3. Curated Field Archive words export bake items with kana fallbacks
+  const bakeItems = getFieldArchiveCuratedBakeItems();
+  assert.ok(bakeItems.length >= 20, `Expected >=20 curated Field Archive bake items, got ${bakeItems.length}`);
+  assert.ok(bakeItems.some((b) => b.text.includes('読み方は、') && Boolean(b.fallbackText)));
+
+  // 4. synthesizeVoiSonaDirect retries inside VoiSona Ui using caller fallbackText when primary rare kanji fails
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kurogane-vs-test-'));
+  const origFetch = globalThis.fetch;
+  const origEnv = {
+    VOISONA_ENABLED: process.env.VOISONA_ENABLED,
+    VOISONA_USER: process.env.VOISONA_USER,
+    VOISONA_PASS: process.env.VOISONA_PASS,
+    VOISONA_BASE_URL: process.env.VOISONA_BASE_URL,
+  };
+  const postedTexts: string[] = [];
+  const jobOutcomeByUuid = new Map<string, { ok: boolean; outPath: string }>();
+  let jobSeq = 0;
+
+  try {
+    process.env.VOISONA_ENABLED = '1';
+    process.env.VOISONA_USER = 'test_user';
+    process.env.VOISONA_PASS = 'test_pass';
+    process.env.VOISONA_BASE_URL = 'http://127.0.0.1:32766';
+
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/talk/v1/voices')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                voice_name: 'ui_ja_JP',
+                voice_version: '2.0.0',
+                display_names: [{ language: 'ja_JP', name: '雨衣' }, { language: 'en_US', name: 'Ui' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/api/talk/v1/voices/ui_ja_JP/')) {
+        return new Response(
+          JSON.stringify({ style_names: ['Normal', 'Happy', 'Angry', 'Sad', 'Sweet'] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/api/talk/v1/speech-syntheses')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { text: string; output_file_path: string };
+        postedTexts.push(body.text);
+        const uuid = `job-${++jobSeq}`;
+        // Simulate VoiSona Talk rejecting a rare non-Joyo kanji surface (`鬱`) while accepting pure kana!
+        const ok = !body.text.includes('鬱');
+        jobOutcomeByUuid.set(uuid, { ok, outPath: body.output_file_path });
+        if (ok) {
+          fs.writeFileSync(body.output_file_path, Buffer.alloc(256, 0x52));
+        }
+        return new Response(JSON.stringify({ uuid }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/talk/v1/speech-syntheses/')) {
+        const uuid = url.split('/').pop()!;
+        const info = jobOutcomeByUuid.get(uuid);
+        return new Response(JSON.stringify({ state: info?.ok ? 'succeeded' : 'failed' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected fetch URL in VoiSona test: ${url}`);
+    }) as typeof fetch;
+
+    const engine = new JpTtsServerEngine(tmpDir);
+    const synth = await engine.synthesize({
+      text: '鬱陶しい。読み方は、うっとうしい。',
+      fallbackText: 'うっとうしい。読み方は、うっとうしい。',
+      engineMode: 'auto',
+      neuralPresetId: 'yuki_soft',
+      voicevoxSpeakerId: null,
+      speedScale: 1,
+      pitchOffset: 0,
+      emotion: 'normal',
+      voisonaPresetId: 'dictionary_crisp',
+      owner: 'airi',
+      speechKind: 'sentence',
+    });
+
+    assert.equal(synth.clip.engine, 'voisona', 'Must stay on VoiSona Ui via kana fallback instead of older TTS');
+    assert.equal(postedTexts[0], '鬱陶しい。読み方は、うっとうしい。');
+    assert.equal(postedTexts[1], 'うっとうしい。読み方は、うっとうしい。');
+    assert.ok(DEFAULT_VOISONA_PRESETS.dictionary_crisp);
+  } finally {
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(origEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. Verify Daily Commission Field Archive auto-speak & client anti-poisoning guard stay wired
+  const faSrc = fs.readFileSync(path.resolve('src/components/FieldArchiveStudio.tsx'), 'utf8');
+  assert.ok(faSrc.includes('lastAutoSpokenStudyKeyRef'), 'Daily Commission initialTab=study must auto-speak first card');
+  assert.ok(faSrc.includes('fallbackText:'), 'FieldArchiveStudio must pass verified kana fallbackText');
+  const speechSrc = fs.readFileSync(path.resolve('src/utils/japaneseSpeech.ts'), 'utf8');
+  assert.ok(speechSrc.includes('isDegradedFallback'), 'Client cache must never poison auto mode with degraded older TTS');
+});
+
+test('Rescue Mode 2.0: zero Mode 2 coupling, 6-genre non-repeating sentences, Dictionary + Field Archive bridge, Confusion Traps, Anti-Inflation, Daily Commissions & Observatory wiring', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { KANJI_BY_CHAR } = await import('../data/kanjiCatalog');
+  const {
+    buildFieldArchiveCandidateFromRescue,
+    buildRescueDictionaryForKanji,
+    RESCUE_GENRE_ORDER,
+  } = await import('./rescueDictionaryEngine');
+  const {
+    buildRescueSentencePoolForKanji,
+    pickFreshSprintSentence,
+    selectRescueSentenceForKanji,
+  } = await import('./rescueSentenceEngine');
+  const {
+    buildConfusionPairRescueGrid,
+    buildRescueDossier,
+    collectUnifiedRescueCandidates,
+    selectRescueClueType,
+  } = await import('./specializedSmartEngine');
+  const { addFieldArchiveEntries } = await import('./fieldArchiveEngine');
+  const { evaluateDailyRituals } = await import('./ritualEngine');
+  const { buildObservatoryFullSnapshot } = await import('./observatoryAnalytics');
+  const { getAttachedLedgerDrafts } = await import('./learningLedger');
+  const { encodeLocalSave, decodeLocalSave } = await import('./storage');
+  const { mergeProfileArchives } = await import('./profileMerge');
+  const { buildFullProfileArchive } = await import('./profileArchive');
+  const { LifelongVault, createBackingMemoryState } = await import('./lifelongIdb');
+
+  // 1. Zero Mode 2 / heroine coupling, zero em-dashes, zero legacy GlowingEffect, canonical AI.RI naming
+  const rescueFiles = [
+    'src/engine/rescueDictionaryEngine.ts',
+    'src/engine/rescueSentenceEngine.ts',
+    'src/engine/specializedSmartEngine.ts',
+    'src/components/SpecializedLessonArena.tsx',
+    'src/components/RescueDictionaryDrawer.tsx',
+  ];
+  const forbiddenPatterns = [
+    /BETA_MODE2_CARDS/,
+    /ALL_STARTER_WORDS/,
+    /kanjiHasRealMode2Scene/,
+    /sceneImageUrl/,
+    /Mode 2 Situation Lock-In/,
+    /\bKuroha\b|\bShiori\b|\bHina\b/i,
+    /<GlowingEffect/,
+    /—/,
+    /\bAi\.ri\b|\bAI\.ri\b/,
+  ];
+  for (const rel of rescueFiles) {
+    const src = fs.readFileSync(path.resolve(rel), 'utf8');
+    for (const pat of forbiddenPatterns) {
+      assert.equal(pat.test(src), false, `${rel} violated Rescue 2.0 hygiene rule: ${pat}`);
+    }
+  }
+
+  // 2. Embedded Real-World Word Dictionary + 1-tap Field Archive round-trip
+  let save = createEmptySaveData();
+  const targetKanji = KANJI_BY_CHAR['待'] ?? ALL_KANJI[15];
+  const dictBefore = buildRescueDictionaryForKanji(targetKanji, save, 8);
+  assert.ok(dictBefore.length >= 2, `Expected >=2 dictionary words for ${targetKanji.char}`);
+  for (const w of dictBefore) {
+    assert.ok(w.word.includes(targetKanji.char));
+    assert.ok(w.reading.length > 0 && !/[\u4e00-\u9faf\u3400-\u4dbf]/.test(w.reading));
+    assert.ok(w.usageNote.length > 0);
+  }
+  const cand = buildFieldArchiveCandidateFromRescue({
+    kanji: targetKanji,
+    word: dictBefore[0],
+    activeSentenceJp: `さっきの${dictBefore[0].word}、もう確認した？`,
+    activeSentenceEn: 'Did you check that earlier?',
+    genre: 'line_casual',
+  });
+  save = addFieldArchiveEntries(save, [cand], 1_750_000_000_000);
+  const dictAfter = buildRescueDictionaryForKanji(targetKanji, save, 8);
+  assert.equal(dictAfter[0].word, dictBefore[0].word);
+  assert.equal(dictAfter[0].inFieldArchive, true, 'Saved word must reflect inFieldArchive and rise to top');
+
+  // 3. Verified-only pool (zero Mad-Libs templates) + 5-level complexity selection + non-repeat + fresh Sprint
+  const pool = buildRescueSentencePoolForKanji(targetKanji, save);
+  assert.ok(pool.length >= 6, `Expected >=6 verified sentences for ${targetKanji.char}, got ${pool.length}`);
+  assert.ok(pool.every((s) => !s.needsAuthoring), `${targetKanji.char} should have verified complete sentences`);
+  const genresCovered = new Set(pool.map((s) => s.genre));
+  for (const g of RESCUE_GENRE_ORDER) {
+    assert.ok(genresCovered.has(g), `Verified sentence pool for ${targetKanji.char} missing genre ${g}`);
+  }
+  const lv1Pick = selectRescueSentenceForKanji({ kanji: targetKanji, save, pool, sentenceDifficulty: 1 });
+  const lv3Pick = selectRescueSentenceForKanji({ kanji: targetKanji, save, pool, sentenceDifficulty: 3, genreMix: 'everyday_slang' });
+  const lv5Pick = selectRescueSentenceForKanji({ kanji: targetKanji, save, pool, sentenceDifficulty: 5 });
+  assert.equal(lv1Pick.difficulty, 1, 'Lv.1 dial must pick a verified simple 1-liner');
+  assert.ok(lv5Pick.difficulty >= 4, 'Lv.5 dial must pick a verified upper-tier sentence');
+  assert.ok(
+    lv1Pick.sentence.fullJapanese.length < lv5Pick.sentence.fullJapanese.length,
+    'Lv.1 sentence must be markedly shorter/simpler than Lv.5'
+  );
+  assert.ok(lv3Pick.settingLabel.length > 0 && lv3Pick.settingJp.length > 0);
+  for (const s of pool) {
+    assert.ok(s.sentence.fullJapanese.includes(targetKanji.char));
+    assert.ok(s.sentence.tokens.some((t) => t.isBlank), `Blank missing in ${s.id}`);
+    assert.ok(
+      s.spokenFallbackKana.length > 0 && !/[\u4e00-\u9faf\u3400-\u4dbf]/.test(s.spokenFallbackKana),
+      `spokenFallbackKana must be pure kana for VoiSona Ui: ${s.spokenFallbackKana}`
+    );
+  }
+  const firstPick = selectRescueSentenceForKanji({ kanji: targetKanji, save, pool, sentenceDifficulty: 2 });
+  const secondPick = selectRescueSentenceForKanji({
+    kanji: targetKanji,
+    save,
+    pool,
+    sentenceDifficulty: 2,
+    history: {
+      char: targetKanji.char,
+      rescuedMeaningKeys: [],
+      genresPassed: {},
+      cluesPassed: {},
+      seenSentenceIds: [firstPick.id],
+      confusionCounts: {},
+      independentRescues: 0,
+      assistedRescues: 0,
+      lapsesAfterRescue: 0,
+      lastRescuedAt: 0,
+    },
+  });
+  assert.notEqual(secondPick.id, firstPick.id, 'Consecutive rescue draws must never repeat the same sentence');
+
+  const sprintPick = pickFreshSprintSentence({
+    kanji: targetKanji,
+    briefSentence: firstPick,
+    save,
+    pool,
+    sentenceDifficulty: 2,
+  });
+  assert.equal(sprintPick.sameAsBrief, false, 'Sprint sentence should differ from Phase 1 Brief');
+  assert.notEqual(sprintPick.sentence.id, firstPick.id);
+
+  // 4. Confusion-Pair Trap Grid includes observed confusions + visual twins with zero duplicates
+  const now = 1_750_000_100_000;
+  save = applySpecializedOutcome(save, {
+    char: targetKanji.char,
+    score: 96,
+    wrongTaps: 1,
+    isFastSolve: false,
+    timedOut: false,
+    genre: 'x_social',
+    clueType: 'sentence_cloze',
+    meaningKey: targetKanji.meaning,
+    featuredWord: dictAfter[0].word,
+    sentenceIdsSeen: [firstPick.id, sprintPick.sentence.id],
+    confusedChars: ['持'],
+    sameSessionBrief: false,
+    elapsedMs: 4200,
+    gridSize: 10,
+    nowMs: now,
+  });
+  const trapGrid = buildConfusionPairRescueGrid({
+    target: targetKanji,
+    allKanji: ALL_KANJI,
+    gridSize: 10,
+    clueType: 'sentence_cloze',
+    save,
+    rng: () => 0.41,
+  });
+  assert.equal(trapGrid.tiles.length, 10);
+  assert.equal(new Set(trapGrid.tiles.map((k) => k.char)).size, 10);
+  assert.ok(trapGrid.tiles.some((k) => k.char === targetKanji.char));
+  assert.ok(trapGrid.tiles.some((k) => k.char === '持'), 'Observed confusion partner 持 must enter Confusion-Pair Trap Grid');
+  assert.ok(trapGrid.trapChars.includes('持'));
+
+  // Rotating clue selection prefers untested clue formats
+  const nextClue = selectRescueClueType({
+    kanji: targetKanji,
+    clueMode: 'mixed',
+    history: save.rescueHistory?.[targetKanji.char],
+    words: dictAfter,
+    cardIndex: 0,
+  });
+  assert.notEqual(nextClue, 'sentence_cloze', 'Mixed clue rotation should move off already-passed sentence_cloze');
+
+  // 5. Anti-Inflation: sameSessionBrief=true logs assisted/E1_SCAFFOLDED without inflating independentRescues
+  const beforeAssisted = save.rescueHistory![targetKanji.char];
+  save = applySpecializedOutcome(save, {
+    char: targetKanji.char,
+    score: 110,
+    wrongTaps: 0,
+    isFastSolve: true,
+    timedOut: false,
+    genre: 'line_casual',
+    clueType: 'sentence_cloze',
+    meaningKey: targetKanji.meaning,
+    sameSessionBrief: true,
+    nowMs: now + 60_000,
+  });
+  const afterAssisted = save.rescueHistory![targetKanji.char];
+  assert.equal(afterAssisted.independentRescues, beforeAssisted.independentRescues, 'sameSessionBrief must not increment independentRescues');
+  assert.equal(afterAssisted.assistedRescues, beforeAssisted.assistedRescues + 1);
+  const lastDraft = getAttachedLedgerDrafts(save).slice(-1)[0];
+  assert.equal(lastDraft?.tier, 'E1_SCAFFOLDED');
+  assert.equal(lastDraft?.outcome, 'assisted');
+  assert.ok(lastDraft?.aidsUsed.includes('same_session_brief'));
+
+  // 6. Daily Commissions + Observatory Studio D/H + Unified Rescue Queue wiring
+  const leechChars = ['持', '時', '特', '寺'];
+  for (const ch of leechChars) {
+    save = {
+      ...save,
+      progress: {
+        ...save.progress,
+        [ch]: {
+          ...createEmptyKanjiProgress(ch),
+          seenCount: 5,
+          wrongCount: 4,
+          consecutiveFailures: 3,
+          mode1ConsecutiveLosses: 3,
+          mode1EwmaMisses: 2.2,
+          lastSeenAt: now - 86_400_000 * 2,
+        },
+      },
+    };
+  }
+  const unifiedQueue = collectUnifiedRescueCandidates(ALL_KANJI, save, ['特'], 12, now);
+  assert.equal(unifiedQueue[0].char, '特', 'Explicit focusChars must lead Rescue queue');
+  const dossier = buildRescueDossier({ kanji: unifiedQueue[0], save, nowMs: now });
+  assert.ok(dossier.dictionaryWords.length >= 1);
+  assert.ok(dossier.meaningCoverage.length >= 1);
+
+  const ritual = evaluateDailyRituals(save, [], now);
+  const remedySlot = ritual.commissions.find((c) => c.id === 'weakness_remediation')!;
+  assert.equal(remedySlot.launchTarget.kind, 'specialized', 'Daily remediation should launch Rescue Mode 2.0 when 3+ kanji struggle');
+
+  const obs = buildObservatoryFullSnapshot(save, [], now);
+  assert.ok(
+    obs.studioD.visualTwinPairs.some((tw) => tw.from === targetKanji.char && tw.to === '持'),
+    'Rescue sprint confusions must surface in Observatory Studio D confusion map'
+  );
+  const leechGap = obs.studioH.rankedGaps.find((g) => g.category === 'due_memory');
+  assert.ok(leechGap && leechGap.launchTarget.kind === 'specialized', 'Observatory Studio H leech gaps must link to Rescue Mode 2.0');
+
+  // 7. Persistence round-trip & 2-device commutative merge preserve rescueHistory losslessly
+  const roundTripped = decodeLocalSave(encodeLocalSave(save));
+  assert.ok(roundTripped.rescueHistory?.[targetKanji.char]);
+  assert.equal(roundTripped.rescueHistory![targetKanji.char].confusionCounts['持'], 1);
+
+  const vaultA = new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState() });
+  const vaultB = new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState() });
+  const deviceA = await buildFullProfileArchive({ vault: vaultA, save, nowMs: now });
+  const saveB = applySpecializedOutcome(save, {
+    char: '特',
+    score: 105,
+    wrongTaps: 0,
+    isFastSolve: true,
+    timedOut: false,
+    genre: 'news_brief',
+    clueType: 'compound_slot',
+    meaningKey: 'special',
+    sameSessionBrief: false,
+    nowMs: now + 120_000,
+  });
+  const deviceB = await buildFullProfileArchive({ vault: vaultB, save: saveB, nowMs: now + 120_000 });
+  const mergedAB = mergeProfileArchives(deviceA, deviceB);
+  const mergedBA = mergeProfileArchives(deviceB, deviceA);
+  assert.equal(mergedAB.mergedArchive.playerSave.rescueHistory?.['特']?.genresPassed.news_brief, 1);
+  assert.deepEqual(
+    mergedAB.mergedArchive.playerSave.rescueHistory?.[targetKanji.char]?.confusionCounts,
+    mergedBA.mergedArchive.playerSave.rescueHistory?.[targetKanji.char]?.confusionCounts
+  );
+});
+
+test('Rescue Mode VoiSona Ui offline kana cache-scan serves pre-baked WAVs without falling back to older TTS and exports bake wave', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { JpTtsServerEngine, buildVoiSonaWavCacheKey } = await import('../server/jpTtsServer');
+  const { buildStyleWeightsArray, sanitizeTextForVoiSonaTalk } = await import('./voisonaPresets');
+  const { getRescueModeBakeItems } = await import('./rescueSentenceEngine');
+
+  // 1. Offline Pass-1 cache lookup serves pre-baked kana fallback WAV even when VoiSona Editor is closed
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kurogane-ui-rescue-cache-'));
+  const origEnv = {
+    VOISONA_ENABLED: process.env.VOISONA_ENABLED,
+    VOISONA_USER: process.env.VOISONA_USER,
+    VOISONA_PASS: process.env.VOISONA_PASS,
+    VOISONA_BASE_URL: process.env.VOISONA_BASE_URL,
+  };
+  try {
+    process.env.VOISONA_ENABLED = '1';
+    process.env.VOISONA_USER = 'test_user';
+    process.env.VOISONA_PASS = 'test_pass';
+    // Deliberately unreachable localhost port simulating closed VoiSona Talk Editor
+    process.env.VOISONA_BASE_URL = 'http://127.0.0.1:39999';
+
+    const engine = new JpTtsServerEngine(tmpDir);
+    const preset = engine.resolveVoiSonaPreset({
+      voisonaPresetId: 'dictionary_crisp',
+      owner: 'airi',
+      emotion: 'normal',
+    });
+    const wavDir = engine.getVoiSonaCacheDir();
+    fs.mkdirSync(wavDir, { recursive: true });
+    const kanaText = sanitizeTextForVoiSonaTalk('ちりょう', 'isolated_vocab');
+    const cacheKey = buildVoiSonaWavCacheKey({
+      voiceName: 'ui_ja_JP',
+      voiceVersion: '2.0.0',
+      sanitizedText: kanaText,
+      speed: preset.global_parameters.speed,
+      intonation: preset.global_parameters.intonation,
+      pitch: preset.global_parameters.pitch,
+      alp: preset.global_parameters.alp,
+      huskiness: preset.global_parameters.huskiness,
+      volume: preset.global_parameters.volume,
+      styleWeights: buildStyleWeightsArray(preset.styles, ['Normal', 'Happy', 'Angry', 'Sad', 'Sweet']),
+    });
+    fs.writeFileSync(path.join(wavDir, `${cacheKey}.wav`), Buffer.alloc(256, 0x52));
+
+    // Request kanji surface `治療` with `fallbackText: 'ちりょう'` AND slightly nudged speedScale
+    const res = await engine.synthesize({
+      text: '治療',
+      fallbackText: 'ちりょう',
+      engineMode: 'auto',
+      neuralPresetId: 'yuki_soft',
+      voicevoxSpeakerId: null,
+      speedScale: 1.08,
+      pitchOffset: 1,
+      emotion: 'normal',
+      voisonaPresetId: 'dictionary_crisp',
+      owner: 'airi',
+      speechKind: 'isolated_vocab',
+    });
+    assert.equal(res.clip.engine, 'voisona', 'Must serve pre-baked Ui kana WAV instead of falling back to older TTS');
+    assert.equal(res.clip.contentType, 'audio/wav');
+    assert.equal(res.cached, true);
+
+    // Reverse lookup: pre-baked single kanji surface `水.wav` must be hit for both `水` and `みず`
+    const mizuKey = buildVoiSonaWavCacheKey({
+      voiceName: 'ui_ja_JP',
+      voiceVersion: '2.0.0',
+      sanitizedText: '水',
+      speed: preset.global_parameters.speed,
+      intonation: preset.global_parameters.intonation,
+      pitch: preset.global_parameters.pitch,
+      alp: preset.global_parameters.alp,
+      huskiness: preset.global_parameters.huskiness,
+      volume: preset.global_parameters.volume,
+      styleWeights: buildStyleWeightsArray(preset.styles, ['Normal', 'Happy', 'Angry', 'Sad', 'Sweet']),
+    });
+    fs.writeFileSync(path.join(wavDir, `${mizuKey}.wav`), Buffer.alloc(256, 0x52));
+    for (const q of ['水', 'みず']) {
+      const mRes = await engine.synthesize({
+        text: q,
+        engineMode: 'auto',
+        neuralPresetId: 'yuki_soft',
+        voicevoxSpeakerId: null,
+        speedScale: 1,
+        pitchOffset: 0,
+        emotion: 'normal',
+        voisonaPresetId: 'dictionary_crisp',
+        owner: 'kanji',
+        speechKind: 'isolated_vocab',
+      });
+      assert.equal(mRes.clip.engine, 'voisona', `Pre-baked 水.wav must be found offline for "${q}"`);
+      assert.equal(mRes.cached, true);
+    }
+  } finally {
+    for (const [k, v] of Object.entries(origEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2. Rescue bake wave exports words, readings, and verified sentences with kana fallbacks
+  const bakeItems = getRescueModeBakeItems(ALL_KANJI.slice(0, 5));
+  assert.ok(bakeItems.some((i) => i.speechKind === 'isolated_vocab' && Boolean(i.fallbackText)));
+  assert.ok(bakeItems.some((i) => i.speechKind === 'sentence' && Boolean(i.fallbackText)));
+});
+
+test('Rescue Mode Zero-Mad-Libs Audit: exact 場 defect fixed, varied rerolls, 100% Stage 1 verified coverage & honest authoring fallback', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { KANJI_BY_CHAR } = await import('../data/kanjiCatalog');
+  const { RESCUE_CURATED_SENTENCES } = await import('../data/rescueCuratedSentences');
+  const {
+    buildRescueSentencePoolForKanji,
+    getRescueAuthoringQueue,
+    selectRescueSentenceForKanji,
+  } = await import('./rescueSentenceEngine');
+  const { buildRescueDossier } = await import('./specializedSmartEngine');
+  const { containsKanji } = await import('../utils/japanese');
+
+  // 1. Exact user-reported defect eliminated for 場 across ALL 5 difficulty levels
+  const baKanji = KANJI_BY_CHAR['場']!;
+  const baPool = buildRescueSentencePoolForKanji(baKanji);
+  assert.ok(
+    baPool.some(
+      (s) =>
+        s.sentence.fullJapanese === '今、お店の場所を調べてるよ。' &&
+        s.sentence.english === 'I’m looking up where the shop is.'
+    ),
+    'Exact natural replacement for 場 must be present with natural English'
+  );
+  for (const lvl of [1, 2, 3, 4, 5] as const) {
+    const pick = selectRescueSentenceForKanji({ kanji: baKanji, pool: baPool, sentenceDifficulty: lvl });
+    assert.ok(!pick.needsAuthoring, `場 Lv.${lvl} must return a verified complete sentence`);
+    assert.ok(
+      !pick.sentence.fullJapanese.includes('場所についてしらべてる') &&
+        !pick.sentence.english.includes('looking up place right now'),
+      `Mechanical Mad-Libs output detected for 場 Lv.${lvl}: ${pick.sentence.fullJapanese} / ${pick.sentence.english}`
+    );
+  }
+
+  // 2. Zero mechanical Mad-Libs templates anywhere across ALL 2,227 kanji
+  const FORBIDDEN_TEMPLATE_PATTERNS = [
+    /についてしらべてるよ。$/,
+    /さっきネットで.+について調べたよ。$/,
+    /友達と.+の話をしたよ。$/,
+    /専門書を読み進めるうちに、.+に対する理解が一段と深まった。$/,
+    /先日の報告書では、.+に関する具体的な事例が詳しく取り上げられていた。$/,
+    /とても.+な印象を受けたよ。$/,
+    /たまに.+ことがあるよ。$/,
+    /I am looking up .+ right now\.$/,
+    /I talked with a friend about .+\.$/,
+    /I looked up .+ online just now\.$/,
+    /my understanding of .+ deepened noticeably\.$/,
+    /a bit danger,|really composure|a very danger impression/i,
+  ];
+  for (const k of ALL_KANJI) {
+    const pool = buildRescueSentencePoolForKanji(k);
+    assert.ok(pool.length >= 1, `Empty pool for ${k.char}`);
+    for (const s of pool) {
+      assert.ok(s.sentence.fullJapanese.includes(k.char), `Missing ${k.char} in ${s.id}`);
+      assert.ok(!containsKanji(s.spokenFallbackKana), `Kanji leaked into fallbackKana for ${s.id}`);
+      assert.ok(!s.sentence.fullJapanese.includes('\u2014') && !s.sentence.english.includes('\u2014'));
+      for (const pat of FORBIDDEN_TEMPLATE_PATTERNS) {
+        assert.equal(pat.test(s.sentence.fullJapanese), false, `Mad-Libs JP found in ${s.id}: ${s.sentence.fullJapanese}`);
+        assert.equal(pat.test(s.sentence.english), false, `Mad-Libs EN found in ${s.id}: ${s.sentence.english}`);
+      }
+    }
+  }
+
+  // 3. Stage 1 reaches 100% verified complete sentence coverage (356 / 356)
+  const authoringQueue = getRescueAuthoringQueue(ALL_KANJI);
+  const missingStage1 = authoringQueue.filter((q) => q.stage === 1);
+  assert.equal(
+    missingStage1.length,
+    0,
+    `Expected 100% Stage 1 verified coverage, missing: ${missingStage1.map((m) => m.char).join(', ')}`
+  );
+
+  // 4. Repeated "New Sentence" rerolls rotate across distinct words & verified sentences
+  const rerollWords = new Set<string>();
+  const rerollJps = new Set<string>();
+  for (let i = 0; i < 4; i++) {
+    const pick = selectRescueSentenceForKanji({
+      kanji: baKanji,
+      pool: baPool,
+      sentenceDifficulty: 2,
+      rerollOffset: i,
+    });
+    rerollWords.add(pick.featuredWord);
+    rerollJps.add(pick.sentence.fullJapanese);
+  }
+  assert.ok(rerollJps.size >= 4, 'Repeated rerolls on 場 must yield 4 unique verified sentences');
+  assert.ok(rerollWords.size >= 2, 'Repeated rerolls on 場 must rotate across multiple featured words');
+
+  // 5. Uncovered rare kanji cleanly use honest verified_fallback and skip sentence_cloze in Sprint
+  if (authoringQueue.length > 0) {
+    const rareChar = authoringQueue[0].char;
+    const rareKanji = KANJI_BY_CHAR[rareChar]!;
+    const rareDossier = buildRescueDossier({ kanji: rareKanji, clueMode: 'mixed' });
+    assert.equal(rareDossier.briefSentence.source, 'verified_fallback');
+    assert.equal(rareDossier.briefSentence.needsAuthoring, true);
+    assert.equal(rareDossier.briefSentence.verifiedWordOnly, true);
+    assert.notEqual(rareDossier.clueType, 'sentence_cloze', 'Sprint must not serve sentence_cloze without a verified sentence');
+  }
+
+  // 6. All curated Rescue entries pass metadata, reading, target-kanji & zero-em-dash invariants
+  const seenCurIds = new Set<string>();
+  const seenCurJp = new Set<string>();
+  for (const c of RESCUE_CURATED_SENTENCES) {
+    assert.ok(!seenCurIds.has(c.id), `Duplicate curated id: ${c.id}`);
+    seenCurIds.add(c.id);
+    assert.ok(!seenCurJp.has(c.jp), `Duplicate curated jp: ${c.jp}`);
+    seenCurJp.add(c.jp);
+    for (const ch of c.primaryChars) {
+      assert.ok(c.jp.includes(ch), `Curated ${c.id} missing primaryChar ${ch}`);
+    }
+    assert.ok(!containsKanji(c.reading) && !/[A-Za-z0-9]/.test(c.reading), `Bad reading in ${c.id}: ${c.reading}`);
+    assert.ok(!c.jp.includes('\u2014') && !c.english.includes('\u2014') && !c.nuanceNote.includes('\u2014'));
+  }
+
+  // 7. Zero literal em-dashes and zero slot-frame identifiers in Rescue sentence engine
+  const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/engine/rescueSentenceEngine.ts'), 'utf8');
+  assert.ok(!engineSrc.includes('NOUN_FRAMES') && !engineSrc.includes('buildFrameSentenceItem'));
+  assert.ok(!engineSrc.includes('\u2014'));
+
+  // 8. Preserve key linguistic guards: 肌 skincare, 湖畔 intact romaji, Living Route parity, 今日 & 食[た]べてね
+  const hadaPool = buildRescueSentencePoolForKanji(KANJI_BY_CHAR['肌']!);
+  assert.ok(hadaPool.some((s) => s.sentence.fullJapanese === '今日、肌の調子めっちゃいい。'));
+  assert.ok(hadaPool.some((s) => s.sentence.fullJapanese === '今日、肌めっちゃきれいじゃん。'));
+  const lakeCurated = selectRescueSentenceForKanji({ kanji: KANJI_BY_CHAR['湖']!, sentenceDifficulty: 3 });
+  assert.ok(lakeCurated.sentence.fullRomaji.includes('kohan') && !lakeCurated.sentence.fullRomaji.includes('ko han'));
+  const bagPool = buildRescueSentencePoolForKanji(KANJI_BY_CHAR['袋']!);
+  const konbiniItem = bagPool.find((s) => s.id === 'corpus:route:konbini_bag:袋');
+  assert.equal(konbiniItem?.sentence.fullJapanese, '袋はいりません。');
+  assert.equal(konbiniItem?.sentence.english, 'I don’t need a bag.');
+  const { tokenizeWithFurigana } = await import('./livingBuildDrills');
+  const kyouTokens = tokenizeWithFurigana('今日、友達に会う予定だよ。');
+  assert.ok(kyouTokens.some((t) => t.text === '今日' && t.reading === 'きょう'));
+  const shokuPool = buildRescueSentencePoolForKanji(KANJI_BY_CHAR['食']!);
+  const atsuiShoku = shokuPool.find((s) => s.sentence.fullJapanese.includes('気をつけて食べてね'));
+  assert.equal(atsuiShoku?.targetReading, 'た');
+});
+
+
+
 
 
 

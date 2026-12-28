@@ -161,7 +161,7 @@ export const FIELD_ARCHIVE_SAMPLE_PRESETS: readonly FieldArchiveSamplePreset[] =
 
 // Curated high-frequency modern Japanese news, social, and literary lexicon layer
 // so serious real-world immersion terms resolve instantaneously at 0ms offline!
-interface CuratedModernEntry {
+export interface CuratedModernEntry {
   reading: string;
   meaning: string;
   register: FieldArchiveRegister;
@@ -170,7 +170,7 @@ interface CuratedModernEntry {
   exampleEn: string;
 }
 
-const CURATED_MODERN_ARCHIVE_DB: Record<string, CuratedModernEntry> = {
+export const CURATED_MODERN_ARCHIVE_DB: Record<string, CuratedModernEntry> = {
   物価高: {
     reading: 'ぶっかだか',
     meaning: 'high prices / surging cost of living',
@@ -1468,4 +1468,49 @@ export function buildFieldMeaningChoices(entry: FieldArchiveEntry): string[] {
     [all[i], all[j]] = [all[j], all[i]];
   }
   return all;
+}
+
+/**
+ * Returns every curated Field Archive word, reading announcement, and sample sentence
+ * so `scripts/bakeVoiSonaUi.ts` pre-bakes them into lossless VoiSona Ui WAV cache.
+ */
+export function getFieldArchiveCuratedBakeItems(): Array<{
+  text: string;
+  fallbackText?: string;
+  speechKind: 'isolated_vocab' | 'sentence';
+}> {
+  const out: Array<{
+    text: string;
+    fallbackText?: string;
+    speechKind: 'isolated_vocab' | 'sentence';
+  }> = [];
+  for (const [surface, entry] of Object.entries(CURATED_MODERN_ARCHIVE_DB)) {
+    const reading = entry.reading.trim();
+    if (reading) {
+      out.push({ text: reading, speechKind: 'isolated_vocab' });
+      if (surface !== reading) {
+        out.push({
+          text: `${surface}。読み方は、${reading}。`,
+          fallbackText: `${reading}。読み方は、${reading}。`,
+          speechKind: 'sentence',
+        });
+      }
+    }
+    if (entry.exampleJp?.trim()) {
+      out.push({
+        text: entry.exampleJp.trim(),
+        fallbackText:
+          reading && surface !== reading && entry.exampleJp.includes(surface)
+            ? entry.exampleJp.split(surface).join(reading)
+            : undefined,
+        speechKind: 'sentence',
+      });
+    }
+  }
+  for (const preset of FIELD_ARCHIVE_SAMPLE_PRESETS) {
+    if (preset.text?.trim()) {
+      out.push({ text: preset.text.trim(), speechKind: 'sentence' });
+    }
+  }
+  return out;
 }

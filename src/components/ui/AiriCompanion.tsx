@@ -148,6 +148,7 @@ export function renderWithBoostedKanji(text: string): ReactNode {
             emotion: 'normal',
             voisonaPresetId: 'dictionary_crisp',
             speechKind: 'isolated_vocab',
+            fallbackText: inlineReading ? inlineReading.split('・')[0] : undefined,
             force: true,
           });
         }}
@@ -468,8 +469,11 @@ export function AiriBoughtHintsTray({
                     title={`Hear AI.RI pronounce 「${entry.compoundChip.word}」`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      speakAiriVoice(entry.compoundChip!.reading || entry.compoundChip!.word, {
+                      speakAiriVoice(entry.compoundChip!.word, {
                         emotion: 'normal',
+                        voisonaPresetId: 'dictionary_crisp',
+                        speechKind: 'isolated_vocab',
+                        fallbackText: entry.compoundChip!.reading || undefined,
                         force: true,
                       });
                     }}
@@ -1441,7 +1445,7 @@ export function AiriCompanion({
               /* Inner Speech Content keyed on reactionNonce -> subtle fade pulse while chibi NEVER flickers! */
               <div key={reactionNonce} className="space-y-2 animate-fade-up">
                 {/* JP Mother-Baseline Line + Explicit Repeat Voice Button */}
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <button
                     type="button"
                     data-testid="airi-jp-lead"
@@ -1459,7 +1463,7 @@ export function AiriCompanion({
                       }
                     }}
                     className={`group inline-flex items-center gap-1.5 text-left font-[var(--font-jp)] ${
-                      isRailLayout ? 'text-[13.5px] sm:text-[14.5px]' : 'text-xs sm:text-[13px]'
+                      isRailLayout ? 'text-[13px]' : 'text-xs sm:text-[13px]'
                     } font-semibold leading-snug hover:brightness-110 transition-all cursor-pointer ${
                       isLight ? 'text-sky-800' : ''
                     }`}
@@ -1533,10 +1537,11 @@ export function AiriCompanion({
                       data-sfx="custom"
                       title={`Click to hear AI.RI pronounce 「${speech.compoundChip.word}」`}
                       onClick={() =>
-                        speakAiriVoice(speech.compoundChip!.reading || speech.compoundChip!.word, {
+                        speakAiriVoice(speech.compoundChip!.word, {
                           emotion: 'normal',
                           voisonaPresetId: 'dictionary_crisp',
                           speechKind: 'isolated_vocab',
+                          fallbackText: speech.compoundChip!.reading || undefined,
                           force: true,
                         })
                       }

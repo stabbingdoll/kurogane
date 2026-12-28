@@ -50,7 +50,7 @@ export function pickFreshAiriVoiceLine(
   }
   if (pool.length === 1) return pool[0];
   const recent = recentPickedByKey.get(poolKey) ?? [];
-  const windowSize = pool.length >= 9 ? 3 : pool.length >= 5 ? 2 : 1;
+  const windowSize = pool.length >= 7 ? 3 : pool.length >= 5 ? 2 : 1;
 
   const candidates: number[] = [];
   for (let i = 0; i < pool.length; i += 1) {

@@ -660,10 +660,46 @@ export interface SavedAiriNote {
   savedAt: number;
 }
 
+export type RescueGenre =
+  | 'x_social'
+  | 'line_casual'
+  | 'news_brief'
+  | 'work_polite'
+  | 'anime_drama'
+  | 'essay_note';
+
+export type RescueClueType =
+  | 'sentence_cloze'
+  | 'compound_slot'
+  | 'reading_to_kanji'
+  | 'meaning_to_kanji';
+
+export interface RescueItemHistoryV1 {
+  char: string;
+  /** Which kanji meanings/senses have been independently rescued */
+  rescuedMeaningKeys: string[];
+  /** Which genres have been independently passed (genre -> count) */
+  genresPassed: Partial<Record<RescueGenre, number>>;
+  /** Which clue formats have been independently passed (clue -> count) */
+  cluesPassed: Partial<Record<RescueClueType, number>>;
+  /** Rolling window of last 12 sentence IDs shown (prevents repetition) */
+  seenSentenceIds: string[];
+  /** Exact confusion partners observed during sprints (distractor char -> count) */
+  confusionCounts: Record<string, number>;
+  /** Independent vs assisted counters (strictly separated for Observatory) */
+  independentRescues: number;
+  assistedRescues: number;
+  lapsesAfterRescue: number;
+  lastRescuedAt: number;
+  lastSentenceGenre?: RescueGenre;
+}
+
 export interface PlayerSaveData {
   living?: import('../engine/livingJapanese').LivingRecord;
   /** Personal Field Archive (言葉の採集) collected words, kanji & FSRS review state */
   fieldArchive?: import('../engine/fieldArchiveEngine').FieldArchiveRecord;
+  /** Rescue Mode 2.0 per-kanji genre, meaning, clue, anti-repeat & confusion history */
+  rescueHistory?: Record<string, RescueItemHistoryV1>;
   /** Versioned independently of the existing portable save envelope. */
   career?: import('../engine/masteryCareer').Career;
   version: number;

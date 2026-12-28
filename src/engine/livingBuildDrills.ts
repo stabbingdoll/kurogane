@@ -1305,6 +1305,19 @@ const PUNCT_OR_SPACE_RE = /^[。、？！?!「」『』（）()【】・…,\s]+
 
 // High-frequency contextual kanji/stem readings appearing inside Living prompts & goals
 const CONTEXT_FURIGANA_PAIRS: ReadonlyArray<[string, string]> = [
+  ['日付', 'ひづけ'],
+  ['用意', 'ようい'],
+  ['方向け', 'かたむけ'],
+  ['今日', 'きょう'],
+  ['明日', 'あした'],
+  ['昨日', 'きのう'],
+  ['今朝', 'けさ'],
+  ['今夜', 'こんや'],
+  ['今年', 'ことし'],
+  ['一人', 'ひとり'],
+  ['二人', 'ふたり'],
+  ['大人', 'おとな'],
+  ['子供', 'こども'],
   ['五百円', 'ごひゃくえん'],
   ['三百円', 'さんびゃくえん'],
   ['千円', 'せんえん'],
@@ -1312,6 +1325,39 @@ const CONTEXT_FURIGANA_PAIRS: ReadonlyArray<[string, string]> = [
   ['行き方', 'いきかた'],
   ['分かりません', 'わかりません'],
   ['分かる', 'わかる'],
+  ['食べて', 'たべて'],
+  ['食べ', 'たべ'],
+  ['飲もう', 'のもう'],
+  ['飲んで', 'のんで'],
+  ['飲んだ', 'のんだ'],
+  ['買って', 'かって'],
+  ['買った', 'かった'],
+  ['買おう', 'かおう'],
+  ['治った', 'なおった'],
+  ['読んで', 'よんで'],
+  ['読んだ', 'よんだ'],
+  ['書いて', 'かいて'],
+  ['書いた', 'かいた'],
+  ['行って', 'いって'],
+  ['行った', 'いった'],
+  ['待って', 'まって'],
+  ['持って', 'もって'],
+  ['思って', 'おもって'],
+  ['思った', 'おもった'],
+  ['知って', 'しって'],
+  ['歩いて', 'あるいて'],
+  ['歩いた', 'あるいた'],
+  ['休んで', 'やすんで'],
+  ['忘れて', 'わすれて'],
+  ['覚えて', 'おぼえて'],
+  ['決めて', 'きめて'],
+  ['開けて', 'あけて'],
+  ['閉めて', 'しめて'],
+  ['作って', 'つくって'],
+  ['使って', 'つかって'],
+  ['笑った', 'わらった'],
+  ['泣いて', 'ないて'],
+  ['怒らない', 'おこらない'],
   ['お探し', 'おさがし'],
   ['探し', 'さがし'],
   ['探', 'さが'],
@@ -1521,11 +1567,12 @@ export function tokenizeWithFurigana(sentence: string): FuriganaToken[] {
       continue;
     }
 
-    // 5. Fallback single kanji with verified Kurogane reading
+    // 5. Fallback single kanji with verified Kurogane reading (prefer standard standalone reading for common homographs)
     const ch = rest[0];
     if (/[\u4e00-\u9faf]/.test(ch)) {
       const kEntry = KANJI_BY_CHAR[ch];
-      const bestReading = (kEntry?.kun?.[0] ?? kEntry?.on?.[0] ?? '')
+      const preferredSingle = ch === '本' ? 'ほん' : '';
+      const bestReading = preferredSingle || (kEntry?.kun?.[0] ?? kEntry?.on?.[0] ?? '')
         .split('.')[0]
         .replace(/[-・]/g, '')
         .trim();

@@ -233,6 +233,7 @@ export function LexiconHoverPortalCard({
                 emotion: 'normal',
                 voisonaPresetId: 'dictionary_crisp',
                 speechKind: 'isolated_vocab',
+                fallbackText: info.reading || undefined,
                 force: true,
               });
             }}
@@ -307,12 +308,14 @@ export function LexiconHoverPortalCard({
                 title={`Click to hear AI.RI speak 「${kd.char}」 (${kd.primaryReading})`}
                 onClick={(e) => {
                   e.stopPropagation();
+                  const kanjiKana = kd.primaryReading || '';
                   speakAiriVoice(
-                    `${kd.char}。読み方は、${kd.primaryReading || kd.char}。`,
+                    kanjiKana ? `${kd.char}。読み方は、${kanjiKana}。` : kd.char,
                     {
                       emotion: 'normal',
                       voisonaPresetId: 'dictionary_crisp',
-                      speechKind: 'sentence',
+                      speechKind: kanjiKana ? 'sentence' : 'isolated_vocab',
+                      fallbackText: kanjiKana ? `${kanjiKana}。` : undefined,
                       force: true,
                     }
                   );
@@ -512,6 +515,7 @@ export function InteractiveLexiconToken({
       emotion: 'normal',
       voisonaPresetId: 'dictionary_crisp',
       speechKind: 'isolated_vocab',
+      fallbackText: resolved.reading || undefined,
       force: true,
     });
     if (onWordClick) {

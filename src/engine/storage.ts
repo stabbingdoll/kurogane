@@ -1,4 +1,5 @@
 import {
+  AiriConfusionRecord,
   AiriDebriefSnapshot,
   AiriKanjiEncounterRecord,
   AiriMemoryProfile,
@@ -9,10 +10,18 @@ import {
   Mode2AttemptSnapshot,
   Mode2WordMemory,
   PlayerSaveData,
+  RescueClueType,
+  RescueGenre,
   SavedAiriNote,
   SessionRecord,
   StageNumber,
 } from '../types/kanji';
+import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
+import {
+  classifyRescueConfusionKind,
+  normalizeRescueHistoryMap,
+  updateRescueItemHistory,
+} from './specializedSmartEngine';
 import {
   createDefaultBehaviorProfile,
   normalizeBehaviorProfile,
@@ -81,6 +90,7 @@ const KNOWN_SAVE_KEYS = new Set<string>([
   'unknownExtensions',
   'living',
   'fieldArchive',
+  'rescueHistory',
   'career',
   'progress',
   'packedProgress',
@@ -776,6 +786,9 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
     profileMeta,
     living: restoreLiving(parsed.living),
     fieldArchive: restoreFieldArchive(parsed.fieldArchive),
+    ...(parsed.rescueHistory
+      ? { rescueHistory: normalizeRescueHistoryMap(parsed.rescueHistory) }
+      : {}),
     career: restoredCareer,
     progress: normalizedProgress,
     sessions: Array.isArray(parsed.sessions) ? parsed.sessions.slice(0, 120) : [],
@@ -1759,12 +1772,23 @@ export function applySpecializedOutcome(
     lost?: boolean;
     xpEarned?: number;
     nowMs?: number;
+    genre?: RescueGenre;
+    clueType?: RescueClueType;
+    meaningKey?: string;
+    featuredWord?: string;
+    sentenceIdsSeen?: string[];
+    confusedChars?: string[];
+    sameSessionBrief?: boolean;
+    elapsedMs?: number;
+    gridSize?: number;
   }
 ): PlayerSaveData {
   const now = params.nowMs ?? Date.now();
   const prev = normalizeKanjiProgress(params.char, save.progress[params.char]);
   const isLost = Boolean(params.timedOut || params.lost || params.score <= 0);
   const redeemed = !isLost;
+  const isSameSessionAssisted = Boolean(redeemed && params.sameSessionBrief);
+  const isIndependentRescue = redeemed && !isSameSessionAssisted;
   const normalizedRecentScore = isLost ? 0 : Math.min(100, Math.round((params.score / 125) * 100));
   const nextRecent = [...prev.recentScores, normalizedRecentScore].slice(-5);
 
@@ -1786,85 +1810,108 @@ export function applySpecializedOutcome(
         });
   const xpDelta = isLost ? 0 : applyRankXpBonus(rawXp, save, 'specialized');
 
-  // Synchronize redemption or lapse back into BOTH Mode 1 and Mode 2 Bayesian/EWMA/FSRS memory!
+  // Synchronize redemption or lapse strictly into active Mode 1 Bayesian/EWMA/FSRS memory
+  // (Legacy Mode 2 archival metrics are preserved untouched per CP-0.9).
   const cfg = MODE2_PSYCHOMETRIC_CONFIG;
   const prevM1A = prev.mode1BetaAlpha ?? cfg.priorAlpha;
   const prevM1B = prev.mode1BetaBeta ?? cfg.priorBeta;
-  const prevM2A = prev.mode2BetaAlpha ?? cfg.priorAlpha;
-  const prevM2B = prev.mode2BetaBeta ?? cfg.priorBeta;
   const prevM1S = prev.mode1FsrsStabilityDays ?? cfg.initialStabilityDays;
 
-  const cleanRescue = redeemed && params.wrongTaps === 0;
-  // Decisive rescue recovery: passing a timed Specialized Redemption Crucible
-  // lifts Bayesian recall out of the red zone and decays EWMA struggle alarms cleanly.
-  const m1AlphaNext = Number((prevM1A + (cleanRescue ? 1.65 : redeemed ? 1.05 : 0)).toFixed(3));
+  const cleanRescue = isIndependentRescue && params.wrongTaps === 0;
+  // Anti-inflation safeguard: same-session brief recall gives light rehearsal credit without
+  // inflating multi-day recall confidence; independent fresh-sentence rescues lift recovery cleanly.
+  const m1AlphaNext = Number(
+    (
+      prevM1A +
+      (cleanRescue ? 1.65 : isIndependentRescue ? 1.05 : isSameSessionAssisted ? 0.35 : 0)
+    ).toFixed(3)
+  );
   const m1BetaNext = Number(
     (isLost
       ? prevM1B + 0.9
       : cleanRescue
         ? Math.max(cfg.priorBeta * 0.85, prevM1B * 0.72)
-        : Math.max(cfg.priorBeta * 0.95, prevM1B * 0.84)
+        : isIndependentRescue
+          ? Math.max(cfg.priorBeta * 0.95, prevM1B * 0.84)
+          : Math.max(cfg.priorBeta * 0.95, prevM1B * 0.94)
     ).toFixed(3)
   );
-  const m2AlphaNext =
-    prev.mode2Attempts > 0
-      ? Number((prevM2A + (cleanRescue ? 1.4 : redeemed ? 0.9 : 0)).toFixed(3))
-      : prevM2A;
-  const m2BetaNext =
-    prev.mode2Attempts > 0
-      ? Number(
-          (isLost
-            ? prevM2B + 0.75
-            : cleanRescue
-              ? Math.max(cfg.priorBeta * 0.85, prevM2B * 0.72)
-              : Math.max(cfg.priorBeta * 0.95, prevM2B * 0.84)
-          ).toFixed(3)
-        )
-      : prevM2B;
 
   const m1EwmaNext = Number(
     (isLost
       ? (prev.mode1EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) + 2.5 * cfg.ewmaLambda
       : cleanRescue
         ? Math.min(0.85, (prev.mode1EwmaMisses ?? 0) * 0.42)
-        : Math.min(1.1, (prev.mode1EwmaMisses ?? 0) * 0.62 + params.wrongTaps * 0.12)
+        : isIndependentRescue
+          ? Math.min(1.1, (prev.mode1EwmaMisses ?? 0) * 0.62 + params.wrongTaps * 0.12)
+          : Math.min(1.4, (prev.mode1EwmaMisses ?? 0) * 0.88)
     ).toFixed(3)
   );
-  const m2EwmaNext =
-    prev.mode2Attempts > 0
-      ? Number(
-          (isLost
-            ? (prev.mode2EwmaMisses ?? 0) * (1 - cfg.ewmaLambda) + 2.5 * cfg.ewmaLambda
-            : cleanRescue
-              ? Math.min(0.85, (prev.mode2EwmaMisses ?? 0) * 0.42)
-              : Math.min(1.1, (prev.mode2EwmaMisses ?? 0) * 0.62 + params.wrongTaps * 0.12)
-          ).toFixed(3)
-        )
-      : prev.mode2EwmaMisses ?? 0;
 
-  // Rescue informs diagnostics, without granting spaced credit to unrelated facets.
+  // Update Rescue Mode 2.0 persistent history (genres, clues, meanings, seenSentenceIds, confusionCounts)
+  const nextRescueItem = updateRescueItemHistory(save.rescueHistory?.[params.char], {
+    char: params.char,
+    redeemed,
+    independent: isIndependentRescue,
+    genre: params.genre,
+    clueType: params.clueType,
+    meaningKey: params.meaningKey,
+    sentenceIdsSeen: params.sentenceIdsSeen,
+    confusedChars: params.confusedChars,
+    nowMs: now,
+  });
+
+  // Fold observed sprint confusions into AI.RI recurringConfusions for Studio D + live coaching
+  const baseAiri = normalizeAiriMemory(save.airiMemory);
+  let nextConfusions: AiriConfusionRecord[] = baseAiri.recurringConfusions;
+  const uniqueConfused = Array.from(
+    new Set((params.confusedChars ?? []).filter((ch) => ch && ch !== params.char))
+  );
+  if (uniqueConfused.length > 0) {
+    const confCopy = [...baseAiri.recurringConfusions];
+    for (const dChar of uniqueConfused) {
+      const idx = confCopy.findIndex((c) => c.char === params.char && c.confusedWith === dChar);
+      if (idx >= 0) {
+        confCopy[idx] = {
+          ...confCopy[idx],
+          count: confCopy[idx].count + 1,
+          lastAt: now,
+        };
+      } else {
+        confCopy.push({ char: params.char, confusedWith: dChar, count: 1, lastAt: now });
+      }
+    }
+    nextConfusions = confCopy.slice(-80);
+  }
+
+  // Rescue informs active diagnostics without granting spaced credit to unrelated facets.
   const updated: KanjiProgress = {
     ...prev,
     seenCount: Math.max(1, prev.seenCount),
     correctCount: prev.correctCount + (redeemed ? 1 : 0),
     recentScores: nextRecent,
-    streak: cleanRescue ? Math.max(2, prev.streak + 1) : redeemed ? prev.streak + 1 : 0,
-    consecutiveFailures: redeemed ? 0 : prev.consecutiveFailures + 1,
+    streak: cleanRescue
+      ? Math.max(2, prev.streak + 1)
+      : isIndependentRescue
+        ? prev.streak + 1
+        : isSameSessionAssisted
+          ? prev.streak
+          : 0,
+    consecutiveFailures: isIndependentRescue ? 0 : isSameSessionAssisted ? prev.consecutiveFailures : prev.consecutiveFailures + 1,
     historicalStrugglePeak: Math.max(prev.historicalStrugglePeak, 2),
     specializedCompletions: prev.specializedCompletions + (redeemed ? 1 : 0),
-    fastSolveCount: prev.fastSolveCount + (redeemed && params.isFastSolve ? 1 : 0),
-    lastStruggleClearedAt: redeemed ? now : prev.lastStruggleClearedAt,
+    fastSolveCount: prev.fastSolveCount + (isIndependentRescue && params.isFastSolve ? 1 : 0),
+    lastStruggleClearedAt: isIndependentRescue ? now : prev.lastStruggleClearedAt,
     lastSeenAt: now,
     kanjiXp: prev.kanjiXp + xpDelta,
-    mode1ConsecutiveLosses: redeemed ? 0 : (prev.mode1ConsecutiveLosses ?? 0) + 1,
-    mode2ConsecutiveLosses:
-      redeemed ? 0 : prev.mode2Attempts > 0 ? (prev.mode2ConsecutiveLosses ?? 0) + 1 : 0,
+    mode1ConsecutiveLosses: isIndependentRescue
+      ? 0
+      : isSameSessionAssisted
+        ? (prev.mode1ConsecutiveLosses ?? 0)
+        : (prev.mode1ConsecutiveLosses ?? 0) + 1,
     mode1BetaAlpha: m1AlphaNext,
     mode1BetaBeta: m1BetaNext,
-    mode2BetaAlpha: m2AlphaNext,
-    mode2BetaBeta: m2BetaNext,
     mode1EwmaMisses: m1EwmaNext,
-    mode2EwmaMisses: m2EwmaNext,
     viterbiHistory: appendViterbiObs(prev, {
       timestamp: now,
       mode: 'rescue',
@@ -1872,9 +1919,9 @@ export function applySpecializedOutcome(
       wrongAttempts: params.wrongTaps,
       lost: isLost,
       gaveUp: params.timedOut,
-      usedHint: false,
+      usedHint: isSameSessionAssisted,
       paceRatio: params.isFastSolve ? 0.75 : isLost ? 1.85 : 1.05,
-      choiceCount: 6,
+      choiceCount: params.gridSize ?? 10,
       stabilityDaysSnapshot: prevM1S,
     }),
   };
@@ -1885,32 +1932,83 @@ export function applySpecializedOutcome(
     totalXp: save.totalXp + xpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
+    airiMemory:
+      nextConfusions === baseAiri.recurringConfusions
+        ? save.airiMemory
+        : { ...baseAiri, recurringConfusions: nextConfusions },
+    rescueHistory: {
+      ...(save.rescueHistory ?? {}),
+      [params.char]: nextRescueItem,
+    },
     progress: {
       ...save.progress,
       [params.char]: updated,
     },
   };
-  const engaged = computeEngagedActiveMs({ rawElapsedMs: 3600, modality: 'mcq_k' });
+
+  const rawElapsedMs =
+    typeof params.elapsedMs === 'number' && Number.isFinite(params.elapsedMs) && params.elapsedMs > 0
+      ? Math.round(params.elapsedMs)
+      : 3600;
+  const engaged = computeEngagedActiveMs({ rawElapsedMs, modality: 'mcq_k' });
   const primary = kanjiUri(params.char);
+  const primaryConfused = uniqueConfused[0];
+  const targetEntry = KANJI_BY_CHAR[params.char];
+  const confusedEntry = primaryConfused ? KANJI_BY_CHAR[primaryConfused] : undefined;
+  const confusionKind =
+    targetEntry && confusedEntry
+      ? classifyRescueConfusionKind(targetEntry, confusedEntry)
+      : primaryConfused
+        ? areVisualTwinKanji(params.char, primaryConfused)
+          ? 'visual_twin'
+          : 'other'
+        : undefined;
+
   return attachLedgerDrafts(nextSave, {
     sessionId: `rescue_${Math.floor(now / 1_800_000)}`,
     attemptIndexInSession: 1,
     attemptNumberOnItem: updated.specializedCompletions + 1,
     ts: now,
     arena: 'specialized_rescue',
-    contentRevision: 1,
+    contentRevision: 2,
     modality: 'mcq_k',
-    choiceSpace: { k: 6 },
-    tier: 'E2_RECOGNITION',
-    outcome: isLost ? 'failed' : redeemed ? 'recovered' : 'clean',
-    fsrsRating: isLost ? 'again' : 'good',
+    choiceSpace: { k: params.gridSize ?? 10 },
+    tier: isSameSessionAssisted ? 'E1_SCAFFOLDED' : 'E2_RECOGNITION',
+    outcome: isLost
+      ? 'failed'
+      : isSameSessionAssisted
+        ? 'assisted'
+        : params.wrongTaps === 0
+          ? 'clean'
+          : 'recovered',
+    fsrsRating: isLost ? 'again' : isSameSessionAssisted ? 'hard' : 'good',
     wrongAttempts: params.wrongTaps,
-    aidsUsed: [],
+    aidsUsed: isSameSessionAssisted ? ['same_session_brief'] : [],
     primaryUri: primary,
     facets: [{ facet: 'retention', uri: primary }],
     activeMs: engaged.activeMs,
-    elapsedMs: 3600,
+    elapsedMs: rawElapsedMs,
     timingProvenance: engaged.timingProvenance,
+    ...(primaryConfused && confusionKind
+      ? {
+          errorDiagnostics: {
+            chosenDistractorUri: kanjiUri(primaryConfused),
+            confusionKind,
+            trapTag: params.clueType ?? 'sentence_cloze',
+          },
+        }
+      : {}),
+    ...(params.genre || params.clueType
+      ? {
+          rescueDiagnostics: {
+            genre: params.genre ?? 'essay_note',
+            clueType: params.clueType ?? 'sentence_cloze',
+            ...(isSameSessionAssisted ? { sameSessionBrief: true } : {}),
+            ...(params.meaningKey ? { meaningKey: params.meaningKey } : {}),
+            ...(params.featuredWord ? { featuredWord: params.featuredWord } : {}),
+          },
+        }
+      : {}),
   });
 }
 

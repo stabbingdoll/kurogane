@@ -1901,6 +1901,242 @@ async function startServer() {
     }
   });
 
+  // 10c. Rescue Mode 2.0 Multi-Genre Netizen Sentence Synthesis via Gemini (Cached)
+  const RESCUE_SENTENCE_CACHE = new Map<
+    string,
+    {
+      sentences: Array<{
+        genre: string;
+        meaningKey: string;
+        featuredWord: string;
+        featuredReading: string;
+        featuredMeaning: string;
+        sentenceJp: string;
+        sentenceReading: string;
+        english: string;
+        nuanceNote: string;
+      }>;
+      modelLabel: string;
+      cachedAt: number;
+    }
+  >();
+
+  app.post('/api/rescue/generate-sentences', async (req, res) => {
+    const clientAbort = new AbortController();
+    const onClientClose = () => clientAbort.abort();
+    res.on('close', onClientClose);
+
+    try {
+      const cfg = resolveAiriGeminiConfig();
+      if (!cfg.apiKey) {
+        res.json({ ok: false, fallback: true, reason: 'no_api_key' });
+        return;
+      }
+
+      const body = req.body ?? {};
+      const str = (v: unknown, max = 180) =>
+        typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max) : '';
+
+      const char = str(body.char, 4);
+      const meaning = str(body.meaning, 80);
+      if (!char || !meaning) {
+        res.status(400).json({ ok: false, error: 'Missing char or meaning.' });
+        return;
+      }
+
+      const altMeanings = Array.isArray(body.altMeanings)
+        ? body.altMeanings.map((m: unknown) => str(m, 60)).filter(Boolean).slice(0, 5)
+        : [];
+      const readings = Array.isArray(body.readings)
+        ? body.readings.map((r: unknown) => str(r, 24)).filter(Boolean).slice(0, 6)
+        : [];
+      const topWords = Array.isArray(body.topWords)
+        ? body.topWords
+            .filter((w: unknown): w is Record<string, unknown> => Boolean(w && typeof w === 'object'))
+            .slice(0, 6)
+            .map((w: Record<string, unknown>) => ({
+              word: str(w.word, 16),
+              reading: str(w.reading, 28),
+              meaning: str(w.meaning, 60),
+              genre: str(w.genre, 24),
+            }))
+            .filter((w: { word: string }) => Boolean(w.word))
+        : [];
+      const missedReason = str(body.missedReason, 160);
+      const confusedWithChars = Array.isArray(body.confusedWithChars)
+        ? body.confusedWithChars.map((c: unknown) => str(c, 4)).filter(Boolean).slice(0, 4)
+        : [];
+      const genresNeeded = Array.isArray(body.genresNeeded)
+        ? body.genresNeeded.map((g: unknown) => str(g, 24)).filter(Boolean).slice(0, 4)
+        : ['x_social', 'line_casual', 'news_brief', 'anime_drama'];
+      const avoidSentences = Array.isArray(body.avoidSentences)
+        ? body.avoidSentences.map((s: unknown) => str(s, 60)).filter(Boolean).slice(0, 6)
+        : [];
+      const rawLevel = Number(body.complexityLevel);
+      const complexityLevel =
+        rawLevel >= 1 && rawLevel <= 5 ? Math.round(rawLevel) : 2;
+      const settingMix = str(body.settingMix, 28) || 'all';
+
+      const cacheKey = `${char}|${meaning}|d${complexityLevel}|${settingMix}|${genresNeeded.join(',')}|${avoidSentences.length}`;
+      const cached = RESCUE_SENTENCE_CACHE.get(cacheKey);
+      if (cached && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) {
+        res.json({ ok: true, cached: true, ...cached });
+        return;
+      }
+
+      const { GoogleGenAI } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+      const allConfigured = [...new Set([...cfg.fallbackList, cfg.primaryModel])].filter(Boolean);
+      const plan = AIRI_MODEL_ROUTER.resolvePlan(
+        allConfigured[0] ?? cfg.primaryModel,
+        allConfigured.slice(1)
+      );
+      const candidates = plan.orderedModels.length > 0 ? plan.orderedModels : allConfigured;
+
+      const complexityGuide =
+        complexityLevel === 1
+          ? 'LEVEL 1 (ULTRA-SIMPLE): 6-14 chars total. Use almost ALL HIRAGANA outside the target word. Super easy everyday 1-line Japanese that a native speaker would naturally say.'
+          : complexityLevel === 2
+            ? 'LEVEL 2 (EASY DAILY): 10-18 chars total. Ordinary natural Japanese conversation with only common basic helper kanji (今日, 今, 見る, 行く, 人, 時間).'
+            : complexityLevel === 3
+              ? 'LEVEL 3 (NATURAL EVERYDAY): 12-24 chars total. Natural spoken Japanese a native speaker would actually use in the stated situation. Use ordinary conversational Japanese by default; only include casual slang when the exact word and collocation genuinely call for it.'
+              : complexityLevel === 4
+                ? 'LEVEL 4 (REAL-WORLD RICH): 16-30 chars total. Multi-clause real-world Japanese from daily life, work messages, social threads, news, or stories.'
+                : 'LEVEL 5 (NATIVE KANJI-DENSE): 20-38 chars total. Authentic kanji-rich native Japanese with idiomatic collocations and natural nuance.';
+
+      const sysInstruction = [
+        'You are AI.RI (白神 アイリ / 愛理), a sharp, composed Japanese language strategist inside Kurogane Kanji.',
+        'Generate 3 to 4 authentic, idiomatic modern Japanese sentences showing how native Japanese speakers actually use the target kanji across diverse real-life settings.',
+        complexityGuide,
+        'Return strict JSON only with exact shape:',
+        '{"sentences":[{"genre":"x_social|line_casual|news_brief|work_polite|anime_drama|essay_note","settingId":"real_slang|everyday_chat|conbini_food|commute_city|home_night|x_timeline|school_study|shopping_life|weather_season|work_polite|news_world|anime_games","meaningKey":"short english kanji sense","featuredWord":"word containing exact target kanji","featuredReading":"pure hiragana reading of featuredWord","featuredMeaning":"crisp english meaning of featuredWord","sentenceJp":"1 natural Japanese sentence matching the complexity level and containing the exact target kanji with proper Japanese punctuation","sentenceReading":"FULL pure hiragana reading of sentenceJp (ZERO kanji, ZERO romaji)","english":"natural accurate English translation matching the Japanese without inventing unsupported nuance","nuanceNote":"1 crisp sentence in AI.RI voice explaining real-world usage or collocation"}]}',
+        'Strict Rules:',
+        '- EVERY sentenceJp MUST contain the exact target kanji character in an authentic, intact Japanese word with the right contextual reading and sense.',
+        '- Prioritize native collocations and semantic plausibility. NEVER force awkward slang (do NOT spam マジで, めっちゃ, ガチで, 〜じゃん, or 当たりじゃん), English-first calques, or unnatural pairings of individually valid words.',
+        '- STRICTLY obey the requested complexity level above.',
+        '- Use a DIFFERENT everyday word and setting for each sentence whenever possible.',
+        '- NEVER use em-dashes anywhere in Japanese or English.',
+        '- NEVER repeat any sentence from avoidSentences.',
+        '- sentenceReading MUST contain ZERO kanji characters (pure hiragana + punctuation only).',
+      ].join('\n');
+
+      const userPrompt = JSON.stringify({
+        targetKanji: char,
+        primaryMeaning: meaning,
+        altMeanings,
+        readings,
+        complexityLevel,
+        settingMix,
+        topWords,
+        missedReason: missedReason || undefined,
+        confusedWithChars: confusedWithChars.length > 0 ? confusedWithChars : undefined,
+        genresNeeded,
+        avoidSentences: avoidSentences.length > 0 ? avoidSentences : undefined,
+      });
+
+      const validGenres = new Set([
+        'x_social',
+        'line_casual',
+        'news_brief',
+        'work_polite',
+        'anime_drama',
+        'essay_note',
+      ]);
+
+      for (const candidateModel of candidates) {
+        if (clientAbort.signal.aborted) return;
+        try {
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: userPrompt,
+            config: {
+              systemInstruction: sysInstruction,
+              abortSignal: AbortSignal.any([
+                clientAbort.signal,
+                AbortSignal.timeout(12_000),
+              ]),
+              responseMimeType: 'application/json',
+              temperature: 0.65,
+              maxOutputTokens: 760,
+            },
+          });
+
+          const rawTxt = (response.text ?? '').trim();
+          const parsed = JSON.parse(rawTxt) as { sentences?: unknown[] };
+          const rawList = Array.isArray(parsed.sentences) ? parsed.sentences : [];
+          const clean = (v: unknown, max: number) =>
+            typeof v === 'string' ? v.replaceAll('—', ',').trim().slice(0, max) : '';
+
+          const validated = rawList
+            .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+            .map((item) => {
+              const genreRaw = clean(item.genre, 24);
+              const genre = validGenres.has(genreRaw) ? genreRaw : 'x_social';
+              const sentenceJp = clean(item.sentenceJp, 48).replaceAll('—', '、');
+              const sentenceReading = clean(item.sentenceReading, 96).replaceAll('—', '、');
+              const featuredWord = clean(item.featuredWord, 20) || char;
+              const featuredReading = clean(item.featuredReading, 40);
+              const featuredMeaning = clean(item.featuredMeaning, 80) || meaning;
+              const english = clean(item.english, 160);
+              const nuanceNote = clean(item.nuanceNote, 180);
+              const meaningKey = clean(item.meaningKey, 60) || meaning;
+              return {
+                genre,
+                meaningKey,
+                featuredWord,
+                featuredReading,
+                featuredMeaning,
+                sentenceJp,
+                sentenceReading,
+                english,
+                nuanceNote,
+              };
+            })
+            .filter(
+              (s) =>
+                s.sentenceJp.includes(char) &&
+                s.sentenceJp.length >= 6 &&
+                s.sentenceJp.length <= 46 &&
+                Boolean(s.sentenceReading) &&
+                !/[\u4e00-\u9faf\u3400-\u4dbf]/.test(s.sentenceReading) &&
+                Boolean(s.english)
+            );
+
+          if (validated.length === 0) {
+            throw new Error('No valid grounded rescue sentences returned');
+          }
+
+          const result = {
+            sentences: validated.slice(0, 4),
+            modelLabel: formatAiriModelLabel(candidateModel),
+            cachedAt: Date.now(),
+          };
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+          if (RESCUE_SENTENCE_CACHE.size >= 180) {
+            const oldest = RESCUE_SENTENCE_CACHE.keys().next().value;
+            if (oldest) RESCUE_SENTENCE_CACHE.delete(oldest);
+          }
+          RESCUE_SENTENCE_CACHE.set(cacheKey, result);
+          res.json({ ok: true, cached: false, ...result });
+          return;
+        } catch (err) {
+          if (clientAbort.signal.aborted) return;
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, classifyGeminiError(err));
+        }
+      }
+
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: 'models_exhausted' });
+      }
+    } catch {
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: 'rescue_gen_error' });
+      }
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
   // 11. Triple Japanese Seiyuu / VoiSona Talk (Ui) + VOICEVOX + Free Neural TTS Engine
   const jpTtsEngine = new JpTtsServerEngine(
     path.resolve(__dirname, '.kurogane-tts-cache'),
@@ -2033,6 +2269,10 @@ async function startServer() {
   app.post('/api/tts/ja', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 180) : '';
+    const fallbackText =
+      typeof body.fallbackText === 'string' && body.fallbackText.trim()
+        ? body.fallbackText.trim().slice(0, 180)
+        : undefined;
     if (!rawText) {
       res.status(400).json({ ok: false, error: 'Missing text.' });
       return;
@@ -2086,6 +2326,7 @@ async function startServer() {
     try {
       const { clip, cached, resolvedEmotion, resolvedPresetId } = await jpTtsEngine.synthesize({
         text: rawText,
+        fallbackText,
         engineMode,
         neuralPresetId,
         voicevoxSpeakerId,
@@ -2099,7 +2340,12 @@ async function startServer() {
       });
       res.setHeader('Content-Type', clip.contentType);
       res.setHeader('Content-Length', String(clip.buffer.length));
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      const isDegradedFallback =
+        (engineMode === 'auto' || engineMode === 'voisona') && clip.engine !== 'voisona';
+      res.setHeader(
+        'Cache-Control',
+        isDegradedFallback ? 'no-store' : 'public, max-age=86400'
+      );
       res.setHeader('X-Kurogane-TTS-Engine', clip.engine);
       res.setHeader('X-Kurogane-TTS-Voice', encodeURIComponent(clip.voiceLabel));
       res.setHeader('X-Kurogane-TTS-Emotion', resolvedEmotion);

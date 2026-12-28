@@ -26,6 +26,8 @@ import { usage as livingUsage } from '../src/data/livingWorlds';
 import {
   getAllAiriLivingBakeItems,
 } from '../src/engine/airiLivingVoices';
+import { getFieldArchiveCuratedBakeItems } from '../src/engine/fieldArchiveEngine';
+import { getRescueModeBakeItems } from '../src/engine/rescueSentenceEngine';
 import {
   AIRI_MOOD_VOICE_MAP,
   getPrimarySpokenJapaneseReading,
@@ -45,22 +47,23 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 
 interface BakeItem {
   text: string;
+  fallbackText?: string;
   presetId: string;
   owner: 'airi' | 'kanji';
   speechKind: VoiSonaSpeechKind;
-  wave: 'a' | 'b' | 'c';
+  wave: 'a' | 'b' | 'c' | 'rescue';
 }
 
 function parseArgs() {
   const args = process.argv.slice(2);
-  let wave: 'a' | 'b' | 'c' | 'all' = 'a';
+  let wave: 'a' | 'b' | 'c' | 'rescue' | 'all' = 'a';
   let dryRun = false;
   let limit = Infinity;
 
   for (const arg of args) {
     if (arg.startsWith('--wave=')) {
       const val = arg.slice('--wave='.length).toLowerCase();
-      if (val === 'a' || val === 'b' || val === 'c' || val === 'all') {
+      if (val === 'a' || val === 'b' || val === 'c' || val === 'rescue' || val === 'all') {
         wave = val;
       }
     } else if (arg === '--dry-run') {
@@ -74,7 +77,7 @@ function parseArgs() {
 }
 
 function collectWaveItems(
-  targetWave: 'a' | 'b' | 'c' | 'all',
+  targetWave: 'a' | 'b' | 'c' | 'rescue' | 'all',
   engine: JpTtsServerEngine
 ): BakeItem[] {
   const store = engine.getVoiSonaPresetStore();
@@ -86,19 +89,21 @@ function collectWaveItems(
     presetId: string,
     owner: 'airi' | 'kanji',
     speechKind: VoiSonaSpeechKind,
-    wave: 'a' | 'b' | 'c'
+    wave: 'a' | 'b' | 'c' | 'rescue',
+    fallbackText?: string
   ) => {
     const sanitized = sanitizeTextForVoiSonaTalk(text, speechKind);
     if (!sanitized) return;
     const dedupKey = `${presetId}|${speechKind}|${sanitized}`;
     if (seen.has(dedupKey)) return;
     seen.add(dedupKey);
-    items.push({ text: sanitized, presetId, owner, speechKind, wave });
+    items.push({ text: sanitized, fallbackText, presetId, owner, speechKind, wave });
   };
 
   const includeA = targetWave === 'a' || targetWave === 'all';
   const includeB = targetWave === 'b' || targetWave === 'all';
   const includeC = targetWave === 'c' || targetWave === 'all';
+  const includeRescue = targetWave === 'rescue' || targetWave === 'all';
 
   if (includeA) {
     // 1. All 9+ VoiSona preset preview lines
@@ -136,7 +141,12 @@ function collectWaveItems(
       }
     }
 
-    // 4. All 2,227 Jōyō & Frontier kanji primary spoken Japanese readings
+    // 4. Field Archive curated modern news/social/literary words & sentences
+    for (const fa of getFieldArchiveCuratedBakeItems()) {
+      push(fa.text, store.eventRouting.dictionary, 'airi', fa.speechKind, 'a');
+    }
+
+    // 5. All 2,227 Jōyō & Frontier kanji primary spoken Japanese readings
     for (const k of ALL_KANJI) {
       const reading = getPrimarySpokenJapaneseReading(k);
       if (reading) {
@@ -200,6 +210,13 @@ function collectWaveItems(
     }
   }
 
+  if (includeRescue) {
+    // Rescue Mode 2.0 dictionary words, pure-kana fallbacks & Lv.1-3 everyday/slang sentences
+    for (const ri of getRescueModeBakeItems(ALL_KANJI)) {
+      push(ri.text, store.eventRouting.dictionary, 'airi', ri.speechKind, 'rescue', ri.fallbackText);
+    }
+  }
+
   return items;
 }
 
@@ -249,6 +266,7 @@ async function main() {
     try {
       const res = await engine.synthesizeVoiSonaDirect({
         text: item.text,
+        fallbackText: item.fallbackText,
         preset,
         speedScale: 1.0,
         pitchOffset: 0,

@@ -260,6 +260,14 @@ export interface LedgerReadingDiagnostics {
     | 'argument_structure';
 }
 
+export interface LedgerRescueDiagnostics {
+  genre: import('./kanji').RescueGenre;
+  clueType: import('./kanji').RescueClueType;
+  sameSessionBrief?: boolean;
+  meaningKey?: string;
+  featuredWord?: string;
+}
+
 export interface LedgerEventV2 {
   v: 2;
   eventUid: string;
@@ -297,6 +305,7 @@ export interface LedgerEventV2 {
   strokeDiagnostics?: LedgerStrokeDiagnostics;
   grammarDiagnostics?: LedgerGrammarDiagnostics;
   readingDiagnostics?: LedgerReadingDiagnostics;
+  rescueDiagnostics?: LedgerRescueDiagnostics;
 }
 
 export type LedgerEventDraft = Omit<
@@ -593,6 +602,7 @@ export type ActiveLaunchTarget =
   | { kind: 'mode1'; stage?: number; focusChars?: string[] }
   | { kind: 'fude_dojo'; stage?: number; focusChar?: string }
   | { kind: 'mode3'; stage?: number; focusChar?: string }
+  | { kind: 'specialized'; focusChars?: string[] }
   | { kind: 'living'; routeId?: string; snippetId?: string; tab?: 'stories' | 'grammar' | 'immersion' | 'index' }
   | { kind: 'field_archive'; tab?: 'collection' | 'intake' | 'study' };
 

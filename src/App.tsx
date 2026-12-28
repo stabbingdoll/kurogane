@@ -11,7 +11,9 @@ import { LivingLaunch } from './components/LivingLaunch';
 import { ObservatoryLaunchCard } from './components/observatory/ObservatoryLaunchCard';
 import type { ObservatoryMainTab } from './components/observatory/ObservatoryStudio';
 import { PromotionStudio } from './components/ui/PromotionStudio';
-import { getFieldArchiveFocusKanji } from './engine/fieldArchiveEngine';
+import { addFieldArchiveEntries, getFieldArchiveFocusKanji } from './engine/fieldArchiveEngine';
+import { collectUnifiedRescueCandidates } from './engine/specializedSmartEngine';
+import type { SpecializedSprintOutcomeParams } from './components/SpecializedLessonArena';
 import type { Milestone } from './engine/masteryCareer';
 import { computeMode1SessionGrade } from './engine/mode1SmartEngine';
 import { playSound } from './engine/soundEngine';
@@ -208,7 +210,7 @@ type ActiveScreen =
     }
   | { view: 'mode3'; stage: StageNumber; queue: KanjiEntry[]; roundCount: number }
   | { view: 'fude_dojo'; stage: StageNumber; focusKanji?: KanjiEntry | null; launchNonce?: number }
-  | { view: 'specialized'; queue: KanjiEntry[] }
+  | { view: 'specialized'; queue: KanjiEntry[]; focusChars?: string[] }
   | {
       view: 'summary';
       stage: StageNumber;
@@ -435,14 +437,29 @@ export default function App() {
     }
   }, [screen.view]);
 
-  const startSpecializedLesson = useCallback(() => {
-    const queue = selectSpecializedLessonQueue(ALL_KANJI, save.progress, 30);
-    if (queue.length === 0) {
-      setScreen({ view: 'hub' });
-      return;
-    }
-    setScreen({ view: 'specialized', queue });
-  }, [save.progress]);
+  const startSpecializedLesson = useCallback(
+    (focusChars?: string[]) => {
+      const safeFocus = Array.isArray(focusChars)
+        ? focusChars.filter((c): c is string => typeof c === 'string' && c.length > 0)
+        : [];
+      const unified = collectUnifiedRescueCandidates(ALL_KANJI, save, safeFocus, 30);
+      const queue =
+        unified.length > 0
+          ? unified
+          : selectSpecializedLessonQueue(ALL_KANJI, save.progress, 30);
+      if (queue.length === 0) {
+        setScreen({ view: 'hub' });
+        return;
+      }
+      setScreen({
+        view: 'specialized',
+        queue,
+        ...(safeFocus.length > 0 ? { focusChars: safeFocus } : {}),
+      });
+      window.scrollTo(0, 0);
+    },
+    [save]
+  );
 
   const combinedFocusChars = useMemo(() => {
     const merged = new Set<string>([
@@ -553,6 +570,10 @@ export default function App() {
         });
         return;
       }
+      if (target.kind === 'specialized') {
+        startSpecializedLesson(target.focusChars);
+        return;
+      }
       if (target.kind === 'mode3') {
         const st = toStage(target.stage);
         startMode(st, 'mode3', 3);
@@ -588,7 +609,7 @@ export default function App() {
         launchNonce: Date.now(),
       });
     },
-    [selectedStage, save.progress, combinedFocusChars, startMode]
+    [selectedStage, save.progress, combinedFocusChars, startMode, startSpecializedLesson]
   );
 
   // Support ?autostart=1 to jump straight into Stage 1 Mode 1 gameplay
@@ -845,15 +866,7 @@ export default function App() {
   );
 
   const handleSpecializedOutcome = useCallback(
-    (params: {
-      char: string;
-      score: number;
-      wrongTaps: number;
-      isFastSolve: boolean;
-      timedOut: boolean;
-      lost?: boolean;
-      xpEarned?: number;
-    }) => {
+    (params: SpecializedSprintOutcomeParams) => {
       setSave((prev) => applySpecializedOutcome(prev, params));
     },
     []
@@ -1448,15 +1461,52 @@ export default function App() {
         {screen.view === 'specialized' && (
           <SpecializedLessonArena
             queue={screen.queue}
+            save={save}
             progressMap={save.progress}
+            focusChars={screen.focusChars}
             dailyStreak={save.dailyStreak}
             airiMemory={save.airiMemory}
-            mode2WordMemory={save.mode2WordMemory}
             savedAiriNotes={save.savedAiriNotes ?? []}
             sessionCount={save.sessions.length}
             onSelectAiriOutfit={handleSelectAiriOutfit}
             onToggleSaveNote={handleToggleSaveAiriNote}
             onOpenSessionHistory={() => setHistoryOpen(true)}
+            onSaveWordToFieldArchive={(candidate) => {
+              setSave((prev) => addFieldArchiveEntries(prev, [candidate]));
+            }}
+            onOpenLivingRoute={(routeId) => {
+              setScreen({
+                view: 'living',
+                initialRouteId: routeId,
+                launchNonce: Date.now(),
+              });
+              window.scrollTo(0, 0);
+            }}
+            onOpenLivingSnippet={(snippetId) => {
+              setScreen({
+                view: 'living',
+                initialSnippetId: snippetId,
+                initialView: 'immersion',
+                launchNonce: Date.now(),
+              });
+              window.scrollTo(0, 0);
+            }}
+            onOpenFudeKanji={(kanji) => {
+              setSelectedStage(kanji.stage);
+              setScreen({
+                view: 'fude_dojo',
+                stage: kanji.stage,
+                focusKanji: kanji,
+                launchNonce: Date.now(),
+              });
+              window.scrollTo(0, 0);
+            }}
+            onOpenCodexKanji={(char) => {
+              setCodexChar(char);
+              setCodexTab('kanji');
+              setCodexStageFilter(0);
+              setCodexOpen(true);
+            }}
             onRecordSprintOutcome={handleSpecializedOutcome}
             onFinishSession={(results) =>
               handleFinishSession(selectedStage, 'specialized', results.length || screen.queue.length, results)

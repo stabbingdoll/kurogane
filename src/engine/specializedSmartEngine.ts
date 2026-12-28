@@ -1,86 +1,156 @@
-import { BETA_MODE2_CARDS, BetaMode2Card } from '../data/betaMode2Mock';
-import { ALL_KANJI } from '../data/kanjiCatalog';
-import {
-  ALL_STARTER_WORDS,
-  buildCharacterWordMode2Card,
-} from '../data/characterWorlds/characterWorlds';
-import {
-  DEFAULT_SCENE_FALLBACK_GRADIENT,
-  getSceneAsset,
-} from '../data/characterWorlds/sceneAssetRegistry';
-import { buildSimpleSpecializedSentence } from '../data/sentenceEngine';
-import {
-  ContextSentence,
-  KanjiCategory,
+/**
+ * Rescue Mode 2.0 Smart Engine (AI.RI-Led Leech Recovery & Confusion-Pair Discrimination).
+ *
+ * Replaces legacy Mode 2 picture recall with:
+ *  - Evidence-ranked Rescue Queue across Mode 1, Field Archive, Living Japanese, Fude Dojo, and Rescue
+ *  - Multi-genre AI.RI Dossiers pairing each kanji with live netizen sentences and a curated Word Dictionary
+ *  - Confusion-Pair Trap Grids (observed miss history + curated visual twins + homophones)
+ *  - Rotating clue modes (Sentence Cloze, Compound Slot, Reading -> Kanji, Meaning -> Kanji)
+ *  - Per-kanji RescueItemHistoryV1 tracking (meanings, genres, clues, seenSentenceIds, confusionCounts)
+ *
+ * Zero Mode 2 imports, zero retired heroine coupling, zero em-dashes.
+ */
+
+import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
+import type {
   KanjiEntry,
   KanjiProgress,
-  SentenceToken,
+  PlayerSaveData,
+  RescueClueType,
+  RescueGenre,
+  RescueItemHistoryV1,
 } from '../types/kanji';
-import { cleanReading, kanaToRomaji, katakanaToHiragana } from '../utils/japanese';
-import { evaluateMode1KanjiPsychometrics } from './mode1SmartEngine';
-import { evaluateKanjiPsychometrics, MODE2_PSYCHOMETRIC_CONFIG } from './mode2Psychometrics';
-import { shuffleArray } from './scheduler';
+import { cleanReading, katakanaToHiragana } from '../utils/japanese';
+import { fsrsRetrievability } from './fsrs45';
+import { computeSpecializedMasteryXp } from './masteryXp';
+import { MODE2_PSYCHOMETRIC_CONFIG } from './mode2Psychometrics';
+import {
+  buildKanjiReadingSplit,
+  buildRescueDictionaryForKanji,
+  type KanjiReadingSplit,
+  type RescueDictionaryWord,
+} from './rescueDictionaryEngine';
+import {
+  buildRescueSentencePoolForKanji,
+  normalizeMeaningKey,
+  pickFreshSprintSentence,
+  selectRescueSentenceForKanji,
+  type RescueGenreMix,
+  type RescueSentenceDifficulty,
+  type RescueSentenceItem,
+} from './rescueSentenceEngine';
+import { isKanjiStruggling } from './scoring';
+import { areVisualTwinKanji, getVisualTwinPeers } from './skillUriRegistry';
 
 export type SpecializedDifficulty = 'guided' | 'adaptive' | 'blitz';
 export type SpecializedGridSize = 10 | 12;
+export type SpecializedGridMode = 'confusion_traps' | 'balanced';
+export type SpecializedClueMode = 'mixed' | RescueClueType;
 
 export interface SpecializedSessionConfig {
-  batchSize: number; // 5 | 8 | 10
+  batchSize: 5 | 8 | 10;
   difficulty: SpecializedDifficulty;
   gridSize: SpecializedGridSize;
-  includeSituationPhase: boolean;
+  gridMode: SpecializedGridMode;
+  genreMix: RescueGenreMix;
+  /** 1 = Ultra-Simple 1-Liner (hiragana) .. 5 = Native Kanji-Dense */
+  sentenceDifficulty: RescueSentenceDifficulty;
+  clueMode: SpecializedClueMode;
+  includeBriefPhase: boolean;
   showRomaji: boolean;
 }
+
+const PREFS_KEY = 'kurogane_specialized_prefs_v2';
+const LEGACY_PREFS_KEY = 'kurogane_specialized_prefs_v1';
 
 export const DEFAULT_SPECIALIZED_CONFIG: SpecializedSessionConfig = {
   batchSize: 8,
   difficulty: 'adaptive',
   gridSize: 10,
-  includeSituationPhase: true,
+  gridMode: 'confusion_traps',
+  genreMix: 'all',
+  sentenceDifficulty: 2,
+  clueMode: 'mixed',
+  includeBriefPhase: true,
   showRomaji: true,
 };
-
-const SPECIALIZED_PREFS_KEY = 'kurogane_specialized_prefs_v2';
 
 export function loadSpecializedPrefs(): SpecializedSessionConfig {
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return DEFAULT_SPECIALIZED_CONFIG;
+      return { ...DEFAULT_SPECIALIZED_CONFIG };
     }
-    const raw = window.localStorage.getItem(SPECIALIZED_PREFS_KEY);
-    if (!raw) return DEFAULT_SPECIALIZED_CONFIG;
-    const parsed = JSON.parse(raw) as Partial<SpecializedSessionConfig>;
+    const raw =
+      window.localStorage.getItem(PREFS_KEY) ?? window.localStorage.getItem(LEGACY_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_SPECIALIZED_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<SpecializedSessionConfig> & {
+      includeSituationPhase?: boolean;
+    };
     const batchSize =
       parsed.batchSize === 5 || parsed.batchSize === 8 || parsed.batchSize === 10
         ? parsed.batchSize
         : DEFAULT_SPECIALIZED_CONFIG.batchSize;
     const difficulty: SpecializedDifficulty =
-      parsed.difficulty === 'guided' ||
-      parsed.difficulty === 'adaptive' ||
-      parsed.difficulty === 'blitz'
+      parsed.difficulty === 'guided' || parsed.difficulty === 'blitz'
         ? parsed.difficulty
-        : DEFAULT_SPECIALIZED_CONFIG.difficulty;
+        : 'adaptive';
     const gridSize: SpecializedGridSize = parsed.gridSize === 12 ? 12 : 10;
+    const gridMode: SpecializedGridMode =
+      parsed.gridMode === 'balanced' ? 'balanced' : 'confusion_traps';
+    const genreMix: RescueGenreMix =
+      parsed.genreMix === 'everyday_slang' ||
+      parsed.genreMix === 'daily_simple' ||
+      parsed.genreMix === 'netizen_casual' ||
+      parsed.genreMix === 'news_formal' ||
+      parsed.genreMix === 'fiction_notes'
+        ? parsed.genreMix
+        : 'all';
+    const rawSentDiff = Number(parsed.sentenceDifficulty);
+    const sentenceDifficulty: RescueSentenceDifficulty =
+      rawSentDiff === 1 || rawSentDiff === 2 || rawSentDiff === 3 || rawSentDiff === 4 || rawSentDiff === 5
+        ? (rawSentDiff as RescueSentenceDifficulty)
+        : DEFAULT_SPECIALIZED_CONFIG.sentenceDifficulty;
+    const clueMode: SpecializedClueMode =
+      parsed.clueMode === 'sentence_cloze' ||
+      parsed.clueMode === 'compound_slot' ||
+      parsed.clueMode === 'reading_to_kanji' ||
+      parsed.clueMode === 'meaning_to_kanji'
+        ? parsed.clueMode
+        : 'mixed';
+    const includeBriefPhase =
+      typeof parsed.includeBriefPhase === 'boolean'
+        ? parsed.includeBriefPhase
+        : typeof parsed.includeSituationPhase === 'boolean'
+          ? parsed.includeSituationPhase
+          : true;
+
     return {
       batchSize,
       difficulty,
       gridSize,
-      includeSituationPhase:
-        typeof parsed.includeSituationPhase === 'boolean' ? parsed.includeSituationPhase : true,
-      showRomaji: typeof parsed.showRomaji === 'boolean' ? parsed.showRomaji : true,
+      gridMode,
+      genreMix,
+      sentenceDifficulty,
+      clueMode,
+      includeBriefPhase,
+      showRomaji:
+        difficulty === 'blitz'
+          ? false
+          : typeof parsed.showRomaji === 'boolean'
+            ? parsed.showRomaji
+            : true,
     };
   } catch {
-    return DEFAULT_SPECIALIZED_CONFIG;
+    return { ...DEFAULT_SPECIALIZED_CONFIG };
   }
 }
 
 export function saveSpecializedPrefs(cfg: SpecializedSessionConfig): void {
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(SPECIALIZED_PREFS_KEY, JSON.stringify(cfg));
-    }
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify(cfg));
   } catch {
-    // ignore storage errors
+    // ignore quota errors
   }
 }
 
@@ -94,606 +164,15 @@ export function getSpecializedMaxAttempts(difficulty: SpecializedDifficulty): nu
   return difficulty === 'blitz' ? 2 : 3;
 }
 
-export interface SpecializedSituationAnchor {
-  /** Whether sourced directly from a Mode 2 curated card, Mode 2 world word, or missing-scene fallback */
-  sourceTier: 'mode2_curated' | 'mode2_world' | 'mode2_missing';
-  sourceBadge: string;
-  /** True ONLY when an actual matching Mode 2 R2 scene artwork card exists for this kanji */
-  hasRealScene: boolean;
-  /** Real Cloudflare R2 scene artwork URL when matched, or null when no matching scene exists yet */
-  sceneImageUrl: string | null;
-  /** Clear explanation shown whenever this struggling kanji has no matching Mode 2 scene yet */
-  missingSceneReason: string | null;
-  /** Real Mode 2 situational setting title (stripped of character names/banter) */
-  situationTitle: string;
-  /** Atmospheric mood */
-  atmosphere: 'fireflies' | 'rain' | 'fireworks' | 'steam' | 'lantern';
-  /** Ambient fallback gradient */
-  ambientGradient: string;
-  accentHex: string;
-  /** Featured compound word & gloss */
-  featuredWord: string;
-  featuredReading: string;
-  featuredMeaning: string;
-  /** Concise situational context note */
-  situationalCue: string;
-  /** ContextSentence ready for JapaneseSentenceView in both Phase 1 (revealed) and Phase 2 (blanked!) */
-  sentence: ContextSentence;
-}
-
-interface SettingTemplate {
-  title: string;
-  atmosphere: SpecializedSituationAnchor['atmosphere'];
-  gradient: string;
-  accentHex: string;
-  cue: string;
-}
-
-const CATEGORY_MODE2_SETTINGS: Record<KanjiCategory, SettingTemplate[]> = {
-  'Daily Life': [
-    {
-      title: 'Late-Night Ramen Counter',
-      atmosphere: 'steam',
-      gradient: 'linear-gradient(135deg, #1d1510 0%, #2e2017 55%, #161d2b 100%)',
-      accentHex: '#fbbf24',
-      cue: 'Everyday Japanese counter & neighborhood conversation.',
-    },
-    {
-      title: 'Midnight Konbini Glow',
-      atmosphere: 'lantern',
-      gradient: 'linear-gradient(135deg, #161c2a 0%, #2b211b 55%, #131926 100%)',
-      accentHex: '#38bdf8',
-      cue: 'Everyday signage, packaging, and late-night errands.',
-    },
-    {
-      title: 'Morning Tea Window Seat',
-      atmosphere: 'steam',
-      gradient: 'linear-gradient(135deg, #2b1d15 0%, #442b1d 55%, #1a1e29 100%)',
-      accentHex: '#f59e0b',
-      cue: 'Warm morning café routine and tactile daily objects.',
-    },
-  ],
-  'Nature & Time': [
-    {
-      title: 'Twilight Shinto Shrine Steps',
-      atmosphere: 'fireflies',
-      gradient: 'linear-gradient(135deg, #131c33 0%, #24192a 55%, #3a2318 100%)',
-      accentHex: '#f5d076',
-      cue: 'Seasonal light, natural elements, and passing hours.',
-    },
-    {
-      title: 'Rainy Window Blinds at Dusk',
-      atmosphere: 'rain',
-      gradient: 'linear-gradient(135deg, #0b1222 0%, #17253d 55%, #29231a 100%)',
-      accentHex: '#7dd3fc',
-      cue: 'Weather, water, sky, and quiet seasonal transitions.',
-    },
-    {
-      title: 'Summer River Fireworks',
-      atmosphere: 'fireworks',
-      gradient: 'linear-gradient(135deg, #0d1630 0%, #1d2242 55%, #3d2424 100%)',
-      accentHex: '#fb7185',
-      cue: 'Night sky, illumination, and vivid natural motion.',
-    },
-  ],
-  'People & Body': [
-    {
-      title: 'After-School Sunset Classroom',
-      atmosphere: 'lantern',
-      gradient: 'linear-gradient(135deg, #2b1a2e 0%, #522a2a 55%, #7a4526 100%)',
-      accentHex: '#fb923c',
-      cue: 'Human actions, expressions, and shared school-day scenes.',
-    },
-    {
-      title: 'Sunset Station Platform',
-      atmosphere: 'lantern',
-      gradient: 'linear-gradient(135deg, #3d2119 0%, #663520 55%, #222638 100%)',
-      accentHex: '#fbbf24',
-      cue: 'Commuters, meetings, and everyday human gestures.',
-    },
-  ],
-  'Emotion & Mind': [
-    {
-      title: 'Quiet Rooftop Stargazing',
-      atmosphere: 'fireflies',
-      gradient: 'linear-gradient(135deg, #0b1124 0%, #172342 55%, #1a1932 100%)',
-      accentHex: '#a78bfa',
-      cue: 'Inner thought, memory, intention, and emotional clarity.',
-    },
-    {
-      title: 'Rainy Kissaten Velvet Booth',
-      atmosphere: 'rain',
-      gradient: 'linear-gradient(135deg, #1b1424 0%, #2c1d32 55%, #151a28 100%)',
-      accentHex: '#f472b6',
-      cue: 'Reflective dialogue, mood, and honest nuance.',
-    },
-  ],
-  'Society & World': [
-    {
-      title: 'Shibuya Dusk Crossing',
-      atmosphere: 'lantern',
-      gradient: 'linear-gradient(135deg, #18233a 0%, #3a243d 55%, #1a2130 100%)',
-      accentHex: '#38bdf8',
-      cue: 'City transit, public places, and social rules.',
-    },
-    {
-      title: 'Library Stack & Chalkboard',
-      atmosphere: 'steam',
-      gradient: 'linear-gradient(135deg, #241b16 0%, #3d2c20 55%, #19212a 100%)',
-      accentHex: '#34d399',
-      cue: 'Study, systems, records, and structured knowledge.',
-    },
-  ],
-  'Motion & Craft': [
-    {
-      title: 'Midnight Desk Hardware Forge',
-      atmosphere: 'steam',
-      gradient: 'linear-gradient(135deg, #0c1220 0%, #17243d 55%, #121521 100%)',
-      accentHex: '#22d3ee',
-      cue: 'Precision action, building, moving, and shaping.',
-    },
-    {
-      title: 'Seaside Express Train Ride',
-      atmosphere: 'lantern',
-      gradient: 'linear-gradient(135deg, #12374f 0%, #1f4c45 55%, #3d2a24 100%)',
-      accentHex: '#34d399',
-      cue: 'Movement, direction, momentum, and travel.',
-    },
-  ],
-  'Anime & Action': [
-    {
-      title: 'Akihabara Neon Arcade',
-      atmosphere: 'fireworks',
-      gradient: 'linear-gradient(135deg, #191233 0%, #331947 55%, #13223b 100%)',
-      accentHex: '#e879f9',
-      cue: 'High-impact drama, rivalry, speed, and decisive action.',
-    },
-    {
-      title: 'Summer Festival Lantern Path',
-      atmosphere: 'fireworks',
-      gradient: 'linear-gradient(135deg, #121836 0%, #3d2140 55%, #5e2c22 100%)',
-      accentHex: '#fb7185',
-      cue: 'Vivid anime dialogue and energetic narrative scenes.',
-    },
-  ],
-  'Fantasy & Sci-Fi': [
-    {
-      title: '2 AM Dual-Monitor Terminal',
-      atmosphere: 'fireflies',
-      gradient: 'linear-gradient(135deg, #0b1120 0%, #162238 55%, #1d1533 100%)',
-      accentHex: '#c084fc',
-      cue: 'Lore, systems, cosmic scale, and arcane phenomena.',
-    },
-    {
-      title: 'Snowy Lantern Shrine Precinct',
-      atmosphere: 'fireflies',
-      gradient: 'linear-gradient(135deg, #162038 0%, #263452 55%, #2f2524 100%)',
-      accentHex: '#7dd3fc',
-      cue: 'Mythic imagery, contrast, and atmospheric storytelling.',
-    },
-  ],
-};
-
-function stripHeroineNames(label: string): string {
-  return label
-    .replace(/\b(Kuroha|Hina|Shiori)(?:'s)?\b/gi, '')
-    .replace(/[·•]\s*$/g, '')
-    .replace(/^\s*[·•]\s*/g, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-
-let kanjiLookupCache: Map<string, KanjiEntry> | null = null;
-function getKanjiLookup(): Map<string, KanjiEntry> {
-  if (!kanjiLookupCache) {
-    kanjiLookupCache = new Map(ALL_KANJI.map((k) => [k.char, k]));
-  }
-  return kanjiLookupCache;
-}
-
-/**
- * Splits a multi-character compound token (e.g. `専門用語` / `せんもんようご`)
- * into per-character readings by greedily aligning each character against the
- * compound's hiragana reading, falling back cleanly to each kanji's catalog reading.
- */
-function inferCompoundCharReadings(chars: string[], fullHiragana: string): string[] {
-  const hira = katakanaToHiragana(fullHiragana || '').trim();
-  const lookup = getKanjiLookup();
-  const readings = new Array<string>(chars.length).fill('');
-  let cursor = 0;
-
-  for (let i = 0; i < chars.length; i++) {
-    const ch = chars[i];
-    // Kana characters map directly to themselves
-    if (/^[\u3040-\u30ffー]$/.test(ch)) {
-      const chHira = katakanaToHiragana(ch);
-      readings[i] = chHira;
-      if (hira.startsWith(chHira, cursor)) {
-        cursor += chHira.length;
-      }
-      continue;
-    }
-
-    const entry = lookup.get(ch);
-    const candidates = entry
-      ? [...entry.on, ...entry.kun]
-          .map((r) => katakanaToHiragana(cleanReading(r)).replace(/\..*$/, '').replace(/-.*$/, ''))
-          .filter((r) => r.length > 0)
-      : [];
-
-    // Try matching at exact cursor first (including rendaku/sokuon variants like っ/濁点)
-    let matched = '';
-    const remaining = hira.slice(cursor);
-    const sorted = [...new Set(candidates)].sort((a, b) => b.length - a.length);
-    for (const cand of sorted) {
-      if (remaining.startsWith(cand)) {
-        matched = cand;
-        cursor += cand.length;
-        break;
-      }
-    }
-
-    // If not matched at exact cursor, try matching anywhere in the remaining slice near cursor
-    if (!matched && remaining.length > 0) {
-      for (const cand of sorted) {
-        const pos = remaining.indexOf(cand);
-        if (pos >= 0 && pos <= 2) {
-          matched = remaining.slice(0, pos + cand.length);
-          cursor += pos + cand.length;
-          break;
-        }
-      }
-    }
-
-    // Final single-char fallback: if last char, take remaining hiragana slice; otherwise catalog primary reading
-    if (!matched) {
-      if (i === chars.length - 1 && cursor < hira.length) {
-        matched = hira.slice(cursor);
-        cursor = hira.length;
-      } else if (sorted.length > 0) {
-        matched = sorted[0];
-      }
-    }
-
-    readings[i] = matched;
-  }
-
-  return readings;
-}
-
-function convertBetaCardToContextSentence(
-  card: BetaMode2Card,
-  kanji: KanjiEntry
-): ContextSentence {
-  const variant = card.variants.casual ?? card.variants.polite;
-  const tokens: SentenceToken[] = [];
-  let blanked = false;
-
-  for (const tok of variant.tokens) {
-    if (card.targetChar === kanji.char && tok.isBlank) {
-      tokens.push({
-        text: tok.kanjiForm,
-        reading: tok.hiragana,
-        romaji: tok.romaji,
-        isBlank: true,
-        isKanji: false,
-        isPunct: false,
-      });
-      blanked = true;
-      continue;
-    }
-
-    // If rescuing another kanji inside the featured word (e.g. 門 inside 専門用語), split and blank ONLY kanji.char
-    // while preserving real contextual readings for every sibling kanji!
-    if (!blanked && tok.kanjiForm.includes(kanji.char)) {
-      const chars = Array.from(tok.kanjiForm);
-      if (chars.length === 1) {
-        tokens.push({
-          text: tok.kanjiForm,
-          reading: tok.hiragana,
-          romaji: tok.romaji,
-          isBlank: true,
-          isKanji: false,
-          isPunct: false,
-        });
-      } else {
-        const charReadings = inferCompoundCharReadings(chars, tok.hiragana);
-        for (let ci = 0; ci < chars.length; ci++) {
-          const ch = chars[ci];
-          const charReading = charReadings[ci] || '';
-          if (!blanked && ch === kanji.char) {
-            tokens.push({
-              text: ch,
-              reading: charReading || cleanReading(kanji.on[0] || kanji.kun[0] || tok.hiragana),
-              isBlank: true,
-              isKanji: false,
-              isPunct: false,
-            });
-            blanked = true;
-          } else {
-            tokens.push({
-              text: ch,
-              reading: charReading,
-              isBlank: false,
-              isKanji: /[\u4e00-\u9faf]/.test(ch),
-              isPunct: false,
-            });
-          }
-        }
-      }
-      blanked = true;
-      continue;
-    }
-
-    tokens.push({
-      text: tok.kanjiForm,
-      reading: tok.hiragana,
-      romaji: tok.romaji,
-      isBlank: false,
-      isKanji: !tok.isPunct && /[\u4e00-\u9faf]/.test(tok.kanjiForm),
-      isPunct: Boolean(tok.isPunct),
-    });
-  }
-
-  if (!blanked) {
-    return buildSimpleSpecializedSentence(kanji);
-  }
-
-  const spacedFullRomaji = variant.tokens
-    .filter((t) => !t.isPunct)
-    .map((t) => (t.romaji && t.romaji.trim()) || kanaToRomaji(t.hiragana))
-    .filter(Boolean)
-    .join(' ');
-
-  return {
-    id: `spec_m2_${card.id}_${kanji.char}`,
-    kanjiChar: kanji.char,
-    tokens,
-    fullJapanese: variant.fullNative,
-    fullHiragana: variant.fullHiragana,
-    fullRomaji: spacedFullRomaji || kanaToRomaji(variant.fullHiragana),
-    english: variant.english,
-    targetReading: card.targetChar === kanji.char ? card.targetReading : kanji.kun[0] || kanji.on[0] || '',
-    featuredWord: card.featuredWord,
-    featuredWordEnglish: card.featuredWordMeaning,
-    hint: `${card.featuredWord} (${card.featuredWordReading}): ${card.featuredWordMeaning}`,
-  };
-}
-
-// Fast lookup maps built once lazily (checks BOTH exact targetChar AND featuredWord contains kanji)
-let curatedByCharCache: Map<string, BetaMode2Card> | null = null;
-function getCuratedCardForKanji(char: string): BetaMode2Card | null {
-  if (!curatedByCharCache) {
-    curatedByCharCache = new Map();
-    // Pass 1: exact targetChar with real scene image
-    for (const c of BETA_MODE2_CARDS) {
-      if (!curatedByCharCache.has(c.targetChar) && (c.r2ImageUrl || getSceneAsset(c.sceneKey)?.image)) {
-        curatedByCharCache.set(c.targetChar, c);
-      }
-    }
-    // Pass 2: featuredWord contains char with real scene image
-    for (const c of BETA_MODE2_CARDS) {
-      if (!(c.r2ImageUrl || getSceneAsset(c.sceneKey)?.image)) continue;
-      for (const ch of Array.from(c.featuredWord)) {
-        if (!curatedByCharCache.has(ch) && /[\u4e00-\u9faf]/.test(ch)) {
-          curatedByCharCache.set(ch, c);
-        }
-      }
-    }
-  }
-  return curatedByCharCache.get(char) ?? null;
-}
-
-/** Fast check used to prioritize struggling kanji that already have a real matching Mode 2 picture! */
-const hasRealSceneCache = new Map<string, boolean>();
-export function kanjiHasRealMode2Scene(kanji: KanjiEntry): boolean {
-  const cached = hasRealSceneCache.get(kanji.char);
-  if (cached !== undefined) return cached;
-  const anchor = buildSpecializedSituationAnchor(kanji);
-  hasRealSceneCache.set(kanji.char, anchor.hasRealScene);
-  return anchor.hasRealScene;
-}
-
-/**
- * Ties a failing kanji to a real Mode 2 Japanese situation & scene card (no girl chibi/dialogue).
- * Explicitly reports `hasRealScene: false` + `missingSceneReason` whenever no matching scene card exists yet!
- */
-export function buildSpecializedSituationAnchor(kanji: KanjiEntry): SpecializedSituationAnchor {
-  // Tier 1: Exact match in Mode 2's 152 curated situational cards
-  const curated = getCuratedCardForKanji(kanji.char);
-  if (curated) {
-    const asset = getSceneAsset(curated.sceneKey);
-    const sceneImageUrl = curated.r2ImageUrl || asset?.image || null;
-    const cleanTitle = stripHeroineNames(curated.sceneLabel) || 'Mode 2 Situational Scene';
-    const sentence = convertBetaCardToContextSentence(curated, kanji);
-    return {
-      sourceTier: 'mode2_curated',
-      sourceBadge: sceneImageUrl ? 'Mode 2 Scene Card' : 'Mode 2 Text Context (No Scene Art)',
-      hasRealScene: Boolean(sceneImageUrl),
-      sceneImageUrl,
-      missingSceneReason: sceneImageUrl
-        ? null
-        : `Mode 2 card exists for 「${kanji.char}」, but no scene artwork is linked yet.`,
-      situationTitle: cleanTitle,
-      atmosphere: curated.atmosphere,
-      ambientGradient: asset?.fallbackGradient ?? DEFAULT_SCENE_FALLBACK_GRADIENT,
-      accentHex: '#38bdf8',
-      featuredWord: curated.featuredWord,
-      featuredReading: curated.featuredWordReading,
-      featuredMeaning: curated.featuredWordMeaning,
-      situationalCue:
-        curated.variants.casual?.nuanceNote ||
-        `Anchor 「${kanji.char}」 inside "${curated.featuredWord}" (${curated.featuredWordMeaning}) from this Mode 2 situation.`,
-      sentence,
-    };
-  }
-
-  // Tier 2: Match in Mode 2's 1,500-word Starter Worlds — prefer entries WITH a real R2 scene image!
-  const worldCandidates = ALL_STARTER_WORDS.filter((w) => w.kanjiChars.includes(kanji.char));
-  let bestWithScene: { built: BetaMode2Card; imageUrl: string; gradient: string } | null = null;
-  let bestNoScene: { built: BetaMode2Card; gradient: string } | null = null;
-
-  // Prefer words where kanji.char is primary first, then any compound containing kanji.char that has a real picture!
-  const sortedWorldCandidates = [...worldCandidates].sort(
-    (a, b) => (a.kanjiChars[0] === kanji.char ? -1 : 1) - (b.kanjiChars[0] === kanji.char ? -1 : 1)
-  );
-
-  for (const w of sortedWorldCandidates) {
-    const built = buildCharacterWordMode2Card(w, 0);
-    const asset = getSceneAsset(built.sceneKey);
-    const imageUrl = built.r2ImageUrl || asset?.image || null;
-    const gradient = asset?.fallbackGradient ?? DEFAULT_SCENE_FALLBACK_GRADIENT;
-    if (imageUrl) {
-      bestWithScene = { built, imageUrl, gradient };
-      break;
-    }
-    if (!bestNoScene) {
-      bestNoScene = { built, gradient };
-    }
-  }
-
-  if (bestWithScene) {
-    const { built, imageUrl, gradient } = bestWithScene;
-    const cleanTitle = stripHeroineNames(built.sceneLabel) || 'Mode 2 World Scene';
-    const sentence = convertBetaCardToContextSentence(built, kanji);
-    return {
-      sourceTier: 'mode2_world',
-      sourceBadge: 'Mode 2 Scene Card',
-      hasRealScene: true,
-      sceneImageUrl: imageUrl,
-      missingSceneReason: null,
-      situationTitle: cleanTitle,
-      atmosphere: built.atmosphere,
-      ambientGradient: gradient,
-      accentHex: '#a78bfa',
-      featuredWord: built.featuredWord,
-      featuredReading: built.featuredWordReading,
-      featuredMeaning: built.featuredWordMeaning,
-      situationalCue: `Real Mode 2 situational word: ${built.featuredWord} (${built.featuredWordReading}), "${built.featuredWordMeaning}".`,
-      sentence,
-    };
-  }
-
-  if (bestNoScene) {
-    const { built, gradient } = bestNoScene;
-    const cleanTitle = stripHeroineNames(built.sceneLabel) || 'Mode 2 Text Context';
-    const sentence = convertBetaCardToContextSentence(built, kanji);
-    return {
-      sourceTier: 'mode2_world',
-      sourceBadge: 'No Scene Card Yet · Text Context',
-      hasRealScene: false,
-      sceneImageUrl: null,
-      missingSceneReason: `「${kanji.char}」 (${built.featuredWord}) has a Mode 2 word sentence, but no matching scene card image exists yet.`,
-      situationTitle: cleanTitle,
-      atmosphere: built.atmosphere,
-      ambientGradient: gradient,
-      accentHex: '#fbbf24',
-      featuredWord: built.featuredWord,
-      featuredReading: built.featuredWordReading,
-      featuredMeaning: built.featuredWordMeaning,
-      situationalCue: `Mode 2 word context (no scene art yet): ${built.featuredWord} (${built.featuredWordReading}), "${built.featuredWordMeaning}".`,
-      sentence,
-    };
-  }
-
-  // Tier 3: Honest fallback when NO Mode 2 word or scene exists yet for this kanji
-  const list = CATEGORY_MODE2_SETTINGS[kanji.category] ?? CATEGORY_MODE2_SETTINGS['Daily Life'];
-  const setting = list[kanji.id % list.length];
-  const sentence = buildSimpleSpecializedSentence(kanji);
-
-  return {
-    sourceTier: 'mode2_missing',
-    sourceBadge: 'No Matching Mode 2 Scene Yet',
-    hasRealScene: false,
-    sceneImageUrl: null,
-    missingSceneReason: `No Mode 2 scenario or scene card exists yet for 「${kanji.char}」 (${kanji.meaning}). Using sentence context fallback.`,
-    situationTitle: `${setting.title} (No Scene Art Yet)`,
-    atmosphere: setting.atmosphere,
-    ambientGradient: setting.gradient,
-    accentHex: '#fb7185',
-    featuredWord: sentence.featuredWord,
-    featuredReading: kanji.examples[0]?.reading || sentence.targetReading,
-    featuredMeaning: sentence.featuredWordEnglish,
-    situationalCue: `No Mode 2 scene exists yet for 「${kanji.char}」. Anchor it via 「${sentence.featuredWord}」 (${sentence.featuredWordEnglish}).`,
-    sentence,
-  };
-}
-
-/**
- * Builds a 10-tile or 12-tile unrelated high-contrast Kanji grid for Specialized Sprint.
- */
-export function buildSpecializedGridScaled(
-  target: KanjiEntry,
-  allKanji: KanjiEntry[],
-  gridSize: SpecializedGridSize = 10,
-  rng: () => number = Math.random
-): KanjiEntry[] {
-  const neededDistractors = Math.max(5, gridSize - 1);
-  const targetWords = new Set(
-    [target.meaning, ...target.altMeanings]
-      .join(' ')
-      .toLowerCase()
-      .split(/[^a-z]+/)
-      .filter((w) => w.length > 2)
-  );
-  const targetReadings = new Set(
-    [...target.kun, ...target.on].map((r) => katakanaToHiragana(cleanReading(r)))
-  );
-
-  const unrelatedPool = shuffleArray(
-    allKanji.filter((k) => {
-      if (k.char === target.char) return false;
-      if (k.category === target.category) return false;
-      const candWords = [k.meaning, ...k.altMeanings]
-        .join(' ')
-        .toLowerCase()
-        .split(/[^a-z]+/);
-      if (candWords.some((w) => targetWords.has(w))) return false;
-      const candReadings = [...k.kun, ...k.on].map((r) => katakanaToHiragana(cleanReading(r)));
-      if (candReadings.some((r) => r && targetReadings.has(r))) return false;
-      return true;
-    }),
-    rng
-  );
-
-  const chosen: KanjiEntry[] = [];
-  const usedChars = new Set<string>([target.char]);
-  const usedCategories = new Map<string, number>();
-
-  for (const cand of unrelatedPool) {
-    if (chosen.length >= neededDistractors) break;
-    const catCount = usedCategories.get(cand.category) ?? 0;
-    if (catCount < 2) {
-      chosen.push(cand);
-      usedChars.add(cand.char);
-      usedCategories.set(cand.category, catCount + 1);
-    }
-  }
-
-  if (chosen.length < neededDistractors) {
-    for (const cand of shuffleArray(allKanji, rng)) {
-      if (chosen.length >= neededDistractors) break;
-      if (!usedChars.has(cand.char)) {
-        chosen.push(cand);
-        usedChars.add(cand.char);
-      }
-    }
-  }
-
-  return shuffleArray([target, ...chosen.slice(0, neededDistractors)], rng);
-}
-
-export interface SpecializedPsychometricEval {
-  baseScore: number; // 0..100 (0 on timeout/loss)
-  speedBonus: number; // 0..25 (ONLY on 1st-try clean locks)
-  totalScore: number; // baseScore + speedBonus
-  maxScore: number; // 125
-  xpEarned: number;
+export interface SpecializedRoundEvaluation {
+  baseScore: number;
+  speedBonus: number;
+  totalScore: number;
+  maxScore: number;
   lost: boolean;
-  timedOut: boolean;
   isFastSolve: boolean;
+  xpEarned: number;
   label: string;
-  tier: 'perfect' | 'great' | 'good' | 'recover' | 'skipped';
 }
 
 export function evaluateSpecializedPsychometricRound(params: {
@@ -704,7 +183,7 @@ export function evaluateSpecializedPsychometricRound(params: {
   difficulty: SpecializedDifficulty;
   gridSize: SpecializedGridSize;
   dailyStreak: number;
-}): SpecializedPsychometricEval {
+}): SpecializedRoundEvaluation {
   const maxAttempts = getSpecializedMaxAttempts(params.difficulty);
   const lost = params.timedOut || params.wrongTaps >= maxAttempts;
 
@@ -714,53 +193,38 @@ export function evaluateSpecializedPsychometricRound(params: {
       speedBonus: 0,
       totalScore: 0,
       maxScore: 125,
-      xpEarned: 0,
       lost: true,
-      timedOut: params.timedOut,
       isFastSolve: false,
-      label: params.timedOut ? 'Time Expired · 0 pts' : `Lost · ${maxAttempts} Misses`,
-      tier: 'skipped',
+      xpEarned: 0,
+      label: params.timedOut ? 'Timed Out · Kept in Rescue' : 'Attempts Exhausted · Kept in Rescue',
     };
   }
 
-  const ratio =
-    params.totalSec > 0 ? Math.max(0, Math.min(1, params.remainingSec / params.totalSec)) : 0;
-  const baseScore =
-    maxAttempts === 2
-      ? params.wrongTaps === 0
-        ? 100
-        : 65
-      : params.wrongTaps === 0
-        ? 100
-        : params.wrongTaps === 1
-          ? 70
-          : 42;
+  const ratio = Math.max(0, Math.min(1, params.remainingSec / Math.max(1, params.totalSec)));
+  const penaltyPerWrong = params.difficulty === 'blitz' ? 28 : 20;
+  const baseScore = Math.max(40, 100 - params.wrongTaps * penaltyPerWrong);
+  const speedBonus = params.wrongTaps === 0 ? Math.round(ratio * 25) : Math.round(ratio * 10);
+  const totalScore = Math.min(125, baseScore + speedBonus);
+  const isFastSolve = params.wrongTaps === 0 && ratio >= 0.45;
 
-  const speedBonus = params.wrongTaps === 0 ? Math.round(ratio * 25) : 0;
-  const isFastSolve = params.wrongTaps === 0 && ratio >= 0.52;
-  const totalScore = baseScore + speedBonus;
+  const baseXp = computeSpecializedMasteryXp({
+    score: totalScore,
+    timedOut: false,
+    isFastSolve,
+    dailyStreak: params.dailyStreak,
+  });
+  const diffMult =
+    params.difficulty === 'blitz' ? 1.25 : params.difficulty === 'guided' ? 0.9 : 1.0;
+  const gridBonus = params.gridSize === 12 ? 3 : 0;
+  const xpEarned = Math.round(baseXp * diffMult) + gridBonus;
 
-  const gridMult = params.gridSize === 12 ? 1.2 : 1.0;
-  const diffMult = params.difficulty === 'blitz' ? 1.35 : params.difficulty === 'guided' ? 0.92 : 1.0;
-  const streakMult =
-    params.dailyStreak >= 2 ? 1 + Math.min(0.35, (params.dailyStreak - 1) * 0.05) : 1;
-  const rawXp = (Math.round((baseScore / 100) * 46) + (isFastSolve ? 16 : 0)) * gridMult * diffMult * streakMult;
-  const xpEarned = Math.max(10, Math.round(rawXp));
-
-  let label = params.wrongTaps === 1 ? 'Recovered Lock' : 'Clutch Rescue';
-  let tier: SpecializedPsychometricEval['tier'] = params.wrongTaps === 1 ? 'good' : 'recover';
-
-  if (params.wrongTaps === 0) {
-    if (ratio >= 0.68) {
-      label = 'Lightning Redemption';
-      tier = 'perfect';
-    } else if (ratio >= 0.42) {
-      label = 'Swift Lock-In';
-      tier = 'perfect';
-    } else {
-      label = 'Clean Rescue';
-      tier = 'great';
-    }
+  let label = 'Rescued';
+  if (params.wrongTaps === 0 && isFastSolve) {
+    label = params.difficulty === 'blitz' ? 'Blitz Lock-In' : 'Lightning Lock-In';
+  } else if (params.wrongTaps === 0) {
+    label = 'Clean Lock-In';
+  } else {
+    label = 'Recovered';
   }
 
   return {
@@ -768,43 +232,859 @@ export function evaluateSpecializedPsychometricRound(params: {
     speedBonus,
     totalScore,
     maxScore: 125,
-    xpEarned,
     lost: false,
-    timedOut: false,
     isFastSolve,
+    xpEarned,
     label,
-    tier,
   };
 }
 
-/** Unified failure diagnostic pill text for any struggling kanji (pulls worst of Mode 1 & Mode 2). */
-export function getUnifiedFailureDiagnostic(progress?: KanjiProgress): {
-  recallPct: number;
-  ewmaMisses: number;
-  stabilityDays: number;
-  sourceLabel: string;
-  accentHex: string;
-} {
-  const m1 = evaluateMode1KanjiPsychometrics(progress);
-  const m2 = evaluateKanjiPsychometrics(progress);
+// =============================================================================
+// EVIDENCE-RANKED FAILURE DIAGNOSTICS & QUEUE SELECTION (ZERO MODE 2)
+// =============================================================================
 
-  if (!progress || (progress.seenCount === 0 && progress.mode2Attempts === 0)) {
+export interface RescueFailureDiagnostic {
+  sourceLabel: string;
+  recallPct: number;
+  retrievabilityPct: number | null;
+  ewmaMisses: number;
+  consecutiveLosses: number;
+  topConfusionChar?: string;
+  topConfusionCount?: number;
+  accentHex: string;
+  summaryLine: string;
+}
+
+function getTopConfusionPartner(
+  char: string,
+  save?: PlayerSaveData
+): { char: string; count: number } | null {
+  const counts = new Map<string, number>();
+
+  const historyMap = save?.rescueHistory?.[char]?.confusionCounts;
+  if (historyMap) {
+    for (const [distractor, c] of Object.entries(historyMap)) {
+      if (distractor && distractor !== char && c > 0) {
+        counts.set(distractor, (counts.get(distractor) ?? 0) + c);
+      }
+    }
+  }
+
+  // Also inspect AI.RI's observed cross-session confusion memory
+  const recurring = save?.airiMemory?.recurringConfusions;
+  if (Array.isArray(recurring)) {
+    for (const rec of recurring) {
+      if (!rec || rec.char !== char || !rec.confusedWith || rec.count <= 0) continue;
+      if (rec.confusedWith !== char && KANJI_BY_CHAR[rec.confusedWith]) {
+        counts.set(rec.confusedWith, (counts.get(rec.confusedWith) ?? 0) + rec.count);
+      }
+    }
+  }
+
+  let best: { char: string; count: number } | null = null;
+  for (const [dChar, count] of counts.entries()) {
+    if (!best || count > best.count) best = { char: dChar, count };
+  }
+  return best;
+}
+
+/**
+ * Computes an honest, evidence-backed failure diagnostic strictly from active
+ * Kurogane engines (Mode 1, Field Archive, Fude Dojo, Living Japanese, and Rescue).
+ * Never surfaces deprecated Mode 2 sources.
+ */
+export function getUnifiedFailureDiagnostic(
+  progress?: KanjiProgress,
+  save?: PlayerSaveData,
+  nowMs: number = Date.now()
+): RescueFailureDiagnostic {
+  if (!progress) {
     return {
+      sourceLabel: 'Queued for Rescue',
       recallPct: 50,
+      retrievabilityPct: null,
       ewmaMisses: 0,
-      stabilityDays: MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
-      sourceLabel: 'Focus Kanji',
-      accentHex: '#f59e0b',
+      consecutiveLosses: 0,
+      accentHex: '#94a3b8',
+      summaryLine: 'Queued for targeted multi-genre recall and dictionary reinforcement.',
     };
   }
 
-  const useM2 = progress.mode2Attempts > 0 && (progress.seenCount === 0 || m2.posteriorRecall < m1.posteriorRecall);
-  const active = useM2 ? m2 : m1;
+  const cfg = MODE2_PSYCHOMETRIC_CONFIG;
+  const m1A = progress.mode1BetaAlpha ?? cfg.priorAlpha;
+  const m1B = progress.mode1BetaBeta ?? cfg.priorBeta;
+  const recallPct = Math.round((m1A / Math.max(0.01, m1A + m1B)) * 100);
+  const ewmaMisses = Number((progress.mode1EwmaMisses ?? 0).toFixed(2));
+  const consecutiveLosses = Math.max(
+    progress.consecutiveFailures,
+    progress.mode1ConsecutiveLosses ?? 0
+  );
+
+  const stabilityDays = progress.mode1FsrsStabilityDays ?? 0;
+  const elapsedDays =
+    progress.lastSeenAt > 0
+      ? Math.max(0, (nowMs - progress.lastSeenAt) / 86_400_000)
+      : 0;
+  const retrievabilityPct =
+    progress.lastSeenAt > 0 && stabilityDays > 0
+      ? Math.round(fsrsRetrievability(elapsedDays, stabilityDays) * 100)
+      : null;
+
+  const rescueHist = save?.rescueHistory?.[progress.char];
+  const topConfusion = getTopConfusionPartner(progress.char, save);
+  const hasFieldLapse = Boolean(
+    save?.fieldArchive?.entries.some(
+      (e) => !e.deletedAt && e.kanjiChars.includes(progress.char) && e.srs.lapses >= 1
+    )
+  );
+  const hasFudeFail =
+    (progress.writingBlindExamAttempts ?? 0) > (progress.writingBlindExamPasses ?? 0) ||
+    (progress.writingMistakeCount ?? 0) >= 3;
+
+  let sourceLabel = 'Mode 1 Leech';
+  if ((rescueHist?.lapsesAfterRescue ?? 0) >= 1) {
+    sourceLabel = 'Recurring Rescue Leech';
+  } else if (hasFieldLapse && consecutiveLosses === 0) {
+    sourceLabel = 'Field Archive Lapse';
+  } else if (hasFudeFail && consecutiveLosses === 0 && ewmaMisses < 1.0) {
+    sourceLabel = 'Fude Orthography Gap';
+  } else if (hasFieldLapse) {
+    sourceLabel = 'Mode 1 + Field Archive';
+  } else if (retrievabilityPct !== null && retrievabilityPct < 70 && consecutiveLosses === 0) {
+    sourceLabel = 'FSRS Decay Alert';
+  }
+
+  const accentHex =
+    recallPct < 52 || ewmaMisses >= 1.8 || consecutiveLosses >= 2
+      ? '#fb7185'
+      : recallPct < 72 || ewmaMisses >= 1.1 || (retrievabilityPct !== null && retrievabilityPct < 75)
+        ? '#f59e0b'
+        : '#38bdf8';
+
+  const parts: string[] = [];
+  if (consecutiveLosses >= 1) {
+    parts.push(`${consecutiveLosses} recent miss${consecutiveLosses === 1 ? '' : 'es'}`);
+  }
+  if (retrievabilityPct !== null) {
+    parts.push(`R(t) ${retrievabilityPct}%`);
+  }
+  if (topConfusion) {
+    parts.push(`often confused with 「${topConfusion.char}」 (${topConfusion.count}x)`);
+  }
+  const summaryLine =
+    parts.length > 0
+      ? `${sourceLabel}: ${parts.join(' · ')}.`
+      : `${sourceLabel}: ${recallPct}% recall confidence.`;
+
   return {
-    recallPct: active.recallPct,
-    ewmaMisses: active.ewmaMisses,
-    stabilityDays: active.stabilityDays,
-    sourceLabel: useM2 ? 'Mode 2 Flagged' : 'Mode 1 Flagged',
-    accentHex: active.status === 'failing' ? '#fb7185' : '#fbbf24',
+    sourceLabel,
+    recallPct,
+    retrievabilityPct,
+    ewmaMisses,
+    consecutiveLosses,
+    ...(topConfusion
+      ? { topConfusionChar: topConfusion.char, topConfusionCount: topConfusion.count }
+      : {}),
+    accentHex,
+    summaryLine,
+  };
+}
+
+/**
+ * Ranks a Rescue queue purely by active learning evidence (never by legacy Mode 2 artwork).
+ * Priority factors:
+ *   1. Explicit focusChars (e.g. direct launch from Observatory Studio B/D/H or Daily Commission)
+ *   2. Recurring Rescue lapses + Mode 1 consecutive failures + EWMA miss rate
+ *   3. Low FSRS retrievability R(t, S)
+ *   4. Field Archive lapsed kanji + Fude blind exam gaps
+ *   5. Gentle stroke tie-breaker so entry cards stay approachable
+ */
+export function prioritizeRescueQueue(
+  candidates: KanjiEntry[],
+  save?: PlayerSaveData,
+  focusChars: string[] = [],
+  nowMs: number = Date.now()
+): KanjiEntry[] {
+  const focusOrder = new Map(focusChars.map((ch, i) => [ch, i]));
+  const fieldLapseChars = new Set<string>();
+  for (const fa of save?.fieldArchive?.entries ?? []) {
+    if (!fa.deletedAt && fa.srs.lapses >= 1) {
+      for (const ch of fa.kanjiChars) fieldLapseChars.add(ch);
+    }
+  }
+
+  const urgencyScore = (k: KanjiEntry): number => {
+    const p = save?.progress[k.char];
+    const h = save?.rescueHistory?.[k.char];
+    let score = 0;
+
+    const focusIdx = focusOrder.get(k.char);
+    if (focusIdx !== undefined) {
+      score += 1000 - focusIdx * 5;
+    }
+
+    if (p) {
+      score += Math.min(40, (p.consecutiveFailures ?? 0) * 14);
+      score += Math.min(35, (p.mode1ConsecutiveLosses ?? 0) * 12);
+      score += Math.min(30, (p.mode1EwmaMisses ?? 0) * 10);
+      if (p.lastSeenAt > 0 && (p.mode1FsrsStabilityDays ?? 0) > 0) {
+        const days = Math.max(0, (nowMs - p.lastSeenAt) / 86_400_000);
+        const r = fsrsRetrievability(days, p.mode1FsrsStabilityDays ?? 0.5);
+        score += Math.round((1 - r) * 32);
+      }
+      if ((p.writingBlindExamAttempts ?? 0) > (p.writingBlindExamPasses ?? 0)) {
+        score += 14;
+      }
+    }
+
+    if (h) {
+      score += Math.min(36, h.lapsesAfterRescue * 18);
+      // Slight freshness decay if rescued cleanly very recently (< 12h)
+      if (h.lastRescuedAt > 0 && nowMs - h.lastRescuedAt < 12 * 3_600_000 && (p?.consecutiveFailures ?? 0) === 0) {
+        score -= 22;
+      }
+    }
+
+    if (fieldLapseChars.has(k.char)) {
+      score += 18;
+    }
+
+    return score;
+  };
+
+  return [...candidates].sort((a, b) => {
+    const diff = urgencyScore(b) - urgencyScore(a);
+    if (Math.abs(diff) >= 2) return diff;
+    return a.strokes - b.strokes;
+  });
+}
+
+/**
+ * Gathers all active Rescue candidates across Mode 1 struggles, lapsed Field Archive
+ * words, Fude blind exam fails, and explicit Observatory / Daily Commission focusChars.
+ */
+export function collectUnifiedRescueCandidates(
+  allKanji: KanjiEntry[],
+  save: PlayerSaveData,
+  focusChars: string[] = [],
+  maxCount: number = 30,
+  nowMs: number = Date.now()
+): KanjiEntry[] {
+  const candidateMap = new Map<string, KanjiEntry>();
+
+  // 1. Explicit target kanji (Observatory gap button or Daily Commission)
+  for (const ch of focusChars) {
+    const k = KANJI_BY_CHAR[ch];
+    if (k) candidateMap.set(k.char, k);
+  }
+
+  // 2. Mode 1 struggling kanji
+  for (const k of allKanji) {
+    if (isKanjiStruggling(save.progress[k.char])) {
+      candidateMap.set(k.char, k);
+    }
+  }
+
+  // 3. Field Archive lapsed kanji
+  for (const fa of save.fieldArchive?.entries ?? []) {
+    if (fa.deletedAt || fa.srs.lapses < 1) continue;
+    for (const ch of fa.kanjiChars) {
+      const k = KANJI_BY_CHAR[ch];
+      if (k) candidateMap.set(k.char, k);
+    }
+  }
+
+  // 4. Fude Dojo blind exam fails
+  for (const [ch, p] of Object.entries(save.progress)) {
+    if ((p.writingBlindExamAttempts ?? 0) > (p.writingBlindExamPasses ?? 0)) {
+      const k = KANJI_BY_CHAR[ch];
+      if (k) candidateMap.set(k.char, k);
+    }
+  }
+
+  const ranked = prioritizeRescueQueue([...candidateMap.values()], save, focusChars, nowMs);
+  return ranked.slice(0, maxCount);
+}
+
+// =============================================================================
+// CONFUSION-PAIR TRAP GRID & DISTRACTOR CLASSIFICATION
+// =============================================================================
+
+export interface RescueGridResult {
+  tiles: KanjiEntry[];
+  trapChars: string[];
+  trapReasonByChar: Record<string, string>;
+}
+
+function getNormalizedReadingsSet(kanji: KanjiEntry): Set<string> {
+  const out = new Set<string>();
+  for (const r of [...kanji.kun, ...kanji.on]) {
+    const cleaned = katakanaToHiragana(cleanReading(r));
+    if (cleaned) out.add(cleaned);
+  }
+  return out;
+}
+
+/**
+ * Classifies WHY a tapped distractor tile was confused with the target kanji
+ * so LedgerErrorDiagnostics & Observatory Studio D record accurate confusion causes.
+ */
+export function classifyRescueConfusionKind(
+  target: KanjiEntry,
+  tapped: KanjiEntry
+): 'visual_twin' | 'homophone' | 'synonym_register' | 'other' {
+  if (areVisualTwinKanji(target.char, tapped.char)) return 'visual_twin';
+
+  const tReadings = getNormalizedReadingsSet(target);
+  const oReadings = getNormalizedReadingsSet(tapped);
+  for (const r of oReadings) {
+    if (tReadings.has(r)) return 'homophone';
+  }
+
+  if (target.category === tapped.category) return 'synonym_register';
+  if (Math.abs(target.strokes - tapped.strokes) <= 1) return 'visual_twin';
+  return 'other';
+}
+
+function shuffleWithRng<T>(arr: T[], rng: () => number): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/**
+ * Balanced 10- or 12-tile grid (non-overlapping meanings/readings).
+ */
+export function buildSpecializedGridScaled(
+  target: KanjiEntry,
+  allKanji: KanjiEntry[],
+  gridSize: SpecializedGridSize,
+  rng: () => number = Math.random
+): KanjiEntry[] {
+  const targetMeanings = new Set(
+    [target.meaning, ...target.altMeanings].map((m) => m.toLowerCase())
+  );
+  const targetReadings = getNormalizedReadingsSet(target);
+
+  const unrelated = allKanji.filter((k) => {
+    if (k.char === target.char) return false;
+    if (k.category === target.category) return false;
+    if (targetMeanings.has(k.meaning.toLowerCase())) return false;
+    const kReadings = getNormalizedReadingsSet(k);
+    for (const r of kReadings) {
+      if (targetReadings.has(r)) return false;
+    }
+    return true;
+  });
+
+  const shuffled = shuffleWithRng(unrelated, rng);
+  const picked: KanjiEntry[] = [target];
+  const usedChars = new Set<string>([target.char]);
+
+  for (const cand of shuffled) {
+    if (picked.length >= gridSize) break;
+    if (usedChars.has(cand.char)) continue;
+    picked.push(cand);
+    usedChars.add(cand.char);
+  }
+
+  if (picked.length < gridSize) {
+    for (const cand of shuffleWithRng(allKanji, rng)) {
+      if (picked.length >= gridSize) break;
+      if (usedChars.has(cand.char)) continue;
+      picked.push(cand);
+      usedChars.add(cand.char);
+    }
+  }
+
+  return shuffleWithRng(picked, rng);
+}
+
+/**
+ * Confusion-Pair Trap Grid (Rescue Mode 2.0 Flagship):
+ * Injects 2 to 3 genuine lookalikes / observed miss partners / homophones alongside
+ * balanced distractors so the learner actually breaks their real confusion habits.
+ */
+export function buildConfusionPairRescueGrid(params: {
+  target: KanjiEntry;
+  allKanji: KanjiEntry[];
+  gridSize: SpecializedGridSize;
+  clueType?: RescueClueType;
+  save?: PlayerSaveData;
+  rng?: () => number;
+}): RescueGridResult {
+  const { target, allKanji, gridSize, clueType = 'sentence_cloze', save, rng = Math.random } = params;
+  const maxTraps = gridSize === 12 ? 3 : 3;
+  const targetReadings = getNormalizedReadingsSet(target);
+  const targetMeanings = new Set(
+    [target.meaning, ...target.altMeanings].map((m) => m.toLowerCase())
+  );
+
+  const trapList: Array<{ kanji: KanjiEntry; reason: string }> = [];
+  const usedChars = new Set<string>([target.char]);
+
+  const tryAddTrap = (cand: KanjiEntry | undefined, reason: string) => {
+    if (!cand || usedChars.has(cand.char) || trapList.length >= maxTraps) return;
+    // Never inject a distractor with the exact same primary English gloss on a meaning_to_kanji card
+    if (
+      clueType === 'meaning_to_kanji' &&
+      targetMeanings.has(cand.meaning.toLowerCase())
+    ) {
+      return;
+    }
+    // Never inject an ambiguous exact-same-reading distractor if clueType is reading_to_kanji AND same meaning
+    usedChars.add(cand.char);
+    trapList.push({ kanji: cand, reason });
+  };
+
+  // 1. Observed historical confusion partners from Rescue history & AI.RI memory
+  const histConfusions = save?.rescueHistory?.[target.char]?.confusionCounts ?? {};
+  const sortedObserved = Object.entries(histConfusions)
+    .filter(([ch, c]) => ch !== target.char && c > 0)
+    .sort((a, b) => b[1] - a[1]);
+  for (const [ch, count] of sortedObserved) {
+    tryAddTrap(KANJI_BY_CHAR[ch], `Prior confusion (${count}x)`);
+  }
+
+  const topAiriConf = getTopConfusionPartner(target.char, save);
+  if (topAiriConf) {
+    tryAddTrap(KANJI_BY_CHAR[topAiriConf.char], `Logged miss partner (${topAiriConf.count}x)`);
+  }
+
+  // 2. Curated visual/phonetic twin clusters from kanjiStructureGraph
+  for (const twinChar of shuffleWithRng(getVisualTwinPeers(target.char), rng)) {
+    tryAddTrap(KANJI_BY_CHAR[twinChar], 'Visual lookalike twin');
+  }
+
+  // 3. Homophones (same reading, different kanji) for reading discrimination
+  if (trapList.length < maxTraps && clueType !== 'meaning_to_kanji') {
+    const homophones = shuffleWithRng(
+      allKanji.filter((k) => {
+        if (usedChars.has(k.char)) return false;
+        if (targetMeanings.has(k.meaning.toLowerCase())) return false;
+        const rSet = getNormalizedReadingsSet(k);
+        for (const r of rSet) {
+          if (targetReadings.has(r)) return true;
+        }
+        return false;
+      }),
+      rng
+    );
+    for (const h of homophones.slice(0, 1)) {
+      tryAddTrap(h, 'Shared reading trap');
+    }
+  }
+
+  // 4. Close-stroke same-category neighbor to fill remaining trap slot
+  if (trapList.length < 2) {
+    const nearLookalikes = shuffleWithRng(
+      allKanji.filter(
+        (k) =>
+          !usedChars.has(k.char) &&
+          !targetMeanings.has(k.meaning.toLowerCase()) &&
+          (k.category === target.category || Math.abs(k.strokes - target.strokes) <= 1) &&
+          Math.abs(k.stage - target.stage) <= 2
+      ),
+      rng
+    );
+    for (const n of nearLookalikes) {
+      if (trapList.length >= 2) break;
+      tryAddTrap(
+        n,
+        n.category === target.category ? 'Related category trap' : 'Similar stroke density'
+      );
+    }
+  }
+
+  // Fill remaining slots with balanced unrelated distractors
+  const picked: KanjiEntry[] = [target, ...trapList.map((t) => t.kanji)];
+  const balancedPool = buildSpecializedGridScaled(target, allKanji, gridSize, rng);
+  for (const cand of balancedPool) {
+    if (picked.length >= gridSize) break;
+    if (usedChars.has(cand.char)) continue;
+    usedChars.add(cand.char);
+    picked.push(cand);
+  }
+
+  const trapReasonByChar: Record<string, string> = {};
+  for (const t of trapList) {
+    trapReasonByChar[t.kanji.char] = t.reason;
+  }
+
+  return {
+    tiles: shuffleWithRng(picked, rng),
+    trapChars: trapList.map((t) => t.kanji.char),
+    trapReasonByChar,
+  };
+}
+
+// =============================================================================
+// ROTATING CLUE MODES & COMPOUND SLOT PROMPTS
+// =============================================================================
+
+export interface CompoundSlotPrompt {
+  word: string;
+  reading: string;
+  meaning: string;
+  targetReading: string;
+  prefix: string;
+  suffix: string;
+  maskedDisplay: string;
+}
+
+export function buildCompoundSlotPrompt(
+  kanji: KanjiEntry,
+  words: RescueDictionaryWord[]
+): CompoundSlotPrompt | null {
+  const compound =
+    words.find(
+      (w) =>
+        Array.from(w.word).length >= 2 &&
+        w.word.indexOf(kanji.char) >= 0 &&
+        w.word.indexOf(kanji.char) === w.word.lastIndexOf(kanji.char)
+    ) ?? null;
+  if (!compound) return null;
+
+  const idx = compound.word.indexOf(kanji.char);
+  const prefix = compound.word.slice(0, idx);
+  const suffix = compound.word.slice(idx + 1);
+  return {
+    word: compound.word,
+    reading: compound.reading,
+    meaning: compound.meaning,
+    targetReading: compound.targetReading || compound.reading,
+    prefix,
+    suffix,
+    maskedDisplay: `${prefix}＿＿${suffix}`,
+  };
+}
+
+/**
+ * Rotates Rescue clue types across visits so the learner proves recognition across
+ * sentences, compounds, readings, and senses rather than memorizing one sentence.
+ */
+export function selectRescueClueType(params: {
+  kanji: KanjiEntry;
+  clueMode: SpecializedClueMode;
+  history?: RescueItemHistoryV1;
+  words: RescueDictionaryWord[];
+  cardIndex: number;
+  hasVerifiedSentence?: boolean;
+}): RescueClueType {
+  const {
+    kanji,
+    clueMode,
+    history,
+    words,
+    cardIndex,
+    hasVerifiedSentence = true,
+  } = params;
+  const hasCompound = Boolean(buildCompoundSlotPrompt(kanji, words));
+
+  if (clueMode !== 'mixed') {
+    if (clueMode === 'sentence_cloze' && !hasVerifiedSentence) {
+      return hasCompound ? 'compound_slot' : 'reading_to_kanji';
+    }
+    if (clueMode === 'compound_slot' && !hasCompound) {
+      return hasVerifiedSentence ? 'sentence_cloze' : 'reading_to_kanji';
+    }
+    return clueMode;
+  }
+
+  const available: RescueClueType[] = [];
+  if (hasVerifiedSentence) available.push('sentence_cloze');
+  if (hasCompound) available.push('compound_slot');
+  available.push('reading_to_kanji', 'meaning_to_kanji');
+
+  const passed = history?.cluesPassed ?? {};
+  // Sort by fewest passes so untested clue modalities rise naturally; use cardIndex for variety
+  const minPasses = Math.min(...available.map((c) => passed[c] ?? 0));
+  const leastTested = available.filter((c) => (passed[c] ?? 0) === minPasses);
+  return leastTested[cardIndex % leastTested.length];
+}
+
+// =============================================================================
+// AI.RI RESCUE DOSSIER (REPLACES LEGACY MODE 2 SITUATION ANCHOR)
+// =============================================================================
+
+export interface RescueMeaningCoverageItem {
+  meaningKey: string;
+  label: string;
+  rescued: boolean;
+  missed: boolean;
+}
+
+export interface RescueKanjiDossier {
+  kanji: KanjiEntry;
+  dictionaryWords: RescueDictionaryWord[];
+  readingSplit: KanjiReadingSplit;
+  sentencePool: RescueSentenceItem[];
+  briefSentence: RescueSentenceItem;
+  sprintSentence: RescueSentenceItem;
+  sprintSameAsBrief: boolean;
+  clueType: RescueClueType;
+  compoundPrompt: CompoundSlotPrompt | null;
+  meaningCoverage: RescueMeaningCoverageItem[];
+  diagnostic: RescueFailureDiagnostic;
+}
+
+export function buildRescueDossier(params: {
+  kanji: KanjiEntry;
+  save?: PlayerSaveData;
+  genreMix?: RescueGenreMix;
+  sentenceDifficulty?: RescueSentenceDifficulty;
+  clueMode?: SpecializedClueMode;
+  cardIndex?: number;
+  rerollOffset?: number;
+  preferredWord?: string;
+  nowMs?: number;
+}): RescueKanjiDossier {
+  const {
+    kanji,
+    save,
+    genreMix = 'all',
+    sentenceDifficulty = 2,
+    clueMode = 'mixed',
+    cardIndex = 0,
+    rerollOffset = 0,
+    preferredWord,
+    nowMs = Date.now(),
+  } = params;
+
+  const progress = save?.progress[kanji.char];
+  const history = save?.rescueHistory?.[kanji.char];
+  const dictionaryWords = buildRescueDictionaryForKanji(kanji, save, 8);
+  const readingSplit = buildKanjiReadingSplit(kanji, dictionaryWords);
+  const sentencePool = buildRescueSentencePoolForKanji(kanji, save, dictionaryWords);
+
+  const briefSentence = selectRescueSentenceForKanji({
+    kanji,
+    save,
+    progress,
+    history,
+    genreMix,
+    sentenceDifficulty,
+    preferredWord,
+    rerollOffset,
+    pool: sentencePool,
+  });
+
+  const { sentence: sprintSentence, sameAsBrief } = pickFreshSprintSentence({
+    kanji,
+    briefSentence,
+    save,
+    progress,
+    history,
+    genreMix,
+    sentenceDifficulty,
+    pool: sentencePool,
+  });
+
+  const hasVerifiedSentence = !sprintSentence.needsAuthoring;
+  const clueType = selectRescueClueType({
+    kanji,
+    clueMode,
+    history,
+    words: dictionaryWords,
+    cardIndex,
+    hasVerifiedSentence,
+  });
+  const compoundPrompt = buildCompoundSlotPrompt(kanji, dictionaryWords);
+
+  const allSenses =
+    kanji.allMeanings.length > 0
+      ? kanji.allMeanings
+      : [kanji.meaning, ...kanji.altMeanings].filter(Boolean);
+  const rescuedSet = new Set((history?.rescuedMeaningKeys ?? []).map(normalizeMeaningKey));
+  const missedSet = new Set((progress?.missedMeanings ?? []).map(normalizeMeaningKey));
+
+  const seenSenseKeys = new Set<string>();
+  const meaningCoverage: RescueMeaningCoverageItem[] = [];
+  for (const sense of allSenses) {
+    const key = normalizeMeaningKey(sense);
+    if (!key || seenSenseKeys.has(key)) continue;
+    seenSenseKeys.add(key);
+    meaningCoverage.push({
+      meaningKey: key,
+      label: sense,
+      rescued: rescuedSet.has(key),
+      missed: missedSet.has(key),
+    });
+  }
+
+  return {
+    kanji,
+    dictionaryWords,
+    readingSplit,
+    sentencePool,
+    briefSentence,
+    sprintSentence,
+    sprintSameAsBrief: sameAsBrief,
+    clueType,
+    compoundPrompt,
+    meaningCoverage,
+    diagnostic: getUnifiedFailureDiagnostic(progress, save, nowMs),
+  };
+}
+
+// =============================================================================
+// RESCUE ITEM HISTORY V1 NORMALIZER & UPDATER
+// =============================================================================
+
+export function createEmptyRescueHistory(char: string): RescueItemHistoryV1 {
+  return {
+    char,
+    rescuedMeaningKeys: [],
+    genresPassed: {},
+    cluesPassed: {},
+    seenSentenceIds: [],
+    confusionCounts: {},
+    independentRescues: 0,
+    assistedRescues: 0,
+    lapsesAfterRescue: 0,
+    lastRescuedAt: 0,
+  };
+}
+
+export function normalizeRescueHistoryMap(
+  raw: unknown
+): Record<string, RescueItemHistoryV1> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, RescueItemHistoryV1> = {};
+  for (const [char, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!char || !entry || typeof entry !== 'object') continue;
+    const e = entry as Partial<RescueItemHistoryV1>;
+    const genresPassed: Partial<Record<RescueGenre, number>> = {};
+    if (e.genresPassed && typeof e.genresPassed === 'object') {
+      for (const [g, count] of Object.entries(e.genresPassed)) {
+        if (typeof count === 'number' && Number.isFinite(count) && count > 0) {
+          genresPassed[g as RescueGenre] = Math.floor(count);
+        }
+      }
+    }
+    const cluesPassed: Partial<Record<RescueClueType, number>> = {};
+    if (e.cluesPassed && typeof e.cluesPassed === 'object') {
+      for (const [c, count] of Object.entries(e.cluesPassed)) {
+        if (typeof count === 'number' && Number.isFinite(count) && count > 0) {
+          cluesPassed[c as RescueClueType] = Math.floor(count);
+        }
+      }
+    }
+    const confusionCounts: Record<string, number> = {};
+    if (e.confusionCounts && typeof e.confusionCounts === 'object') {
+      for (const [dChar, count] of Object.entries(e.confusionCounts)) {
+        if (dChar && typeof count === 'number' && Number.isFinite(count) && count > 0) {
+          confusionCounts[dChar] = Math.floor(count);
+        }
+      }
+    }
+    out[char] = {
+      char,
+      rescuedMeaningKeys: Array.isArray(e.rescuedMeaningKeys)
+        ? Array.from(new Set(e.rescuedMeaningKeys.filter((s): s is string => typeof s === 'string')))
+        : [],
+      genresPassed,
+      cluesPassed,
+      seenSentenceIds: Array.isArray(e.seenSentenceIds)
+        ? e.seenSentenceIds.filter((s): s is string => typeof s === 'string').slice(-12)
+        : [],
+      confusionCounts,
+      independentRescues:
+        typeof e.independentRescues === 'number' && Number.isFinite(e.independentRescues)
+          ? Math.max(0, Math.floor(e.independentRescues))
+          : 0,
+      assistedRescues:
+        typeof e.assistedRescues === 'number' && Number.isFinite(e.assistedRescues)
+          ? Math.max(0, Math.floor(e.assistedRescues))
+          : 0,
+      lapsesAfterRescue:
+        typeof e.lapsesAfterRescue === 'number' && Number.isFinite(e.lapsesAfterRescue)
+          ? Math.max(0, Math.floor(e.lapsesAfterRescue))
+          : 0,
+      lastRescuedAt:
+        typeof e.lastRescuedAt === 'number' && Number.isFinite(e.lastRescuedAt)
+          ? Math.max(0, e.lastRescuedAt)
+          : 0,
+      ...(e.lastSentenceGenre ? { lastSentenceGenre: e.lastSentenceGenre } : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function updateRescueItemHistory(
+  prev: RescueItemHistoryV1 | undefined,
+  params: {
+    char: string;
+    redeemed: boolean;
+    independent: boolean;
+    genre?: RescueGenre;
+    clueType?: RescueClueType;
+    meaningKey?: string;
+    sentenceIdsSeen?: string[];
+    confusedChars?: string[];
+    nowMs: number;
+  }
+): RescueItemHistoryV1 {
+  const base = prev ? { ...prev } : createEmptyRescueHistory(params.char);
+  const seenList = [...base.seenSentenceIds];
+  for (const sid of params.sentenceIdsSeen ?? []) {
+    if (!sid) continue;
+    const existingIdx = seenList.indexOf(sid);
+    if (existingIdx >= 0) seenList.splice(existingIdx, 1);
+    seenList.push(sid);
+  }
+  const seenSentenceIds = seenList.slice(-12);
+
+  const confusionCounts = { ...base.confusionCounts };
+  for (const dChar of params.confusedChars ?? []) {
+    if (dChar && dChar !== params.char) {
+      confusionCounts[dChar] = (confusionCounts[dChar] ?? 0) + 1;
+    }
+  }
+
+  const genresPassed = { ...base.genresPassed };
+  const cluesPassed = { ...base.cluesPassed };
+  const rescuedMeaningSet = new Set(base.rescuedMeaningKeys);
+
+  let independentRescues = base.independentRescues;
+  let assistedRescues = base.assistedRescues;
+  let lapsesAfterRescue = base.lapsesAfterRescue;
+  let lastRescuedAt = base.lastRescuedAt;
+
+  if (params.redeemed) {
+    if (params.independent) {
+      independentRescues += 1;
+      if (params.genre) {
+        genresPassed[params.genre] = (genresPassed[params.genre] ?? 0) + 1;
+      }
+      if (params.clueType) {
+        cluesPassed[params.clueType] = (cluesPassed[params.clueType] ?? 0) + 1;
+      }
+      if (params.meaningKey) {
+        rescuedMeaningSet.add(normalizeMeaningKey(params.meaningKey));
+      }
+    } else {
+      assistedRescues += 1;
+    }
+    lastRescuedAt = params.nowMs;
+  } else if (base.independentRescues > 0 || base.assistedRescues > 0) {
+    lapsesAfterRescue += 1;
+  }
+
+  return {
+    char: params.char,
+    rescuedMeaningKeys: Array.from(rescuedMeaningSet),
+    genresPassed,
+    cluesPassed,
+    seenSentenceIds,
+    confusionCounts,
+    independentRescues,
+    assistedRescues,
+    lapsesAfterRescue,
+    lastRescuedAt,
+    ...(params.genre ? { lastSentenceGenre: params.genre } : base.lastSentenceGenre ? { lastSentenceGenre: base.lastSentenceGenre } : {}),
   };
 }

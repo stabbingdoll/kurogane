@@ -891,6 +891,69 @@ export function mergeProfileArchives(
           },
         }
       : {}),
+    ...(localSave.rescueHistory || remoteSave.rescueHistory
+      ? {
+          rescueHistory: (() => {
+            const out: NonNullable<PlayerSaveData['rescueHistory']> = {};
+            const allChars = new Set([
+              ...Object.keys(localSave.rescueHistory ?? {}),
+              ...Object.keys(remoteSave.rescueHistory ?? {}),
+            ]);
+            for (const ch of allChars) {
+              const a = localSave.rescueHistory?.[ch];
+              const b = remoteSave.rescueHistory?.[ch];
+              if (!a) {
+                if (b) out[ch] = { ...b };
+                continue;
+              }
+              if (!b) {
+                out[ch] = { ...a };
+                continue;
+              }
+              const mergeNumMap = <K extends string>(
+                m1?: Partial<Record<K, number>>,
+                m2?: Partial<Record<K, number>>
+              ): Partial<Record<K, number>> => {
+                const res: Partial<Record<K, number>> = {};
+                const keys = new Set<K>([
+                  ...((Object.keys(m1 ?? {}) as K[])),
+                  ...((Object.keys(m2 ?? {}) as K[])),
+                ]);
+                for (const k of keys) {
+                  const v = Math.max(m1?.[k] ?? 0, m2?.[k] ?? 0);
+                  if (v > 0) res[k] = v;
+                }
+                return res;
+              };
+              const latest = a.lastRescuedAt >= b.lastRescuedAt ? a : b;
+              const older = latest === a ? b : a;
+              out[ch] = {
+                char: ch,
+                rescuedMeaningKeys: Array.from(
+                  new Set([...a.rescuedMeaningKeys, ...b.rescuedMeaningKeys])
+                ).sort(),
+                genresPassed: mergeNumMap(a.genresPassed, b.genresPassed),
+                cluesPassed: mergeNumMap(a.cluesPassed, b.cluesPassed),
+                seenSentenceIds: Array.from(
+                  new Set([...older.seenSentenceIds, ...latest.seenSentenceIds])
+                ).slice(-12),
+                confusionCounts: mergeNumMap(a.confusionCounts, b.confusionCounts) as Record<
+                  string,
+                  number
+                >,
+                independentRescues: Math.max(a.independentRescues, b.independentRescues),
+                assistedRescues: Math.max(a.assistedRescues, b.assistedRescues),
+                lapsesAfterRescue: Math.max(a.lapsesAfterRescue, b.lapsesAfterRescue),
+                lastRescuedAt: Math.max(a.lastRescuedAt, b.lastRescuedAt),
+                ...(latest.lastSentenceGenre
+                  ? { lastSentenceGenre: latest.lastSentenceGenre }
+                  : {}),
+              };
+            }
+            return out;
+          })(),
+        }
+      : {}),
     ...(mergedRituals ? { rituals: mergedRituals } : {}),
     ...(mergedWaymarks ? { waymarks: mergedWaymarks } : {}),
     ...(mergedObservatory ? { observatory: mergedObservatory } : {}),

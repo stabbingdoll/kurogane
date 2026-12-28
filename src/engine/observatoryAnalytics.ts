@@ -787,7 +787,7 @@ export function buildObservatoryFullSnapshot(
     }
   }
 
-  // Visual twin confusion pairs (from airiMemory.recurringConfusions + errorDiagnostics)
+  // Visual twin & Rescue confusion pairs (from airiMemory.recurringConfusions, rescueHistory & errorDiagnostics)
   const twinMap = new Map<string, { from: string; to: string; count: number; resolved: boolean }>();
   for (const c of save.airiMemory?.recurringConfusions ?? []) {
     const key = `${c.char}->${c.confusedWith}`;
@@ -795,13 +795,35 @@ export function buildObservatoryFullSnapshot(
     const resolved = Boolean(p && p.streak >= 3 && (resolveActiveKanjiStability(p).primaryStabilityDays ?? 0) >= 7);
     twinMap.set(key, { from: c.char, to: c.confusedWith, count: c.count, resolved });
   }
+  for (const [fromChar, hist] of Object.entries(save.rescueHistory ?? {})) {
+    for (const [toChar, count] of Object.entries(hist.confusionCounts ?? {})) {
+      if (!toChar || toChar === fromChar || count <= 0) continue;
+      const key = `${fromChar}->${toChar}`;
+      const prev = twinMap.get(key);
+      const p = save.progress[fromChar];
+      const resolved = Boolean(
+        (p && p.streak >= 3 && (resolveActiveKanjiStability(p).primaryStabilityDays ?? 0) >= 7) ||
+          (hist.independentRescues >= 2 && (p?.consecutiveFailures ?? 0) === 0)
+      );
+      twinMap.set(key, {
+        from: fromChar,
+        to: toChar,
+        count: Math.max(prev?.count ?? 0, count),
+        resolved,
+      });
+    }
+  }
   for (const ev of activeEvents) {
-    if (ev.errorDiagnostics?.confusionKind === 'visual_twin' && ev.errorDiagnostics.chosenDistractorUri) {
+    if (
+      (ev.errorDiagnostics?.confusionKind === 'visual_twin' ||
+        (ev.arena === 'specialized_rescue' && ev.errorDiagnostics?.confusionKind === 'homophone')) &&
+      ev.errorDiagnostics.chosenDistractorUri
+    ) {
       const from = ev.primaryUri.replace('kanji:', '');
       const to = ev.errorDiagnostics.chosenDistractorUri.replace('kanji:', '');
       const key = `${from}->${to}`;
       const prev = twinMap.get(key);
-      twinMap.set(key, { from, to, count: (prev?.count ?? 0) + 1, resolved: false });
+      twinMap.set(key, { from, to, count: Math.max(prev?.count ?? 0, (prev?.count ?? 0) + 1), resolved: false });
     }
   }
 
@@ -1018,6 +1040,7 @@ export function buildObservatoryFullSnapshot(
   const activeTimeByDiscipline = [
     { arena: 'mode1_forge', label: 'Mode 1 · Kanji Forge', minutes: Number((((arenaTotals['mode1_forge'] ?? 0) + (arenaTotals['mode1_golden_recall'] ?? 0)) / 60).toFixed(1)), accentHex: '#38bdf8' },
     { arena: 'living_route', label: 'Living Japanese', minutes: Number((((arenaTotals['living_route'] ?? 0) + (arenaTotals['living_grammar'] ?? 0) + (arenaTotals['living_vocab'] ?? 0) + (arenaTotals['living_immersion'] ?? 0)) / 60).toFixed(1)), accentHex: '#34d399' },
+    { arena: 'specialized_rescue', label: 'Rescue Mode 2.0', minutes: Number(((arenaTotals['specialized_rescue'] ?? 0) / 60).toFixed(1)), accentHex: '#f59e0b' },
     { arena: 'mode4_fude', label: 'Mode 4 · Fude Calligraphy', minutes: Number(((arenaTotals['mode4_fude'] ?? 0) / 60).toFixed(1)), accentHex: '#f43f5e' },
     { arena: 'field_archive', label: 'Field Archive', minutes: Number(((arenaTotals['field_archive'] ?? 0) / 60).toFixed(1)), accentHex: '#c084fc' },
     { arena: 'mode3_kiwami', label: 'Mode 3 · Kiwami Trial', minutes: Number(((arenaTotals['mode3_kiwami'] ?? 0) / 60).toFixed(1)), accentHex: '#f5d076' },
@@ -1148,17 +1171,18 @@ export function buildObservatoryFullSnapshot(
     });
   }
   for (const l of leeches.slice(0, 2)) {
+    const ch = l.uri.startsWith('kanji:') ? l.uri.slice(6) : '';
     rankedGaps.push({
       id: `gap_leech_${l.uri}`,
       severity: l.struggleIndex,
       category: 'due_memory',
       title: `High-Friction Memory: ${l.label}`,
-      jpChip: l.uri.replace('kanji:', ''),
+      jpChip: ch || l.uri.replace('kanji:', ''),
       evidenceCitation: `${l.lapses} misses · Struggle index ${l.struggleIndex}/100.`,
       sampleSize: l.lapses,
       skillUri: l.uri,
-      launchTarget: l.target,
-      launchLabel: 'Focus Kanji in Forge',
+      launchTarget: ch ? { kind: 'specialized', focusChars: [ch] } : l.target,
+      launchLabel: ch ? 'Repair in Rescue Mode' : 'Focus Kanji in Forge',
     });
   }
   for (const tw of Array.from(twinMap.values()).filter((t) => !t.resolved).slice(0, 2)) {

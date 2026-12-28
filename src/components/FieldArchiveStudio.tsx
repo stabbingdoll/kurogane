@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -209,6 +209,16 @@ export function FieldArchiveStudio({
   const [runXpStart, setRunXpStart] = useState(save.totalXp);
   const [runRequeuedTotal, setRunRequeuedTotal] = useState(0);
   const [runKanjiSynced, setRunKanjiSynced] = useState<string[]>([]);
+  const lastAutoSpokenStudyKeyRef = useRef<string>('');
+
+  const buildExampleFallback = (entry: FieldArchiveEntry): string | undefined => {
+    const reading = entry.reading?.trim();
+    if (!reading || !entry.exampleSentenceJp) return undefined;
+    if (entry.surface && entry.surface !== reading && entry.exampleSentenceJp.includes(entry.surface)) {
+      return entry.exampleSentenceJp.split(entry.surface).join(reading);
+    }
+    return reading;
+  };
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -295,6 +305,37 @@ export function FieldArchiveStudio({
     return entries.find((e) => e.id === id) ?? null;
   }, [tab, studyQueueIds, studyCursor, entries]);
 
+  // Single authoritative auto-speak hook for Guided Study: guarantees AI.RI speaks the
+  // opening word even when launching straight from Daily Commissions (initialTab === 'study')
+  // AND passes verified kana fallbackText so VoiSona Ui never falls back to older TTS!
+  useEffect(() => {
+    if (tab !== 'study' || !activeStudyEntry) {
+      lastAutoSpokenStudyKeyRef.current = '';
+      return;
+    }
+    const cardKey = `${activeStudyEntry.id}:${studyCursor}:${reviewedCountThisRun}`;
+    if (lastAutoSpokenStudyKeyRef.current === cardKey) return;
+    lastAutoSpokenStudyKeyRef.current = cardKey;
+
+    const surface = activeStudyEntry.surface.trim();
+    const reading = activeStudyEntry.reading.trim();
+    if (reading && surface && surface !== reading) {
+      speakAiriVoice(`${surface}。読み方は、${reading}。`, {
+        emotion: 'normal',
+        voisonaPresetId: 'dictionary_crisp',
+        speechKind: 'sentence',
+        fallbackText: `${reading}。読み方は、${reading}。`,
+      });
+    } else if (reading || surface) {
+      speakAiriVoice(reading || surface, {
+        emotion: 'normal',
+        voisonaPresetId: 'dictionary_crisp',
+        speechKind: 'isolated_vocab',
+        fallbackText: reading || undefined,
+      });
+    }
+  }, [tab, activeStudyEntry, studyCursor, reviewedCountThisRun]);
+
   const activeStudyInspection = useMemo(
     () =>
       activeStudyEntry
@@ -342,16 +383,8 @@ export function FieldArchiveStudio({
     setRunKanjiSynced([]);
     resetCardState();
     setReviewedCountThisRun(0);
+    lastAutoSpokenStudyKeyRef.current = '';
     setTab('study');
-
-    const first = entries.find((e) => e.id === ids[0]);
-    if (first) {
-      speakAiriVoice(`${first.surface}。読み方は、${first.reading}。`, {
-        emotion: 'normal',
-        voisonaPresetId: 'dictionary_crisp',
-        speechKind: 'sentence',
-      });
-    }
   }
 
   function handleCommitCandidates(andStudyNow = false) {
@@ -390,15 +423,11 @@ export function FieldArchiveStudio({
       setRunKanjiSynced([]);
       resetCardState();
       setReviewedCountThisRun(0);
+      lastAutoSpokenStudyKeyRef.current = '';
       setTab('study');
-      speakAiriVoice(`${chosen[0].surface}。読み方は、${chosen[0].reading}。`, {
-        emotion: 'normal',
-        voisonaPresetId: 'dictionary_crisp',
-        speechKind: 'sentence',
-      });
     } else {
       setTab('collection');
-      speakAiriVoice('採集帳に記録したよ。いつでも復習できる。', {
+      speakAiriVoice('採集帳に記録したよ。', {
         emotion: 'happy',
         voisonaPresetId: 'calm_correct',
       });
@@ -492,6 +521,7 @@ export function FieldArchiveStudio({
         emotion: 'normal',
         voisonaPresetId: 'dictionary_crisp',
         speechKind: 'sentence',
+        fallbackText: buildExampleFallback(activeStudyEntry),
         force: true,
       });
       return;
@@ -506,6 +536,7 @@ export function FieldArchiveStudio({
         emotion: 'happy',
         voisonaPresetId: 'dictionary_crisp',
         speechKind: 'sentence',
+        fallbackText: buildExampleFallback(activeStudyEntry),
         force: true,
       });
     } else {
@@ -514,6 +545,7 @@ export function FieldArchiveStudio({
       speakAiriVoice(`惜しいね。ここは、${activeStudyEntry.reading}。`, {
         emotion: 'normal',
         voisonaPresetId: 'calm_miss',
+        fallbackText: activeStudyEntry.reading,
         force: true,
       });
     }
@@ -542,18 +574,10 @@ export function FieldArchiveStudio({
       const nextIdx = studyCursor + 1;
       setStudyCursor(nextIdx);
       resetCardState();
-      const nextEntry = entries.find((e) => e.id === nextQueue[nextIdx]);
-      if (nextEntry) {
-        speakAiriVoice(`${nextEntry.surface}。読み方は、${nextEntry.reading}。`, {
-          emotion: 'normal',
-          voisonaPresetId: 'dictionary_crisp',
-          speechKind: 'sentence',
-        });
-      }
     } else {
       setStudyQueueIds([]);
       setTab('recap');
-      speakAiriVoice('今回の採集復習は完了。記憶曲線に反映しておいたよ。', {
+      speakAiriVoice('採集復習、完了。見事。', {
         emotion: 'happy',
         voisonaPresetId: 'rare_praise',
       });
@@ -576,6 +600,10 @@ export function FieldArchiveStudio({
             emotion: 'normal',
             voisonaPresetId: 'dictionary_crisp',
             speechKind: studyPhase === 'context' ? 'sentence' : 'isolated_vocab',
+            fallbackText:
+              studyPhase === 'context'
+                ? buildExampleFallback(activeStudyEntry)
+                : activeStudyEntry.reading || undefined,
             force: true,
           }
         );
@@ -1545,17 +1573,19 @@ export function FieldArchiveStudio({
                             data-sfx="custom"
                             className="fa-bridge-glyph"
                             title={`Hear AI.RI pronounce ${kd.char} (${compoundOn || kd.primaryReading})`}
-                            onClick={() =>
+                            onClick={() => {
+                              const kanjiKana = (isCompound && compoundOn) || kd.primaryReading || '';
                               speakAiriVoice(
-                                `${kd.char}。読み方は、${(isCompound && compoundOn) || kd.primaryReading || kd.char}。`,
+                                kanjiKana ? `${kd.char}。読み方は、${kanjiKana}。` : kd.char,
                                 {
                                   emotion: 'normal',
                                   voisonaPresetId: 'dictionary_crisp',
-                                  speechKind: 'sentence',
+                                  speechKind: kanjiKana ? 'sentence' : 'isolated_vocab',
+                                  fallbackText: kanjiKana ? `${kanjiKana}。` : undefined,
                                   force: true,
                                 }
-                              )
-                            }
+                              );
+                            }}
                           >
                             <span lang="ja">{kd.char}</span>
                           </button>
@@ -1610,6 +1640,7 @@ export function FieldArchiveStudio({
                           emotion: 'normal',
                           voisonaPresetId: 'dictionary_crisp',
                           speechKind: 'sentence',
+                          fallbackText: buildExampleFallback(activeStudyEntry),
                           force: true,
                         })
                       }
@@ -1834,6 +1865,7 @@ export function FieldArchiveStudio({
                           emotion: 'normal',
                           voisonaPresetId: 'dictionary_crisp',
                           speechKind: 'sentence',
+                          fallbackText: buildExampleFallback(activeStudyEntry),
                           force: true,
                         })
                       }

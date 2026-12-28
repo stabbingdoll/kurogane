@@ -81,6 +81,8 @@ interface VoiSonaEnvConfig {
 
 const MAX_MEM_CACHE = 420;
 const PROBE_TTL_MS = 20_000;
+const VOISONA_POSITIVE_PROBE_TTL_MS = 30_000;
+const VOISONA_NEGATIVE_PROBE_TTL_MS = 3_000;
 const VOISONA_DEFAULT_VOICE_NAME = 'ui_ja_JP';
 const VOISONA_DEFAULT_VOICE_VERSION = '2.0.0';
 const VOISONA_DEFAULT_DISPLAY_NAME = '雨衣 (Ui)';
@@ -94,7 +96,9 @@ const SPECIAL_SYMBOL_READINGS: Record<string, string> = {
 
 interface KanjiSpokenIndex {
   singleKanjiToKana: Map<string, string>;
+  kanaToSingleKanji: Map<string, string[]>;
   wordToKana: Map<string, string>;
+  kanaToWords: Map<string, string[]>;
 }
 
 let cachedKanjiSpokenIndex: KanjiSpokenIndex | null = null;
@@ -102,60 +106,89 @@ let cachedKanjiSpokenIndex: KanjiSpokenIndex | null = null;
 function getKanjiSpokenIndex(): KanjiSpokenIndex {
   if (cachedKanjiSpokenIndex) return cachedKanjiSpokenIndex;
   const singleKanjiToKana = new Map<string, string>();
+  const kanaToSingleKanji = new Map<string, string[]>();
   const wordToKana = new Map<string, string>();
+  const kanaToWords = new Map<string, string[]>();
+
+  const pushReverse = (map: Map<string, string[]>, kana: string, surface: string) => {
+    const arr = map.get(kana);
+    if (!arr) map.set(kana, [surface]);
+    else if (!arr.includes(surface) && arr.length < 4) arr.push(surface);
+  };
 
   for (const k of ALL_KANJI) {
     const reading = getPrimarySpokenJapaneseReading(k).trim();
     if (reading) {
       singleKanjiToKana.set(k.char, reading);
+      pushReverse(kanaToSingleKanji, reading, k.char);
     }
     for (const ex of k.examples ?? []) {
       const w = ex.word?.trim();
       const r = ex.reading?.trim();
-      if (w && r && !wordToKana.has(w)) {
-        wordToKana.set(w, r);
+      if (w && r) {
+        if (!wordToKana.has(w)) wordToKana.set(w, r);
+        pushReverse(kanaToWords, r, w);
       }
     }
   }
   for (const entry of ALL_LEXICON_ENTRIES) {
     const w = entry.word?.trim();
     const r = entry.reading?.trim();
-    if (w && r && !wordToKana.has(w)) {
-      wordToKana.set(w, r);
+    if (w && r) {
+      if (!wordToKana.has(w)) wordToKana.set(w, r);
+      pushReverse(kanaToWords, r, w);
     }
   }
 
-  cachedKanjiSpokenIndex = { singleKanjiToKana, wordToKana };
+  cachedKanjiSpokenIndex = { singleKanjiToKana, kanaToSingleKanji, wordToKana, kanaToWords };
   return cachedKanjiSpokenIndex;
 }
 
 /**
  * Resolves bare single kanji (including bound/rare Joyo kanji that VoiSona Talk's built-in
  * morphological analyzer rejects with `state: "failed"`), special symbols (`々`/`〆`), and
- * fallback kana readings so 100% of Kurogane's 2,227 kanji & 13,651 words synthesize cleanly
- * via VoiSona Talk `Ui` without ever falling back to older TTS engines.
+ * fallback kana readings so 100% of Kurogane's 2,227 kanji, 13,651 words, and pasted
+ * Field Archive entries synthesize cleanly via VoiSona Talk `Ui` without ever falling back
+ * to older TTS engines.
  */
 export function resolveVoiSonaSpeakableText(
   sanitizedText: string,
   kind: VoiSonaSpeechKind
-): { primaryText: string; fallbackKanaText: string | null } {
+): { primaryText: string; fallbackKanaText: string | null; strippedSymbolText: string | null } {
   const trimmed = sanitizedText.trim();
-  if (!trimmed) return { primaryText: '', fallbackKanaText: null };
+  if (!trimmed) return { primaryText: '', fallbackKanaText: null, strippedSymbolText: null };
 
   const idx = getKanjiSpokenIndex();
 
   if (SPECIAL_SYMBOL_READINGS[trimmed]) {
-    return { primaryText: SPECIAL_SYMBOL_READINGS[trimmed], fallbackKanaText: null };
+    return {
+      primaryText: SPECIAL_SYMBOL_READINGS[trimmed],
+      fallbackKanaText: null,
+      strippedSymbolText: null,
+    };
   }
 
-  // Single bare kanji in isolated_vocab mode: resolve directly to Kurogane's canonical
-  // Japanese kana reading so (1) bound kanji like 曖/緻/毀/慄/彙/稽 never fail VoiSona,
-  // (2) pronunciation matches Kurogane's primary reading, and (3) Wave A cache hits 0ms!
+  // Single bare kanji in isolated_vocab mode: resolve primary text directly to Kurogane's canonical
+  // Japanese kana reading (safe for bound kanji + Wave A), while keeping the bare kanji surface as
+  // an alternate cache-lookup candidate so pre-baked kanji WAVs (e.g. `水.wav`) still hit at 0ms!
   if (kind === 'isolated_vocab' && SINGLE_KANJI_RE.test(trimmed)) {
     const canonical = idx.singleKanjiToKana.get(trimmed);
     if (canonical) {
-      return { primaryText: canonical, fallbackKanaText: null };
+      return { primaryText: canonical, fallbackKanaText: null, strippedSymbolText: trimmed };
     }
+  }
+
+  // Sentence opening with bare single kanji + 。読み方は、... (e.g. `曖。読み方は、あい。`):
+  // prepare a guaranteed-safe fallback using the announced kana reading directly!
+  const readingIntroMatch = trimmed.match(/^([\u4e00-\u9faf\u3400-\u4dbf])。読み方は、([\u3040-\u30ffー]+)。?$/);
+  if (readingIntroMatch) {
+    const [, bareKanji, announcedKana] = readingIntroMatch;
+    const resolvedKanjiKana = idx.singleKanjiToKana.get(bareKanji) || announcedKana;
+    return {
+      primaryText: trimmed,
+      fallbackKanaText: `${resolvedKanjiKana}。読み方は、${announcedKana}。`,
+      strippedSymbolText: `${announcedKana}。`,
+    };
   }
 
   // Multi-char isolated vocab: preserve kanji surface first for natural pitch accent,
@@ -163,14 +196,36 @@ export function resolveVoiSonaSpeakableText(
   if (kind === 'isolated_vocab') {
     const lexReading = idx.wordToKana.get(trimmed);
     if (lexReading && lexReading !== trimmed) {
-      return { primaryText: trimmed, fallbackKanaText: lexReading };
+      return {
+        primaryText: trimmed,
+        fallbackKanaText: lexReading,
+        strippedSymbolText: null,
+      };
     }
   }
 
-  // Generic kana fallback replacing any kanji/special symbol with its Kurogane reading
+  // Longest-match lexicon word replacement first, then per-kanji reading replacement
+  // so compound words like 読み方 / 物価高 / 推し活 stay natural instead of shattering char-by-char!
   let replacedAny = false;
   let kanaResolved = '';
-  for (const ch of trimmed) {
+  let pos = 0;
+  while (pos < trimmed.length) {
+    let matchedWord = false;
+    const maxLen = Math.min(6, trimmed.length - pos);
+    for (let len = maxLen; len >= 2; len--) {
+      const slice = trimmed.slice(pos, pos + len);
+      const wordRead = idx.wordToKana.get(slice);
+      if (wordRead && wordRead !== slice) {
+        kanaResolved += wordRead;
+        pos += len;
+        replacedAny = true;
+        matchedWord = true;
+        break;
+      }
+    }
+    if (matchedWord) continue;
+
+    const ch = trimmed[pos];
     if (SPECIAL_SYMBOL_READINGS[ch]) {
       kanaResolved += SPECIAL_SYMBOL_READINGS[ch];
       replacedAny = true;
@@ -185,11 +240,31 @@ export function resolveVoiSonaSpeakableText(
     } else {
       kanaResolved += ch;
     }
+    pos += 1;
   }
+
+  // Symbol-stripped clean fallback (removes pasted social/news symbols like ・ / ～ / () / # / @ / emojis
+  // that VoiSona Talk ja_JP analyzer can reject with HTTP 400 or state="failed")
+  const stripForVoiSona = (input: string): string =>
+    sanitizeTextForVoiSonaTalk(
+      input
+        .replace(/[～〜]/g, 'ー')
+        .replace(/[・／/（）()［］\[\]｛｝{}＿_#@★☆♪♫※→←↑↓⇒⇔◆◇■□●○▲△▼▽]/g, kind === 'sentence' ? '、' : '')
+        .replace(/[^\u3040-\u30ff\u4e00-\u9faf\u3400-\u4dbf0-9０-９A-Za-z、。？！ー…]/g, ''),
+      kind
+    );
+
+  const fallbackKanaClean = replacedAny && kanaResolved !== trimmed ? stripForVoiSona(kanaResolved) : null;
+  const strippedPrimary = stripForVoiSona(trimmed);
+  const strippedSymbolText =
+    strippedPrimary && strippedPrimary !== trimmed && strippedPrimary !== fallbackKanaClean
+      ? strippedPrimary
+      : null;
 
   return {
     primaryText: trimmed,
-    fallbackKanaText: replacedAny && kanaResolved !== trimmed ? kanaResolved : null,
+    fallbackKanaText: fallbackKanaClean && fallbackKanaClean !== trimmed ? fallbackKanaClean : null,
+    strippedSymbolText,
   };
 }
 
@@ -354,10 +429,13 @@ export class JpTtsServerEngine {
       return this.voisonaProbeCache;
     }
 
+    const ttl = this.voisonaProbeCache?.available
+      ? VOISONA_POSITIVE_PROBE_TTL_MS
+      : VOISONA_NEGATIVE_PROBE_TTL_MS;
     if (
       !forceRefresh &&
       this.voisonaProbeCache &&
-      now - this.voisonaProbeCache.checkedAt < PROBE_TTL_MS
+      now - this.voisonaProbeCache.checkedAt < ttl
     ) {
       return this.voisonaProbeCache;
     }
@@ -367,7 +445,7 @@ export class JpTtsServerEngine {
       const res = await fetch(`${cfg.baseUrl}/api/talk/v1/voices`, {
         method: 'GET',
         headers: { Authorization: auth },
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(3500),
       });
       if (!res.ok) {
         throw new Error(`VoiSona /voices HTTP ${res.status}`);
@@ -655,6 +733,7 @@ export class JpTtsServerEngine {
 
   async synthesizeVoiSonaDirect(params: {
     text: string;
+    fallbackText?: string;
     preset: VoiSonaPresetDefinition;
     speedScale?: number;
     pitchOffset?: number;
@@ -664,31 +743,133 @@ export class JpTtsServerEngine {
   }): Promise<{ clip: CachedAudioClip; cached: boolean; cachePath: string }> {
     const kind = inferVoiSonaSpeechKind(params.text, params.owner, params.speechKind);
     const sanitizedRaw = sanitizeTextForVoiSonaTalk(params.text, kind);
-    if (!sanitizedRaw) {
+    const sanitizedCallerFallback = params.fallbackText
+      ? sanitizeTextForVoiSonaTalk(params.fallbackText, kind)
+      : '';
+    if (!sanitizedRaw && !sanitizedCallerFallback) {
       throw new Error('Sanitized VoiSona text is empty');
     }
 
-    const { primaryText, fallbackKanaText } = resolveVoiSonaSpeakableText(sanitizedRaw, kind);
+    const { primaryText, fallbackKanaText, strippedSymbolText } = resolveVoiSonaSpeakableText(
+      sanitizedRaw || sanitizedCallerFallback,
+      kind
+    );
 
-    try {
-      return await this.synthesizeVoiSonaSanitized({
-        ...params,
-        sanitizedText: primaryText,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const isTextSynthesisFailure =
-        /VoiSona synthesis (failed|canceled)/i.test(msg) ||
-        /VoiSona POST HTTP 400/i.test(msg) ||
-        /VoiSona returned empty WAV/i.test(msg);
-      if (isTextSynthesisFailure && fallbackKanaText && fallbackKanaText !== primaryText) {
+    // Build deduplicated VoiSona-first candidate chain so rare/non-Joyo kanji or pasted symbols
+    // from Field Archive ALWAYS retry inside VoiSona Ui (never dropping to older TTS engines!).
+    const candidates: string[] = [];
+    const pushCandidate = (t: string | null | undefined) => {
+      const clean = (t ?? '').trim();
+      if (clean && !candidates.includes(clean)) candidates.push(clean);
+    };
+    pushCandidate(primaryText);
+    pushCandidate(sanitizedCallerFallback);
+    pushCandidate(fallbackKanaText);
+    pushCandidate(strippedSymbolText);
+
+    // Last-resort pure kana extraction if caller fallback wasn't pure kana
+    const pureKanaOnly = sanitizeTextForVoiSonaTalk(
+      (sanitizedCallerFallback || fallbackKanaText || primaryText).replace(
+        /[^\u3040-\u30ffー、。？！…]/g,
+        ''
+      ),
+      kind
+    );
+    pushCandidate(pureKanaOnly);
+
+    // Pass 1: check permanent lossless WAV cache across ALL candidates BEFORE attempting live synthesis
+    // or throwing offline. This guarantees that if a word's kana reading (e.g. `ちりょう`) or stripped
+    // form is already pre-baked, VoiSona Ui serves it at 0ms even when VoiSona Talk Editor is closed!
+    if (!params.skipCacheWrite) {
+      const cfg = this.getVoiSonaEnvConfig();
+      const probe = await this.probeVoiSona(false);
+      const voiceName = probe.voiceName || cfg.preferredVoiceName || VOISONA_DEFAULT_VOICE_NAME;
+      const voiceVersion =
+        probe.voiceVersion || cfg.preferredVoiceVersion || VOISONA_DEFAULT_VOICE_VERSION;
+      const displayName = probe.displayName || VOISONA_DEFAULT_DISPLAY_NAME;
+      const styleNames = probe.styleNames.length > 0 ? probe.styleNames : [...VOISONA_STYLE_KEYS];
+      const gp = params.preset.global_parameters;
+      const styleWeights = buildStyleWeightsArray(params.preset.styles, styleNames);
+      const voiceLabel = `VoiSona · ${displayName} · ${params.preset.label}`;
+      const speedMult = typeof params.speedScale === 'number' ? params.speedScale : 1.0;
+      const pitchTrim = typeof params.pitchOffset === 'number' ? params.pitchOffset : 0;
+
+      const tryCacheLookup = (text: string, sMult: number, pTrim: number): { clip: CachedAudioClip; cachePath: string } | null => {
+        const effSpeed = Math.max(0.2, Math.min(5.0, Number((gp.speed * sMult).toFixed(2))));
+        const effPitch = Math.max(-600, Math.min(600, Number((gp.pitch + pTrim * 15).toFixed(1))));
+        const cacheKey = buildVoiSonaWavCacheKey({
+          voiceName,
+          voiceVersion,
+          sanitizedText: text,
+          speed: effSpeed,
+          intonation: gp.intonation,
+          pitch: effPitch,
+          alp: gp.alp,
+          huskiness: gp.huskiness,
+          volume: gp.volume,
+          styleWeights,
+        });
+        const hit = this.readCacheFromDir(
+          this.voisonaCacheDir,
+          cacheKey,
+          'wav',
+          'voisona',
+          voiceLabel,
+          params.preset.id
+        );
+        return hit ? { clip: hit, cachePath: path.join(this.voisonaCacheDir, `${cacheKey}.wav`) } : null;
+      };
+
+      const cacheOnlyCandidates: string[] = [...candidates];
+      if (kind === 'isolated_vocab') {
+        const idx = getKanjiSpokenIndex();
+        const revKanji = idx.kanaToSingleKanji.get(sanitizedRaw) ?? [];
+        const revWords = idx.kanaToWords.get(sanitizedRaw) ?? [];
+        for (const c of [...revKanji, ...revWords]) {
+          if (c && !cacheOnlyCandidates.includes(c)) cacheOnlyCandidates.push(c);
+        }
+      }
+
+      for (const cand of cacheOnlyCandidates) {
+        const exactHit = tryCacheLookup(cand, speedMult, pitchTrim);
+        if (exactHit) {
+          return { clip: exactHit.clip, cached: true, cachePath: exactHit.cachePath };
+        }
+      }
+
+      // If VoiSona Talk Editor is currently offline and the user nudged speed/pitch sliders,
+      // check the canonical pre-baked (1.0x, 0 pitch) WAVs so we still serve genuine Ui audio!
+      if (!probe.available && (Math.abs(speedMult - 1.0) > 0.001 || pitchTrim !== 0)) {
+        for (const cand of cacheOnlyCandidates) {
+          const baseHit = tryCacheLookup(cand, 1.0, 0);
+          if (baseHit) {
+            return { clip: baseHit.clip, cached: true, cachePath: baseHit.cachePath };
+          }
+        }
+      }
+    }
+
+    let lastErr: unknown = null;
+    for (let i = 0; i < candidates.length; i += 1) {
+      try {
         return await this.synthesizeVoiSonaSanitized({
           ...params,
-          sanitizedText: fallbackKanaText,
+          sanitizedText: candidates[i],
         });
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const isTextSynthesisFailure =
+          /VoiSona synthesis (failed|canceled)/i.test(msg) ||
+          /VoiSona POST HTTP 400/i.test(msg) ||
+          /VoiSona returned empty WAV/i.test(msg) ||
+          /Sanitized VoiSona text is empty/i.test(msg);
+        if (!isTextSynthesisFailure) {
+          throw err;
+        }
       }
-      throw err;
     }
+    throw lastErr ?? new Error('VoiSona synthesis failed for all candidates');
   }
 
   private async synthesizeVoiSonaSanitized(params: {
@@ -699,7 +880,7 @@ export class JpTtsServerEngine {
     skipCacheWrite?: boolean;
   }): Promise<{ clip: CachedAudioClip; cached: boolean; cachePath: string }> {
     const cfg = this.getVoiSonaEnvConfig();
-    const probe = await this.probeVoiSona(false);
+    let probe = await this.probeVoiSona(false);
     const voiceName = probe.voiceName || cfg.preferredVoiceName || VOISONA_DEFAULT_VOICE_NAME;
     const voiceVersion =
       probe.voiceVersion || cfg.preferredVoiceVersion || VOISONA_DEFAULT_VOICE_VERSION;
@@ -751,6 +932,12 @@ export class JpTtsServerEngine {
       if (hit) {
         return { clip: hit, cached: true, cachePath };
       }
+    }
+
+    // Before declaring VoiSona offline on a cache miss, do a fresh live probe if our negative
+    // cache is >1.2s old (handles opening VoiSona Talk Editor after launching Kurogane or brief startup lag!)
+    if (cfg.configured && !probe.available && Date.now() - probe.checkedAt >= 1200) {
+      probe = await this.probeVoiSona(true);
     }
 
     if (!cfg.configured || !probe.available) {
@@ -808,7 +995,8 @@ export class JpTtsServerEngine {
           });
 
           let postRes: Response | null = null;
-          for (let attempt = 0; attempt < 2; attempt++) {
+          const retryDelaysMs = [200, 420, 750];
+          for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
             postRes = await fetch(`${cfg.baseUrl}/api/talk/v1/speech-syntheses`, {
               method: 'POST',
               headers: {
@@ -816,13 +1004,11 @@ export class JpTtsServerEngine {
                 'Content-Type': 'application/json',
               },
               body: payload,
-              signal: AbortSignal.timeout(8000),
+              signal: AbortSignal.timeout(12_000),
             });
-            if (postRes.status === 409 || postRes.status === 503) {
-              if (attempt === 0) {
-                await new Promise((r) => setTimeout(r, 180));
-                continue;
-              }
+            if ((postRes.status === 409 || postRes.status === 503) && attempt < retryDelaysMs.length) {
+              await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+              continue;
             }
             break;
           }
@@ -1019,6 +1205,7 @@ export class JpTtsServerEngine {
 
   async synthesize(params: {
     text: string;
+    fallbackText?: string;
     engineMode: JpVoiceEngineMode;
     neuralPresetId: JpNeuralPresetId;
     voicevoxSpeakerId: number | null;
@@ -1036,6 +1223,7 @@ export class JpTtsServerEngine {
     resolvedPresetId?: string;
   }> {
     const cleanText = params.text.trim().slice(0, 180);
+    const cleanFallbackText = params.fallbackText?.trim().slice(0, 180) || undefined;
     const speed = Math.max(0.75, Math.min(1.25, Number(params.speedScale.toFixed(2))));
     const pitch = Math.max(-4, Math.min(6, Math.round(params.pitchOffset)));
     const emotion: AiriVoiceEmotion =
@@ -1058,6 +1246,7 @@ export class JpTtsServerEngine {
         try {
           const result = await this.synthesizeVoiSonaDirect({
             text: cleanText,
+            fallbackText: cleanFallbackText,
             preset,
             speedScale: speed,
             pitchOffset: pitch,

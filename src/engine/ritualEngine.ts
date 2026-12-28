@@ -308,9 +308,11 @@ export function evaluateDailyRituals(
   const remedyTargetLaunch: ActiveLaunchTarget =
     topTraps.length > 0
       ? { kind: 'living', tab: 'grammar' }
-      : struggling.length > 0
-        ? { kind: 'fude_dojo', stage: struggling[0].stage, focusChar: struggling[0].char }
-        : { kind: 'fude_dojo', stage: save.lastPlayedStage };
+      : struggling.length >= 3
+        ? { kind: 'specialized', focusChars: struggling.slice(0, 8).map((k) => k.char) }
+        : struggling.length > 0
+          ? { kind: 'fude_dojo', stage: struggling[0].stage, focusChar: struggling[0].char }
+          : { kind: 'fude_dojo', stage: save.lastPlayedStage };
 
   const commissions: DailyCommissionItem[] = [
     {
@@ -338,22 +340,31 @@ export function evaluateDailyRituals(
       jpLabel: '弱点克服',
       description:
         topTraps.length > 0
-          ? `Address active grammar trap (${topTraps[0].tag}) or complete ${targets.remedy} Fude stroke/recovery reps.`
-          : struggling.length > 0
-            ? `Stabilize struggling kanji 「${struggling[0].char}」 in Fude Dojo or recovery practice (${targets.remedy} reps).`
-            : `Complete ${targets.remedy} KanjiVG Fude Dojo stroke drills or Grammar Lab exercises.`,
+          ? `Address active grammar trap (${topTraps[0].tag}) or complete ${targets.remedy} Fude/Rescue recovery reps.`
+          : struggling.length >= 3
+            ? `Repair ${struggling.length} flagged kanji (led by 「${struggling[0].char}」) in AI.RI Rescue Mode 2.0 (${targets.remedy} reps).`
+            : struggling.length > 0
+              ? `Stabilize struggling kanji 「${struggling[0].char}」 in Fude Dojo or recovery practice (${targets.remedy} reps).`
+              : `Complete ${targets.remedy} KanjiVG Fude Dojo stroke drills or Grammar Lab exercises.`,
       rationale:
         topTraps.length > 0
           ? `${topTraps.length} active grammar weakness${topTraps.length > 1 ? 'es' : ''} logged`
-          : struggling.length > 0
-            ? `${struggling.length} kanji currently flagged for recovery`
-            : 'Builds stroke-order & orthographic independence',
+          : struggling.length >= 3
+            ? `${struggling.length} kanji flagged for AI.RI Rescue Mode 2.0`
+            : struggling.length > 0
+              ? `${struggling.length} kanji currently flagged for recovery`
+              : 'Builds stroke-order & orthographic independence',
       current: Math.min(targets.remedy, remedyProgress),
       target: targets.remedy,
       completed: remedyProgress >= targets.remedy,
       accentHex: '#f59e0b',
       launchTarget: remedyTargetLaunch,
-      launchLabel: topTraps.length > 0 ? 'Open Grammar Studio' : 'Enter Fude Dojo',
+      launchLabel:
+        topTraps.length > 0
+          ? 'Open Grammar Studio'
+          : struggling.length >= 3
+            ? 'Launch Rescue Mode 2.0'
+            : 'Enter Fude Dojo',
     },
     {
       id: 'constructive_output',

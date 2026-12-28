@@ -98,7 +98,7 @@ export const IMMERSION_SNIPPETS: ImmersionSnippet[] = [
       {
         jp: '帰りに駅前の店で熱いラーメンを食べて、完全に癒された。深夜の飯テロごめん。',
         reading: 'かえり に えきまえ の みせ で あつい らーめん を たべて、かんぜん に いやされた。しんや の めしてろ ごめん。',
-        en: 'Stopped by the shop in front of the station for hot ramen and felt completely healed. Sorry for the late-night food porn.',
+        en: 'Stopped by a shop by the station for hot ramen and completely unwound. Sorry for the late-night food tease.',
       },
     ],
     highlights: ['華金', '残業', '駅前', '飯テロ', '深夜'],
@@ -396,9 +396,9 @@ export const IMMERSION_SNIPPETS: ImmersionSnippet[] = [
         speaker: 'あなた',
         side: 'right',
         time: '20:47',
-        jp: 'そうだよ。小銭がなければ次回で大丈夫だから、急がなくていいよ。',
-        reading: 'そうだよ。こぜに が なければ じかい で だいじょうぶ だから、いそがなくて いいよ。',
-        en: 'Yep. If you don’t have small change, next time is totally fine, so no rush.',
+        jp: 'そうだよ。細かいのがなければ次回で大丈夫だから、急がなくていいよ。',
+        reading: 'そうだよ。こまかい の が なければ じかい で だいじょうぶ だから、いそがなくて いいよ。',
+        en: 'Yep. If you don’t have exact bills, next time is totally fine, so no rush.',
       },
       {
         speaker: '彩花',
@@ -409,7 +409,7 @@ export const IMMERSION_SNIPPETS: ImmersionSnippet[] = [
         en: 'Thanks, I appreciate your thoughtfulness. I’ll hand it to you properly tomorrow!',
       },
     ],
-    highlights: ['飲み会', 'お会計', '割り勘', '小銭', '気遣い'],
+    highlights: ['飲み会', 'お会計', '割り勘', '細かい', '気遣い'],
     question: {
       prompt: 'When does your friend say she will pay her share?',
       options: [
@@ -623,12 +623,12 @@ export const IMMERSION_SNIPPETS: ImmersionSnippet[] = [
         speaker: 'あなた',
         side: 'right',
         time: '18:25',
-        jp: '少しずつね！節約のために作り置きも始めたよ。今度お土産持って遊びに来て。',
-        reading: 'すこしずつ ね！せつやく の ため に つくりおき も はじめたよ。こんど おみやげ もって あそび に きて。',
-        en: 'Little by little! I even started meal-prepping to save money. Come hang out sometime with a souvenir.',
+        jp: '少しずつね！節約のために作り置きも始めたよ。今度ぜひ遊びに来てね。',
+        reading: 'すこしずつ ね！せつやく の ため に つくりおき も はじめたよ。こんど ぜひ あそび に きてね。',
+        en: 'Little by little! I even started meal-prepping to save money. Definitely come hang out sometime!',
       },
     ],
-    highlights: ['引っ越し', '一人暮らし', '家事', '節約', '作り置き', 'お土産'],
+    highlights: ['引っ越し', '一人暮らし', '家事', '節約', '作り置き', '今度'],
     question: {
       prompt: 'Why did the responder start meal-prepping?',
       options: [
@@ -960,9 +960,9 @@ export const IMMERSION_SNIPPETS: ImmersionSnippet[] = [
     timestamp: 'Official PV',
     lines: [
       {
-        jp: '【情報解禁】大人気原作の続編が、ついに劇場版として映画化決定！',
-        reading: 'じょうほうかいきん：だいにんき げんさく の ぞくへん が、ついに げきじょうばん として えいがか けってい！',
-        en: '[Official Reveal] The sequel to the hit original work is finally getting a theatrical movie adaptation!',
+        jp: '【情報解禁】大人気原作の続編、ついに映画化決定！',
+        reading: 'じょうほうかいきん：だいにんき げんさく の ぞくへん、ついに えいがか けってい！',
+        en: '[Official Reveal] The sequel to the hit original work is finally getting a movie adaptation!',
       },
       {
         jp: '豪華な声優陣と新規主題歌に加え、来場者特典の描き下ろし冊子も数量限定で配布されます。',

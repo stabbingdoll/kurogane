@@ -93,6 +93,7 @@ function renderJpSpans(text: string) {
             emotion: 'normal',
             voisonaPresetId: 'dictionary_crisp',
             speechKind: 'isolated_vocab',
+            fallbackText: speakTarget !== inner ? speakTarget : undefined,
             force: true,
           });
         }}

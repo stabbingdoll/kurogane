@@ -485,6 +485,8 @@ export interface SpeakJapaneseOptions {
   voisonaPresetId?: string;
   voisonaPresetOverride?: Partial<VoiSonaPresetDefinition>;
   speechKind?: VoiSonaSpeechKind;
+  /** Optional verified pure-kana fallback so VoiSona Ui never falls back to older TTS on rare kanji/symbols */
+  fallbackText?: string;
   prefsOverride?: Partial<JpVoicePreferences>;
 }
 
@@ -547,6 +549,7 @@ export function speakJapanese(
     signal: controller.signal,
     body: JSON.stringify({
       text: cleanText,
+      fallbackText: opts.fallbackText?.trim() || undefined,
       engine: prefs.engine,
       neuralPresetId: prefs.neuralPresetId as JpNeuralPresetId,
       voicevoxSpeakerId: prefs.voicevoxSpeakerId,
@@ -599,7 +602,11 @@ export function speakJapanese(
         voiceLabel: voiceHeader ? decodeURIComponent(voiceHeader) : prefs.neuralPresetId,
         presetId: presetHeader ? decodeURIComponent(presetHeader) : voisonaPresetId,
       };
-      if (!bypassClientCache) {
+      // NEVER poison the client cache with a degraded fallback (neural/voicevox) when engine
+      // prefers VoiSona Ui ('auto' or 'voisona'), so the very next playback retries Ui!
+      const isDegradedFallback =
+        (prefs.engine === 'auto' || prefs.engine === 'voisona') && resolvedEngine !== 'voisona';
+      if (!bypassClientCache && !isDegradedFallback) {
         if (clientAudioCache.size >= CLIENT_AUDIO_CACHE_MAX) {
           const oldest = clientAudioCache.keys().next().value;
           if (oldest) clientAudioCache.delete(oldest);
@@ -644,6 +651,7 @@ export function speakAiriVoice(
     emotion?: AiriVoiceEmotion;
     voisonaPresetId?: string;
     speechKind?: VoiSonaSpeechKind;
+    fallbackText?: string;
     force?: boolean;
     rate?: number;
   }
@@ -654,6 +662,7 @@ export function speakAiriVoice(
     emotion: opts?.emotion ?? 'normal',
     voisonaPresetId: opts?.voisonaPresetId,
     speechKind: opts?.speechKind,
+    fallbackText: opts?.fallbackText,
     owner: 'airi',
     rate: opts?.rate,
   });
