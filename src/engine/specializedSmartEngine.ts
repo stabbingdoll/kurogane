@@ -34,6 +34,7 @@ import { fsrsRetrievability } from './fsrs45';
 import { computeSpecializedMasteryXp } from './masteryXp';
 import { MODE2_PSYCHOMETRIC_CONFIG } from './mode2Psychometrics';
 import {
+  analyzeCompoundConstituentReadings,
   buildKanjiReadingSplit,
   buildRescueDictionaryForKanji,
   type KanjiReadingSplit,
@@ -48,7 +49,7 @@ import {
   type RescueSentenceDifficulty,
   type RescueSentenceItem,
 } from './rescueSentenceEngine';
-import { isKanjiStruggling } from './scoring';
+import { getLatestMode1Observation, isKanjiStruggling, SPECIALIZED_UNLOCK_THRESHOLD } from './scoring';
 import { areVisualTwinKanji, getVisualTwinPeers } from './skillUriRegistry';
 
 export type SpecializedDifficulty = 'guided' | 'adaptive' | 'blitz';
@@ -324,44 +325,12 @@ export function getUnifiedFailureDiagnostic(
   const m1B = progress.mode1BetaBeta ?? cfg.priorBeta;
   const recallPct = Math.round((m1A / Math.max(0.01, m1A + m1B)) * 100);
   const ewmaMisses = Number((progress.mode1EwmaMisses ?? 0).toFixed(2));
-  const consecutiveLosses = Math.max(
-    progress.consecutiveFailures,
-    progress.mode1ConsecutiveLosses ?? 0
-  );
-
-  const stabilityDays = progress.mode1FsrsStabilityDays ?? 0;
-  const elapsedDays =
-    progress.lastSeenAt > 0
-      ? Math.max(0, (nowMs - progress.lastSeenAt) / 86_400_000)
-      : 0;
-  const retrievabilityPct =
-    progress.lastSeenAt > 0 && stabilityDays > 0
-      ? Math.round(fsrsRetrievability(elapsedDays, stabilityDays) * 100)
-      : null;
-
-  const rescueHist = save?.rescueHistory?.[progress.char];
+  const reasons = save ? getRescueCandidateReasons(progress.char, save) : [];
+  const consecutiveLosses = reasons.includes('mode1') ? progress.mode1ConsecutiveLosses ?? 0 : 0;
+  const retrievability = getMode1Retrievability(progress, nowMs);
+  const retrievabilityPct = retrievability === null ? null : Math.round(retrievability * 100);
   const topConfusion = getTopConfusionPartner(progress.char, save);
-  const hasFieldLapse = Boolean(
-    save?.fieldArchive?.entries.some(
-      (e) => !e.deletedAt && e.kanjiChars.includes(progress.char) && e.srs.lapses >= 1
-    )
-  );
-  const hasFudeFail =
-    (progress.writingBlindExamAttempts ?? 0) > (progress.writingBlindExamPasses ?? 0) ||
-    (progress.writingMistakeCount ?? 0) >= 3;
-
-  let sourceLabel = 'Mode 1 Leech';
-  if ((rescueHist?.lapsesAfterRescue ?? 0) >= 1) {
-    sourceLabel = 'Recurring Rescue Leech';
-  } else if (hasFieldLapse && consecutiveLosses === 0) {
-    sourceLabel = 'Field Archive Lapse';
-  } else if (hasFudeFail && consecutiveLosses === 0 && ewmaMisses < 1.0) {
-    sourceLabel = 'Fude Orthography Gap';
-  } else if (hasFieldLapse) {
-    sourceLabel = 'Mode 1 + Field Archive';
-  } else if (retrievabilityPct !== null && retrievabilityPct < 70 && consecutiveLosses === 0) {
-    sourceLabel = 'FSRS Decay Alert';
-  }
+  const sourceLabel = reasons.map((reason) => RESCUE_CANDIDATE_REASON_LABELS[reason]).join(' · ') || 'Workshop practice';
 
   const accentHex =
     recallPct < 52 || ewmaMisses >= 1.8 || consecutiveLosses >= 2
@@ -380,10 +349,7 @@ export function getUnifiedFailureDiagnostic(
   if (topConfusion) {
     parts.push(`often confused with 「${topConfusion.char}」 (${topConfusion.count}x)`);
   }
-  const summaryLine =
-    parts.length > 0
-      ? `${sourceLabel}: ${parts.join(' · ')}.`
-      : `${sourceLabel}: ${recallPct}% recall confidence.`;
+  const summaryLine = parts.length > 0 ? `${sourceLabel}: ${parts.join(' · ')}.` : `${sourceLabel}.`;
 
   return {
     sourceLabel,
@@ -399,73 +365,91 @@ export function getUnifiedFailureDiagnostic(
   };
 }
 
-/**
- * Ranks a Rescue queue purely by active learning evidence (never by legacy Mode 2 artwork).
- * Priority factors:
- *   1. Explicit focusChars (e.g. direct launch from Observatory Studio B/D/H or Daily Commission)
- *   2. Recurring Rescue lapses + Mode 1 consecutive failures + EWMA miss rate
- *   3. Low FSRS retrievability R(t, S)
- *   4. Field Archive lapsed kanji + Fude blind exam gaps
- *   5. Gentle stroke tie-breaker so entry cards stay approachable
- */
+export type RescueCandidateReason = 'mode1' | 'field_archive' | 'fude' | 'focus';
+
+export const RESCUE_CANDIDATE_REASON_LABELS: Record<RescueCandidateReason, string> = {
+  mode1: 'Forge recall gap',
+  field_archive: 'Field Archive lapse',
+  fude: 'Fude blind exam gap',
+  focus: 'Focused review',
+};
+
+function getActiveFieldLapseChars(save?: PlayerSaveData): Set<string> {
+  const chars = new Set<string>();
+  for (const entry of save?.fieldArchive?.entries ?? []) {
+    // FSRS keeps lifetime lapses even after a successful relearning review.
+    if (!entry.deletedAt && entry.srs.state === 'learning' && entry.srs.reps === 0 && entry.srs.lapses > 0) {
+      for (const char of entry.kanjiChars) chars.add(char);
+    }
+  }
+  return chars;
+}
+
+function hasActiveBlindWritingGap(p?: KanjiProgress): boolean {
+  const history = p?.viterbiHistory ?? [];
+  for (let i = history.length - 1; i >= 0; i--) {
+    const observation = history[i];
+    if (observation.mode === 'writing' && observation.isHardCrucible && !observation.usedHint) {
+      return observation.lost || !observation.correct;
+    }
+  }
+  // With no retained blind result, only a never-passed blind exam establishes a gap.
+  return (p?.writingBlindExamAttempts ?? 0) > 0 && (p?.writingBlindExamPasses ?? 0) === 0;
+}
+
+function classifyRescueCandidate(
+  progress: KanjiProgress | undefined,
+  fieldLapse: boolean,
+  focused: boolean
+): RescueCandidateReason[] {
+  const reasons: RescueCandidateReason[] = [];
+  if (focused) reasons.push('focus');
+  if (isKanjiStruggling(progress)) reasons.push('mode1');
+  if (fieldLapse) reasons.push('field_archive');
+  if (hasActiveBlindWritingGap(progress)) reasons.push('fude');
+  return reasons;
+}
+
+export function getRescueCandidateReasons(
+  char: string,
+  save: PlayerSaveData,
+  focusChars: readonly string[] = []
+): RescueCandidateReason[] {
+  return classifyRescueCandidate(save.progress[char], getActiveFieldLapseChars(save).has(char), focusChars.includes(char));
+}
+
+function getMode1Retrievability(p: KanjiProgress | undefined, nowMs: number): number | null {
+  const testedAt = getLatestMode1Observation(p)?.timestamp ?? 0;
+  const stability = p?.mode1FsrsStabilityDays ?? 0;
+  return testedAt > 0 && stability > 0
+    ? fsrsRetrievability(Math.max(0, (nowMs - testedAt) / 86_400_000), stability)
+    : null;
+}
+
+/** Rank admitted kanji by explicit focus, active gaps, and verified Mode 1 decay. */
 export function prioritizeRescueQueue(
   candidates: KanjiEntry[],
   save?: PlayerSaveData,
-  focusChars: string[] = [],
+  focusChars: readonly string[] = [],
   nowMs: number = Date.now()
 ): KanjiEntry[] {
   const focusOrder = new Map(focusChars.map((ch, i) => [ch, i]));
-  const fieldLapseChars = new Set<string>();
-  for (const fa of save?.fieldArchive?.entries ?? []) {
-    if (!fa.deletedAt && fa.srs.lapses >= 1) {
-      for (const ch of fa.kanjiChars) fieldLapseChars.add(ch);
-    }
-  }
-
-  const urgencyScore = (k: KanjiEntry): number => {
-    const p = save?.progress[k.char];
-    const h = save?.rescueHistory?.[k.char];
-    let score = 0;
-
-    const focusIdx = focusOrder.get(k.char);
-    if (focusIdx !== undefined) {
-      score += 1000 - focusIdx * 5;
-    }
-
-    if (p) {
-      score += Math.min(40, (p.consecutiveFailures ?? 0) * 14);
-      score += Math.min(35, (p.mode1ConsecutiveLosses ?? 0) * 12);
-      score += Math.min(30, (p.mode1EwmaMisses ?? 0) * 10);
-      if (p.lastSeenAt > 0 && (p.mode1FsrsStabilityDays ?? 0) > 0) {
-        const days = Math.max(0, (nowMs - p.lastSeenAt) / 86_400_000);
-        const r = fsrsRetrievability(days, p.mode1FsrsStabilityDays ?? 0.5);
-        score += Math.round((1 - r) * 32);
-      }
-      if ((p.writingBlindExamAttempts ?? 0) > (p.writingBlindExamPasses ?? 0)) {
-        score += 14;
-      }
-    }
-
-    if (h) {
-      score += Math.min(36, h.lapsesAfterRescue * 18);
-      // Slight freshness decay if rescued cleanly very recently (< 12h)
-      if (h.lastRescuedAt > 0 && nowMs - h.lastRescuedAt < 12 * 3_600_000 && (p?.consecutiveFailures ?? 0) === 0) {
-        score -= 22;
-      }
-    }
-
-    if (fieldLapseChars.has(k.char)) {
-      score += 18;
-    }
-
-    return score;
-  };
-
-  return [...candidates].sort((a, b) => {
-    const diff = urgencyScore(b) - urgencyScore(a);
-    if (Math.abs(diff) >= 2) return diff;
-    return a.strokes - b.strokes;
-  });
+  const fieldLapseChars = getActiveFieldLapseChars(save);
+  return candidates
+    .map((kanji) => {
+      const p = save?.progress[kanji.char];
+      const focusIndex = focusOrder.get(kanji.char);
+      const reasons = classifyRescueCandidate(p, fieldLapseChars.has(kanji.char), focusIndex !== undefined);
+      const mode1 = reasons.includes('mode1')
+        ? Math.min(35, (p?.mode1ConsecutiveLosses ?? 0) * 12) + Math.min(30, (p?.mode1EwmaMisses ?? 0) * 10)
+        : 0;
+      const field = reasons.includes('field_archive') ? 18 : 0;
+      const fude = reasons.includes('fude') ? 14 : 0;
+      const decay = Math.round((1 - (getMode1Retrievability(p, nowMs) ?? 1)) * 32);
+      return { kanji, focus: focusIndex ?? Number.MAX_SAFE_INTEGER, score: mode1 + field + fude + decay };
+    })
+    .sort((a, b) => a.focus - b.focus || b.score - a.score || a.kanji.strokes - b.kanji.strokes)
+    .map(({ kanji }) => kanji);
 }
 
 /**
@@ -475,44 +459,32 @@ export function prioritizeRescueQueue(
 export function collectUnifiedRescueCandidates(
   allKanji: KanjiEntry[],
   save: PlayerSaveData,
-  focusChars: string[] = [],
+  focusChars: readonly string[] = [],
   maxCount: number = 30,
   nowMs: number = Date.now()
 ): KanjiEntry[] {
-  const candidateMap = new Map<string, KanjiEntry>();
-
-  // 1. Explicit target kanji (Observatory gap button or Daily Commission)
-  for (const ch of focusChars) {
-    const k = KANJI_BY_CHAR[ch];
-    if (k) candidateMap.set(k.char, k);
-  }
-
-  // 2. Mode 1 struggling kanji
-  for (const k of allKanji) {
-    if (isKanjiStruggling(save.progress[k.char])) {
-      candidateMap.set(k.char, k);
+  const focusedChars = new Set(focusChars);
+  const fieldLapseChars = getActiveFieldLapseChars(save);
+  const candidates = new Map<string, KanjiEntry>();
+  for (const kanji of allKanji) {
+    if (classifyRescueCandidate(save.progress[kanji.char], fieldLapseChars.has(kanji.char), focusedChars.has(kanji.char)).length) {
+      candidates.set(kanji.char, kanji);
     }
   }
-
-  // 3. Field Archive lapsed kanji
-  for (const fa of save.fieldArchive?.entries ?? []) {
-    if (fa.deletedAt || fa.srs.lapses < 1) continue;
-    for (const ch of fa.kanjiChars) {
-      const k = KANJI_BY_CHAR[ch];
-      if (k) candidateMap.set(k.char, k);
-    }
+  for (const char of focusedChars) {
+    if (!candidates.has(char) && Object.hasOwn(KANJI_BY_CHAR, char)) candidates.set(char, KANJI_BY_CHAR[char]);
   }
+  return prioritizeRescueQueue([...candidates.values()], save, [...focusedChars], nowMs).slice(0, maxCount);
+}
 
-  // 4. Fude Dojo blind exam fails
-  for (const [ch, p] of Object.entries(save.progress)) {
-    if ((p.writingBlindExamAttempts ?? 0) > (p.writingBlindExamPasses ?? 0)) {
-      const k = KANJI_BY_CHAR[ch];
-      if (k) candidateMap.set(k.char, k);
-    }
-  }
-
-  const ranked = prioritizeRescueQueue([...candidateMap.values()], save, focusChars, nowMs);
-  return ranked.slice(0, maxCount);
+export function getRescueWorkshopAvailability(allKanji: KanjiEntry[], save: PlayerSaveData) {
+  const active = collectUnifiedRescueCandidates(allKanji, save, [], Infinity);
+  const savedCount = (save.rescueSentences?.items ?? []).filter((item) => !item.deletedAt).length;
+  return {
+    active,
+    savedCount,
+    unlocked: active.length >= SPECIALIZED_UNLOCK_THRESHOLD || savedCount > 0,
+  };
 }
 
 // =============================================================================
@@ -1113,7 +1085,7 @@ export function updateRescueItemHistory(
       if (params.clueType) {
         cluesPassed[params.clueType] = (cluesPassed[params.clueType] ?? 0) + 1;
       }
-      if (params.meaningKey) {
+      if (params.meaningKey && params.blitzFormat !== 'reading_challenge') {
         rescuedMeaningSet.add(normalizeMeaningKey(params.meaningKey));
       }
       if (
@@ -1219,6 +1191,27 @@ const KANA_DISTRACTOR_POOL: readonly string[] = [
   'わざわざ', 'せっかく', 'いきなり', 'ようやく', 'もちろん', 'たぶん',
 ];
 
+// Match the actual highlighted conjugation. Keep the dictionary reading
+// unchanged for word identity and for the verified individual kanji split.
+function readingForSpan(sentence: SavedRescueSentenceV1, spanText: string): string {
+  const dictionary = katakanaToHiragana(sentence.vocabReading);
+  const word = sentence.vocabSurface;
+  if (spanText === word) return dictionary;
+  if (sentence.isKanaOnly) return katakanaToHiragana(spanText);
+  const ending = word.match(/[ぁ-ゖ]+$/u)?.[0];
+  if (!ending || !dictionary.endsWith(ending)) return dictionary;
+  const stem = word.slice(0, -ending.length);
+  if (!spanText.startsWith(stem)) return dictionary;
+  const suffix = spanText.slice(stem.length);
+  // 来る changes the sound of its kanji as well as the written ending.
+  if (word === '来る' && dictionary === 'くる') {
+    const kana = katakanaToHiragana(sentence.fullHiragana);
+    const initial = ['き','こ','く'].find(k => kana.includes(k + suffix));
+    if (initial) return initial + suffix;
+  }
+  return dictionary.slice(0, -ending.length) + suffix;
+}
+
 /**
  * Builds a single uniform Blitz round strictly from a saved personal sentence and locked recipe.
  * - `format1_cloze`: Uniform timed cloze (target kanji blanked inside sentence, 10 or 12 tiles).
@@ -1249,9 +1242,9 @@ export function buildWorkshopBlitzRound(params: {
     const promptPrefix = span ? jp.slice(0, span.start) : '';
     const promptTarget = span ? span.matchedText : vocab;
     const promptSuffix = span ? jp.slice(span.end) : '';
-    const correctReading = katakanaToHiragana(sentence.vocabReading);
+    const correctReading = readingForSpan(sentence, promptTarget);
     const distractors = buildDistractorReadingsForSentence({
-      vocabSurface: vocab,
+      vocabSurface: promptTarget,
       vocabReading: correctReading,
       existing: sentence.distractorReadings,
     });
@@ -1276,7 +1269,7 @@ export function buildWorkshopBlitzRound(params: {
       promptTarget,
       promptSuffix,
       tiles: deterministicShuffle(rawTiles, seed + sentence.id.length),
-      constituentReadings: sentence.constituentReadings,
+      constituentReadings: analyzeCompoundConstituentReadings(vocab, sentence.vocabReading),
     };
   }
 
@@ -1389,7 +1382,7 @@ export type WorkshopAiriEvent =
 
 const WORKSHOP_AIRI_LINES: Record<WorkshopAiriEvent, readonly string[]> = {
   workshop_open: [
-    '「設計開始。……単語と水準を、正確に決めて。」',
+    '「練習したい単語と難易度を選んで。そこから始めよう。」',
     '「準備完了。欲しい文を、自分で組もう。」',
   ],
   generated: [
@@ -1583,14 +1576,18 @@ export function buildPracticeDrillDeck(params: {
     const jp = sentence.sentenceJp;
     const vocab = sentence.vocabSurface;
     const targetChar = sentence.isKanaOnly ? null : sentence.targetKanji;
+    const constituentReadings = analyzeCompoundConstituentReadings(vocab, sentence.vocabReading);
+    const targetReading = constituentReadings.find((reading) =>
+      reading.char === targetChar && reading.verifiedInWord && !reading.isWholeWordIrregular
+    );
     const span = findTargetVocabSpanInSentence(jp, vocab, targetChar, sentence.isKanaOnly);
     const spanStart = span ? span.start : 0;
     const spanEnd = span ? span.end : vocab.length;
     const matchedSpanText = span ? span.matchedText : vocab;
 
-    // Kana-only vocabulary automatically uses full_word scope
+    // When a kana answer has no verified constituent split, test the whole word.
     const effectiveBlankScope: RescuePracticeConfig['blankScope'] =
-      sentence.isKanaOnly || !targetChar ? 'full_word' : config.blankScope;
+      !targetChar || (config.answerScript === 'kana' && !targetReading) ? 'full_word' : config.blankScope;
 
     if (config.answerScript === 'kanji' && effectiveBlankScope === 'kanji_only' && targetChar) {
       const charOffset = matchedSpanText.indexOf(targetChar);
@@ -1625,7 +1622,7 @@ export function buildPracticeDrillDeck(params: {
         expectedAnswer: targetChar,
         acceptedTypedAnswers: [targetChar],
         tiles,
-        constituentReadings: sentence.constituentReadings,
+        constituentReadings,
         config,
         effectiveBlankScope,
       };
@@ -1655,20 +1652,14 @@ export function buildPracticeDrillDeck(params: {
         expectedAnswer: matchedSpanText,
         acceptedTypedAnswers: Array.from(new Set([matchedSpanText, vocab])),
         tiles: deterministicShuffle(rawTiles, seed + idx * 23),
-        constituentReadings: sentence.constituentReadings,
+        constituentReadings,
         config,
         effectiveBlankScope,
       };
     }
 
-    if (config.answerScript === 'kana' && effectiveBlankScope === 'kanji_only' && targetChar) {
-      const constituent = sentence.constituentReadings.find(
-        (c) => !c.isWholeWordIrregular && c.char === targetChar && Boolean(c.reading)
-      );
-      const wholeWordIrreg = sentence.constituentReadings.find((c) => c.isWholeWordIrregular);
-      const expectedReading = katakanaToHiragana(
-        constituent?.reading ?? wholeWordIrreg?.reading ?? sentence.vocabReading
-      );
+    if (config.answerScript === 'kana' && effectiveBlankScope === 'kanji_only' && targetChar && targetReading) {
+      const expectedReading = katakanaToHiragana(targetReading.reading);
       const charOffset = matchedSpanText.indexOf(targetChar);
       const highlightIdx = charOffset >= 0 ? spanStart + charOffset : jp.indexOf(targetChar);
       const promptPrefix = highlightIdx >= 0 ? jp.slice(0, highlightIdx) : '';
@@ -1693,21 +1684,21 @@ export function buildPracticeDrillDeck(params: {
         vocabSurface: vocab,
         matchedSpanText,
         promptPrefix,
-        promptBlankDisplay: wholeWordIrreg ? vocab : targetChar,
+        promptBlankDisplay: targetChar,
         promptSuffix,
         expectedAnswer: expectedReading,
         acceptedTypedAnswers: [expectedReading],
         tiles: deterministicShuffle(rawTiles, seed + idx * 29),
-        constituentReadings: sentence.constituentReadings,
+        constituentReadings,
         config,
-        effectiveBlankScope: wholeWordIrreg ? 'full_word' : effectiveBlankScope,
+        effectiveBlankScope,
       };
     }
 
     // kana + full_word
-    const expectedReading = katakanaToHiragana(sentence.vocabReading);
+    const expectedReading = readingForSpan(sentence, matchedSpanText);
     const distractors = buildDistractorReadingsForSentence({
-      vocabSurface: vocab,
+      vocabSurface: matchedSpanText,
       vocabReading: expectedReading,
       existing: sentence.distractorReadings,
     });
@@ -1731,7 +1722,7 @@ export function buildPracticeDrillDeck(params: {
       expectedAnswer: expectedReading,
       acceptedTypedAnswers: [expectedReading],
       tiles: deterministicShuffle(rawTiles, seed + idx * 31),
-      constituentReadings: sentence.constituentReadings,
+      constituentReadings,
       config,
       effectiveBlankScope: 'full_word',
     };

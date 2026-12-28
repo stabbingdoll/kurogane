@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, History, Sparkles } from 'lucide-react';
-import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA } from './data/kanjiCatalog';
+import { ALL_KANJI, KANJI_BY_CHAR, KANJI_BY_STAGE, STAGE_METADATA } from './data/kanjiCatalog';
 import { synthesizeAiriSessionDebrief } from './engine/airiFormula';
 import {
   getMasteryRankProfileByIndex,
@@ -12,17 +12,15 @@ import { ObservatoryLaunchCard } from './components/observatory/ObservatoryLaunc
 import type { ObservatoryMainTab } from './components/observatory/ObservatoryStudio';
 import { PromotionStudio } from './components/ui/PromotionStudio';
 import { addFieldArchiveEntries, getFieldArchiveFocusKanji } from './engine/fieldArchiveEngine';
-import { collectUnifiedRescueCandidates } from './engine/specializedSmartEngine';
+import { collectUnifiedRescueCandidates, getRescueWorkshopAvailability } from './engine/specializedSmartEngine';
 import type { SpecializedSprintOutcomeParams } from './components/SpecializedLessonArena';
 import type { Milestone } from './engine/masteryCareer';
 import { computeMode1SessionGrade } from './engine/mode1SmartEngine';
 import { playSound } from './engine/soundEngine';
 import {
-  getStrugglingKanji,
   selectMode1RoundQueue,
   selectMode2Queue,
   selectMode3Queue,
-  selectSpecializedLessonQueue,
 } from './engine/scheduler';
 import {
   applyAiriMemoryUpdate,
@@ -302,10 +300,8 @@ export default function App() {
     if (screen.view === 'hub' || screen.view === 'summary') sessionStart.current = save.totalXp;
   }, [screen.view, save.totalXp]);
 
-  const strugglingCount = useMemo(
-    () => getStrugglingKanji(ALL_KANJI, save.progress).length,
-    [save.progress]
-  );
+  const rescueAvailability = useMemo(() => getRescueWorkshopAvailability(ALL_KANJI, save), [save]);
+  const strugglingCount = rescueAvailability.active.length;
 
   // Phase 0 Transactional Boot Reconciliation, Interrupted-Import Recovery & Multi-Tab Sync
   useEffect(() => {
@@ -441,26 +437,12 @@ export default function App() {
   const startSpecializedLesson = useCallback(
     (focusChars?: string[]) => {
       const safeFocus = Array.isArray(focusChars)
-        ? focusChars.filter((c): c is string => typeof c === 'string' && c.length > 0)
+        ? [...new Set(focusChars.filter((char) => Object.hasOwn(KANJI_BY_CHAR, char)))]
         : [];
-      const unified = collectUnifiedRescueCandidates(ALL_KANJI, save, safeFocus, 30);
-      const savedChars = new Set<string>();
-      for (const it of save.rescueSentences?.items ?? []) {
-        if (!it.deletedAt && it.targetKanji) savedChars.add(it.targetKanji);
-      }
-      for (const ch of Object.keys(save.rescueHistory ?? {})) savedChars.add(ch);
-      const savedEntries = Array.from(savedChars)
-        .map((ch) => ALL_KANJI.find((k) => k.char === ch))
-        .filter((k): k is KanjiEntry => Boolean(k));
-      const fallbackQueue =
-        savedEntries.length > 0
-          ? savedEntries
-          : selectSpecializedLessonQueue(ALL_KANJI, save.progress, 30);
-      const queue = unified.length > 0 ? unified : fallbackQueue;
-      if (queue.length === 0) {
-        setScreen({ view: 'hub' });
-        return;
-      }
+      if (!safeFocus.length && !rescueAvailability.unlocked) return;
+      const queue = safeFocus.length > 0
+        ? collectUnifiedRescueCandidates(ALL_KANJI, save, safeFocus, Infinity)
+        : rescueAvailability.active;
       setScreen({
         view: 'specialized',
         queue,
@@ -468,7 +450,7 @@ export default function App() {
       });
       window.scrollTo(0, 0);
     },
-    [save]
+    [rescueAvailability, save]
   );
 
   const combinedFocusChars = useMemo(() => {

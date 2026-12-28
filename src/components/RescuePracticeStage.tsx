@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -69,7 +69,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
   const [typedError, setTypedError] = useState<boolean>(false);
   const [revealed, setRevealed] = useState<boolean>(false);
   const [completedCount, setCompletedCount] = useState<number>(0);
-  const [showVisualizer, setShowVisualizer] = useState<boolean>(true);
+  const [showVisualizer, setShowVisualizer] = useState(false);
 
   const deck = useMemo(
     () =>
@@ -99,11 +99,8 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
     setTypedInput('');
     setTypedError(false);
     setRevealed(false);
+    setShowVisualizer(false);
   }, []);
-
-  useEffect(() => {
-    resetCardState();
-  }, [cardIdx, shuffleSeed, resetCardState]);
 
   const handleSelectTile = useCallback(
     (tileId: string) => {
@@ -147,19 +144,21 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
 
   const handleNext = useCallback(() => {
     playSound('uiClick');
+    resetCardState();
     if (cardIdx + 1 >= deck.length) {
       setShuffleSeed((s) => s + 137);
       setCardIdx(0);
     } else {
       setCardIdx((i) => i + 1);
     }
-  }, [cardIdx, deck.length]);
+  }, [cardIdx, deck.length, resetCardState]);
 
   const handleReshuffle = useCallback(() => {
     playSound('uiClick');
+    resetCardState();
     setShuffleSeed((s) => s + 97);
     setCardIdx(0);
-  }, []);
+  }, [resetCardState]);
 
   if (!activeCard) {
     return (
@@ -299,7 +298,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
                 : 'Fill in the missing kanji'}
           </span>
           <span className="px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[#cbd5e1]">
-            Lv.{lockedRecipe.difficulty} · {activeCard.vocabSurface}
+            Lv.{lockedRecipe.difficulty}{revealed && ` · ${activeCard.vocabSurface}`}
           </span>
         </div>
 
@@ -336,7 +335,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
         <div className="text-sm text-[#cbd5e1]">{activeCard.sentence.english}</div>
 
         <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-[#7dd3fc]/85">
-          <span>{activeCard.sentence.contextNote}</span>
+          {revealed && <span>{activeCard.sentence.contextNote}</span>}
           <button
             type="button"
             onClick={() =>
@@ -353,7 +352,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
             }`}
           >
             <Volume2 className="w-3 h-3" />
-            Hear
+            {revealed ? 'Hear' : 'Audio hint'}
           </button>
         </div>
 
@@ -436,7 +435,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
               }}
               placeholder={
                 config.answerScript === 'kana'
-                  ? 'Type hiragana or romaji (e.g. matsu)...'
+                  ? 'Type hiragana or romaji…'
                   : 'Type the exact kanji or word...'
               }
               className={`flex-1 min-w-[200px] px-3.5 py-2.5 rounded-[9px] bg-black border text-sm font-[var(--font-jp)] text-white placeholder-[#64748b] focus:outline-none ${
@@ -464,7 +463,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
               Kana preview: <span className="font-[var(--font-jp)] text-white">{kanaLivePreview}</span>
             </div>
           )}
-          {typedError && (
+          {typedError && !revealed && (
             <div className="text-xs text-[#fecdd3]">
               Not quite. Check the sentence context or click Reveal Answer.
             </div>
@@ -510,19 +509,20 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
         <div className="space-y-1.5 pt-1">
           <button
             type="button"
+            aria-expanded={showVisualizer}
             onClick={() => setShowVisualizer((v) => !v)}
             className="w-full flex items-center justify-between px-3 py-1.5 rounded-[9px] bg-[#07080c] border border-white/[0.08] text-[11px] font-mono text-[#cbd5e1] cursor-pointer hover:border-white/20"
           >
-            <span>Verified Reading Map · 「{activeKanjiEntry.char}」</span>
+            <span>{revealed ? 'Verified reading map' : showVisualizer ? 'Hide reading hint' : 'Reveal reading hint'}</span>
             {showVisualizer ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
           {showVisualizer && (
             <KanjiReadingVisualizer
               kanji={activeKanjiEntry}
               words={dictWords}
-              focusedWord={revealed ? activeCard.vocabSurface : undefined}
-              focusedWordReading={revealed ? activeCard.sentence.vocabReading : undefined}
-              focusedConstituents={revealed ? activeCard.constituentReadings : undefined}
+              focusedWord={activeCard.vocabSurface}
+              focusedWordReading={activeCard.sentence.vocabReading}
+              focusedConstituents={activeCard.constituentReadings}
               onSpeak={onSpeakText}
               activeSpokenKey={activeSpokenKey}
               compact

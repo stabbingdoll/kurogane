@@ -266,57 +266,22 @@ export function getMode2Average(p?: KanjiProgress): number {
   return Math.round(p.mode2TotalScore / p.mode2Attempts);
 }
 
-/**
- * Computes a unified 0..100 struggle severity score capturing repeated failure patterns
- * across BOTH Mode 1 (Bayesian recall, EWMA misses, losses, consecutive failures) AND
- * Mode 2 / 2.5 (Mode 2 losses, Bayesian recall, EWMA misses).
- */
+/** Active Mode 1 severity for progress-only callers, including the legacy
+ * scheduler entry point. Shared failure streaks can contain retired rounds. */
 export function computeStruggleIndex(p?: KanjiProgress): number {
-  if (!p || (p.seenCount === 0 && p.mode2Attempts === 0)) return 0;
-
-  const m1ConsecLoss = p.mode1ConsecutiveLosses ?? 0;
-  const m2ConsecLoss = p.mode2ConsecutiveLosses ?? 0;
-  const totalConsecFail = Math.max(p.consecutiveFailures, m1ConsecLoss, m2ConsecLoss);
-
-  // Recently redeemed kanji with clean streak and zero active losses cool down cleanly
-  if (
-    totalConsecFail === 0 &&
-    p.streak >= 2 &&
-    (p.mode1EwmaMisses ?? 0) < 0.7 &&
-    (p.mode2EwmaMisses ?? 0) < 0.7
-  ) {
-    return 0;
-  }
-
-  const avg = getMode1Average(p);
-  const recentAvg =
-    p.recentScores.length > 0
-      ? p.recentScores.reduce((s, v) => s + v, 0) / p.recentScores.length
-      : avg;
-
-  const m1Alpha = p.mode1BetaAlpha ?? 1.5;
-  const m1Beta = p.mode1BetaBeta ?? 1.5;
-  const m1BayesRecall = m1Alpha / Math.max(0.001, m1Alpha + m1Beta);
-
-  const m2Alpha = p.mode2BetaAlpha ?? 1.5;
-  const m2Beta = p.mode2BetaBeta ?? 1.5;
-  const m2BayesRecall = m2Alpha / Math.max(0.001, m2Alpha + m2Beta);
-
-  const worstRecall =
-    p.seenCount > 0 && p.mode2Attempts > 0
-      ? Math.min(m1BayesRecall, m2BayesRecall)
-      : p.mode2Attempts > 0
-        ? m2BayesRecall
-        : m1BayesRecall;
-
-  const worstEwma = Math.max(p.mode1EwmaMisses ?? 0, p.mode2EwmaMisses ?? 0);
-  const totalLosses = (p.mode1LossCount ?? 0) + (p.mode2LossCount ?? 0);
-
+  if (!p || !isKanjiStruggling(p)) return 0;
+  const latest = getLatestMode1Observation(p);
+  const totalConsecFail = Math.max(p.mode1ConsecutiveLosses ?? 0, latest?.lost ? 1 : 0);
+  const recentAvg = p.recentScores.length
+    ? p.recentScores.reduce((s, v) => s + v, 0) / p.recentScores.length
+    : getMode1Average(p);
+  const alpha = p.mode1BetaAlpha ?? 1.5;
+  const recall = alpha / Math.max(0.001, alpha + (p.mode1BetaBeta ?? 1.5));
   const consecutiveWeight = totalConsecFail * 26;
-  const bayesianDeficit = Math.max(0, (0.68 - worstRecall) * 78);
-  const ewmaWeight = Math.min(34, worstEwma * 18);
-  const lossWeight = Math.min(28, totalLosses * 11);
-  const scoreDeficit = p.seenCount > 0 ? Math.max(0, (70 - recentAvg) * 0.45) : 0;
+  const bayesianDeficit = Math.max(0, (0.68 - recall) * 78);
+  const ewmaWeight = Math.min(34, (p.mode1EwmaMisses ?? 0) * 18);
+  const lossWeight = Math.min(28, (p.mode1LossCount ?? 0) * 11);
+  const scoreDeficit = Math.max(0, (70 - recentAvg) * 0.45);
   const recoveryRelief = p.streak * 14 + (p.specializedCompletions > 0 && totalConsecFail === 0 ? 12 : 0);
 
   const raw =
@@ -324,49 +289,40 @@ export function computeStruggleIndex(p?: KanjiProgress): number {
   return Math.max(0, Math.min(100, Math.round(raw)));
 }
 
-/**
- * Returns true if the player is currently struggling/failing with this kanji in Mode 1 OR Mode 2,
- * qualifying it for the Specialized Situational Rescue stage.
- */
+export function getLatestMode1Observation(p?: KanjiProgress) {
+  const history = p?.viterbiHistory ?? [];
+  for (let i = history.length - 1; i >= 0; i--) {
+    const observation = history[i];
+    if (observation.mode === 'mode1' && !observation.isPassiveExposure) return observation;
+  }
+  return undefined;
+}
+
+/** Current recall difficulty for Rescue admission, based on active Mode 1 evidence. */
 export function isKanjiStruggling(p?: KanjiProgress): boolean {
-  if (!p || (p.seenCount === 0 && p.mode2Attempts === 0)) return false;
+  if (!p || p.seenCount === 0) return false;
 
-  const m1ConsecLoss = p.mode1ConsecutiveLosses ?? 0;
-  const m2ConsecLoss = p.mode2ConsecutiveLosses ?? 0;
-  if (p.consecutiveFailures >= 2 || m1ConsecLoss >= 1 || m2ConsecLoss >= 1) return true;
+  // lastSeenAt and consecutiveFailures also include legacy story rounds.
+  const latest = getLatestMode1Observation(p);
+  const clearedAt = p.lastStruggleClearedAt;
+  const lastMode1At = latest?.timestamp ?? p.mode1LastLossAt ?? 0;
+  if (clearedAt > 0 && lastMode1At <= clearedAt) return false;
 
-  // If this kanji was cleanly redeemed in Specialized Rescue and has NOT failed since,
-  // respect the saved rescue clearance immediately! (Any future miss re-flags it cleanly.)
-  if (
-    p.lastStruggleClearedAt > 0 &&
-    p.consecutiveFailures === 0 &&
-    m1ConsecLoss === 0 &&
-    m2ConsecLoss === 0 &&
-    p.lastSeenAt <= p.lastStruggleClearedAt + 1000
-  ) {
-    return false;
-  }
+  if (latest?.lost || latest?.gaveUp || (latest?.wrongAttempts ?? 0) >= 2) return true;
+  if (!latest && (p.mode1ConsecutiveLosses ?? 0) >= 1) return true;
+  if (p.streak >= 2) return false;
 
-  // Mode 1 enhanced psychometric failure check
-  if (p.seenCount >= 2) {
-    const m1Alpha = p.mode1BetaAlpha ?? 1.5;
-    const m1Beta = p.mode1BetaBeta ?? 1.5;
-    const m1Recall = m1Alpha / Math.max(0.001, m1Alpha + m1Beta);
-    if (m1Recall < 0.48 || (p.mode1EwmaMisses ?? 0) >= 1.35) return true;
-  }
+  const m1Alpha = p.mode1BetaAlpha ?? 1.5;
+  const m1Beta = p.mode1BetaBeta ?? 1.5;
+  const m1Recall = m1Alpha / Math.max(0.001, m1Alpha + m1Beta);
+  if (p.seenCount >= 2 && (m1Recall < 0.48 || (p.mode1EwmaMisses ?? 0) >= 1.35)) return true;
 
-  // Mode 2 enhanced psychometric failure check
-  if (p.mode2Attempts >= 2) {
-    const m2Alpha = p.mode2BetaAlpha ?? 1.5;
-    const m2Beta = p.mode2BetaBeta ?? 1.5;
-    const m2Recall = m2Alpha / Math.max(0.001, m2Alpha + m2Beta);
-    if (m2Recall < 0.48 || (p.mode2EwmaMisses ?? 0) >= 1.35) return true;
-  }
-
-  const avg = getMode1Average(p);
-  if (p.consecutiveFailures >= 1 && p.wrongCount >= 3 && avg < 62) return true;
-  if (p.skipCount >= 2 && p.correctCount < 2 && p.streak === 0) return true;
-  return false;
+  // Early profiles can have Mode 1 misses without per-round observations.
+  const recentScores = p.recentScores.slice(-2);
+  return !latest && (
+    (p.skipCount >= 2 && p.correctCount < 2) ||
+    (p.wrongCount >= 3 && recentScores.length === 2 && recentScores.every((score) => score < 62))
+  );
 }
 
 /** Prerequisite for Mode 2 & 2.5: answered correctly at least 2 times in Mode 1. */

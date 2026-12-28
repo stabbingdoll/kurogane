@@ -20,7 +20,7 @@ import { LEXICON_TOTAL_COUNT } from '../../data/lexiconIndex';
 import { ALL_AURA_TYPES, evaluateKanjiAuras } from '../../engine/auras';
 import { careerStatus } from '../../engine/masteryCareer';
 import { getEligibleMode25Memories } from '../../engine/mode2SmartEngine';
-import { getStrugglingKanji } from '../../engine/scheduler';
+import { getRescueWorkshopAvailability } from '../../engine/specializedSmartEngine';
 import {
   isKanjiAcquainted,
   isKanjiMode3Eligible,
@@ -105,11 +105,10 @@ export function OgProfile3Hub({
 
   const activeRoundCount = customRounds[selectedStage] ?? stageMeta.defaultRounds;
 
-  const strugglingKanji = useMemo(
-    () => getStrugglingKanji(ALL_KANJI, save.progress),
-    [save.progress]
+  const { active: strugglingKanji, savedCount: savedRescueSentenceCount, unlocked: specializedUnlocked } = useMemo(
+    () => getRescueWorkshopAvailability(ALL_KANJI, save),
+    [save]
   );
-  const specializedUnlocked = strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD;
 
   const rankInfo = useMemo(() => careerStatus(save).rankInfo, [save]);
 
@@ -357,16 +356,19 @@ export function OgProfile3Hub({
               <div className="flex items-center gap-2">
                 <Zap className="w-4 h-4 text-[#facc15] fill-current shrink-0" />
                 <h2 className="font-[var(--font-display)] text-base sm:text-lg font-semibold text-[#fef08a]">
-                  Specialized Lesson Ready · Visual Memory &amp; Timed Sprint
+                  AI.RI Rescue Workshop
                 </h2>
               </div>
               <p className="text-xs sm:text-sm text-[#cfd8e8] leading-relaxed">
-                Our smart tracker gathered{' '}
-                <span className="font-mono font-semibold text-[#fde047]">
-                  {strugglingKanji.length} repeatedly missed kanji
-                </span>{' '}
-                ({strugglingKanji.slice(0, 6).map((k) => k.char).join(' ')}
-                {strugglingKanji.length > 6 ? '…' : ''}). Lock them in with animated visual scenes, then race a 10-kanji simple sentence sprint for bonus points!
+                {strugglingKanji.length > 0 && (
+                  <>
+                    <span className="font-mono font-semibold text-[#fde047]">{strugglingKanji.length} kanji flagged for review</span>{' '}
+                    ({strugglingKanji.slice(0, 6).map((k) => k.char).join(' ')}{strugglingKanji.length > 6 ? '…' : ''}).
+                  </>
+                )}
+                {savedRescueSentenceCount > 0 && (
+                  <> {savedRescueSentenceCount} saved sentence{savedRescueSentenceCount === 1 ? '' : 's'} available for practice.</>
+                )}
               </p>
             </div>
 
@@ -377,7 +379,7 @@ export function OgProfile3Hub({
               className="squircle-btn px-5 py-3 text-sm font-semibold text-[#0c0e14] bg-gradient-to-r from-[#eab308] to-[#facc15] hover:brightness-105 shadow-lg shadow-[#eab308]/25 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-4 h-4" />
-              Start Specialized Lesson
+              Open Rescue Workshop
             </button>
           </div>
         </div>
@@ -666,7 +668,7 @@ export function OgProfile3Hub({
           All progress saves automatically in your browser. Press Enter to start Mode 1 anytime.
           {!specializedUnlocked && strugglingKanji.length > 0 && (
             <span className="ml-2.5 text-[#d9a441] font-mono tabular-nums">
-              · Focus tracker: {strugglingKanji.length}/{SPECIALIZED_UNLOCK_THRESHOLD} toward Specialized Lesson
+              · Focus tracker {strugglingKanji.length}/{SPECIALIZED_UNLOCK_THRESHOLD} toward Rescue Workshop
             </span>
           )}
           {importNotice && <span className="ml-3 text-[#68e6b0]">{importNotice}</span>}

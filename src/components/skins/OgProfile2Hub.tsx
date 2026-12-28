@@ -36,7 +36,11 @@ import {
   updateEffectsRuntime,
   useProfile2Effects,
 } from '../../engine/profile2EffectsStore';
-import { getStrugglingKanji } from '../../engine/scheduler';
+import {
+  getRescueCandidateReasons,
+  getRescueWorkshopAvailability,
+  RESCUE_CANDIDATE_REASON_LABELS,
+} from '../../engine/specializedSmartEngine';
 import {
   isKanjiAcquainted,
   isKanjiMode3Eligible,
@@ -185,11 +189,10 @@ export function OgProfile2Hub({
     setDevOnlyOpen((open) => !open);
   };
 
-  const strugglingKanji = useMemo(
-    () => getStrugglingKanji(ALL_KANJI, save.progress),
-    [save.progress]
+  const { active: strugglingKanji, savedCount: savedRescueSentenceCount, unlocked: specializedUnlocked } = useMemo(
+    () => getRescueWorkshopAvailability(ALL_KANJI, save),
+    [save]
   );
-  const specializedUnlocked = strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD;
 
   const telemetrySnapshot = useMemo(() => computeMasteryTelemetrySnapshot(save), [save]);
 
@@ -342,14 +345,16 @@ export function OgProfile2Hub({
                         : 'bg-[#fb7185]/14 border-[#fb7185]/35 text-[#fda4af]'
                     }`}
                   >
-                    Tactical Rescue Ready · {strugglingKanji.length} Flagged
+                    {strugglingKanji.length} flagged for review
                   </span>
                   <span
                     className={`text-[10px] font-mono ${
                       isLight ? 'text-slate-500' : 'text-[#8994a9]'
                     }`}
                   >
-                    Visual Memory + Timed Sprint · Mastery Recovery
+                    {savedRescueSentenceCount > 0
+                      ? `${savedRescueSentenceCount} saved sentence${savedRescueSentenceCount === 1 ? '' : 's'}`
+                      : 'Practice and timed Blitz'}
                   </span>
                 </div>
 
@@ -358,7 +363,7 @@ export function OgProfile2Hub({
                     isLight ? 'text-slate-900' : 'text-white'
                   }`}
                 >
-                  Specialized Redemption Crucible
+                  AI.RI Rescue Workshop
                 </h2>
 
                 {/* Interactive Clickable Flagged Kanji Chips */}
@@ -367,7 +372,7 @@ export function OgProfile2Hub({
                     <button
                       key={k.char}
                       type="button"
-                      title={`Inspect 「${k.char}」 (${k.meaning}) in Codex`}
+                      title={getRescueCandidateReasons(k.char, save).map((reason) => RESCUE_CANDIDATE_REASON_LABELS[reason]).join(' · ')}
                       onClick={() => {
                         playSound('modalOpen');
                         onOpenCodex(k.char, 'kanji');
@@ -414,7 +419,7 @@ export function OgProfile2Hub({
                 className="px-5 py-3 text-xs sm:text-sm font-semibold uppercase tracking-wider whitespace-nowrap cursor-pointer"
               >
                 <Sparkles className="w-4 h-4 shrink-0" />
-                <span>Launch Rescue Sprint</span>
+                <span>Open Rescue Workshop</span>
               </FlameInteractiveTile>
             </div>
           </div>
@@ -821,7 +826,7 @@ export function OgProfile2Hub({
           All progress saves automatically in your browser. Press Enter to open Mode 1 anytime.
           {!specializedUnlocked && strugglingKanji.length > 0 && (
             <span className="ml-2.5 text-[#d9a441] font-mono tabular-nums">
-              · Focus tracker: {strugglingKanji.length}/{SPECIALIZED_UNLOCK_THRESHOLD} toward Specialized Lesson
+              · Focus tracker {strugglingKanji.length}/{SPECIALIZED_UNLOCK_THRESHOLD} toward Rescue Workshop
             </span>
           )}
           {importNotice && <span className="ml-3 text-[#68e6b0]">{importNotice}</span>}

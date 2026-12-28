@@ -1,4 +1,6 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { classifyRescueAttempt, rescueRoundResult } from '../engine/rescueAttempt';
+import './rescueWorkshop.css';
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,10 +22,10 @@ import {
 import { getAiriMoodVoiceEmotion } from '../engine/airiVoiceDirector';
 import { buildFieldArchiveCandidateFromRescue } from '../engine/rescueDictionaryEngine';
 import {
-  collectWorkshopAccessibleKanji,
+  findEligibleBlitzSentences,
+  findTransferSavedSentencesForKanji,
   evaluateFormat2TransferUnlock,
   evaluateReadingChallengeUnlock,
-  matchesLockedRecipe,
 } from '../engine/rescueCollectionEngine';
 import {
   playBonusSound,
@@ -37,7 +39,8 @@ import {
   getSpecializedMaxAttempts,
   getWorkshopAiriLine,
   loadSpecializedPrefs,
-  prioritizeRescueQueue,
+  collectUnifiedRescueCandidates,
+  getRescueCandidateReasons,
   saveSpecializedPrefs,
   type WorkshopBlitzRound,
 } from '../engine/specializedSmartEngine';
@@ -145,6 +148,7 @@ interface FrozenSprintSession {
 }
 
 interface ResolvedRoundState {
+  label: ReturnType<typeof classifyRescueAttempt>['label'];
   isCorrect: boolean;
   isCleanPass: boolean;
   isRecoveredPass: boolean;
@@ -172,7 +176,6 @@ function makeAiriPacket(
 }
 
 export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
-  queue,
   save,
   progressMap,
   focusChars,
@@ -222,11 +225,13 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
   const [recoveredCount, setRecoveredCount] = useState(0);
 
   const [airiSpeech, setAiriSpeech] = useState<AiriSpeechPacket>(() =>
-    makeAiriPacket(getWorkshopAiriLine('workshop_open', 0), 'Workshop Ready', 'idle_deadpan')
+    makeAiriPacket(getWorkshopAiriLine('workshop_open', 0), 'Workshop Ready', 'idle_deadpan',
+      'Choose a word and difficulty to get started.')
   );
   const [airiNonce, setAiriNonce] = useState(1);
   const [airiVoiceMeta, setAiriVoiceMeta] = useState<{ text: string; presetId: string } | null>(null);
   const elapsedRef = useRef<number>(0);
+  const resolvedRound = useRef<WorkshopBlitzRound | null>(null);
   const speakTimerRef = useRef<number | null>(null);
 
   const gridSize: 10 | 12 = prefs.gridSize === 12 ? 12 : 10;
@@ -238,18 +243,24 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
     });
   }, []);
 
-  // Freeze flagged queue while inside Sprint so mid-sprint save mutations trigger ZERO recomputes
-  const flaggedSnapshotRef = useRef<KanjiEntry[]>([]);
-  const flaggedKanji = useMemo(() => {
-    if (phase === 'sprint' && flaggedSnapshotRef.current.length > 0) {
-      return flaggedSnapshotRef.current;
-    }
-    const base = queue.length > 0 ? queue : ALL_KANJI.slice(0, 12);
-    const ranked = prioritizeRescueQueue(base, save, focusChars ?? []);
-    const accessible = collectWorkshopAccessibleKanji(save, ranked, ALL_KANJI);
-    flaggedSnapshotRef.current = accessible.combined;
-    return accessible.combined;
-  }, [phase, queue, save, focusChars]);
+  // Commission focus is a launch priority, not a permanent admission ticket.
+  // Keep explicit one-off targets until they are cleared in this visit.
+  const [initialFocus] = useState(() => (focusChars ?? []).map(char => ({
+    char,
+    clearedAt: save.progress[char]?.lastStruggleClearedAt ?? 0,
+    explicitOnly: getRescueCandidateReasons(char, save).length === 0,
+  })));
+  const liveFocus = useMemo(() => initialFocus.filter(({ char, clearedAt, explicitOnly }) =>
+    explicitOnly ? (save.progress[char]?.lastStruggleClearedAt ?? 0) === clearedAt
+      : getRescueCandidateReasons(char, save).length > 0
+  ).map(entry => entry.char), [save, initialFocus]);
+
+  // The frozen round deck is independent of the live list, which can shrink
+  // on a clean recall. Saved and historical cards are added only by the library.
+  const flaggedKanji = useMemo(
+    () => collectUnifiedRescueCandidates(ALL_KANJI, save, liveFocus, Infinity),
+    [save, liveFocus]
+  );
 
   const refreshVoiceStatus = useCallback(async (force = false) => {
     if (force) setRefreshingVoice(true);
@@ -318,21 +329,20 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
       sentences: SavedRescueSentenceV1[];
     }) => {
       const frozenRecipe: RescueSentenceRecipe = { ...params.lockedRecipe };
-      const eligible = params.sentences.filter((sentence) => {
-        if (params.format === 'format2_transfer') {
-          return Boolean(
-            frozenRecipe.targetKanji &&
-              sentence.vocabSurface.includes(frozenRecipe.targetKanji) &&
-              sentence.difficulty === frozenRecipe.difficulty &&
-              sentence.recipe.length === frozenRecipe.length &&
-              sentence.recipe.register === frozenRecipe.register &&
-              (sentence.recipe.optionalContext || '').trim().toLowerCase() ===
-                (frozenRecipe.optionalContext || '').trim().toLowerCase()
-          );
-        }
-        return matchesLockedRecipe(sentence, frozenRecipe);
-      });
-      if (eligible.length === 0) return;
+      const { targetKanji, vocabSurface } = frozenRecipe;
+      if (params.format === 'reading_challenge' &&
+          !evaluateReadingChallengeUnlock(save, targetKanji, vocabSurface).unlocked) return;
+      const transfer = params.format === 'format2_transfer';
+      if (transfer && (!targetKanji ||
+          !evaluateFormat2TransferUnlock(save, targetKanji, vocabSurface, frozenRecipe).unlocked)) return;
+      // Recheck the current save when entering via practice, too. A previous
+      // selection must not bypass a locked format or resurrect a deleted item.
+      const requested = new Set(params.sentences.map(s => s.id));
+      const pool = transfer && targetKanji
+        ? findTransferSavedSentencesForKanji(save, targetKanji, vocabSurface, frozenRecipe)
+        : findEligibleBlitzSentences(save, frozenRecipe);
+      const eligible = pool.filter(s => requested.has(s.id));
+      if (!eligible.length) return;
 
       const rounds: WorkshopBlitzRound[] = eligible.map((sentence, idx) =>
         buildWorkshopBlitzRound({
@@ -384,7 +394,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
             : 'Format 1 · Cloze';
       sayAiri(getWorkshopAiriLine(startEvent, Date.now()), badge, 'idle_deadpan', true);
     },
-    [gridSize, prefs.difficulty, sayAiri]
+    [gridSize, prefs.difficulty, sayAiri, save]
   );
 
   const activeRound = frozenSession?.rounds[roundIdx] ?? null;
@@ -398,15 +408,20 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
       nextWrongChars: string[];
     }) => {
       if (!frozenSession || !activeRound || resolved) return;
+      // Stop a simultaneous countdown callback and final tile tap from writing twice.
+      if (resolvedRound.current === activeRound) return;
+      resolvedRound.current = activeRound;
       const elapsedMs = Math.max(120, Math.round(elapsedRef.current || 1200));
-      const isCleanPass = params.isCorrect && params.nextWrongTaps === 0;
-      const isRecoveredPass = params.isCorrect && params.nextWrongTaps > 0;
+      const result = classifyRescueAttempt({ ...params, wrongTaps: params.nextWrongTaps });
+      const isCleanPass = result.outcome === 'clean';
+      const isRecoveredPass = result.outcome === 'recovered';
       const isFast = isCleanPass && elapsedMs <= frozenSession.durationSec * 450;
       const points = !params.isCorrect
         ? 0
         : Math.max(30, 100 - params.nextWrongTaps * 20 + (isFast ? 25 : 0));
 
       const outcome: ResolvedRoundState = {
+        label: result.label,
         isCorrect: params.isCorrect,
         isCleanPass,
         isRecoveredPass,
@@ -461,7 +476,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
         confusedChars: params.nextWrongChars,
         sameSessionBrief: false,
         elapsedMs,
-        gridSize: frozenSession.gridSize,
+        gridSize: activeRound.tiles.length,
         blitzFormat: frozenSession.format,
         sentenceId: activeRound.sentence.id,
         vocabSurface: activeRound.vocabSurface,
@@ -580,13 +595,49 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
     [onUpdateSave]
   );
 
-  // =========================================================================
-  // RENDER: PITCH-DARK 65/35 DESKTOP WORKSPACE
-  // =========================================================================
+  const backToWorkshop = () => {
+    setPhase('workshop');
+    setResolved(null);
+    setPracticeSession(null);
+    setFrozenSession(null);
+    sayAiri('「設定はそのまま。次は、どの文で練習する？」', 'Workshop Ready', 'idle_deadpan', false);
+  };
+
+  const companion = (
+    <AiriCompanion
+      layout="workshop"
+      outfit={localOutfit}
+      onSelectOutfit={(o) => {
+        setLocalOutfit(o);
+        onSelectAiriOutfit?.(o);
+      }}
+      speech={airiSpeech}
+      reactionNonce={airiNonce}
+      repeatSpeechJp={airiVoiceMeta?.text}
+      repeatSpeechPresetId={airiVoiceMeta?.presetId}
+      knowledgeBadge={
+        phase === 'workshop'
+          ? 'Rescue Workshop'
+          : phase === 'practice'
+            ? 'Untimed Practice'
+            : phase === 'sprint'
+              ? `Blitz ${roundIdx + 1}/${frozenSession?.rounds.length ?? 0}`
+              : 'Debrief'
+      }
+      hintsAllowed={false}
+      resolved={phase === 'sprint' && Boolean(resolved)}
+      sessionCount={sessionCount}
+      onOpenSessionHistory={onOpenSessionHistory}
+    />
+  );
+
   return (
-    <div className="max-w-[1560px] mx-auto px-4 sm:px-6 pt-4 pb-16 space-y-4 overflow-x-clip">
-      {/* Top Bar */}
-      <div className="rounded-[14px] bg-[#07080c] border border-white/[0.08] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+    <div className="rescue-workspace" data-phase={phase}>
+      <header className="rw-top">
+        <div className="rw-brand">
+          <span><PenTool size={21} /></span>
+          <div><small>KUROGANE</small><h1>Rescue Workshop</h1></div>
+        </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
@@ -605,7 +656,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
               type="button"
               onClick={() => {
                 playSound('uiClick');
-                setPhase('workshop');
+                backToWorkshop();
               }}
               className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#cbd5e1] hover:text-white bg-black hover:bg-white/[0.08] border border-white/[0.09] cursor-pointer"
             >
@@ -656,7 +707,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
               >
                 <Lock className="w-3 h-3 text-[#38bdf8]" />
                 <span>
-                  Locked: {frozenSession.lockedRecipe.vocabSurface} · Lv.
+                  Recipe locked · Lv.
                   {frozenSession.lockedRecipe.difficulty} (
                   {RESCUE_WORKSHOP_DIFFICULTY_SPECS[frozenSession.lockedRecipe.difficulty].jpTag})
                 </span>
@@ -678,13 +729,14 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
             <SoundToggle />
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* Balanced Desktop Workspace (Main Studio + Fixed-Width Sticky AI.RI Rail) */}
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_350px] gap-4 items-start">
-        <div className="min-w-0">
-          {phase === 'workshop' && (
+      {/* Keep the full recipe, selected sense, batch and draft state while training.
+          The hidden subtree has no interactive controls or second companion. */}
+      <div hidden={phase !== 'workshop'}>
             <RescueSentenceWorkshop
+              companion={phase === 'workshop' ? companion : null}
+              focusChars={liveFocus}
               flaggedKanji={flaggedKanji}
               save={save}
               onUpdateSave={handleUpdateSaveSafe}
@@ -700,8 +752,11 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
               gridSize={gridSize}
               onGridSizeChange={updateGridSize}
             />
-          )}
+      </div>
 
+      {phase !== 'workshop' && (
+        <div className="rw-session">
+          {companion}
           {phase === 'practice' && practiceSession && (
             <RescuePracticeStage
               sentences={practiceSession.practiceSentences}
@@ -716,7 +771,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                   sentences: practiceSession.blitzSentences,
                 });
               }}
-              onBackToWorkshop={() => setPhase('workshop')}
+              onBackToWorkshop={backToWorkshop}
               onSpeakText={speakManual}
               activeSpokenKey={activeSpokenKey}
               onAiriNote={(line) => sayAiri(line, 'AI.RI · Practice', 'idle_deadpan', false)}
@@ -787,7 +842,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
 
                 <div className="text-sm text-[#cbd5e1]">{activeRound.sentence.english}</div>
 
-                {activeRound.sentence.contextNote && (
+                {resolved && activeRound.sentence.contextNote && (
                   <div className="text-[11px] text-[#7dd3fc]/85">
                     {activeRound.sentence.contextNote}
                   </div>
@@ -845,7 +900,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                         ) : resolved.isRecoveredPass ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono bg-[#f59e0b]/16 border border-[#f59e0b]/45 text-[#fde68a]">
                             <Check className="w-3.5 h-3.5" />
-                            Recovered ({resolved.wrongTaps} miss) · Not Clean Recall
+                            Recovered · {resolved.wrongTaps} {resolved.wrongTaps === 1 ? 'miss' : 'misses'}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono bg-[#fb7185]/16 border border-[#fb7185]/45 text-[#fecdd3]">
@@ -951,7 +1006,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                   compact
                   roundSummary={{
                     mode: `Rescue Workshop · ${frozenSession.format}`,
-                    outcomeLabel: resolved.isCorrect ? 'Independent Pass' : 'Missed',
+                    outcomeLabel: resolved.label,
                     wrongChoices: wrongChars,
                   }}
                 />
@@ -960,7 +1015,6 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
           )}
 
           {phase === 'summary' && frozenSession && (() => {
-            const passed = sessionLog.filter((l) => l.outcome.isCorrect).length;
             const targetKanji = frozenSession.lockedRecipe.targetKanji;
             const f2Status = evaluateFormat2TransferUnlock(
               save,
@@ -990,7 +1044,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setPhase('workshop')}
+                      onClick={backToWorkshop}
                       className="px-4 py-2 rounded-[9px] bg-[#38bdf8] text-[#050507] text-xs font-bold cursor-pointer"
                     >
                       Back to Workshop
@@ -1000,15 +1054,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                       onClick={() => {
                         const results: RoundResultItem[] = sessionLog
                           .filter((l) => l.round.targetKanji && KANJI_BY_CHAR[l.round.targetKanji])
-                          .map((l) => ({
-                            kanji: KANJI_BY_CHAR[l.round.targetKanji!],
-                            score: l.outcome.points,
-                            maxScore: 125,
-                            ratingLabel: l.outcome.isCorrect ? 'Rescued' : 'Missed',
-                            wrongAttempts: l.outcome.wrongTaps,
-                            hintsUsed: 0,
-                            skipped: l.outcome.timedOut,
-                          }));
+                          .map(l => rescueRoundResult(KANJI_BY_CHAR[l.round.targetKanji!], l.outcome));
                         onFinishSession(results);
                       }}
                       className="px-4 py-2 rounded-[9px] bg-white/[0.08] border border-white/[0.12] text-xs text-white cursor-pointer"
@@ -1070,8 +1116,8 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                         {entry.outcome.isCleanPass
                           ? `Clean · +${entry.outcome.points} pts`
                           : entry.outcome.isRecoveredPass
-                            ? `Recovered (${entry.outcome.wrongTaps} miss)`
-                            : 'Missed'}
+                            ? `Recovered · ${entry.outcome.wrongTaps} ${entry.outcome.wrongTaps === 1 ? 'miss' : 'misses'}`
+                            : entry.outcome.label}
                       </span>
                     </div>
                   ))}
@@ -1080,36 +1126,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
             );
           })()}
         </div>
-
-        {/* STICKY AI.RI COMPANION RAIL */}
-        <div className="lg:sticky lg:top-4 min-w-0">
-          <AiriCompanion
-            layout="rail"
-            outfit={localOutfit}
-            onSelectOutfit={(o) => {
-              setLocalOutfit(o);
-              onSelectAiriOutfit?.(o);
-            }}
-            speech={airiSpeech}
-            reactionNonce={airiNonce}
-            repeatSpeechJp={airiVoiceMeta?.text}
-            repeatSpeechPresetId={airiVoiceMeta?.presetId}
-            knowledgeBadge={
-              phase === 'workshop'
-                ? 'Workshop Architect'
-                : phase === 'practice'
-                  ? 'Untimed Practice'
-                  : phase === 'sprint'
-                    ? `Blitz ${roundIdx + 1}/${frozenSession?.rounds.length ?? 0}`
-                    : 'Debrief'
-            }
-            hintsAllowed={false}
-            resolved={Boolean(resolved)}
-            sessionCount={sessionCount}
-            onOpenSessionHistory={onOpenSessionHistory}
-          />
-        </div>
-      </div>
+      )}
 
       <RescueDictionaryDrawer
         open={dictionaryOpen}

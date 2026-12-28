@@ -925,10 +925,10 @@ export function evaluateKanjiAura2(params: {
   {
     const prodIndex =
       (p?.forgePerfectEntries ?? 0) * 1.5 +
-      (p?.typedReadings.length ?? 0) * 1.2 +
-      (p?.masteredReadings?.length ?? 0) * 0.9 +
+      // Mode 1 can lock masteredReadings by recognition alone. Preserve
+      // the original combined 1.2 + 0.9 weight only for a produced reading.
+      new Set(p?.typedReadings ?? []).size * 2.1 +
       (p?.typedWordIds.length ?? 0) * 1.6 +
-      (p?.mode2PromotionTestsPassed ?? 0) * 2.5 +
       obsTypebarClean * 2.2;
 
     let t: EvolutionTier = 0;

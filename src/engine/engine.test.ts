@@ -10770,8 +10770,11 @@ test('Rescue Core Overhaul: 5-level difficulty rubric, mocked Gemini Workshop + 
     nowMs: 1_770_000_040_000,
   });
   assert.equal(save.progress['待'].mode1BetaAlpha, betaAlphaBeforeRc, 'Reading Challenge must NOT inflate meaning Beta-Binomial confidence');
-  assert.ok(save.progress['待'].typedReadings.includes('たい'));
-  assert.ok(save.progress['期'].typedReadings.includes('き'));
+  for (const ch of ['待', '期']) {
+    assert.equal(save.progress[ch].readingCorrectCount, 1, 'Reading Challenge earns recognition credit');
+    assert.deepEqual(save.progress[ch].typedReadings, []);
+    assert.deepEqual(save.progress[ch].masteredReadings, []);
+  }
   assert.equal(kiProgressBeforeRc, undefined);
   assert.equal(save.progress['期'].correctCount, 0, 'Companion kanji gets reading credit ONLY, zero meaning/correctCount credit');
   const rcDrafts = getAttachedLedgerDrafts(save);
@@ -11191,7 +11194,7 @@ test('Rescue QA Hardening: recipe fidelity, Format 2 target integrity, lifetime 
     constituentReadings: otonaSplit,
     nowMs: 1_770_100_030_000,
   });
-  assert.equal(afterOtonaRc.progress['大'].typedReadings.includes('おとな'), false);
+  assert.equal(afterOtonaRc.progress['大']?.typedReadings.includes('おとな') ?? false, false);
   assert.equal(afterOtonaRc.progress['人'], undefined);
 
   const daiMap = buildAccurateKanjiReadingMap(KANJI_BY_CHAR['大']!, [
@@ -11536,12 +11539,343 @@ test('Rescue multi-target batch generation: up to 5 words/kanji in 1 request, pe
   assert.ok(deck.length >= 6, 'Practice deck builds cleanly across mixed kanji + kana-only multi-target pool');
 });
 
+test('Rescue reading challenge gives verified compound recognition without production, meaning or writing credit', async () => {
+  const { getAttachedLedgerDrafts } = await import('./learningLedger');
+  const { analyzeCompoundConstituentReadings } = await import('./rescueDictionaryEngine');
+  const { readingUri } = await import('./skillUriRegistry');
+  const now = 1_770_400_000_000;
+  const initial = createEmptySaveData();
+  const outcome = {
+    char: '待',
+    score: 115,
+    wrongTaps: 0,
+    isFastSolve: true,
+    timedOut: false,
+    blitzFormat: 'reading_challenge',
+    vocabSurface: '期待',
+    constituentReadings: analyzeCompoundConstituentReadings('期待', 'きたい'),
+    gridSize: 4,
+    nowMs: now,
+  } as const;
+  const recognized = applySpecializedOutcome(initial, outcome);
+  const event = getAttachedLedgerDrafts(recognized).at(-1)!;
+  assert.equal(event.modality, 'mcq_k');
+  assert.equal(event.tier, 'E2_RECOGNITION');
+  assert.equal(event.outcome, 'clean');
+  assert.deepEqual(new Set(event.facets.map(({ facet, uri }) => `${facet}/${uri}`)), new Set([
+    `reading/${readingUri('期', 'on', 'き')}`,
+    `reading/${readingUri('待', 'on', 'たい')}`,
+  ]));
 
+  for (const ch of ['期', '待']) {
+    const progress = recognized.progress[ch];
+    assert.equal(progress.readingSeenCount, 1);
+    assert.equal(progress.readingCorrectCount, 1);
+    assert.equal(progress.retrievalV1?.reading?.tested, now);
+    assert.deepEqual(progress.typedReadings, []);
+    assert.deepEqual(progress.masteredReadings, []);
+    assert.deepEqual(progress.masteredMeanings, []);
+    assert.equal(progress.correctCount, 0);
+    assert.equal(progress.retrievalV1?.meaning, undefined);
+    assert.equal(progress.writingSeenCount ?? 0, 0);
+    assert.equal(progress.writingBlindExamPasses ?? 0, 0);
+    assert.equal(evaluateKanjiAuras(progress).auras.some(({ type }) => type === 'scribe'), false);
+    const mercury = evaluateLiveKanjiAura2(ch, progress, now).details.mercury;
+    const baseline = evaluateLiveKanjiAura2(ch, undefined, now).details.mercury;
+    assert.equal(mercury.tier, baseline.tier);
+    assert.equal(mercury.nextTierProgressPct, baseline.nextTierProgressPct);
+  }
 
+  const recovered = applySpecializedOutcome(initial, { ...outcome, wrongTaps: 1 });
+  const recoveredEvent = getAttachedLedgerDrafts(recovered).at(-1)!;
+  assert.equal(recoveredEvent.outcome, 'recovered');
+  assert.equal(recoveredEvent.fsrsRating, 'hard');
+  assert.equal(recovered.rescueHistory?.['待']?.recoveredRescues, 1);
+  assert.equal(recovered.rescueHistory?.['待']?.independentRescues ?? 0, 0);
+});
 
+test('Mercury distinguishes Mode 1 hiragana recognition from Forge production and retains existing typed readings', async () => {
+  const { analyzeCompoundConstituentReadings } = await import('./rescueDictionaryEngine');
+  const { decodeLocalSave, encodeLocalSave } = await import('./storage');
+  const now = 1_770_400_000_000;
+  const initial = createEmptySaveData();
+  const recognition = applyMode1Outcome(initial, {
+    char: '待',
+    score: 100,
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    skipped: false,
+    promptType: 'hiragana',
+    testedMeanings: ['まつ', 'たい'],
+    nowMs: now,
+  });
+  assert.deepEqual(recognition.progress['待'].masteredReadings, ['まつ', 'たい']);
+  assert.deepEqual(recognition.progress['待'].typedReadings, []);
+  const recognitionMercury = evaluateLiveKanjiAura2('待', recognition.progress['待'], now).details.mercury;
+  assert.equal(recognitionMercury.tier, 0);
+  assert.equal(recognitionMercury.nextTierProgressPct, 0);
 
+  const production = applyForgeEntryOutcome(initial, {
+    char: '待',
+    kind: 'reading',
+    canonicalId: 'まつ',
+    xpAwarded: 0,
+    isPerfectScript: true,
+    nowMs: now,
+  });
+  const afterReload = decodeLocalSave(encodeLocalSave(production));
+  assert.deepEqual(afterReload.progress['待'].typedReadings, ['まつ']);
+  const beforeMercury = evaluateLiveKanjiAura2('待', afterReload.progress['待'], now).details.mercury;
+  assert.ok(beforeMercury.tier > 0, 'Genuine Forge production earns Mercury credit');
+  const afterRecog = applySpecializedOutcome(afterReload, {
+    char: '待',
+    score: 115,
+    wrongTaps: 0,
+    isFastSolve: true,
+    timedOut: false,
+    blitzFormat: 'reading_challenge',
+    vocabSurface: '期待',
+    constituentReadings: analyzeCompoundConstituentReadings('期待', 'きたい'),
+    gridSize: 4,
+    nowMs: now + 60_000,
+  });
+  const progress = afterRecog.progress['待'];
+  assert.deepEqual(progress.typedReadings, ['まつ']);
+  assert.deepEqual(progress.masteredReadings, afterReload.progress['待'].masteredReadings);
+  const afterMercury = evaluateLiveKanjiAura2('待', progress, now + 60_000).details.mercury;
+  assert.equal(afterMercury.tier, beforeMercury.tier);
+  assert.equal(afterMercury.nextTierProgressPct, beforeMercury.nextTierProgressPct);
+});
 
+test('Rescue jukujikun reading evidence stays on the whole word', async () => {
+  const { getAttachedLedgerDrafts } = await import('./learningLedger');
+  const { analyzeCompoundConstituentReadings } = await import('./rescueDictionaryEngine');
+  const { readingUri, wordUri } = await import('./skillUriRegistry');
+  const now = 1_770_400_000_000;
+  const save = applySpecializedOutcome(createEmptySaveData(), {
+    char: '大',
+    score: 115,
+    wrongTaps: 0,
+    isFastSolve: true,
+    timedOut: false,
+    blitzFormat: 'reading_challenge',
+    vocabSurface: '大人',
+    constituentReadings: analyzeCompoundConstituentReadings('大人', 'おとな'),
+    gridSize: 4,
+    nowMs: now,
+  });
+  const event = getAttachedLedgerDrafts(save).at(-1)!;
+  assert.equal(event.modality, 'mcq_k');
+  assert.equal(event.primaryUri, wordUri('大人'));
+  assert.deepEqual(event.facets, [{ facet: 'reading', uri: readingUri('大人', 'word', 'おとな') }]);
+  for (const ch of ['大', '人']) {
+    const progress = save.progress[ch];
+    assert.equal(progress?.readingSeenCount ?? 0, 0);
+    assert.equal(progress?.readingCorrectCount ?? 0, 0);
+    assert.equal(progress?.retrievalV1?.reading, undefined);
+    assert.deepEqual(progress?.typedReadings ?? [], []);
+    assert.deepEqual(progress?.masteredReadings ?? [], []);
+  }
+});
 
+test('Rescue attempt labels distinguish clean, recovered, assisted, missed and timed-out responses', async () => {
+  const { classifyRescueAttempt } = await import('./rescueAttempt');
+  const base = { isCorrect: true, timedOut: false, wrongTaps: 0 };
+  assert.deepEqual(classifyRescueAttempt(base), { outcome: 'clean', label: 'Independent Pass' });
+  assert.deepEqual(classifyRescueAttempt({ ...base, wrongTaps: 1 }), { outcome: 'recovered', label: 'Recovered' });
+  assert.deepEqual(classifyRescueAttempt({ ...base, sameSessionBrief: true }), { outcome: 'assisted', label: 'Assisted' });
+  assert.deepEqual(classifyRescueAttempt({ ...base, isCorrect: false }), { outcome: 'failed', label: 'Missed' });
+  assert.deepEqual(classifyRescueAttempt({ ...base, isCorrect: false, timedOut: true }), { outcome: 'failed', label: 'Timed Out' });
+});
 
+test('Rescue queue uses active evidence across Mode 1, Field Archive and Fude, with saved access after clearance and reload', async () => {
+  const { addFieldArchiveEntries, recordFieldArchiveReview } = await import('./fieldArchiveEngine');
+  const { collectWorkshopAccessibleKanji, saveRescueSentenceVariant } = await import('./rescueCollectionEngine');
+  const { evaluateDailyRituals } = await import('./ritualEngine');
+  const { collectUnifiedRescueCandidates, getRescueCandidateReasons, getRescueWorkshopAvailability } = await import('./specializedSmartEngine');
+  const { decodeLocalSave, encodeLocalSave } = await import('./storage');
+  const now = 1_770_400_000_000;
+  const answer = { hintsUsed: 0, skipped: false, nowMs: now };
+  let save = applyMode1Outcome(createEmptySaveData(), {
+    ...answer, char: '待', score: 0, wrongAttempts: 2, lost: true,
+  });
+  save = applyMode1Outcome(save, {
+    ...answer, char: '駅', score: 100, wrongAttempts: 0, testedMeanings: ['station'],
+  });
+  const blindExam = {
+    char: '日', strictness: 'blind', xpEarned: 0, sessionKind: 'blind_exam', examPromptType: 'meaning',
+  } as const;
+  save = applyWritingDojoOutcome(save, {
+    ...blindExam, avgAccuracy: 0, mistakes: 3, isClean: false, examPassed: false, nowMs: now,
+  });
+  save = addFieldArchiveEntries(save, [{
+    surface: '湖',
+    reading: 'みずうみ',
+    meaning: 'lake',
+    register: 'daily',
+    sourceTag: 'Custom',
+    usageNote: '',
+    kanjiInsight: '',
+    exampleSentenceJp: '湖のそばを歩いた。',
+    exampleSentenceEn: 'I walked by the lake.',
+  }], now - 86_400_000);
+  save = recordFieldArchiveReview(save, '湖', 'good', 4500, now - 86_400_000);
+  save = recordFieldArchiveReview(save, '湖', 'again', 4500, now);
+  assert.equal(save.fieldArchive?.entries[0].srs.lapses, 1);
+  save = saveRescueSentenceVariant(save, {
+    recipe: {
+      targetKanji: '大', vocabSurface: '大人', vocabReading: 'おとな', intendedMeaning: 'adult',
+      meaningKey: 'adult', isKanaOnly: false, length: 'short', difficulty: 1, register: 'polite',
+      optionalContext: '',
+    },
+    sentenceJp: '大人は二人です。',
+    fullHiragana: 'おとなはふたりです。',
+    english: 'There are two adults.',
+    contextNote: 'Counting people.',
+  }, now).save;
 
+  const queue = collectUnifiedRescueCandidates(ALL_KANJI, save, ['特'], 30, now);
+  assert.equal(queue[0].char, '特');
+  assert.deepEqual(new Set(queue.map(({ char }) => char)), new Set(['特', '待', '日', '湖']));
+  assert.deepEqual(getRescueCandidateReasons('特', save, ['特']), ['focus']);
+  assert.deepEqual(getRescueCandidateReasons('特', save), []);
+  assert.deepEqual(getRescueCandidateReasons('待', save), ['mode1']);
+  assert.deepEqual(getRescueCandidateReasons('湖', save), ['field_archive']);
+  assert.deepEqual(getRescueCandidateReasons('日', save), ['fude']);
+  assert.deepEqual(getRescueCandidateReasons('駅', save), []);
+  assert.deepEqual(getRescueCandidateReasons('大', save), []);
 
+  const remedy = evaluateDailyRituals(save, [], now).commissions.find((item) => item.id === 'weakness_remediation');
+  const target = remedy?.launchTarget;
+  assert.equal(target?.kind, 'specialized');
+  if (target?.kind === 'specialized') {
+    assert.deepEqual(new Set(target.focusChars), new Set(['待', '日', '湖']));
+  }
+
+  const rescue = {
+    char: '待', score: 115, isFastSolve: true, timedOut: false, blitzFormat: 'format1_cloze', vocabSurface: '待つ',
+  } as const;
+  save = applySpecializedOutcome(save, { ...rescue, wrongTaps: 1, nowMs: now + 1_000 });
+  assert.deepEqual(getRescueCandidateReasons('待', save), ['mode1']);
+  save = applySpecializedOutcome(save, { ...rescue, wrongTaps: 0, nowMs: now + 2_000 });
+  save = applyWritingDojoOutcome(save, {
+    ...blindExam, avgAccuracy: 100, mistakes: 0, isClean: true, examPassed: true, nowMs: now + 3_000,
+  });
+  save = recordFieldArchiveReview(save, '湖', 'good', 4500, now + 600_000);
+  assert.equal(save.fieldArchive?.entries[0].srs.lapses, 1, 'Recovery keeps lifetime lapse history');
+
+  const reloaded = decodeLocalSave(encodeLocalSave(save));
+  const active = collectUnifiedRescueCandidates(ALL_KANJI, reloaded, [], 30, now + 600_000);
+  const accessible = collectWorkshopAccessibleKanji(reloaded, active, ALL_KANJI);
+  assert.deepEqual(active, []);
+  assert.deepEqual(accessible.flagged, []);
+  assert.deepEqual(new Set(accessible.combined.map(({ char }) => char)), new Set(['待', '大']));
+  assert.equal(accessible.savedCountByChar['大'], 1);
+  assert.deepEqual(getRescueWorkshopAvailability(ALL_KANJI, reloaded), {
+    active: [],
+    savedCount: 1,
+    unlocked: true,
+  });
+
+  const failedAgain = applyMode1Outcome(reloaded, {
+    ...answer, char: '待', score: 0, wrongAttempts: 2, lost: true, nowMs: now + 86_400_000,
+  });
+  assert.deepEqual(getRescueCandidateReasons('待', failedAgain), ['mode1']);
+});
+
+test('Legacy Mode 2 failures affect neither Rescue admission nor the ranking of active candidates', async () => {
+  const { collectUnifiedRescueCandidates, getRescueCandidateReasons } = await import('./specializedSmartEngine');
+  const { decodeLocalSave, encodeLocalSave } = await import('./storage');
+  const now = 1_770_400_000_000;
+  const loss = { score: 0, wrongAttempts: 2, hintsUsed: 0, skipped: false, lost: true };
+  let save = applyMode1Outcome(createEmptySaveData(), { ...loss, char: '待', nowMs: now });
+  save = applyMode1Outcome(save, { ...loss, char: '場', nowMs: now - 86_400_000 });
+  save = applyMode1Outcome(save, { ...loss, char: '場', nowMs: now });
+  save = applyMode1Outcome(save, {
+    char: '駅', score: 100, wrongAttempts: 0, hintsUsed: 0, skipped: false, testedMeanings: ['station'], nowMs: now,
+  });
+  const getQueueChars = (snapshot: typeof save) => collectUnifiedRescueCandidates(
+    ALL_KANJI, snapshot, [], 30, now + 7 * 86_400_000
+  ).map(({ char }) => char);
+  const baseline = getQueueChars(save);
+  assert.deepEqual(new Set(baseline), new Set(['待', '場']));
+  const legacyHistory = {
+    mode2Attempts: 20,
+    mode2ConsecutiveLosses: 8,
+    mode2BetaAlpha: 1.5,
+    mode2BetaBeta: 40,
+    mode2EwmaMisses: 7,
+    consecutiveFailures: 8,
+    lastSeenAt: now + 86_400_000,
+  };
+  const reloaded = decodeLocalSave(encodeLocalSave({
+    ...save,
+    progress: {
+      ...save.progress,
+      '特': { ...createEmptyKanjiProgress('特'), ...legacyHistory },
+      '駅': { ...save.progress['駅'], ...legacyHistory },
+      '待': { ...save.progress['待'], ...legacyHistory },
+    },
+  }));
+  assert.deepEqual(getRescueCandidateReasons('特', reloaded), []);
+  assert.deepEqual(getRescueCandidateReasons('駅', reloaded), []);
+  assert.deepEqual(getQueueChars(reloaded), baseline);
+  assert.equal(computeStruggleIndex(reloaded.progress['待']), computeStruggleIndex(save.progress['待']));
+  assert.equal(computeStruggleIndex(reloaded.progress['特']), 0);
+  assert.deepEqual(selectSpecializedLessonQueue(ALL_KANJI, reloaded.progress),
+    selectSpecializedLessonQueue(ALL_KANJI, save.progress));
+  assert.equal(reloaded.progress['特'].mode2ConsecutiveLosses, legacyHistory.mode2ConsecutiveLosses);
+  assert.equal(reloaded.progress['駅'].mode2BetaBeta, legacyHistory.mode2BetaBeta);
+  assert.equal(reloaded.progress['待'].mode2EwmaMisses, legacyHistory.mode2EwmaMisses);
+});
+
+test('Rescue prompts grade the displayed inflection and enforce exact saved reading and recipe locks', async () => {
+  const { saveRescueSentenceVariant, findEligibleBlitzSentences } = await import('./rescueCollectionEngine');
+  const { buildPracticeDrillDeck, buildWorkshopBlitzRound, evaluatePracticeTypedAnswer } = await import('./specializedSmartEngine');
+  const { save, saved } = saveRescueSentenceVariant(createEmptySaveData(), {
+    recipe: {
+      targetKanji: '待', vocabSurface: '待つ', vocabReading: 'まつ', intendedMeaning: 'wait for a change',
+      meaningKey: 'change', isKanaOnly: false, length: 'medium', difficulty: 4,
+      register: 'polite', optionalContext: 'a delayed project',
+    },
+    sentenceJp: '状況が変わるのを待っています。',
+    fullHiragana: 'じょうきょうがかわるのをまっています。',
+    english: 'We are waiting for the situation to change.',
+    contextNote: 'Project update.',
+  });
+  const [card] = buildPracticeDrillDeck({
+    sentences: [saved],
+    config: { answerScript: 'kana', inputMode: 'type', blankScope: 'full_word', highlightReadings: true },
+  });
+  assert.equal(card.promptBlankDisplay, '待っています');
+  assert.equal(card.expectedAnswer, 'まっています');
+  assert.equal(evaluatePracticeTypedAnswer('matteimasu', card), true);
+  assert.equal(evaluatePracticeTypedAnswer('まつ', card), false);
+  const round = buildWorkshopBlitzRound({ format: 'reading_challenge', sentence: saved, lockedRecipe: saved.recipe });
+  assert.equal(round.correctAnswer, card.expectedAnswer);
+  assert.equal(round.tiles.filter(t => t.isCorrect && t.label === card.expectedAnswer).length, 1);
+  assert.equal(saved.recipe.vocabReading, 'まつ');
+  assert.equal(findEligibleBlitzSentences(save, saved.recipe).length, 1);
+  for (const patch of [{ meaningKey: 'someone' }, { vocabReading: 'たい' }, { optionalContext: '' },
+    { length: 'long' as const }, { register: 'casual' as const }, { difficulty: 2 as const }]) {
+    assert.equal(findEligibleBlitzSentences(save, { ...saved.recipe, ...patch }).length, 0);
+  }
+});
+
+test('Rescue main debrief and session history retain timed losses and recovered results', async () => {
+  const { rescueRoundResult } = await import('./rescueAttempt');
+  const { computeMode1SessionGrade } = await import('./mode1SmartEngine');
+  const kanji = getKanjiByChar('待')!;
+  const results = [
+    rescueRoundResult(kanji, { points: 0, wrongTaps: 0, isCorrect: false, timedOut: true }),
+    rescueRoundResult(kanji, { points: 0, wrongTaps: 3, isCorrect: false, timedOut: false }),
+    rescueRoundResult(kanji, { points: 80, wrongTaps: 1, isCorrect: true, timedOut: false }),
+    rescueRoundResult(kanji, { points: 100, wrongTaps: 0, isCorrect: true, timedOut: false }),
+  ];
+  assert.deepEqual(results.map(r => r.ratingLabel), ['Timed Out', 'Missed', 'Recovered', 'Independent Pass']);
+  assert.deepEqual(results.map(r => r.lost), [true, true, false, false]);
+  assert.equal(results[0].skipped, false);
+  const grade = computeMode1SessionGrade(results);
+  assert.equal(grade.lostCount, 2);
+  assert.equal(grade.perfectCount, 1);
+});

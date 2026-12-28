@@ -98,7 +98,7 @@ const MODE_TITLES: Record<GameMode, string> = {
   mode2_5: 'Mode 2.5 · Match Kanji to Sentence',
   mode3: 'Mode 3 · Kiwami Mastery Trial',
   fude_dojo: 'Mode 4 · Fude Calligraphy Dojo 「筆道場」',
-  specialized: 'Specialized Situational Rescue · Redemption Crucible',
+  specialized: 'Rescue Workshop',
 };
 
 export function RoundSummary({
@@ -129,13 +129,15 @@ export function RoundSummary({
   const totalPoints = results.reduce((sum, r) => sum + r.score, 0);
   const avgScore = results.length > 0 ? Math.round(totalPoints / results.length) : 0;
   const perfectCount = results.filter((r) => !r.lost && r.score >= (isSpecialized ? 100 : 95)).length;
-  const rescuedCount = isSpecialized ? results.filter((r) => !r.lost).length : 0;
+  const recoveredCount = isSpecialized
+    ? results.filter(r => !r.lost && !r.skipped && r.score > 0 && r.wrongAttempts > 0 && !r.hintsUsed).length
+    : 0;
 
   const skippedCount = results.filter((r) => r.skipped).length;
   const completedCount = results.length - skippedCount;
   const allSkipped = results.length > 0 && skippedCount === results.length;
   const unaidedCount = results.filter(
-    (r) => !r.lost && !r.skipped && r.wrongAttempts === 0 && r.hintsUsed === 0
+    (r) => !r.lost && !r.skipped && (!isSpecialized || r.score > 0) && r.wrongAttempts === 0 && r.hintsUsed === 0
   ).length;
   const unaidedPct = results.length > 0 ? Math.round((unaidedCount / results.length) * 100) : 0;
   const forgeEntriesTotal = results.reduce((sum, r) => sum + (r.forgeEntriesCount ?? 0), 0);
@@ -288,7 +290,7 @@ export function RoundSummary({
               </div>
               <h1 className="font-[var(--font-display)] text-2xl sm:text-3xl font-semibold text-white">
                 {isSpecialized
-                  ? 'Redemption Crucible Complete'
+                  ? 'Rescue Workshop · Blitz Complete'
                   : allSkipped
                     ? 'Session Ended · Cards Skipped'
                     : mode === 'fude_dojo' && skippedCount > 0
@@ -307,13 +309,11 @@ export function RoundSummary({
                 {isSpecialized && (
                   <span
                     data-testid="specialized-saved-pill"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#34d399]/14 border border-[#34d399]/40 text-[#6ee7b7]"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/5 border border-white/15 text-zinc-200"
                   >
-                    <CheckCircle2 className="w-3 h-3" />
-                    {rescuedCount}/{results.length} Rescued &amp; Saved
-                    {strugglingCount === 0
-                      ? ' · Queue Cleared!'
-                      : ` · ${strugglingCount} remaining`}
+                    {unaidedCount}/{results.length} clean
+                    {recoveredCount > 0 && ` · ${recoveredCount} recovered`}
+                    {` · ${strugglingCount} flagged`}
                   </span>
                 )}
                 <span>{gradeReport.avgMisses.toFixed(2)} avg misses/round</span>
@@ -608,10 +608,10 @@ export function RoundSummary({
           <div className="relative rounded-[14px] bg-[#07070b] border border-white/[0.09] p-4">
             <GlowingEffect targetId="summary-metric-perfect" targetLabel="Session Report · Flawless" />
             <div className="text-xs text-[#8994a9]">
-              {isSpecialized ? 'Rescued Cleanly' : 'Flawless Cards'}
+              {isSpecialized ? 'Clean Passes' : 'Flawless Cards'}
             </div>
             <div className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-[#68e6b0] mt-1">
-              {isSpecialized ? rescuedCount : perfectCount}
+              {isSpecialized ? unaidedCount : perfectCount}
               <span className="text-sm text-[#7f899e] font-normal"> / {results.length}</span>
             </div>
           </div>
@@ -770,19 +770,7 @@ export function RoundSummary({
                             : item.kanji.meaning}
                         </span>
                         {isMastered && <Award className="w-3.5 h-3.5 text-[#d9a441] shrink-0" />}
-                        {isSpecialized && (
-                          item.lost ? (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#f43f5e]/15 border border-[#f43f5e]/35 text-[#fda4af]">
-                              <XCircle className="w-2.5 h-2.5" />
-                              Flagged
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#34d399]/15 border border-[#34d399]/35 text-[#6ee7b7]">
-                              <CheckCircle2 className="w-2.5 h-2.5" />
-                              Rescued
-                            </span>
-                          )
-                        )}
+
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 mt-1">

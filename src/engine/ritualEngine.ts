@@ -40,7 +40,7 @@ import {
   resolveActiveKanjiStability,
 } from './learningLedger';
 import { getTopGrammarWeaknesses, modelText, recommend } from './livingJapanese';
-import { getStrugglingKanji } from './scheduler';
+import { collectUnifiedRescueCandidates } from './specializedSmartEngine';
 
 export interface DailyCommissionItem {
   id: DailyCommissionSlotId;
@@ -284,7 +284,7 @@ export function evaluateDailyRituals(
 
   // Personalize each commission target from the learner's real gaps (ZERO Mode 2 routing!)
   const faStats = getFieldArchiveStats(save, nowMs);
-  const struggling = getStrugglingKanji(ALL_KANJI, save.progress);
+  const struggling = collectUnifiedRescueCandidates(ALL_KANJI, save, [], Infinity, nowMs);
   const topTraps = getTopGrammarWeaknesses(save, 3);
   const nextRoute = recommend(save, nowMs) ?? allRoutes[0];
   const nextSnippet =

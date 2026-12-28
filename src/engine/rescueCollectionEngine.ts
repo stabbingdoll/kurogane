@@ -724,7 +724,9 @@ export function matchesLockedRecipe(
     recipe.vocabSurface,
     recipe.meaningKey
   );
-  if (item.senseKey !== expectedSense) return false;
+  if (item.senseKey !== expectedSense || item.vocabReading !== recipe.vocabReading ||
+      item.isKanaOnly !== recipe.isKanaOnly || item.targetKanji !== recipe.targetKanji ||
+      item.vocabSurface !== recipe.vocabSurface) return false;
   if (item.difficulty !== recipe.difficulty) return false;
   if (item.recipe.length !== recipe.length) return false;
   if (item.recipe.register !== recipe.register) return false;
@@ -1091,7 +1093,7 @@ export function evaluateReadingChallengeUnlock(
   if (targetKanji) {
     const hist = save.rescueHistory?.[targetKanji];
     if (hist) {
-      cleanPasses = Math.max(cleanPasses, hist.independentRescues);
+      cleanPasses = Math.max(cleanPasses, hist.independentRescues - (hist.readingChallengesPassed ?? 0));
       distinctCleanRecalled = Math.max(
         distinctCleanRecalled,
         hist.independentlyRecalledSentenceIds?.length ?? 0

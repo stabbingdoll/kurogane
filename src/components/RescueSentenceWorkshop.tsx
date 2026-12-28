@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
+  Crosshair, Layers, SlidersHorizontal, GraduationCap, Timer, Search,
   BookmarkCheck,
   Check,
   ChevronDown,
@@ -39,7 +40,6 @@ import { buildRescueDictionaryForKanji } from '../engine/rescueDictionaryEngine'
 import { ALL_KANJI } from '../data/kanjiCatalog';
 import {
   buildRescueSenseKey,
-  collectSavedKanaVocab,
   collectWorkshopAccessibleKanji,
   deleteRescueSentenceVariant,
   evaluateFormat2TransferUnlock,
@@ -62,13 +62,15 @@ import {
   refineWorkshopSentence,
 } from '../engine/rescueWorkshopEngine';
 import { analyzeCompoundConstituentReadings } from '../engine/rescueDictionaryEngine';
-import { getWorkshopAiriLine } from '../engine/specializedSmartEngine';
+import { getWorkshopAiriLine, getRescueCandidateReasons, RESCUE_CANDIDATE_REASON_LABELS } from '../engine/specializedSmartEngine';
 import { playSound } from '../engine/soundEngine';
 import { katakanaToHiragana } from '../utils/japanese';
 import { RescueRadialDifficultyDial } from './RescueRadialDifficultyDial';
 import { KanjiReadingVisualizer } from './KanjiReadingVisualizer';
 
 interface RescueSentenceWorkshopProps {
+  companion: React.ReactNode;
+  focusChars?: string[];
   flaggedKanji: KanjiEntry[];
   save: PlayerSaveData;
   onUpdateSave: (updater: (prev: PlayerSaveData) => PlayerSaveData) => void;
@@ -92,6 +94,8 @@ interface RescueSentenceWorkshopProps {
 }
 
 export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
+  companion,
+  focusChars,
   flaggedKanji,
   save,
   onUpdateSave,
@@ -103,17 +107,24 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
   gridSize,
   onGridSizeChange,
 }) => {
+  const library = useMemo(() => (save.rescueSentences?.items ?? [])
+    .filter(item => !item.deletedAt).sort((a, b) => b.updatedAt - a.updatedAt), [save.rescueSentences]);
   const defaultKanji = flaggedKanji[0];
-  const [selectedChar, setSelectedChar] = useState<string>(defaultKanji?.char ?? '待');
-  const [isKanaOnly, setIsKanaOnly] = useState<boolean>(false);
-  const [customVocabSurface, setCustomVocabSurface] = useState<string>('');
-  const [customVocabReading, setCustomVocabReading] = useState<string>('');
-  const [customMeaning, setCustomMeaning] = useState<string>('');
-  const [difficulty, setDifficulty] = useState<RescueWorkshopDifficulty>(2);
-  const [length, setLength] = useState<RescueSentenceLength>('medium');
-  const [register, setRegister] = useState<RescueSentenceRegister>('unrestricted');
-  const [optionalContext, setOptionalContext] = useState<string>('');
-  const [showAllDifficulties, setShowAllDifficulties] = useState<boolean>(false);
+  const firstSaved = defaultKanji ? library.find(s => s.targetKanji === defaultKanji.char) : library[0];
+  // Initialize once. A save, edit or queue clearance must never steer the learner
+  // to a different sense while the Workshop is open.
+  const [selectedChar, setSelectedChar] = useState(firstSaved?.targetKanji ?? defaultKanji?.char ?? '');
+  const [isKanaOnly, setIsKanaOnly] = useState(firstSaved?.isKanaOnly ?? false);
+  const [customVocabSurface, setCustomVocabSurface] = useState(firstSaved?.vocabSurface ?? '');
+  const [customVocabReading, setCustomVocabReading] = useState(firstSaved?.vocabReading ?? '');
+  const [customMeaning, setCustomMeaning] = useState(firstSaved?.intendedMeaning ?? '');
+  const [savedMeaningKey, setSavedMeaningKey] = useState<string | undefined>(firstSaved?.meaningKey);
+  const [difficulty, setDifficulty] = useState<RescueWorkshopDifficulty>(firstSaved?.difficulty ?? 2);
+  const [length, setLength] = useState<RescueSentenceLength>(firstSaved?.recipe.length ?? 'medium');
+  const [register, setRegister] = useState<RescueSentenceRegister>(firstSaved?.recipe.register ?? 'unrestricted');
+  const [optionalContext, setOptionalContext] = useState(firstSaved?.recipe.optionalContext ?? '');
+  const [showAllDifficulties, setShowAllDifficulties] = useState(false);
+  const [training, setTraining] = useState<'practice' | 'blitz'>('practice');
 
   const [generating, setGenerating] = useState<boolean>(false);
   const [batchCount, setBatchCount] = useState<1 | 3 | 5>(1);
@@ -123,12 +134,12 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
   );
   const [practiceTargetFormat, setPracticeTargetFormat] =
     useState<RescueBlitzFormat>('format1_cloze');
-  const [mixOtherSavedWords, setMixOtherSavedWords] = useState<boolean>(true);
+  const [mixOtherSavedWords, setMixOtherSavedWords] = useState<boolean>(false);
   const [refiningId, setRefiningId] = useState<string | null>(null);
   const [generatingTransfer, setGeneratingTransfer] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [selectedSentenceId, setSelectedSentenceId] = useState<string | null>(null);
+  const [selectedSentenceId, setSelectedSentenceId] = useState<string | null>(firstSaved?.id ?? null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editJp, setEditJp] = useState<string>('');
   const [editHira, setEditHira] = useState<string>('');
@@ -145,75 +156,38 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
     [save, flaggedKanji]
   );
 
-  const savedKanaVocabList = useMemo(() => collectSavedKanaVocab(save), [save]);
+  const savedKanji = accessible.savedLibrary.filter(k => accessible.savedCountByChar[k.char] > 0);
+  const savedKana = library.filter(s => s.isKanaOnly);
+  const scopedKanjiList = kanjiScope === 'queue' ? accessible.flagged
+    : kanjiScope === 'saved' ? savedKanji : accessible.combined;
+  const activeKanji = accessible.combined.find(k => k.char === selectedChar) ??
+    ALL_KANJI.find(k => k.char === selectedChar) ?? accessible.combined[0];
+  const reasons = activeKanji && !isKanaOnly
+    ? getRescueCandidateReasons(activeKanji.char, save, focusChars)
+    : [];
 
-  const scopedKanjiList = useMemo(
-    () =>
-      kanjiScope === 'queue'
-        ? accessible.flagged
-        : kanjiScope === 'saved'
-          ? accessible.savedLibrary
-          : accessible.combined,
-    [kanjiScope, accessible]
+  const q = kanjiSearch.trim().toLowerCase();
+  const filteredKanjiList = !q ? scopedKanjiList : scopedKanjiList.filter(k =>
+    [k.char, k.meaning, ...k.kun, ...k.on].some(v => v.toLowerCase().includes(q)) ||
+    library.some(item => item.targetKanji === k.char &&
+      [item.vocabSurface, item.vocabReading, item.intendedMeaning].some(v => v.toLowerCase().includes(q)))
   );
-
-  const activeKanji = useMemo(
-    () =>
-      accessible.combined.find((k) => k.char === selectedChar) ??
-      scopedKanjiList[0] ??
-      defaultKanji,
-    [accessible.combined, selectedChar, scopedKanjiList, defaultKanji]
-  );
-
-  const filteredKanjiList = useMemo(() => {
-    const q = kanjiSearch.trim().toLowerCase();
-    if (!q) return scopedKanjiList;
-    return scopedKanjiList.filter(
-      (k) =>
-        k.char.includes(q) ||
-        k.meaning.toLowerCase().includes(q) ||
-        k.kun.some((r) => r.includes(q)) ||
-        k.on.some((r) => r.includes(q))
-    );
-  }, [scopedKanjiList, kanjiSearch]);
 
   const dictionaryWords = useMemo(
     () => (activeKanji && !isKanaOnly ? buildRescueDictionaryForKanji(activeKanji, save, 8) : []),
     [activeKanji, isKanaOnly, save]
   );
 
-  const [pickedWordSurface, setPickedWordSurface] = useState<string>('');
-
   const effectiveWord = useMemo(() => {
-    if (isKanaOnly) {
-      return {
-        surface: customVocabSurface.trim() || 'やっぱり',
-        reading: katakanaToHiragana(customVocabReading.trim() || customVocabSurface.trim() || 'やっぱり'),
-        meaning: customMeaning.trim() || 'as expected / after all',
-      };
-    }
-    const found = dictionaryWords.find((w) => w.word === pickedWordSurface);
-    if (found) {
-      return {
-        surface: found.word,
-        reading: found.reading,
-        meaning: customMeaning.trim() || found.meaning,
-      };
-    }
-    if (customVocabSurface.trim()) {
-      return {
-        surface: customVocabSurface.trim(),
-        reading: katakanaToHiragana(customVocabReading.trim()),
-        meaning: customMeaning.trim() || activeKanji?.meaning || '',
-      };
-    }
-    const first = dictionaryWords[0];
+    const surface = customVocabSurface.trim() ||
+      (isKanaOnly ? 'やっぱり' : dictionaryWords[0]?.word ?? activeKanji?.char ?? '');
+    const dictionary = dictionaryWords.find(w => w.word === surface);
     return {
-      surface: first?.word ?? activeKanji?.char ?? '',
-      reading: first?.reading ?? '',
-      meaning: first?.meaning ?? activeKanji?.meaning ?? '',
+      surface,
+      reading: katakanaToHiragana(customVocabReading.trim() || (isKanaOnly ? surface : dictionary?.reading ?? '')),
+      meaning: customMeaning.trim() || (isKanaOnly ? 'as expected / after all' : dictionary?.meaning ?? activeKanji?.meaning ?? ''),
     };
-  }, [isKanaOnly, customVocabSurface, customVocabReading, customMeaning, dictionaryWords, pickedWordSurface, activeKanji]);
+  }, [isKanaOnly, customVocabSurface, customVocabReading, customMeaning, dictionaryWords, activeKanji]);
 
   const activeRecipe: RescueSentenceRecipe = useMemo(
     () => ({
@@ -221,20 +195,66 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
       vocabSurface: effectiveWord.surface,
       vocabReading: effectiveWord.reading,
       intendedMeaning: effectiveWord.meaning,
-      meaningKey: normalizeWorkshopMeaningKey(effectiveWord.meaning),
+      meaningKey: savedMeaningKey ?? normalizeWorkshopMeaningKey(effectiveWord.meaning),
       isKanaOnly,
       length,
       difficulty,
       register,
       optionalContext: optionalContext.trim(),
     }),
-    [isKanaOnly, activeKanji, effectiveWord, length, difficulty, register, optionalContext]
+    [isKanaOnly, activeKanji, effectiveWord, savedMeaningKey, length, difficulty, register, optionalContext]
   );
 
   const activeSenseKey = useMemo(
     () => buildRescueSenseKey(activeRecipe.targetKanji, activeRecipe.vocabSurface, activeRecipe.meaningKey),
     [activeRecipe]
   );
+
+  function chooseWord(surface: string, reading: string, meaning: string, key?: string) {
+    setCustomVocabSurface(surface);
+    setCustomVocabReading(reading);
+    setCustomMeaning(meaning);
+    setSavedMeaningKey(key);
+    setSelectedSentenceId(null);
+    setErrorMsg(null);
+    setStatusNotice(null);
+    setFeedbackOpenId(null);
+    setRevisionsOpenId(null);
+    setEditingId(null);
+  }
+
+  function restoreRecipe(s: SavedRescueSentenceV1) {
+    if (s.targetKanji) setSelectedChar(s.targetKanji);
+    setIsKanaOnly(s.isKanaOnly);
+    chooseWord(s.vocabSurface, s.vocabReading, s.intendedMeaning, s.meaningKey);
+    setDifficulty(s.difficulty);
+    setLength(s.recipe.length);
+    setRegister(s.recipe.register);
+    setOptionalContext(s.recipe.optionalContext);
+    setSelectedSentenceId(s.id);
+  }
+
+  function chooseTarget(char: string | null) {
+    const existing = library.find(s => char ? s.targetKanji === char : s.isKanaOnly);
+    if (existing) return restoreRecipe(existing);
+    if (char) setSelectedChar(char);
+    setIsKanaOnly(char === null);
+    chooseWord('', '', '');
+  }
+
+  // Group only truly identical recipes. A localized dictionary gloss is not
+  // an identifier and should never have to be typed back from memory.
+  const recipes = useMemo(() => {
+    const seen = new Set<string>();
+    return library.filter(s => {
+      if (isKanaOnly ? !s.isKanaOnly : s.targetKanji !== activeKanji?.char) return false;
+      const key = JSON.stringify([s.senseKey, s.vocabReading, s.difficulty,
+        s.recipe.length, s.recipe.register, s.recipe.optionalContext]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [library, isKanaOnly, activeKanji]);
 
   const isMultiTargetBatch = batchTargets.length >= 2;
   const effectiveBatchCount = isMultiTargetBatch
@@ -299,14 +319,11 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
   }, []);
 
   // Collection browsing (may include other levels/parameters when "All Levels" is toggled)
-  const matchingSaved = useMemo(
-    () =>
-      findMatchingSavedSentences(save, activeRecipe, {
-        includeAllDifficulties: showAllDifficulties,
-      }),
-    [save, activeRecipe, showAllDifficulties]
-  );
-
+  const matchingSaved = useMemo(() => findMatchingSavedSentences(save, activeRecipe, {
+    includeAllDifficulties: showAllDifficulties,
+  }).filter(s => !activeRecipe.vocabReading || s.vocabReading === activeRecipe.vocabReading)
+    .sort((a,b) => Number(matchesLockedRecipe(b, activeRecipe)) - Number(matchesLockedRecipe(a, activeRecipe))),
+    [save, activeRecipe, showAllDifficulties]);
   // STRICT Blitz eligibility: MUST match locked recipe (senseKey, difficulty, length, register, optionalContext)
   // AND contain a playable target span! Browsing "All Levels" NEVER injects mismatched sentences into Blitz!
   const eligibleBlitzSentences = useMemo(
@@ -430,7 +447,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                 meaningKey: gen.matchedTarget.meaningKey,
                 isKanaOnly: gen.matchedTarget.isKanaOnly,
               }
-            : activeRecipe;
+            : { ...activeRecipe, vocabReading: activeRecipe.vocabReading || gen.vocabReading };
         coveredTargets.add(targetRecipe.vocabSurface);
         const { save: nextSave, saved } = saveRescueSentenceVariant(curSave, {
           recipe: targetRecipe,
@@ -451,6 +468,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
       return curSave;
     });
     if (firstCreatedId) setSelectedSentenceId(firstCreatedId);
+    if (!isMultiTargetBatch && !activeRecipe.vocabReading) setCustomVocabReading(res.sentences[0].vocabReading);
     const total = savedCount || res.sentences.length;
     setStatusNotice(
       isMultiTargetBatch
@@ -626,331 +644,135 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
   const diffSpec = RESCUE_WORKSHOP_DIFFICULTY_SPECS[difficulty];
 
   return (
-    <div data-testid="rescue-workshop" className="min-w-0 space-y-3.5">
-      {/* Compact Single-Row Workshop Header */}
-      <div className="rounded-[14px] bg-[#07080c] border border-white/[0.08] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="min-w-0">
-          <div className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.16em] text-[#38bdf8]">
-            <Wand2 className="w-3 h-3 shrink-0" />
-            Rescue Workshop
+    <div data-testid="rescue-workshop" className="rw-workshop">
+      <div className="rw-left">
+        <section className="rw-panel rw-target">
+          <div className="rw-row">
+            <h2><Crosshair />Target &amp; Vocabulary</h2>
+            <button type="button" data-testid="workshop-kana-only-toggle" className="rw-pill"
+              aria-pressed={isKanaOnly}
+              onClick={() => chooseTarget(isKanaOnly ? selectedChar || accessible.combined[0]?.char || '待' : null)}>
+              Kana only{savedKana.length ? ` · ${savedKana.length}` : ''}
+            </button>
           </div>
-          <h1 className="font-[var(--font-display)] text-lg sm:text-xl font-bold text-white leading-tight truncate">
-            Craft &amp; Lock Your Sentence Recipe
-          </h1>
-        </div>
+          <div className="rw-row">
+            {!isKanaOnly && <div className="rw-tabs">
+              {(['all','queue','saved'] as const).map(id => {
+                const items = id === 'queue' ? accessible.flagged : id === 'saved' ? savedKanji : accessible.combined;
+                return <button key={id} type="button" data-testid={`workshop-scope-${id}`}
+                  aria-pressed={kanjiScope === id}
+                  onClick={() => {
+                    playSound('uiClick');
+                    setKanjiScope(id);
+                    setKanjiSearch('');
+                    if (items.length && !items.some(k => k.char === activeKanji?.char)) chooseTarget(items[0].char);
+                  }}>
+                  {id === 'all' ? 'All' : id === 'queue' ? 'Queue' : 'Saved'} ({items.length})
+                </button>;
+              })}
+            </div>}
+            <button type="button" className="rw-pill" data-testid="workshop-add-batch-target"
+              disabled={batchTargets.length >= 5 && !activeTargetInBatch} onClick={handleAddBatchTarget}
+              title="Queue up to five different words or kanji in one Gemini batch">
+              {activeTargetInBatch ? <Check size={14} /> : <Plus size={14} />}
+              {activeTargetInBatch ? 'In batch' : 'Add to batch'} ({batchTargets.length}/5)
+            </button>
+          </div>
 
-        <div className="flex items-center gap-1.5 text-[11px] font-mono flex-wrap">
-          {effectiveWord.surface && (
-            <span
-              className="px-2.5 py-1 rounded-full bg-black border border-white/[0.1] text-white font-[var(--font-jp)]"
-              lang="ja"
-            >
-              「{effectiveWord.surface}」
-            </span>
-          )}
-          <span
-            className="px-2.5 py-1 rounded-full border"
-            style={{
-              color: diffSpec.accentHex,
-              borderColor: `${diffSpec.accentHex}50`,
-              backgroundColor: `${diffSpec.accentHex}16`,
-            }}
-          >
-            Lv.{difficulty} · {diffSpec.jpTag}
-          </span>
-          <span className="px-2.5 py-1 rounded-full bg-black border border-white/[0.09] text-[#cbd5e1] tabular-nums">
-            {matchingSaved.length} saved
-          </span>
-        </div>
-      </div>
-
-      {/* Main Workshop 2-Col Builder Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* LEFT: Recipe Builder + Radial Dial */}
-        <div className="xl:col-span-5 min-w-0 space-y-3.5">
-          {/* Target Selector */}
-          <div className="rounded-[14px] bg-[#07080c] border border-white/[0.08] p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#94a3b8]">
-                1. Target &amp; Vocabulary
-              </span>
-              {!isKanaOnly && (
-                <div className="flex items-center gap-1 text-[10px] font-mono">
-                  {(
-                    [
-                      { id: 'all' as const, label: `All (${accessible.combined.length})` },
-                      { id: 'queue' as const, label: `Queue (${accessible.flagged.length})` },
-                      { id: 'saved' as const, label: `Saved (${accessible.savedLibrary.length})` },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      data-testid={`workshop-scope-${tab.id}`}
-                      onClick={() => {
-                        playSound('uiClick');
-                        setKanjiScope(tab.id);
-                      }}
-                      className={`px-2 py-0.5 rounded-[6px] border cursor-pointer transition-colors ${
-                        kanjiScope === tab.id
-                          ? 'bg-[#38bdf8]/18 border-[#38bdf8]/55 text-white'
-                          : 'bg-black border-white/[0.08] text-[#94a3b8] hover:text-white'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+          {!isKanaOnly && <>
+            <label className="rw-search"><Search size={15}/>
+              <input aria-label="Filter targets" value={kanjiSearch} onChange={e => setKanjiSearch(e.target.value)}
+                placeholder="Filter kanji, saved words or meanings…" />
+            </label>
+            <div className="rw-kanji">
+              {filteredKanjiList.map(k => {
+                const count = accessible.savedCountByChar[k.char] ?? 0;
+                const why = getRescueCandidateReasons(k.char, save, focusChars);
+                return <button key={k.char} type="button" lang="ja" data-testid={`workshop-kanji-${k.char}`}
+                  aria-pressed={activeKanji?.char === k.char}
+                  title={[k.meaning, ...why.map(r => RESCUE_CANDIDATE_REASON_LABELS[r]), count ? `${count} saved` : ''].filter(Boolean).join(' · ')}
+                  onClick={() => { playSound('uiClick'); chooseTarget(k.char); }}>
+                  {k.char}{count > 0 && <sup>{count}</sup>}
+                </button>;
+              })}
+              {!filteredKanjiList.length && <p>{q ? 'No matching targets.' : kanjiScope === 'queue'
+                ? 'No active flags. Your saved sentences are still available.' : 'No saved kanji here yet.'}</p>}
             </div>
+            <div className="rw-reasons">
+              <strong lang="ja">{activeKanji?.char}</strong>
+              {reasons.map(reason => <span key={reason}>{RESCUE_CANDIDATE_REASON_LABELS[reason]}</span>)}
+              {!reasons.length && <span>{recipes.length ? 'Saved collection' : 'History'}</span>}
+            </div>
+          </>}
 
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                type="button"
-                data-testid="workshop-add-batch-target"
-                disabled={batchTargets.length >= 5 && !activeTargetInBatch}
-                onClick={handleAddBatchTarget}
-                title="Queue up to 5 different words or kanji in one Gemini batch"
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[7px] text-[10.5px] font-mono border cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
-                  activeTargetInBatch
-                    ? 'bg-[#38bdf8]/16 border-[#38bdf8]/55 text-[#7dd3fc]'
-                    : 'bg-black border-white/[0.12] text-[#cbd5e1] hover:border-[#38bdf8]/60 hover:text-white'
-                }`}
-              >
-                <Plus className="w-3 h-3" />
-                {activeTargetInBatch
-                  ? `In Batch (${batchTargets.length}/5)`
-                  : `Add to Batch (${batchTargets.length}/5)`}
+          {!!recipes.length && <label className="rw-saved">
+            <BookmarkCheck size={15} /><span>Saved recipes</span>
+            <select aria-label="Saved words and recipes" data-testid="workshop-saved-recipes"
+              value={recipes.find(s => matchesLockedRecipe(s, activeRecipe))?.id ?? ''}
+              onChange={e => {
+                const item = recipes.find(s => s.id === e.target.value);
+                if (item) restoreRecipe(item);
+              }}>
+              <option value="" disabled>Choose a saved sense ({recipes.length})</option>
+              {recipes.map(s => <option key={s.id} value={s.id}>
+                {s.vocabSurface} · {s.vocabReading} · {s.intendedMeaning} · Lv.{s.difficulty} · {s.recipe.length} · {s.recipe.register}{s.recipe.optionalContext && ` · ${s.recipe.optionalContext}`}
+              </option>)}
+            </select>
+          </label>}
+
+          {!!dictionaryWords.length && <div className="rw-words">
+            {dictionaryWords.map(word => (
+              <button key={`${word.word}:${word.reading}:${word.meaning}`} type="button" title={`${word.word} · ${word.reading} · ${word.meaning}`}
+                aria-pressed={effectiveWord.surface === word.word && effectiveWord.reading === word.reading &&
+                  effectiveWord.meaning === word.meaning}
+                onClick={() => chooseWord(word.word, word.reading, word.meaning)}>
+                <strong lang="ja">{word.word}</strong><span>{word.meaning}</span>
               </button>
-              <button
-                type="button"
-                data-testid="workshop-kana-only-toggle"
-                onClick={() => {
-                  playSound('uiClick');
-                  setIsKanaOnly((v) => !v);
-                }}
-                className={`px-2.5 py-1 rounded-[7px] text-[10.5px] font-mono border cursor-pointer transition-colors ${
-                  isKanaOnly
-                    ? 'bg-[#34d399]/18 border-[#34d399]/55 text-[#a7f3d0]'
-                    : 'bg-black border-white/[0.1] text-[#94a3b8] hover:text-white'
-                }`}
-              >
-                {isKanaOnly ? 'Kana-Only ON' : 'Kana-Only'}
-              </button>
-            </div>
-
-            {!isKanaOnly ? (
-              <>
-                <input
-                  type="text"
-                  value={kanjiSearch}
-                  onChange={(e) => setKanjiSearch(e.target.value)}
-                  placeholder="Filter queue or saved kanji..."
-                  className="min-w-0 w-full px-3 py-1.5 rounded-[8px] bg-black border border-white/[0.1] text-xs text-white placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8]/60"
-                />
-                <div className="flex flex-wrap gap-1.5 max-h-[82px] overflow-y-auto pr-0.5 pt-0.5">
-                  {filteredKanjiList.slice(0, 32).map((k) => {
-                    const active = k.char === activeKanji?.char;
-                    const savedCnt = accessible.savedCountByChar[k.char] ?? 0;
-                    return (
-                      <button
-                        key={k.char}
-                        type="button"
-                        data-testid={`workshop-kanji-${k.char}`}
-                        onClick={() => {
-                          playSound('uiClick');
-                          setSelectedChar(k.char);
-                          setPickedWordSurface('');
-                          setCustomVocabSurface('');
-                          setCustomMeaning('');
-                        }}
-                        className={`relative w-9 h-9 rounded-[8px] border font-[var(--font-kanji)] text-lg font-bold flex items-center justify-center cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-[#38bdf8]/20 border-[#38bdf8] text-white'
-                            : 'bg-black border-white/[0.09] text-[#cbd5e1] hover:border-white/25'
-                        }`}
-                        title={savedCnt > 0 ? `${k.meaning} · ${savedCnt} saved` : k.meaning}
-                        lang="ja"
-                      >
-                        {k.char}
-                        {savedCnt > 0 && (
-                          <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#34d399] text-[#050507] text-[8.5px] font-mono font-bold flex items-center justify-center">
-                            {Math.min(9, savedCnt)}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Vocabulary chips for selected kanji */}
-                {dictionaryWords.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#64748b]">
-                      Pick Specific Word
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {dictionaryWords.slice(0, 6).map((w) => {
-                        const active = effectiveWord.surface === w.word && !customVocabSurface.trim();
-                        return (
-                          <button
-                            key={w.word}
-                            type="button"
-                            onClick={() => {
-                              playSound('uiClick');
-                              setPickedWordSurface(w.word);
-                              setCustomVocabSurface('');
-                              setCustomVocabReading('');
-                              setCustomMeaning(w.meaning);
-                            }}
-                            className={`px-2.5 py-1 rounded-[7px] border text-left cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-[#38bdf8]/16 border-[#38bdf8]/60 text-white'
-                                : 'bg-black border-white/[0.08] text-[#cbd5e1] hover:border-white/20'
-                            }`}
-                          >
-                            <span className="font-[var(--font-jp)] text-xs font-bold" lang="ja">
-                              {w.word}
-                            </span>
-                            <span className="text-[10px] text-[#94a3b8] ml-1.5">
-                              {w.meaning}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : savedKanaVocabList.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {savedKanaVocabList.map((kv) => (
-                  <button
-                    key={`${kv.vocabSurface}-${kv.intendedMeaning}`}
-                    type="button"
-                    onClick={() => {
-                      setCustomVocabSurface(kv.vocabSurface);
-                      setCustomVocabReading(kv.vocabReading);
-                      setCustomMeaning(kv.intendedMeaning);
-                    }}
-                    className="px-2 py-0.5 rounded-[6px] bg-black border border-[#34d399]/35 text-[11px] font-[var(--font-jp)] text-[#a7f3d0] hover:border-[#34d399] cursor-pointer"
-                  >
-                    {kv.vocabSurface} · {kv.count}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-
-            {/* Custom word / kana-only + intended meaning */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
-              <input
-                type="text"
-                data-testid="workshop-vocab-input"
-                value={customVocabSurface}
-                onChange={(e) => setCustomVocabSurface(e.target.value)}
-                placeholder={isKanaOnly ? 'Kana word (e.g. やっぱり)' : `Word (default: ${effectiveWord.surface})`}
-                className="min-w-0 w-full px-2.5 py-1.5 rounded-[8px] bg-black border border-white/[0.1] text-xs font-[var(--font-jp)] text-white placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8]/60"
-                lang="ja"
-              />
-              <input
-                type="text"
-                data-testid="workshop-reading-input"
-                value={customVocabReading}
-                onChange={(e) => setCustomVocabReading(e.target.value)}
-                placeholder={isKanaOnly ? 'Reading (hiragana)' : `Reading (default: ${effectiveWord.reading})`}
-                className="min-w-0 w-full px-2.5 py-1.5 rounded-[8px] bg-black border border-white/[0.1] text-xs font-[var(--font-jp)] text-white placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8]/60"
-                lang="ja"
-              />
-            </div>
-            <input
-              type="text"
-              data-testid="workshop-meaning-input"
-              value={customMeaning}
-              onChange={(e) => setCustomMeaning(e.target.value)}
-              placeholder={`Intended meaning (default: ${effectiveWord.meaning})`}
-              className="min-w-0 w-full px-2.5 py-1.5 rounded-[8px] bg-black border border-white/[0.1] text-xs text-white placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8]/60"
-            />
+            ))}
+          </div>}
+          <div className="rw-fields">
+            <input aria-label="Word" lang="ja" data-testid="workshop-vocab-input"
+              value={customVocabSurface} placeholder={`Word · ${effectiveWord.surface}`}
+              onChange={e => {
+                const surface = e.target.value;
+                const match = dictionaryWords.find(w => w.word === surface);
+                chooseWord(surface, match?.reading ?? '', match?.meaning ?? '');
+              }}/>
+            <input aria-label="Reading" lang="ja" data-testid="workshop-reading-input"
+              value={customVocabReading} placeholder={`Reading · ${effectiveWord.reading}`}
+              onChange={e => { setCustomVocabReading(e.target.value); setSavedMeaningKey(undefined); }}/>
+            <input aria-label="Intended meaning" data-testid="workshop-meaning-input"
+              value={customMeaning} placeholder={`Intended meaning · ${effectiveWord.meaning}`}
+              onChange={e => { setCustomMeaning(e.target.value); setSavedMeaningKey(undefined); }}/>
           </div>
-
-          {/* Radial 5-Level Difficulty Selector */}
-          <div className="rounded-[14px] bg-[#07080c] border border-white/[0.08] p-3.5 space-y-3">
-            <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#94a3b8]">
-              2. Difficulty &amp; Style
-            </div>
-            <RescueRadialDifficultyDial value={difficulty} onChange={setDifficulty} size={184} />
-
-            {/* Length + Register + Unrestricted Optional Context */}
-            <div className="space-y-2.5 pt-2.5 border-t border-white/[0.07]">
-              <div className="space-y-1">
-                <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#64748b]">
-                  Length
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {RESCUE_LENGTH_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        playSound('uiClick');
-                        setLength(opt.id);
-                      }}
-                      className={`py-1.5 rounded-[7px] border text-[11px] font-mono cursor-pointer transition-colors ${
-                        length === opt.id
-                          ? 'bg-white text-black border-white font-semibold'
-                          : 'bg-black border-white/[0.09] text-[#94a3b8] hover:text-white'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5">
-                <div className="space-y-1">
-                  <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#64748b]">
-                    Register
-                  </div>
-                  <select
-                    value={register}
-                    onChange={(e) => setRegister(e.target.value as RescueSentenceRegister)}
-                    className="min-w-0 w-full px-2.5 py-1.5 rounded-[7px] bg-black border border-white/[0.1] text-xs text-white focus:outline-none focus:border-[#38bdf8]/60"
-                  >
-                    {RESCUE_REGISTER_OPTIONS.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.label} ({r.jp})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#64748b]">
-                    Optional Context (blank = unrestricted)
-                  </div>
-                  <input
-                    type="text"
-                    data-testid="workshop-context-input"
-                    value={optionalContext}
-                    onChange={(e) => setOptionalContext(e.target.value)}
-                    placeholder="Unrestricted (Gemini chooses natural context)"
-                    className="min-w-0 w-full px-2.5 py-1.5 rounded-[8px] bg-black border border-white/[0.1] text-xs text-white placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8]/60"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
+        </section>
+        <section className="rw-panel rw-recipe">
+          <h2><SlidersHorizontal />Recipe Settings</h2>
+          <RescueRadialDifficultyDial value={difficulty} onChange={setDifficulty} size={158} />
+          <div className="rw-setting"><span>Length</span><div className="rw-tabs">
+            {RESCUE_LENGTH_OPTIONS.map(opt => <button type="button" key={opt.id}
+              aria-pressed={length === opt.id} onClick={() => { playSound('uiClick'); setLength(opt.id); }}>
+              {opt.label}
+            </button>)}
+          </div></div>
+          <label className="rw-setting"><span>Register</span>
+            <select value={register} onChange={e => setRegister(e.target.value as RescueSentenceRegister)}>
+              {RESCUE_REGISTER_OPTIONS.map(r => <option key={r.id} value={r.id}>{r.label} ({r.jp})</option>)}
+            </select>
+          </label>
+          <label className="rw-setting"><span>Context</span>
+            <input data-testid="workshop-context-input" value={optionalContext}
+              onChange={e => setOptionalContext(e.target.value)} placeholder="Optional · unrestricted if blank" />
+          </label>
+        </section>
           {/* Color-Coded Kanji Reading Visualizer */}
           {!isKanaOnly && activeKanji && (
             <div className="space-y-1.5">
               <button
-                type="button"
-                onClick={() => setShowVisualizer((v) => !v)}
-                className="w-full flex items-center justify-between px-3 py-1.5 rounded-[9px] bg-[#07080c] border border-white/[0.08] text-[11px] font-mono text-[#cbd5e1] cursor-pointer hover:border-white/20"
-              >
-                <span>Reading Color Map · 「{activeKanji.char}」</span>
-                {showVisualizer ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              type="button" aria-expanded={showVisualizer} className="rw-map"
+              onClick={() => setShowVisualizer(v => !v)}>
+              <span>Reading map · {activeKanji.char}</span>
+              {showVisualizer ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
               </button>
               {showVisualizer && (
                 <KanjiReadingVisualizer
@@ -968,32 +790,27 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
           )}
         </div>
 
-        {/* RIGHT: Personal Sentence Deck, Gemini Actions & Blitz Format Launcher */}
-        <div className="xl:col-span-7 min-w-0 space-y-3.5">
-          {/* Generate CTA + Notices */}
-          <div className="rounded-[14px] bg-[#07080c] border border-white/[0.08] p-3.5 space-y-3">
-            {/* Row 1: Title + Filter */}
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#94a3b8]">
-                  3. Personal Sentence Collection
-                </div>
-                <div className="text-[11px] text-[#64748b] truncate max-w-full" title={activeSenseKey}>
-                  Sense: <span className="font-mono text-[#cbd5e1]">{activeSenseKey}</span>
-                </div>
+        <div className="rw-right">
+          {companion}
+          <section className="rw-panel rw-collection">
+            <div className="rw-row">
+              <h2><Layers />Personal Sentence Collection</h2>
+              <div className="rw-meta">
+                <button type="button" className="rw-pill" aria-pressed={showAllDifficulties}
+                  onClick={() => setShowAllDifficulties(v => !v)}>
+                  {showAllDifficulties ? 'All levels' : `Lv.${difficulty} only`}
+                </button>
+                <span style={{ color: diffSpec.accentHex }}>Lv.{difficulty} · {diffSpec.jpTag}</span>
+                <span>{matchingSaved.length} saved</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowAllDifficulties((v) => !v)}
-                className="px-2.5 py-1 rounded-[7px] bg-black border border-white/[0.1] text-[10.5px] font-mono text-[#94a3b8] hover:text-white cursor-pointer shrink-0"
-              >
-                {showAllDifficulties ? 'All Levels' : `Lv.${difficulty} Only`}
-              </button>
             </div>
-
-            {/* Row 2: Dedicated Generator Action Bar */}
-            <div className="rounded-[10px] bg-black/70 border border-white/[0.07] p-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+            <div className="rw-row rw-actions">
+              <div className="rw-sense" title={activeSenseKey}>
+                <strong lang="ja">{effectiveWord.surface}</strong>
+                <span lang="ja">{effectiveWord.reading}</span>
+                <span>{effectiveWord.meaning}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
                 <div
                   className="inline-flex items-center rounded-[8px] bg-[#07080c] border border-white/[0.1] p-0.5"
                   role="group"
@@ -1033,7 +850,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                   data-testid="workshop-generate-btn"
                   disabled={generating}
                   onClick={handleGenerate}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[9px] bg-[#38bdf8] hover:bg-[#7dd3fc] text-[#050507] text-xs font-bold cursor-pointer disabled:opacity-60 transition-colors"
+                  className="rw-primary"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   {generating
@@ -1107,21 +924,25 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
 
             {/* Empty State: Explicitly NO unsolicited presets */}
             {matchingSaved.length === 0 ? (
-              <div
-                data-testid="workshop-empty-state"
-                className="rounded-[12px] bg-black/70 border border-dashed border-white/[0.12] p-6 text-center space-y-2"
-              >
-                <p className="text-sm text-white font-semibold">
-                  No saved personal sentences yet for 「{effectiveWord.surface}」 (Lv.{difficulty})
-                </p>
-                <p className="text-xs text-[#94a3b8]">
-                  Click <strong className="text-[#38bdf8]">Generate with Gemini</strong> to craft a sentence matched to your exact recipe, or switch difficulty levels to reuse an existing saved variant.
-                </p>
+              <div data-testid="workshop-empty-state" className="rw-empty">
+                <Layers size={26} />
+                <strong>No saved sentences for {effectiveWord.surface} at {showAllDifficulties ? 'any level' : `level ${difficulty}`}.</strong>
+                <p>{recipes.length ? 'Choose a saved recipe on the left or generate a new sentence.' :
+                  'Choose your recipe, then generate a sentence to add it here.'}</p>
               </div>
             ) : (
-              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-                {matchingSaved.map((s) => {
-                  const isSelected = selectedSentence?.id === s.id;
+              <div className="rw-deck">
+                {matchingSaved.length > 1 && <div className="rw-row">
+                  <label className="rw-sentence-picker">
+                    <span>{matchingSaved.findIndex(s => s.id === selectedSentence?.id) + 1} / {matchingSaved.length}</span>
+                    <select aria-label="Browse saved sentences" value={selectedSentence?.id}
+                      onChange={e => setSelectedSentenceId(e.target.value)}>
+                      {matchingSaved.map(s => <option key={s.id} value={s.id}>Lv.{s.difficulty} · {s.sentenceJp}</option>)}
+                    </select>
+                  </label>
+                </div>}
+                {selectedSentence && (() => {
+                  const s = selectedSentence;
                   const isEditing = editingId === s.id;
                   const showRevs = revisionsOpenId === s.id;
                   const showFb = feedbackOpenId === s.id;
@@ -1131,12 +952,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                     <div
                       key={s.id}
                       data-testid={`saved-sentence-card-${s.id}`}
-                      onClick={() => setSelectedSentenceId(s.id)}
-                      className={`rounded-[12px] border p-3.5 space-y-2.5 transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#0c1017] border-[#38bdf8]/55'
-                          : 'bg-black/70 border-white/[0.08] hover:border-white/20'
-                      }`}
+                      className="rw-card"
                     >
                       {/* Top Meta Strip */}
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1177,10 +993,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setDifficulty(s.difficulty);
-                                  setLength(s.recipe.length);
-                                  setRegister(s.recipe.register);
-                                  setOptionalContext(s.recipe.optionalContext);
+                                  restoreRecipe(s);
                                 }}
                                 className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#38bdf8]/14 border border-[#38bdf8]/40 text-[#7dd3fc] hover:text-white cursor-pointer"
                               >
@@ -1297,17 +1110,11 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className="min-w-0 space-y-1">
-                          <div className="text-lg font-[var(--font-jp)] font-semibold text-white leading-relaxed break-words" lang="ja">
-                            {s.sentenceJp}
-                          </div>
-                          <div className="text-xs font-[var(--font-jp)] text-[#7dd3fc]/90 break-words" lang="ja">
-                            {s.fullHiragana}
-                          </div>
-                          <div className="text-xs text-[#e2e8f0] break-words">{s.english}</div>
-                          <div className="text-[11px] text-[#94a3b8] break-words">
-                            Context: <span className="text-[#cbd5e1]">{s.contextNote}</span>
-                          </div>
+                        <div className="rw-copy">
+                          <p lang="ja">{s.sentenceJp}</p>
+                          <p lang="ja">{s.fullHiragana}</p>
+                          <p>{s.english}</p>
+                          {s.contextNote && <p>{s.contextNote}</p>}
                         </div>
                       )}
 
@@ -1332,7 +1139,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                           {refiningId === s.id ? 'Refining...' : 'Make harder'}
                         </button>
                         <span className="text-[10px] font-mono text-[#64748b] ml-auto">
-                          Locked recipe stays Lv.{s.recipe.difficulty}
+                          Locked recipe · Lv.{activeRecipe.difficulty}
                         </span>
                       </div>
 
@@ -1460,13 +1267,23 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                       )}
                     </div>
                   );
-                })}
+                })()}
               </div>
             )}
-          </div>
-
-          {/* 4. Untimed Pre-Blitz Practice Mode Config & Launch */}
-          {onLaunchPractice && (() => {
+          </section>
+          <section className="rw-panel rw-training">
+            <div className="rw-row">
+              <h2><GraduationCap />Training</h2>
+              <div className="rw-tabs" aria-label="Training mode">
+                <button type="button" aria-pressed={training === 'practice'} onClick={() => setTraining('practice')}>
+                  <GraduationCap size={16} /> Practice
+                </button>
+                <button type="button" aria-pressed={training === 'blitz'} onClick={() => setTraining('blitz')}>
+                  <Timer size={15} /> Timed Blitz
+                </button>
+              </div>
+            </div>
+          {training === 'practice' && onLaunchPractice && (() => {
             const batchTargetKeys = isMultiTargetBatch
               ? new Set(
                   batchTargets.map((t) =>
@@ -1507,26 +1324,14 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
               }
               return eligibleBlitzSentences.length > 0 ? eligibleBlitzSentences : matchingSaved;
             })();
-            const targetBlitzSentences =
-              practiceTargetFormat === 'format2_transfer'
-                ? transferCached
-                : eligibleBlitzSentences;
+            const nextFormat = (practiceTargetFormat === 'format2_transfer' && !format2Status.unlocked) ||
+              (practiceTargetFormat === 'reading_challenge' && !readingChallengeStatus.unlocked)
+              ? 'format1_cloze' : practiceTargetFormat;
+            const targetBlitzSentences = nextFormat === 'format2_transfer' ? transferCached : eligibleBlitzSentences;
             return (
-              <div
-                data-testid="workshop-practice-card"
-                className="rounded-[14px] bg-[#07080c] border border-white/[0.08] p-3.5 space-y-2.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#a78bfa]">
-                      4. Untimed Practice Mode (Before Blitz)
-                    </div>
-                    <div className="text-[11px] text-[#94a3b8]">
-                      {isMultiTargetBatch
-                        ? `Drills across all ${batchTargets.length} queued batch targets (Lv.${activeRecipe.difficulty}). No timer, no algorithm credit.`
-                        : 'No timer, no algorithm credit. Randomized so the exact same word never repeats back-to-back.'}
-                    </div>
-                  </div>
+              <div data-testid="workshop-practice-card" className="rw-practice">
+                <div className="rw-row rw-launch">
+                  <p>{isMultiTargetBatch ? `${batchTargets.length} targets · ` : ''}Untimed · No mastery credit</p>
                   <button
                     type="button"
                     data-testid="workshop-launch-practice"
@@ -1537,18 +1342,18 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                       onLaunchPractice({
                         config: { ...practiceConfig },
                         lockedRecipe: { ...activeRecipe },
-                        targetBlitzFormat: practiceTargetFormat,
+                        targetBlitzFormat: nextFormat,
                         practiceSentences: practicePool,
                         blitzSentences: targetBlitzSentences,
                       });
                     }}
-                    className="px-4 py-2 rounded-[9px] bg-[#a78bfa] hover:bg-[#c4b5fd] text-[#050507] text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                    className="rw-primary"
                   >
                     Start Practice ({practicePool.length})
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10.5px] font-mono">
+                <div className="rw-options">
                   <div className="min-w-0 space-y-1">
                     <div className="text-[#64748b] uppercase">Fill Target</div>
                     <div className="grid grid-cols-2 gap-1">
@@ -1619,7 +1424,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-[11px] text-[#cbd5e1]">
+                <div className="rw-extra">
                   <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -1645,7 +1450,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                   <label className="inline-flex items-center gap-1.5 ml-auto text-[10.5px] font-mono text-[#94a3b8]">
                     <span>Next Blitz:</span>
                     <select
-                      value={practiceTargetFormat}
+                      value={nextFormat}
                       onChange={(e) => setPracticeTargetFormat(e.target.value as RescueBlitzFormat)}
                       className="px-2 py-0.5 rounded bg-black border border-white/[0.1] text-white"
                     >
@@ -1663,12 +1468,9 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
             );
           })()}
 
-          {/* 5. Blitz Format Launcher (Locks Recipe!) */}
-          <div className="rounded-[14px] bg-[#07080c] border border-white/[0.08] p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#94a3b8]">
-                5. Launch Timed Blitz (Locks Recipe)
-              </div>
+          {training === 'blitz' && <div className="rw-blitz">
+            <div className="rw-row">
+              <p><Lock size={13} /> Recipe locks at launch · {activeRecipe.length} · {activeRecipe.register}</p>
               <div className="inline-flex items-center gap-1.5 text-[10.5px] font-mono text-[#94a3b8]">
                 <span>Grid:</span>
                 {([10, 12] as const).map((sz) => (
@@ -1816,9 +1618,9 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                 </p>
               </button>
             </div>
-          </div>
+          </div>}
+          </section>
         </div>
       </div>
-    </div>
   );
 };

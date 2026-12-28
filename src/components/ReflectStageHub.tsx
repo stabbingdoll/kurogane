@@ -24,7 +24,7 @@ import { CONDENSED_ESSENCE_ORDER } from '../engine/auraEssencePrototype';
 import { getLivingOverviewStats } from '../engine/livingBridge';
 import { careerStatus } from '../engine/masteryCareer';
 import { getEligibleMode25Memories } from '../engine/mode2SmartEngine';
-import { getStrugglingKanji } from '../engine/scheduler';
+import { getRescueWorkshopAvailability } from '../engine/specializedSmartEngine';
 import {
   isKanjiAcquainted,
   isKanjiMode3Eligible,
@@ -128,16 +128,10 @@ export function ReflectStageHub({
   const activeRoundCount = customRounds[selectedStage] ?? stageMeta.defaultRounds;
   const roundOptions = [5, 10, 12, 15, 20];
 
-  const strugglingKanji = useMemo(
-    () => getStrugglingKanji(ALL_KANJI, save.progress),
-    [save.progress]
+  const { active: strugglingKanji, savedCount: savedRescueSentenceCount, unlocked: specializedUnlocked } = useMemo(
+    () => getRescueWorkshopAvailability(ALL_KANJI, save),
+    [save]
   );
-  const savedRescueSentenceCount = useMemo(
-    () => (save.rescueSentences?.items ?? []).filter((it) => !it.deletedAt).length,
-    [save.rescueSentences]
-  );
-  const specializedUnlocked =
-    strugglingKanji.length >= SPECIALIZED_UNLOCK_THRESHOLD || savedRescueSentenceCount > 0;
 
   const rankInfo = useMemo(() => careerStatus(save).rankInfo, [save]);
   const earnedMode25Count = useMemo(() => getEligibleMode25Memories(save).length, [save]);
@@ -392,7 +386,6 @@ export function ReflectStageHub({
           </p>
         </section>
 
-        {/* DYNAMIC SPECIALIZED LESSON BANNER (When 5+ struggling kanji accumulate) */}
         {specializedUnlocked && (
           <div
             data-testid="specialized-lesson-banner"
@@ -404,25 +397,22 @@ export function ReflectStageHub({
                   <div className="flex items-center gap-2">
                     <Zap className="w-4 h-4 text-[#facc15] fill-current shrink-0" />
                     <h2 className="font-[var(--font-display)] text-base sm:text-lg font-semibold text-[#fef08a]">
-                      Specialized Lesson Ready · Visual Memory &amp; Timed Sprint
+                      AI.RI Rescue Workshop
                     </h2>
                   </div>
                   <p className="text-xs sm:text-sm text-[#efedfd]/75 leading-relaxed">
-                    {strugglingKanji.length > 0 ? (
+                    {strugglingKanji.length > 0 && (
                       <>
-                        Our smart tracker gathered{' '}
                         <span className="font-mono font-semibold text-[#fde047]">
-                          {strugglingKanji.length} repeatedly missed kanji
+                          {strugglingKanji.length} kanji flagged for review
                         </span>{' '}
                         ({strugglingKanji.slice(0, 6).map((k) => k.char).join(' ')}
                         {strugglingKanji.length > 6 ? '…' : ''}).
                       </>
-                    ) : (
-                      <>Your personal Rescue library stays ready for review.</>
                     )}
-                    {savedRescueSentenceCount > 0 ? (
-                      <> {savedRescueSentenceCount} saved sentence{savedRescueSentenceCount === 1 ? '' : 's'} accessible anytime.</>
-                    ) : null}
+                    {savedRescueSentenceCount > 0 && (
+                      <> {savedRescueSentenceCount} saved sentence{savedRescueSentenceCount === 1 ? '' : 's'} available for practice.</>
+                    )}
                   </p>
                 </div>
 
@@ -433,7 +423,7 @@ export function ReflectStageHub({
                   className="reflect-btn-primary px-5 py-2.5 text-sm font-semibold text-[#fef08a] border-[#facc15]/50 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Sparkles className="w-4 h-4 text-[#facc15]" />
-                  <span>Start Specialized Lesson</span>
+                  <span>Open Rescue Workshop</span>
                 </button>
               </div>
             </div>
@@ -1024,7 +1014,7 @@ export function ReflectStageHub({
             All progress saves automatically in your browser. Press Enter to start Kanji Forge anytime.
             {!specializedUnlocked && strugglingKanji.length > 0 && (
               <span className="ml-2.5 text-[#f5d076] font-mono tabular-nums">
-                · Focus tracker: {strugglingKanji.length}/{SPECIALIZED_UNLOCK_THRESHOLD} toward Specialized Lesson
+                · Focus tracker {strugglingKanji.length}/{SPECIALIZED_UNLOCK_THRESHOLD} toward Rescue Workshop
               </span>
             )}
             {importNotice && <span className="ml-3 text-[#68e6b0]">{importNotice}</span>}

@@ -10,7 +10,6 @@
 import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
 import type {
   ConstituentKanjiReading,
-  KanjiReadingKind,
   RescueBatchTarget,
   RescueFeedbackSummaryForGemini,
   RescueSentenceRecipe,
@@ -217,28 +216,9 @@ export function validateGeneratedWorkshopSentence(
       ).slice(0, 5)
     : [];
 
-  let constituentReadings: ConstituentKanjiReading[] = [];
-  if (Array.isArray(item.constituentReadings)) {
-    const allowedKanji = new Set(extractKanjiChars(effectiveSurface));
-    constituentReadings = item.constituentReadings
-      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-      .map((c) => {
-        const char = cleanText(c.char, 4);
-        const reading = katakanaToHiragana(cleanText(c.reading, 24));
-        const readingType: KanjiReadingKind =
-          c.readingType === 'on' || c.readingType === 'kun' || c.readingType === 'irregular'
-            ? c.readingType
-            : 'irregular';
-        return { char, reading, readingType, verifiedInWord: true };
-      })
-      .filter((c) => Boolean(c.char && c.reading) && allowedKanji.has(c.char));
-  }
-
-  // Fallback to deterministic morphological analyzer if Gemini omitted constituent readings
-  const expectedKanji = extractKanjiChars(effectiveSurface);
-  if (expectedKanji.length > 0 && constituentReadings.length === 0) {
-    constituentReadings = analyzeCompoundConstituentReadings(effectiveSurface, vocabReading);
-  }
+  // Model-provided splits are suggestions, not evidence of a verified kanji
+  // reading. Use the same local alignment as practice, including jukujikun.
+  const constituentReadings = analyzeCompoundConstituentReadings(effectiveSurface, vocabReading);
 
   const rawDistractors = Array.isArray(item.distractorReadings)
     ? item.distractorReadings.map((d) => cleanText(d, 48)).filter(Boolean)

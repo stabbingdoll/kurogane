@@ -646,7 +646,7 @@ interface AiriCompanionProps {
   repeatSpeechJp?: string;
   repeatSpeechPresetId?: string;
   /** 'wide' (default Mode 1 horizontal split) or 'rail' (zero-void Living companion rail: chibi+JP hero strip on top, full-width briefing below) */
-  layout?: 'wide' | 'rail';
+  layout?: 'wide' | 'rail' | 'workshop';
   /** Compact optional Upgraded Deep Gemini button for arenas without full shop (Mode 3 / Rescue) */
   onRequestSimpleDeepHint?: () => void;
   simpleDeepHintLabel?: string;
@@ -816,7 +816,7 @@ export function AiriCompanion({
       />
 
       {/* Compact Identity, Personal Knowledge Tracker & Controls Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="airi-identity-row flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
           <span
             className="w-2 h-2 rounded-full shrink-0"
@@ -930,7 +930,7 @@ export function AiriCompanion({
                   : 'Offline Mode'}
               </span>
             </button>
-          ) : isRailLayout && !engineMeta ? null : (
+          ) : layout !== 'wide' && !engineMeta ? null : (
             <span
               data-testid="airi-engine-status"
               title={
@@ -1028,6 +1028,8 @@ export function AiriCompanion({
           <button
             type="button"
             data-testid="airi-wardrobe-toggle"
+            aria-label={layout === 'workshop' ? 'Dress AI.RI' : undefined}
+            aria-expanded={wardrobeOpen}
             data-sfx="custom"
             title={`Change AI.RI outfit (${outfitMeta.name})`}
             onClick={() => {
@@ -1041,7 +1043,7 @@ export function AiriCompanion({
             }`}
           >
             <Shirt className="w-3 h-3" />
-            <span>{outfitMeta.shortName}</span>
+            <span>{layout === 'workshop' ? 'Dress' : outfitMeta.shortName}</span>
           </button>
 
           {onOpenSessionHistory && (
@@ -1148,7 +1150,12 @@ export function AiriCompanion({
               chibiBounce ? 'scale-[0.95]' : 'hover:scale-[1.03]'
             }`}
             style={
-              isRailLayout
+              layout === 'workshop'
+                ? {
+                    width: 'var(--rescue-companion-size)',
+                    height: 'var(--rescue-companion-size)',
+                  }
+                : isRailLayout
                 ? {
                     width: 'clamp(112px, calc(8.2rem * var(--kurogane-chibi-scale, 1)), 195px)',
                     height: 'clamp(112px, calc(8.2rem * var(--kurogane-chibi-scale, 1)), 195px)',
