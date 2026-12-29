@@ -38,6 +38,7 @@ import { createEmptyKanjiProgress, createEmptySaveData, normalizePlayerSave } fr
 import { buildFullProfileArchive } from './profileArchive';
 import { mergeProfileArchives } from './profileMerge';
 import { createBackingMemoryState, LifelongVault } from './lifelongIdb';
+import { getAttachedLedgerDrafts } from './learningLedger';
 
 const BASE_TS = Date.parse('2025-04-01T10:00:00.000Z');
 const DAY_MS = 86_400_000;
@@ -319,12 +320,14 @@ test('Regression: Sentence Forge accepts valid natural alternatives and rejects 
   assert.equal(gradeSentenceForgeAttempt(sf51, '電車が遅れてるので、遅れます。').correct, true);
 });
 
-test('Regression: Conjugation Forge distinguishes recovered retries and prevents duplicate mastery/Mercury credit', () => {
+test('Regression: Conjugation Forge immediate correction, duplicate submission, and 7d/30d independent recall lifecycle', async () => {
   let save = normalizePlayerSave(createEmptySaveData());
+  save.profileMeta!.profileId = 'prof_conj_lifecycle';
+  save.profileMeta!.createdAt = BASE_TS;
   save.progress['駅'] = createEmptyKanjiProgress('駅');
   save.progress['書'] = createEmptyKanjiProgress('書');
 
-  // Wrong first -> retry right on sentence = recovered ONLY (NOT sentenceSolvedIds / cleanPasses / Mercury)
+  // 1. Wrong first -> immediate correction (+20s) on sentence = recovered practice ONLY
   save = recordConjugationForgeOutcome(save, {
     kind: 'sentence',
     itemId: 'sf_01',
@@ -337,6 +340,10 @@ test('Regression: Conjugation Forge distinguishes recovered retries and prevents
     elapsedMs: 3000,
     now: BASE_TS,
   });
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'failed');
+  assert.equal(save.progress['駅'].aura3?.eclipse.activeFailStreak, 1);
+  assert.equal(save.progress['駅'].aura3?.eclipse.verifiedStruggleOrigin, false);
+
   save = recordConjugationForgeOutcome(save, {
     kind: 'sentence',
     itemId: 'sf_01',
@@ -352,10 +359,64 @@ test('Regression: Conjugation Forge distinguishes recovered retries and prevents
   assert.equal(save.living?.grammar?.conjugation?.formCleanPasses ?? 0, 0);
   assert.ok(!save.living?.grammar?.conjugation?.sentenceSolvedIds.includes('sf_01'));
   assert.ok(save.living?.grammar?.conjugation?.recoveredItemIds?.includes('sentence:sf_01'));
+  assert.ok(save.living?.grammar?.conjugation?.failedItemIds?.includes('sentence:sf_01'));
   assert.equal(save.progress['駅'].aura3?.mercury.cleanCount ?? 0, 0);
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'recovered');
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.tier, 'E1_SCAFFOLDED');
 
-  // Clean form submitted 3 times => counted ONCE (zero duplicate formCleanPasses or Mercury credit!)
-  for (let i = 0; i < 3; i++) {
+  // 2. Returning 7 days later to sf_01 and answering right on 1st attempt -> independent recall!
+  const day7 = BASE_TS + 7 * DAY_MS;
+  save = recordConjugationForgeOutcome(save, {
+    kind: 'sentence',
+    itemId: 'sf_01',
+    wordSurface: '駅',
+    wordClass: 'ichidan',
+    formKey: 'plain_nonpast',
+    moduleId: 'mod_syntax',
+    correct: true,
+    typedInput: true,
+    elapsedMs: 3200,
+    now: day7,
+  });
+  assert.equal(save.living?.grammar?.conjugation?.formCleanPasses, 1, '7d independent recall must unlock mastery after historical failure');
+  assert.ok(save.living?.grammar?.conjugation?.sentenceSolvedIds.includes('sf_01'));
+  assert.ok(save.living?.grammar?.conjugation?.completedModules.includes('mod_syntax'));
+  assert.ok(save.living?.grammar?.conjugation?.failedItemIds?.includes('sentence:sf_01'), 'Historical failure must be preserved');
+  assert.ok(save.living?.grammar?.conjugation?.recoveredItemIds?.includes('sentence:sf_01'), 'Historical recovery must be preserved');
+  assert.equal(save.living?.grammar?.conjugation?.itemStates?.['sentence:sf_01']?.cleanPasses, 1);
+  assert.equal(save.living?.grammar?.conjugation?.itemStates?.['sentence:sf_01']?.independentReviews, 1);
+  assert.equal(save.progress['駅'].aura3?.mercury.cleanCount, 1);
+  assert.equal(save.progress['駅'].aura3?.singularity.d7Count, 1, '7d review must advance Singularity d7Count');
+  assert.ok((save.progress['駅'].aura3?.singularity.maxObservedGapDays ?? 0) >= 7);
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'clean');
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.tier, 'E4_DELAYED_RECALL');
+
+  // 3. Returning 30 days later (Day 37) to sf_01 -> advances long-term Aura without duplicating unique completion!
+  const day37 = day7 + 30 * DAY_MS;
+  save = recordConjugationForgeOutcome(save, {
+    kind: 'sentence',
+    itemId: 'sf_01',
+    wordSurface: '駅',
+    wordClass: 'ichidan',
+    formKey: 'plain_nonpast',
+    moduleId: 'mod_syntax',
+    correct: true,
+    typedInput: true,
+    elapsedMs: 2800,
+    now: day37,
+  });
+  assert.equal(save.living?.grammar?.conjugation?.formCleanPasses, 1, 'Unique formCleanPasses must NOT duplicate on 30d review');
+  assert.equal(save.living?.grammar?.conjugation?.sentenceSolvedIds.length, 1);
+  assert.equal(save.living?.grammar?.conjugation?.itemStates?.['sentence:sf_01']?.independentReviews, 2);
+  assert.equal(save.progress['駅'].aura3?.mercury.cleanCount, 2, 'Long-term Mercury advances on 30d review');
+  assert.equal(save.progress['駅'].aura3?.mercury.distinctDayCount, 2);
+  assert.ok((save.progress['駅'].aura3?.mercury.maxGapDays ?? 0) >= 30);
+  assert.equal(save.progress['駅'].aura3?.singularity.d30Count, 1, '30d review must advance Singularity d30Count');
+  assert.ok((save.progress['駅'].aura3?.singularity.maxObservedGapDays ?? 0) >= 30);
+  assert.equal(save.progress['駅'].aura3?.quasar.unfamiliarTransferCount, 1, '30d repeat review must NOT inflate unfamiliarTransferCount');
+
+  // 4. Clean form submitted 3 times within the same exercise window (+0s, +4s, +10s) => counted ONCE!
+  for (const offsetMs of [0, 4_000, 10_000]) {
     save = recordConjugationForgeOutcome(save, {
       kind: 'form',
       itemId: '書_te_once',
@@ -365,16 +426,126 @@ test('Regression: Conjugation Forge distinguishes recovered retries and prevents
       correct: true,
       typedInput: true,
       elapsedMs: 2500,
-      now: BASE_TS + (i + 1) * DAY_MS,
+      now: BASE_TS + offsetMs,
     });
   }
-  assert.equal(save.living?.grammar?.conjugation?.formCleanPasses, 1);
+  assert.equal(save.living?.grammar?.conjugation?.formCleanPasses, 2); // sf_01 + 書_te_once
   assert.equal(save.living?.grammar?.conjugation?.practiceRepeats, 2);
   assert.equal(save.progress['書'].aura3?.mercury.cleanCount, 1);
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'exposed');
 
+  // Returning to 書_te_once 30 days later advances Mercury & Singularity without duplicating formCleanPasses!
+  save = recordConjugationForgeOutcome(save, {
+    kind: 'form',
+    itemId: '書_te_once',
+    wordSurface: '書く',
+    wordClass: 'godan',
+    formKey: 'te',
+    correct: true,
+    typedInput: true,
+    elapsedMs: 2300,
+    now: BASE_TS + 30 * DAY_MS,
+  });
+  assert.equal(save.living?.grammar?.conjugation?.formCleanPasses, 2, 'Unique formCleanPasses stays 2 on 30d review');
+  assert.equal(save.progress['書'].aura3?.mercury.cleanCount, 2);
+  assert.equal(save.progress['書'].aura3?.singularity.d30Count, 1);
+
+  // 5. Direct Day 0 fail (2 misses = genuine Eclipse struggle) -> Day 30 clean unlocks mastery + Eclipse recovery + Singularity d30
+  save.progress['読'] = createEmptyKanjiProgress('読');
+  save = recordConjugationForgeOutcome(save, {
+    kind: 'surgery',
+    itemId: 'sg_01',
+    wordSurface: '読む',
+    wordClass: 'godan',
+    formKey: 'plain_neg',
+    moduleId: 'mod_tense_aspect',
+    correct: false,
+    typedInput: true,
+    elapsedMs: 3000,
+    now: BASE_TS,
+  });
+  save = recordConjugationForgeOutcome(save, {
+    kind: 'surgery',
+    itemId: 'sg_01',
+    wordSurface: '読む',
+    wordClass: 'godan',
+    formKey: 'plain_neg',
+    moduleId: 'mod_tense_aspect',
+    correct: false,
+    typedInput: true,
+    elapsedMs: 3100,
+    now: BASE_TS + 15_000,
+  });
+  assert.equal(save.progress['読'].aura3?.eclipse.verifiedStruggleOrigin, true);
+  save = recordConjugationForgeOutcome(save, {
+    kind: 'surgery',
+    itemId: 'sg_01',
+    wordSurface: '読む',
+    wordClass: 'godan',
+    formKey: 'plain_neg',
+    moduleId: 'mod_tense_aspect',
+    correct: true,
+    typedInput: true,
+    elapsedMs: 2900,
+    now: BASE_TS + 30 * DAY_MS + 60_000,
+  });
+  assert.ok(save.living?.grammar?.conjugation?.surgerySolvedIds.includes('sg_01'));
+  assert.equal(save.progress['読'].aura3?.singularity.d30Count, 1);
+  assert.equal(save.progress['読'].aura3?.eclipse.postStruggleCleanCount, 1);
+
+  // 6. restoreLiving & commutative merge preserve itemStates and legacy-failed items unlock after 7d
   const restored = restoreLiving(save.living);
   assert.ok(restored?.grammar?.conjugation?.recoveredItemIds?.includes('sentence:sf_01'));
   assert.equal(restored?.grammar?.conjugation?.practiceRepeats, 2);
+  assert.equal(restored?.grammar?.conjugation?.itemStates?.['sentence:sf_01']?.independentReviews, 2);
+
+  let legacySave = normalizePlayerSave(createEmptySaveData());
+  legacySave.profileMeta!.profileId = 'prof_conj_lifecycle';
+  legacySave.profileMeta!.createdAt = BASE_TS;
+  legacySave.progress['駅'] = createEmptyKanjiProgress('駅');
+  legacySave.living = {
+    version: 1,
+    serial: 1,
+    items: {},
+    history: [],
+    grammar: {
+      quizzes: {},
+      puzzles: {},
+      conjugation: {
+        formAttempts: 2,
+        formCleanPasses: 0,
+        sentenceSolvedIds: [],
+        surgerySolvedIds: [],
+        practicedClasses: ['ichidan'],
+        practicedForms: ['plain_nonpast'],
+        completedModules: [],
+        failedItemIds: ['sentence:sf_legacy'],
+        recoveredItemIds: ['sentence:sf_legacy'],
+        lastPracticedAt: BASE_TS,
+      },
+    },
+  };
+  legacySave = recordConjugationForgeOutcome(legacySave, {
+    kind: 'sentence',
+    itemId: 'sf_legacy',
+    wordSurface: '駅',
+    wordClass: 'ichidan',
+    formKey: 'plain_nonpast',
+    correct: true,
+    typedInput: true,
+    elapsedMs: 3000,
+    now: BASE_TS + 7 * DAY_MS,
+  });
+  assert.ok(legacySave.living?.grammar?.conjugation?.sentenceSolvedIds.includes('sf_legacy'));
+  assert.ok(legacySave.living?.grammar?.conjugation?.failedItemIds?.includes('sentence:sf_legacy'));
+
+  const makeVault = () =>
+    new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState() });
+  const aA = await buildFullProfileArchive({ save, vault: makeVault() });
+  const aB = await buildFullProfileArchive({ save: legacySave, vault: makeVault() });
+  const ab = mergeProfileArchives(aA, aB).mergedArchive.playerSave;
+  const ba = mergeProfileArchives(aB, aA).mergedArchive.playerSave;
+  assert.deepEqual(ab.living?.grammar?.conjugation, ba.living?.grammar?.conjugation);
 });
 
 test('Regression: lexicon classification fixes 上手 as na_adj, fixes ichidan/godan -iru/-eru, and exposes dual senses', () => {

@@ -1050,6 +1050,19 @@ export function mergeProfileArchives(
             const pickA = (lA?.serial ?? 0) >= (lB?.serial ?? 0);
             const baseLiving = (pickA ? lA ?? lB : lB ?? lA)!;
 
+            const outcomeRank = (o?: string): number =>
+              o === 'clean' ? 5 : o === 'recovered' ? 4 : o === 'practice' ? 3 : o === 'assisted' ? 2 : o === 'failed' ? 1 : 0;
+            const mergeLastOutcome = <T extends string | undefined>(
+              aSeen: number,
+              aOut: T,
+              bSeen: number,
+              bOut: T
+            ): T | undefined => {
+              if (aSeen > bSeen) return aOut ?? bOut;
+              if (bSeen > aSeen) return bOut ?? aOut;
+              return outcomeRank(aOut) >= outcomeRank(bOut) ? aOut : bOut;
+            };
+
             // Commutative merge of immersionQuestions
             const iqA = lA?.immersionQuestions;
             const iqB = lB?.immersionQuestions;
@@ -1063,13 +1076,17 @@ export function mergeProfileArchives(
                 if (!a) mergedIq[k] = { ...b! };
                 else if (!b) mergedIq[k] = { ...a };
                 else {
-                  const firstClean =
-                    a.lastCleanAt && b.lastCleanAt
-                      ? Math.max(a.lastCleanAt, b.lastCleanAt)
-                      : a.lastCleanAt || b.lastCleanAt;
+                  const latestClean = Math.max(a.lastCleanAt ?? 0, b.lastCleanAt ?? 0);
+                  const latestFailed = Math.max(a.lastFailedAt ?? 0, b.lastFailedAt ?? 0);
+                  const indepReviews = Math.max(
+                    a.independentReviews ?? a.cleanPasses ?? 0,
+                    b.independentReviews ?? b.cleanPasses ?? 0
+                  );
+                  const lastOutcome = mergeLastOutcome(a.lastSeen, a.lastOutcome, b.lastSeen, b.lastOutcome);
                   mergedIq[k] = {
                     attempts: Math.max(a.attempts, b.attempts),
                     cleanPasses: Math.min(1, Math.max(a.cleanPasses, b.cleanPasses)),
+                    ...(indepReviews > 0 ? { independentReviews: indepReviews } : {}),
                     ...(Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) > 0
                       ? { recoveredPasses: Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) }
                       : {}),
@@ -1077,8 +1094,10 @@ export function mergeProfileArchives(
                       ? { practiceRepeats: Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) }
                       : {}),
                     ...(a.hasFailed || b.hasFailed ? { hasFailed: true } : {}),
+                    ...(latestFailed > 0 ? { lastFailedAt: latestFailed } : {}),
                     lastSeen: Math.max(a.lastSeen, b.lastSeen),
-                    ...(firstClean ? { lastCleanAt: firstClean } : {}),
+                    ...(latestClean > 0 ? { lastCleanAt: latestClean } : {}),
+                    ...(lastOutcome ? { lastOutcome } : {}),
                     ...(a.jpOnly || b.jpOnly ? { jpOnly: true } : {}),
                     ...(a.audioFirst || b.audioFirst ? { audioFirst: true } : {}),
                   };
@@ -1099,9 +1118,17 @@ export function mergeProfileArchives(
                 if (!a) mergedIt[k] = { ...b! };
                 else if (!b) mergedIt[k] = { ...a };
                 else {
+                  const latestClean = Math.max(a.lastCleanAt ?? 0, b.lastCleanAt ?? 0);
+                  const latestFailed = Math.max(a.lastFailedAt ?? 0, b.lastFailedAt ?? 0);
+                  const indepReviews = Math.max(
+                    a.independentReviews ?? a.cleanPasses ?? 0,
+                    b.independentReviews ?? b.cleanPasses ?? 0
+                  );
+                  const lastOutcome = mergeLastOutcome(a.lastSeen, a.lastOutcome, b.lastSeen, b.lastOutcome);
                   mergedIt[k] = {
                     attempts: Math.max(a.attempts, b.attempts),
                     cleanPasses: Math.min(1, Math.max(a.cleanPasses, b.cleanPasses)),
+                    ...(indepReviews > 0 ? { independentReviews: indepReviews } : {}),
                     ...(Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) > 0
                       ? { recoveredPasses: Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) }
                       : {}),
@@ -1109,7 +1136,10 @@ export function mergeProfileArchives(
                       ? { practiceRepeats: Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) }
                       : {}),
                     ...(a.hasFailed || b.hasFailed ? { hasFailed: true } : {}),
+                    ...(latestFailed > 0 ? { lastFailedAt: latestFailed } : {}),
                     lastSeen: Math.max(a.lastSeen, b.lastSeen),
+                    ...(latestClean > 0 ? { lastCleanAt: latestClean } : {}),
+                    ...(lastOutcome ? { lastOutcome } : {}),
                   };
                 }
               }
@@ -1153,6 +1183,44 @@ export function mergeProfileArchives(
               const mergedRecoveredIds = unionArr(cA?.recoveredItemIds, cB?.recoveredItemIds);
               const mergedFailedIds = unionArr(cA?.failedItemIds, cB?.failedItemIds);
               const mergedRepeats = Math.max(cA?.practiceRepeats ?? 0, cB?.practiceRepeats ?? 0);
+              const isA = cA?.itemStates;
+              const isB = cB?.itemStates;
+              let mergedItemStates: typeof isA;
+              if (isA || isB) {
+                mergedItemStates = {};
+                const itemKeys = Array.from(new Set([...Object.keys(isA ?? {}), ...Object.keys(isB ?? {})])).sort();
+                for (const ik of itemKeys) {
+                  const a = isA?.[ik];
+                  const b = isB?.[ik];
+                  if (!a) mergedItemStates[ik] = { ...b! };
+                  else if (!b) mergedItemStates[ik] = { ...a };
+                  else {
+                    const latestClean = Math.max(a.lastCleanAt ?? 0, b.lastCleanAt ?? 0);
+                    const latestFailed = Math.max(a.lastFailedAt ?? 0, b.lastFailedAt ?? 0);
+                    const indepReviews = Math.max(
+                      a.independentReviews ?? a.cleanPasses ?? 0,
+                      b.independentReviews ?? b.cleanPasses ?? 0
+                    );
+                    const lastOutcome = mergeLastOutcome(a.lastSeen, a.lastOutcome, b.lastSeen, b.lastOutcome);
+                    mergedItemStates[ik] = {
+                      attempts: Math.max(a.attempts, b.attempts),
+                      cleanPasses: Math.min(1, Math.max(a.cleanPasses, b.cleanPasses)),
+                      ...(indepReviews > 0 ? { independentReviews: indepReviews } : {}),
+                      ...(Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) > 0
+                        ? { recoveredPasses: Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) }
+                        : {}),
+                      ...(Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) > 0
+                        ? { practiceRepeats: Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) }
+                        : {}),
+                      ...(a.hasFailed || b.hasFailed ? { hasFailed: true } : {}),
+                      ...(latestFailed > 0 ? { lastFailedAt: latestFailed } : {}),
+                      lastSeen: Math.max(a.lastSeen, b.lastSeen),
+                      ...(latestClean > 0 ? { lastCleanAt: latestClean } : {}),
+                      ...(lastOutcome ? { lastOutcome } : {}),
+                    };
+                  }
+                }
+              }
               mergedGrammar = {
                 quizzes: mergeNumRec(gA?.quizzes, gB?.quizzes),
                 puzzles: mergeNumRec(gA?.puzzles, gB?.puzzles),
@@ -1171,6 +1239,9 @@ export function mergeProfileArchives(
                         ...(mergedRecoveredIds.length ? { recoveredItemIds: mergedRecoveredIds } : {}),
                         ...(mergedFailedIds.length ? { failedItemIds: mergedFailedIds } : {}),
                         ...(mergedRepeats > 0 ? { practiceRepeats: mergedRepeats } : {}),
+                        ...(mergedItemStates && Object.keys(mergedItemStates).length
+                          ? { itemStates: mergedItemStates }
+                          : {}),
                         ...(Math.max(cA?.lastPracticedAt ?? 0, cB?.lastPracticedAt ?? 0) > 0
                           ? { lastPracticedAt: Math.max(cA?.lastPracticedAt ?? 0, cB?.lastPracticedAt ?? 0) }
                           : {}),

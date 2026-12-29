@@ -248,6 +248,21 @@ const ROUTE_GRAMMAR_TRAP: Record<string, string> = {
   reframe_paraphrase: 'nuance_contrast',
 };
 
+export type LivingItemAttemptOutcome = 'clean' | 'recovered' | 'assisted' | 'failed' | 'practice';
+
+export interface LivingConjugationItemState {
+  attempts: number;
+  cleanPasses: number;
+  independentReviews?: number;
+  recoveredPasses?: number;
+  practiceRepeats?: number;
+  hasFailed?: boolean;
+  lastFailedAt?: number;
+  lastSeen: number;
+  lastCleanAt?: number;
+  lastOutcome?: LivingItemAttemptOutcome;
+}
+
 export interface LivingConjugationProgress {
   formAttempts: number;
   formCleanPasses: number;
@@ -257,14 +272,16 @@ export interface LivingConjugationProgress {
   practicedForms: string[];
   completedModules: string[];
   lastPracticedAt?: number;
-  /** Item keys (`${kind}:${itemId}`) that passed cleanly on first attempt without prior failure */
+  /** Item keys (`${kind}:${itemId}`) that passed cleanly on first attempt of a fresh/later review */
   cleanItemIds?: string[];
-  /** Item keys missed first and solved on a later retry (recovered practice, NOT independent mastery) */
+  /** Item keys missed first and solved on a later retry within the same exercise (recovered practice) */
   recoveredItemIds?: string[];
-  /** Item keys with at least one recorded wrong attempt */
+  /** Historical record of item keys that ever had a wrong attempt (preserved even after later mastery) */
   failedItemIds?: string[];
-  /** Extra practice submissions on already-mastered items (no duplicate mastery/Aura credit) */
+  /** Extra practice submissions on already-answered items within the same exercise window */
   practiceRepeats?: number;
+  /** Per-item lifecycle timestamps and outcomes for same-exercise vs genuine later-review distinction */
+  itemStates?: Record<string, LivingConjugationItemState>;
 }
 
 export interface LivingGrammarProgress {
@@ -281,11 +298,14 @@ export interface LivingGrammarProgress {
 export interface LivingImmersionQuestionProgress {
   attempts: number;
   cleanPasses: number;
+  independentReviews?: number;
   recoveredPasses?: number;
   practiceRepeats?: number;
   hasFailed?: boolean;
+  lastFailedAt?: number;
   lastSeen: number;
   lastCleanAt?: number;
+  lastOutcome?: LivingItemAttemptOutcome;
   jpOnly?: boolean;
   audioFirst?: boolean;
 }
@@ -293,10 +313,14 @@ export interface LivingImmersionQuestionProgress {
 export interface LivingImmersionTransferProgress {
   attempts: number;
   cleanPasses: number;
+  independentReviews?: number;
   recoveredPasses?: number;
   practiceRepeats?: number;
   hasFailed?: boolean;
+  lastFailedAt?: number;
   lastSeen: number;
+  lastCleanAt?: number;
+  lastOutcome?: LivingItemAttemptOutcome;
 }
 
 export interface LivingSenseProgressEntry {
@@ -450,10 +474,18 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
         !validCount(entry.cleanPasses) ||
         !validTime(entry.lastSeen)
       ) continue;
+      const validItemOutcome = (v: unknown): LivingItemAttemptOutcome | undefined =>
+        v === 'clean' || v === 'recovered' || v === 'assisted' || v === 'failed' || v === 'practice'
+          ? v
+          : undefined;
+      const lastOutcomeQ = validItemOutcome(entry.lastOutcome);
       cleanQ[cleanId] = {
         attempts: entry.attempts,
         cleanPasses: Math.min(entry.attempts, entry.cleanPasses),
         lastSeen: entry.lastSeen,
+        ...(validCount(entry.independentReviews as number) && (entry.independentReviews as number) > 0
+          ? { independentReviews: Math.min(entry.attempts, entry.independentReviews as number) }
+          : {}),
         ...(validCount(entry.recoveredPasses as number) && (entry.recoveredPasses as number) > 0
           ? { recoveredPasses: entry.recoveredPasses }
           : {}),
@@ -461,7 +493,9 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
           ? { practiceRepeats: entry.practiceRepeats }
           : {}),
         ...(entry.hasFailed ? { hasFailed: true } : {}),
+        ...(validTime(entry.lastFailedAt as number) ? { lastFailedAt: entry.lastFailedAt } : {}),
         ...(validTime(entry.lastCleanAt as number) ? { lastCleanAt: entry.lastCleanAt } : {}),
+        ...(lastOutcomeQ ? { lastOutcome: lastOutcomeQ } : {}),
         ...(entry.jpOnly ? { jpOnly: true } : {}),
         ...(entry.audioFirst ? { audioFirst: true } : {}),
       };
@@ -481,10 +515,21 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
         !validCount(entry.cleanPasses) ||
         !validTime(entry.lastSeen)
       ) continue;
+      const lastOutcomeT =
+        entry.lastOutcome === 'clean' ||
+        entry.lastOutcome === 'recovered' ||
+        entry.lastOutcome === 'assisted' ||
+        entry.lastOutcome === 'failed' ||
+        entry.lastOutcome === 'practice'
+          ? entry.lastOutcome
+          : undefined;
       cleanT[cleanId] = {
         attempts: entry.attempts,
         cleanPasses: Math.min(entry.attempts, entry.cleanPasses),
         lastSeen: entry.lastSeen,
+        ...(validCount(entry.independentReviews as number) && (entry.independentReviews as number) > 0
+          ? { independentReviews: Math.min(entry.attempts, entry.independentReviews as number) }
+          : {}),
         ...(validCount(entry.recoveredPasses as number) && (entry.recoveredPasses as number) > 0
           ? { recoveredPasses: entry.recoveredPasses }
           : {}),
@@ -492,6 +537,9 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
           ? { practiceRepeats: entry.practiceRepeats }
           : {}),
         ...(entry.hasFailed ? { hasFailed: true } : {}),
+        ...(validTime(entry.lastFailedAt as number) ? { lastFailedAt: entry.lastFailedAt } : {}),
+        ...(validTime(entry.lastCleanAt as number) ? { lastCleanAt: entry.lastCleanAt } : {}),
+        ...(lastOutcomeT ? { lastOutcome: lastOutcomeT } : {}),
       };
     }
     if (Object.keys(cleanT).length) restored.immersionTransfers = cleanT;
@@ -535,13 +583,55 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
       const recoveredItemIds = cleanStrList(rawConj.recoveredItemIds);
       const failedItemIds = cleanStrList(rawConj.failedItemIds);
       const practiceRepeats = validCount(rawConj.practiceRepeats as number) ? (rawConj.practiceRepeats as number) : 0;
+      const cleanItemStates: Record<string, LivingConjugationItemState> = {};
+      if (rawConj.itemStates && typeof rawConj.itemStates === 'object') {
+        for (const [k, st] of Object.entries(rawConj.itemStates)) {
+          const cleanKey = k.trim();
+          if (
+            !cleanKey ||
+            cleanKey.length > 100 ||
+            !st ||
+            typeof st !== 'object' ||
+            !validCount(st.attempts) ||
+            !validCount(st.cleanPasses) ||
+            !validTime(st.lastSeen)
+          ) continue;
+          const lastOutcomeC =
+            st.lastOutcome === 'clean' ||
+            st.lastOutcome === 'recovered' ||
+            st.lastOutcome === 'assisted' ||
+            st.lastOutcome === 'failed' ||
+            st.lastOutcome === 'practice'
+              ? st.lastOutcome
+              : undefined;
+          cleanItemStates[cleanKey] = {
+            attempts: st.attempts,
+            cleanPasses: Math.min(st.attempts, st.cleanPasses),
+            lastSeen: st.lastSeen,
+            ...(validCount(st.independentReviews as number) && (st.independentReviews as number) > 0
+              ? { independentReviews: Math.min(st.attempts, st.independentReviews as number) }
+              : {}),
+            ...(validCount(st.recoveredPasses as number) && (st.recoveredPasses as number) > 0
+              ? { recoveredPasses: st.recoveredPasses }
+              : {}),
+            ...(validCount(st.practiceRepeats as number) && (st.practiceRepeats as number) > 0
+              ? { practiceRepeats: st.practiceRepeats }
+              : {}),
+            ...(st.hasFailed ? { hasFailed: true } : {}),
+            ...(validTime(st.lastFailedAt as number) ? { lastFailedAt: st.lastFailedAt } : {}),
+            ...(validTime(st.lastCleanAt as number) ? { lastCleanAt: st.lastCleanAt } : {}),
+            ...(lastOutcomeC ? { lastOutcome: lastOutcomeC } : {}),
+          };
+        }
+      }
       if (
         formAttempts > 0 ||
         sentenceSolvedIds.length > 0 ||
         surgerySolvedIds.length > 0 ||
         completedModules.length > 0 ||
         recoveredItemIds.length > 0 ||
-        failedItemIds.length > 0
+        failedItemIds.length > 0 ||
+        Object.keys(cleanItemStates).length > 0
       ) {
         conjugation = {
           formAttempts,
@@ -555,6 +645,7 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
           ...(recoveredItemIds.length ? { recoveredItemIds } : {}),
           ...(failedItemIds.length ? { failedItemIds } : {}),
           ...(practiceRepeats > 0 ? { practiceRepeats } : {}),
+          ...(Object.keys(cleanItemStates).length ? { itemStates: cleanItemStates } : {}),
           ...(validTime(rawConj.lastPracticedAt as number) ? { lastPracticedAt: rawConj.lastPracticedAt } : {}),
         };
       }
@@ -1892,6 +1983,136 @@ function mapQuestionKindToSubskill(
   }
 }
 
+interface ItemLifecycleInput {
+  correct: boolean;
+  assisted: boolean;
+  wasPreviouslyWrong?: boolean;
+  now: number;
+  alreadyMasteredOnce: boolean;
+  prevLastSeen: number;
+  prevHasFailed: boolean;
+  prevLastFailedAt: number;
+  prevLastOutcome?: LivingItemAttemptOutcome;
+  prevRecoveredPasses: number;
+}
+
+interface ItemLifecycleClassification {
+  kind: 'first_clean' | 'delayed_clean' | 'recovered' | 'practice_repeat' | 'assisted' | 'failed';
+  isIndependentClean: boolean;
+  isFirstTimeCompletion: boolean;
+  isDelayedReview: boolean;
+  elapsedDaysSinceLastSeen?: number;
+}
+
+/**
+ * Classifies an attempt using Kurogane's existing 18-hour delayed-review lifecycle (`interval`),
+ * matching `applyEvidence` and Aura 3.0's `MIN_DELAYED_DAYS`:
+ * - Wrong -> correction during the same exercise window = recovered practice (never locks lifetime mastery).
+ * - Repeated submission of an already-answered item within the same window = practice only (no duplicate credit).
+ * - Returning during a genuine later review (>= 18h later) and answering right on the first try unaided =
+ *   independent recall evidence (unlocks first-time completion if not yet mastered, or advances long-term Aura
+ *   progression without duplicating first-time completion milestones).
+ */
+function classifyLivingItemAttempt(input: ItemLifecycleInput): ItemLifecycleClassification {
+  const {
+    correct,
+    assisted,
+    wasPreviouslyWrong,
+    now,
+    alreadyMasteredOnce,
+    prevLastSeen,
+    prevHasFailed,
+    prevLastFailedAt,
+    prevLastOutcome,
+    prevRecoveredPasses,
+  } = input;
+
+  const hasPriorSeen = prevLastSeen > 0;
+  const deltaMs = hasPriorSeen ? now - prevLastSeen : Infinity;
+  const withinSameExerciseWindow = hasPriorSeen && deltaMs < interval;
+  const isDelayedReview = hasPriorSeen && deltaMs >= interval;
+  const elapsedDaysSinceLastSeen =
+    hasPriorSeen && deltaMs >= 0 ? Number((deltaMs / DAY_MS).toFixed(4)) : undefined;
+
+  if (!correct) {
+    return {
+      kind: 'failed',
+      isIndependentClean: false,
+      isFirstTimeCompletion: false,
+      isDelayedReview: false,
+      elapsedDaysSinceLastSeen,
+    };
+  }
+
+  if (assisted) {
+    return {
+      kind: 'assisted',
+      isIndependentClean: false,
+      isFirstTimeCompletion: false,
+      isDelayedReview: false,
+      elapsedDaysSinceLastSeen,
+    };
+  }
+
+  // Wrong answer followed by immediate correction within the same exercise window -> recovered practice.
+  // Also handles legacy saves lacking `lastOutcome` when retried inside the same 18h window.
+  const legacySameWindowRecovery =
+    !prevLastOutcome &&
+    withinSameExerciseWindow &&
+    prevHasFailed &&
+    !alreadyMasteredOnce &&
+    prevRecoveredPasses === 0;
+  const hadActiveMistakeInCurrentExercise = Boolean(
+    wasPreviouslyWrong ||
+      (withinSameExerciseWindow && prevLastOutcome === 'failed') ||
+      legacySameWindowRecovery
+  );
+
+  if (hadActiveMistakeInCurrentExercise) {
+    return {
+      kind: 'recovered',
+      isIndependentClean: false,
+      isFirstTimeCompletion: false,
+      isDelayedReview: false,
+      elapsedDaysSinceLastSeen,
+    };
+  }
+
+  // Repeated submission of an already-answered exercise within the same review window -> practice only.
+  const recentFailWithinWindow =
+    withinSameExerciseWindow &&
+    prevLastFailedAt > 0 &&
+    now - prevLastFailedAt < interval;
+  if (withinSameExerciseWindow || recentFailWithinWindow) {
+    return {
+      kind: 'practice_repeat',
+      isIndependentClean: false,
+      isFirstTimeCompletion: false,
+      isDelayedReview: false,
+      elapsedDaysSinceLastSeen,
+    };
+  }
+
+  // Genuine independent recall on first attempt of a brand-new item or a later review (>= 18h later).
+  if (!alreadyMasteredOnce) {
+    return {
+      kind: 'first_clean',
+      isIndependentClean: true,
+      isFirstTimeCompletion: true,
+      isDelayedReview,
+      elapsedDaysSinceLastSeen,
+    };
+  }
+
+  return {
+    kind: 'delayed_clean',
+    isIndependentClean: true,
+    isFirstTimeCompletion: false,
+    isDelayedReview: true,
+    elapsedDaysSinceLastSeen,
+  };
+}
+
 export function recordImmersionQuestionOutcome(
   save: PlayerSaveData,
   params: RecordImmersionQuestionOutcomeParams
@@ -1908,31 +2129,50 @@ export function recordImmersionQuestionOutcome(
   );
   const isJpOnly = !params.usedEnglish;
   const isAssisted = Boolean(params.usedEnglish || params.transcriptRevealedBeforeAnswer);
-  const alreadyClean = (prev?.cleanPasses ?? 0) > 0;
-  const hadPriorFailure = Boolean(
-    params.wasPreviouslyWrong ||
-      prev?.hasFailed ||
-      ((prev?.attempts ?? 0) > 0 && !alreadyClean)
-  );
-  const isFirstClean = params.correct && !isAssisted && !alreadyClean && !hadPriorFailure;
-  const isRecovered = params.correct && !isAssisted && !alreadyClean && hadPriorFailure;
-  const isRepeatPractice = params.correct && !isAssisted && alreadyClean;
+  const alreadyMasteredOnce = (prev?.cleanPasses ?? 0) > 0;
+  const cls = classifyLivingItemAttempt({
+    correct: params.correct,
+    assisted: isAssisted,
+    wasPreviouslyWrong: params.wasPreviouslyWrong,
+    now,
+    alreadyMasteredOnce,
+    prevLastSeen: prev?.lastSeen ?? 0,
+    prevHasFailed: Boolean(prev?.hasFailed),
+    prevLastFailedAt: prev?.lastFailedAt ?? 0,
+    prevLastOutcome: prev?.lastOutcome,
+    prevRecoveredPasses: prev?.recoveredPasses ?? 0,
+  });
+
+  const isIndependentClean = cls.isIndependentClean;
+  const isRecovered = cls.kind === 'recovered';
+  const isRepeatPractice = cls.kind === 'practice_repeat';
+  const nextOutcomeTag: LivingItemAttemptOutcome =
+    cls.kind === 'first_clean' || cls.kind === 'delayed_clean'
+      ? 'clean'
+      : cls.kind === 'practice_repeat'
+        ? 'practice'
+        : cls.kind;
+  const nextIndependentReviews =
+    (prev?.independentReviews ?? prev?.cleanPasses ?? 0) + (isIndependentClean ? 1 : 0);
+  const nextRecoveredPasses = (prev?.recoveredPasses ?? 0) + (isRecovered ? 1 : 0);
+  const nextPracticeRepeats = (prev?.practiceRepeats ?? 0) + (isRepeatPractice ? 1 : 0);
+  const nextLastFailedAt =
+    !params.correct || params.wasPreviouslyWrong ? now : prev?.lastFailedAt;
 
   const nextQuestions: Record<string, LivingImmersionQuestionProgress> = {
     ...(record.immersionQuestions ?? {}),
     [key]: {
       attempts: (prev?.attempts ?? 0) + 1,
-      // Cap cleanPasses at 1 per unique question so unlimited re-submissions never duplicate mastery
-      cleanPasses: isFirstClean ? 1 : prev?.cleanPasses ?? 0,
-      ...((prev?.recoveredPasses ?? 0) + (isRecovered ? 1 : 0) > 0
-        ? { recoveredPasses: (prev?.recoveredPasses ?? 0) + (isRecovered ? 1 : 0) }
-        : {}),
-      ...((prev?.practiceRepeats ?? 0) + (isRepeatPractice ? 1 : 0) > 0
-        ? { practiceRepeats: (prev?.practiceRepeats ?? 0) + (isRepeatPractice ? 1 : 0) }
-        : {}),
+      // Keep cleanPasses at 1 per unique question so subsequent delayed reviews never duplicate unique completions
+      cleanPasses: isIndependentClean || alreadyMasteredOnce ? 1 : 0,
+      ...(nextIndependentReviews > 0 ? { independentReviews: nextIndependentReviews } : {}),
+      ...(nextRecoveredPasses > 0 ? { recoveredPasses: nextRecoveredPasses } : {}),
+      ...(nextPracticeRepeats > 0 ? { practiceRepeats: nextPracticeRepeats } : {}),
       ...(prev?.hasFailed || !params.correct || params.wasPreviouslyWrong ? { hasFailed: true } : {}),
+      ...(nextLastFailedAt ? { lastFailedAt: nextLastFailedAt } : {}),
       lastSeen: now,
-      ...(isFirstClean ? { lastCleanAt: now } : prev?.lastCleanAt ? { lastCleanAt: prev.lastCleanAt } : {}),
+      ...(isIndependentClean ? { lastCleanAt: now } : prev?.lastCleanAt ? { lastCleanAt: prev.lastCleanAt } : {}),
+      lastOutcome: nextOutcomeTag,
       ...(isJpOnly || prev?.jpOnly ? { jpOnly: true } : {}),
       ...(isAudioConfirmed || prev?.audioFirst ? { audioFirst: true } : {}),
     },
@@ -1954,9 +2194,10 @@ export function recordImmersionQuestionOutcome(
     params.questionKind === 'register' ||
     params.questionKind === 'paraphrase';
 
-  // Award Aura 3.0 & Hibiki independent clean credit STRICTLY on first-attempt clean pass.
-  // Recovered retries and repeat practices of completed items NEVER inflate clean mastery.
-  if (existingTargets.length > 0 && (isFirstClean || !params.correct)) {
+  // Award Aura 3.0 & Hibiki evidence on genuine independent recall (first-time OR later review >= 18h),
+  // and record honest misses on failure (strictly once per wrong attempt so single audio misses never double-strike Eclipse).
+  // Same-exercise recovered retries and duplicate submissions NEVER inflate clean mastery.
+  if (existingTargets.length > 0 && (isIndependentClean || cls.kind === 'failed')) {
     nextProgress = { ...save.progress };
     for (const ch of existingTargets) {
       const prevP = nextProgress[ch];
@@ -1964,36 +2205,70 @@ export function recordImmersionQuestionOutcome(
       let nextAura3 = prevP.aura3
         ? normalizeAura3Evidence(prevP.aura3)
         : ensureBootstrappedAura3(ch, prevP, now);
-      if (isAudioConfirmed) {
-        const level =
-          (params.playbackSpeed ?? 1) >= 1.1 || isNuanceKind
-            ? 'rich_speech'
-            : 'unfamiliar_sentence';
-        nextAura3 = recordAura3ListeningEvidence(nextAura3, {
+      if (cls.kind === 'failed') {
+        if (isAudioConfirmed) {
+          const level =
+            (params.playbackSpeed ?? 1) >= 1.1 || isNuanceKind
+              ? 'rich_speech'
+              : 'unfamiliar_sentence';
+          nextAura3 = recordAura3ListeningEvidence(nextAura3, {
+            timestamp: now,
+            level,
+            clean: false,
+            usedHint: isAssisted,
+            heardAudio: true,
+            transcriptRevealedBeforeAnswer: false,
+            contextId: `immq:${key}`,
+            isUnfamiliar: false,
+            paceRatio,
+          });
+        } else {
+          nextAura3 = recordAura3LivingEvidence(nextAura3, {
+            timestamp: now,
+            clean: false,
+            usedHint: isAssisted,
+            contextId: `immq:${key}`,
+            wordKey: params.assessedWords?.[0],
+            isJpOnly,
+            isSentence: true,
+            isNuance: isNuanceKind && !params.usedFurigana,
+            isAdvancedContext: isNuanceKind,
+            isUnfamiliar: false,
+            paceRatio,
+          });
+        }
+      } else {
+        if (isAudioConfirmed) {
+          const level =
+            (params.playbackSpeed ?? 1) >= 1.1 || isNuanceKind
+              ? 'rich_speech'
+              : 'unfamiliar_sentence';
+          nextAura3 = recordAura3ListeningEvidence(nextAura3, {
+            timestamp: now,
+            level,
+            clean: true,
+            heardAudio: true,
+            transcriptRevealedBeforeAnswer: false,
+            contextId: `immq:${key}`,
+            isUnfamiliar: cls.isFirstTimeCompletion,
+            paceRatio,
+          });
+        }
+        nextAura3 = recordAura3LivingEvidence(nextAura3, {
           timestamp: now,
-          level,
-          clean: isFirstClean,
-          heardAudio: true,
-          transcriptRevealedBeforeAnswer: false,
+          clean: true,
+          usedHint: false,
           contextId: `immq:${key}`,
-          isUnfamiliar: isFirstClean,
+          wordKey: params.assessedWords?.[0],
+          isJpOnly,
+          isSentence: true,
+          isNuance: isNuanceKind && !params.usedFurigana,
+          isAdvancedContext: isNuanceKind,
+          isUnfamiliar: cls.isFirstTimeCompletion,
+          typedTargetKey: params.typedInput ? key : undefined,
           paceRatio,
         });
       }
-      nextAura3 = recordAura3LivingEvidence(nextAura3, {
-        timestamp: now,
-        clean: isFirstClean,
-        usedHint: isAssisted,
-        contextId: `immq:${key}`,
-        wordKey: params.assessedWords?.[0],
-        isJpOnly,
-        isSentence: true,
-        isNuance: isNuanceKind && !params.usedFurigana,
-        isAdvancedContext: isNuanceKind,
-        isUnfamiliar: isFirstClean,
-        typedTargetKey: params.typedInput && isFirstClean ? key : undefined,
-        paceRatio,
-      });
       const updatedP: KanjiProgress = { ...prevP, aura3: nextAura3 };
       const evaluated = evaluateLiveKanjiAura3(ch, updatedP, now);
       updatedP.aura3 = syncAura3PeakTiers(nextAura3, evaluated.tiers, now);
@@ -2005,7 +2280,7 @@ export function recordImmersionQuestionOutcome(
   const nextSave: PlayerSaveData = {
     ...save,
     progress: nextProgress,
-    ...(isFirstClean ? { dailyStreak, lastActiveDate: activeDate } : {}),
+    ...(isIndependentClean ? { dailyStreak, lastActiveDate: activeDate } : {}),
     living: {
       ...record,
       immersionQuestions: nextQuestions,
@@ -2024,16 +2299,18 @@ export function recordImmersionQuestionOutcome(
     ? 'E0_EXPOSURE'
     : isAssisted || isRecovered
       ? 'E1_SCAFFOLDED'
-      : params.typedInput
-        ? 'E3_PRODUCTION'
-        : 'E2_RECOGNITION';
+      : cls.isDelayedReview && isIndependentClean
+        ? 'E4_DELAYED_RECALL'
+        : params.typedInput
+          ? 'E3_PRODUCTION'
+          : 'E2_RECOGNITION';
   const ledgerOutcome = isRepeatPractice
     ? 'exposed'
     : isAssisted
       ? 'assisted'
       : isRecovered
         ? 'recovered'
-        : isFirstClean
+        : isIndependentClean
           ? 'clean'
           : 'failed';
 
@@ -2060,6 +2337,9 @@ export function recordImmersionQuestionOutcome(
       {
         facet: 'comprehension',
         uri: primaryUri,
+        ...(cls.elapsedDaysSinceLastSeen !== undefined
+          ? { elapsedDaysSinceLastTest: cls.elapsedDaysSinceLastSeen }
+          : {}),
       },
     ],
     activeMs: engaged.activeMs,
@@ -2109,33 +2389,55 @@ export function recordImmersionTransferOutcome(
   const record = save.living ?? blank();
   const key = `${params.encounterId}/${params.transferId}`;
   const prev = record.immersionTransfers?.[key];
-  const alreadyClean = (prev?.cleanPasses ?? 0) > 0;
-  const hadPriorFailure = Boolean(
-    params.wasPreviouslyWrong ||
-      prev?.hasFailed ||
-      ((prev?.attempts ?? 0) > 0 && !alreadyClean)
-  );
-  const isFirstClean = params.passed && !params.assisted && !alreadyClean && !hadPriorFailure;
-  const isRecovered = params.passed && !params.assisted && !alreadyClean && hadPriorFailure;
-  const isRepeatPractice = params.passed && !params.assisted && alreadyClean;
+  const alreadyMasteredOnce = (prev?.cleanPasses ?? 0) > 0;
+  const cls = classifyLivingItemAttempt({
+    correct: params.passed,
+    assisted: params.assisted,
+    wasPreviouslyWrong: params.wasPreviouslyWrong,
+    now,
+    alreadyMasteredOnce,
+    prevLastSeen: prev?.lastSeen ?? 0,
+    prevHasFailed: Boolean(prev?.hasFailed),
+    prevLastFailedAt: prev?.lastFailedAt ?? 0,
+    prevLastOutcome: prev?.lastOutcome,
+    prevRecoveredPasses: prev?.recoveredPasses ?? 0,
+  });
+
+  const isIndependentClean = cls.isIndependentClean;
+  const isRecovered = cls.kind === 'recovered';
+  const isRepeatPractice = cls.kind === 'practice_repeat';
+  const nextOutcomeTag: LivingItemAttemptOutcome =
+    cls.kind === 'first_clean' || cls.kind === 'delayed_clean'
+      ? 'clean'
+      : cls.kind === 'practice_repeat'
+        ? 'practice'
+        : cls.kind;
+  const nextIndependentReviews =
+    (prev?.independentReviews ?? prev?.cleanPasses ?? 0) + (isIndependentClean ? 1 : 0);
+  const nextRecoveredPasses = (prev?.recoveredPasses ?? 0) + (isRecovered ? 1 : 0);
+  const nextPracticeRepeats = (prev?.practiceRepeats ?? 0) + (isRepeatPractice ? 1 : 0);
+  const nextLastFailedAt =
+    !params.passed || params.wasPreviouslyWrong ? now : prev?.lastFailedAt;
 
   const nextTransfers: Record<string, LivingImmersionTransferProgress> = {
     ...(record.immersionTransfers ?? {}),
     [key]: {
       attempts: (prev?.attempts ?? 0) + 1,
-      cleanPasses: isFirstClean ? 1 : prev?.cleanPasses ?? 0,
-      ...((prev?.recoveredPasses ?? 0) + (isRecovered ? 1 : 0) > 0
-        ? { recoveredPasses: (prev?.recoveredPasses ?? 0) + (isRecovered ? 1 : 0) }
-        : {}),
-      ...((prev?.practiceRepeats ?? 0) + (isRepeatPractice ? 1 : 0) > 0
-        ? { practiceRepeats: (prev?.practiceRepeats ?? 0) + (isRepeatPractice ? 1 : 0) }
-        : {}),
+      cleanPasses: isIndependentClean || alreadyMasteredOnce ? 1 : 0,
+      ...(nextIndependentReviews > 0 ? { independentReviews: nextIndependentReviews } : {}),
+      ...(nextRecoveredPasses > 0 ? { recoveredPasses: nextRecoveredPasses } : {}),
+      ...(nextPracticeRepeats > 0 ? { practiceRepeats: nextPracticeRepeats } : {}),
       ...(prev?.hasFailed || !params.passed || params.wasPreviouslyWrong ? { hasFailed: true } : {}),
+      ...(nextLastFailedAt ? { lastFailedAt: nextLastFailedAt } : {}),
       lastSeen: now,
+      ...(isIndependentClean ? { lastCleanAt: now } : prev?.lastCleanAt ? { lastCleanAt: prev.lastCleanAt } : {}),
+      lastOutcome: nextOutcomeTag,
     },
   };
 
-  // Scope Aura 3.0 & livingRoutesCompleted strictly to first-attempt clean pass on assessedWords
+  // Scope Aura 3.0 to assessedWords already in save.progress.
+  // First-time clean pass increments livingRoutesCompleted once; subsequent later reviews
+  // contribute to long-term Aura 3.0 progression without duplicating first-time completion milestones.
   const assessedKanji = params.assessedWords?.length
     ? indexChars(params.assessedWords.join(''))
     : [];
@@ -2145,7 +2447,7 @@ export function recordImmersionTransferOutcome(
     Math.max(0.35, Math.min(3.0, (params.elapsedMs || 10000) / 12000)).toFixed(2)
   );
 
-  if (existingTargets.length > 0 && isFirstClean) {
+  if (existingTargets.length > 0 && (isIndependentClean || cls.kind === 'failed')) {
     nextProgress = { ...save.progress };
     for (const ch of existingTargets) {
       const prevP = nextProgress[ch];
@@ -2155,20 +2457,23 @@ export function recordImmersionTransferOutcome(
         : ensureBootstrappedAura3(ch, prevP, now);
       const nextAura3 = recordAura3LivingEvidence(baseEv, {
         timestamp: now,
-        clean: true,
+        clean: isIndependentClean,
+        usedHint: params.assisted,
         contextId: `immtr:${key}`,
         wordKey: params.assessedWords?.[0],
         isJpOnly: true,
         isSentence: true,
         isAdvancedContext: true,
-        isUnfamiliar: true,
-        typedTargetKey: params.typedInput ? key : undefined,
+        isUnfamiliar: cls.isFirstTimeCompletion,
+        typedTargetKey: params.typedInput && isIndependentClean ? key : undefined,
         paceRatio,
       });
       const updatedP: KanjiProgress = {
         ...prevP,
         aura3: nextAura3,
-        livingRoutesCompleted: (prevP.livingRoutesCompleted ?? 0) + 1,
+        ...(cls.isFirstTimeCompletion
+          ? { livingRoutesCompleted: (prevP.livingRoutesCompleted ?? 0) + 1 }
+          : {}),
       };
       const evaluated = evaluateLiveKanjiAura3(ch, updatedP, now);
       updatedP.aura3 = syncAura3PeakTiers(nextAura3, evaluated.tiers, now);
@@ -2180,7 +2485,7 @@ export function recordImmersionTransferOutcome(
   const nextSave: PlayerSaveData = {
     ...save,
     progress: nextProgress,
-    ...(isFirstClean ? { dailyStreak, lastActiveDate: activeDate } : {}),
+    ...(isIndependentClean ? { dailyStreak, lastActiveDate: activeDate } : {}),
     living: {
       ...record,
       immersionTransfers: nextTransfers,
@@ -2197,16 +2502,18 @@ export function recordImmersionTransferOutcome(
     ? 'E0_EXPOSURE'
     : params.assisted || isRecovered
       ? 'E1_SCAFFOLDED'
-      : isFirstClean
-        ? 'E5_FAR_TRANSFER'
-        : 'E3_PRODUCTION';
+      : cls.kind === 'delayed_clean'
+        ? 'E4_DELAYED_RECALL'
+        : isIndependentClean
+          ? 'E5_FAR_TRANSFER'
+          : 'E3_PRODUCTION';
   const ledgerOutcome = isRepeatPractice
     ? 'exposed'
     : params.assisted
       ? 'assisted'
       : isRecovered
         ? 'recovered'
-        : isFirstClean
+        : isIndependentClean
           ? 'clean'
           : 'failed';
   return attachLedgerDrafts(nextSave, {
@@ -2224,7 +2531,13 @@ export function recordImmersionTransferOutcome(
     primaryUri,
     skillUris: [primaryUri, ...existingTargets.map((ch) => kanjiUri(ch))],
     facets: [
-      { facet: 'transfer', uri: primaryUri },
+      {
+        facet: 'transfer',
+        uri: primaryUri,
+        ...(cls.elapsedDaysSinceLastSeen !== undefined
+          ? { elapsedDaysSinceLastTest: cls.elapsedDaysSinceLastSeen }
+          : {}),
+      },
       { facet: 'comprehension', uri: primaryUri },
     ],
     activeMs: engaged.activeMs,
@@ -2266,18 +2579,47 @@ export function recordConjugationForgeOutcome(
   const prevConj = record.grammar?.conjugation;
   const itemKey = `${params.kind}:${params.itemId}`;
   const isAssisted = Boolean(params.assisted);
-  const alreadyClean = Boolean(
-    prevConj?.cleanItemIds?.includes(itemKey) ||
+  const prevItem = prevConj?.itemStates?.[itemKey];
+  const alreadyMasteredOnce = Boolean(
+    (prevItem?.cleanPasses ?? 0) > 0 ||
+      prevConj?.cleanItemIds?.includes(itemKey) ||
       (params.kind === 'sentence' && prevConj?.sentenceSolvedIds?.includes(params.itemId)) ||
       (params.kind === 'surgery' && prevConj?.surgerySolvedIds?.includes(params.itemId)) ||
       (params.kind === 'curriculum_check' && params.moduleId && prevConj?.completedModules?.includes(params.moduleId))
   );
-  const hadPriorFailure = Boolean(
-    params.wasPreviouslyWrong || prevConj?.failedItemIds?.includes(itemKey)
+  const inLegacyHistory = Boolean(
+    alreadyMasteredOnce ||
+      prevConj?.failedItemIds?.includes(itemKey) ||
+      prevConj?.recoveredItemIds?.includes(itemKey)
   );
-  const isFirstClean = params.correct && !isAssisted && !alreadyClean && !hadPriorFailure;
-  const isRecovered = params.correct && !isAssisted && !alreadyClean && hadPriorFailure;
-  const isRepeatPractice = params.correct && !isAssisted && alreadyClean;
+  const prevLastSeen = prevItem?.lastSeen ?? (inLegacyHistory ? (prevConj?.lastPracticedAt ?? 0) : 0);
+  const prevHasFailed = Boolean(prevItem?.hasFailed || prevConj?.failedItemIds?.includes(itemKey));
+  const prevRecoveredPasses =
+    prevItem?.recoveredPasses ?? (prevConj?.recoveredItemIds?.includes(itemKey) ? 1 : 0);
+
+  const cls = classifyLivingItemAttempt({
+    correct: params.correct,
+    assisted: isAssisted,
+    wasPreviouslyWrong: params.wasPreviouslyWrong,
+    now,
+    alreadyMasteredOnce,
+    prevLastSeen,
+    prevHasFailed,
+    prevLastFailedAt: prevItem?.lastFailedAt ?? 0,
+    prevLastOutcome: prevItem?.lastOutcome,
+    prevRecoveredPasses,
+  });
+
+  const isIndependentClean = cls.isIndependentClean;
+  const isFirstTimeCompletion = cls.isFirstTimeCompletion;
+  const isRecovered = cls.kind === 'recovered';
+  const isRepeatPractice = cls.kind === 'practice_repeat';
+  const nextOutcomeTag: LivingItemAttemptOutcome =
+    cls.kind === 'first_clean' || cls.kind === 'delayed_clean'
+      ? 'clean'
+      : cls.kind === 'practice_repeat'
+        ? 'practice'
+        : cls.kind;
 
   const addUniqueStr = (list: readonly string[] | undefined, item: string | undefined): string[] => {
     const clean = item?.trim() ?? '';
@@ -2286,7 +2628,7 @@ export function recordConjugationForgeOutcome(
     return [...base, clean];
   };
 
-  const nextCleanIds = isFirstClean
+  const nextCleanIds = isFirstTimeCompletion
     ? addUniqueStr(prevConj?.cleanItemIds, itemKey)
     : [...(prevConj?.cleanItemIds ?? [])];
   const nextRecoveredIds = isRecovered
@@ -2298,33 +2640,62 @@ export function recordConjugationForgeOutcome(
       : [...(prevConj?.failedItemIds ?? [])];
   const nextPracticeRepeats = (prevConj?.practiceRepeats ?? 0) + (isRepeatPractice ? 1 : 0);
 
+  const nextItemAttempts = (prevItem?.attempts ?? (inLegacyHistory ? 1 : 0)) + 1;
+  const nextItemIndepReviews =
+    (prevItem?.independentReviews ?? (alreadyMasteredOnce ? 1 : 0)) + (isIndependentClean ? 1 : 0);
+  const nextItemRecovered = prevRecoveredPasses + (isRecovered ? 1 : 0);
+  const nextItemRepeats = (prevItem?.practiceRepeats ?? 0) + (isRepeatPractice ? 1 : 0);
+  const nextItemLastFailedAt =
+    !params.correct || params.wasPreviouslyWrong ? now : prevItem?.lastFailedAt;
+
+  const nextItemStates: Record<string, LivingConjugationItemState> = {
+    ...(prevConj?.itemStates ?? {}),
+    [itemKey]: {
+      attempts: nextItemAttempts,
+      cleanPasses: isIndependentClean || alreadyMasteredOnce ? 1 : 0,
+      ...(nextItemIndepReviews > 0 ? { independentReviews: nextItemIndepReviews } : {}),
+      ...(nextItemRecovered > 0 ? { recoveredPasses: nextItemRecovered } : {}),
+      ...(nextItemRepeats > 0 ? { practiceRepeats: nextItemRepeats } : {}),
+      ...(prevHasFailed || !params.correct || params.wasPreviouslyWrong ? { hasFailed: true } : {}),
+      ...(nextItemLastFailedAt ? { lastFailedAt: nextItemLastFailedAt } : {}),
+      lastSeen: now,
+      ...(isIndependentClean ? { lastCleanAt: now } : prevItem?.lastCleanAt ? { lastCleanAt: prevItem.lastCleanAt } : {}),
+      lastOutcome: nextOutcomeTag,
+    },
+  };
+
+  // Preserve unique completion counts (formCleanPasses, sentenceSolvedIds, surgerySolvedIds, completedModules)
+  // while keeping formAttempts aligned so subsequent delayed reviews do not distort accuracyPct.
+  const countsTowardUniqueAttempts = !isRepeatPractice && cls.kind !== 'delayed_clean';
   const nextConj: LivingConjugationProgress = {
-    formAttempts: (prevConj?.formAttempts ?? 0) + (isRepeatPractice ? 0 : 1),
-    formCleanPasses: (prevConj?.formCleanPasses ?? 0) + (isFirstClean ? 1 : 0),
+    formAttempts: (prevConj?.formAttempts ?? 0) + (countsTowardUniqueAttempts ? 1 : 0),
+    formCleanPasses: (prevConj?.formCleanPasses ?? 0) + (isFirstTimeCompletion ? 1 : 0),
     sentenceSolvedIds:
-      isFirstClean && params.kind === 'sentence'
+      isFirstTimeCompletion && params.kind === 'sentence'
         ? addUniqueStr(prevConj?.sentenceSolvedIds, params.itemId)
         : [...(prevConj?.sentenceSolvedIds ?? [])],
     surgerySolvedIds:
-      isFirstClean && params.kind === 'surgery'
+      isFirstTimeCompletion && params.kind === 'surgery'
         ? addUniqueStr(prevConj?.surgerySolvedIds, params.itemId)
         : [...(prevConj?.surgerySolvedIds ?? [])],
     practicedClasses: addUniqueStr(prevConj?.practicedClasses, params.wordClass),
     practicedForms: addUniqueStr(prevConj?.practicedForms, params.formKey),
     completedModules:
-      isFirstClean && params.moduleId
+      isFirstTimeCompletion && params.moduleId
         ? addUniqueStr(prevConj?.completedModules, params.moduleId)
         : [...(prevConj?.completedModules ?? [])],
     ...(nextCleanIds.length ? { cleanItemIds: nextCleanIds } : {}),
     ...(nextRecoveredIds.length ? { recoveredItemIds: nextRecoveredIds } : {}),
     ...(nextFailedIds.length ? { failedItemIds: nextFailedIds } : {}),
     ...(nextPracticeRepeats > 0 ? { practiceRepeats: nextPracticeRepeats } : {}),
+    itemStates: nextItemStates,
     lastPracticedAt: now,
   };
   prevGrammar.conjugation = nextConj;
 
-  // Scope Aura 3.0 strictly to kanji inside wordSurface already in save.progress,
-  // and award independent clean Mercury/context credit ONCE on first-attempt clean pass.
+  // Scope Aura 3.0 strictly to kanji inside wordSurface already in save.progress.
+  // Genuine independent recalls (first-time OR later reviews >= 18h) advance long-term Aura 3.0;
+  // failures record honest miss attempts; same-exercise recoveries & duplicates never inflate clean credit.
   const targetKanji = indexChars(params.wordSurface ?? '');
   const existingTargets = targetKanji.filter((ch) => Object.hasOwn(save.progress, ch));
   let nextProgress = save.progress;
@@ -2333,7 +2704,7 @@ export function recordConjugationForgeOutcome(
   );
   const isContextual = params.kind === 'sentence' || params.kind === 'surgery';
 
-  if (existingTargets.length > 0 && isFirstClean) {
+  if (existingTargets.length > 0 && (isIndependentClean || cls.kind === 'failed')) {
     nextProgress = { ...save.progress };
     for (const ch of existingTargets) {
       const prevP = nextProgress[ch];
@@ -2343,13 +2714,15 @@ export function recordConjugationForgeOutcome(
         : ensureBootstrappedAura3(ch, prevP, now);
       const nextAura3 = recordAura3LivingEvidence(baseEv, {
         timestamp: now,
-        clean: true,
+        clean: isIndependentClean,
+        usedHint: isAssisted,
         contextId: `conj:${params.kind}:${params.itemId}`,
         wordKey: params.wordSurface,
         isJpOnly: Boolean(params.jpOnly),
         isSentence: isContextual,
         isAdvancedContext: params.kind === 'surgery',
-        typedTargetKey: params.typedInput ? `${params.wordSurface}:${params.formKey}` : undefined,
+        isUnfamiliar: isFirstTimeCompletion,
+        typedTargetKey: params.typedInput && isIndependentClean ? `${params.wordSurface}:${params.formKey}` : undefined,
         paceRatio,
       });
       const updatedP: KanjiProgress = { ...prevP, aura3: nextAura3 };
@@ -2363,7 +2736,7 @@ export function recordConjugationForgeOutcome(
   const nextSave: PlayerSaveData = {
     ...save,
     progress: nextProgress,
-    ...(isFirstClean ? { dailyStreak, lastActiveDate: activeDate } : {}),
+    ...(isIndependentClean ? { dailyStreak, lastActiveDate: activeDate } : {}),
     living: {
       ...record,
       grammar: prevGrammar,
@@ -2380,22 +2753,24 @@ export function recordConjugationForgeOutcome(
     ? 'E0_EXPOSURE'
     : isAssisted || isRecovered
       ? 'E1_SCAFFOLDED'
-      : params.typedInput
-        ? 'E3_PRODUCTION'
-        : 'E2_RECOGNITION';
+      : cls.isDelayedReview && isIndependentClean
+        ? 'E4_DELAYED_RECALL'
+        : params.typedInput
+          ? 'E3_PRODUCTION'
+          : 'E2_RECOGNITION';
   const ledgerOutcome = isRepeatPractice
     ? 'exposed'
     : isAssisted
       ? 'assisted'
       : isRecovered
         ? 'recovered'
-        : isFirstClean
+        : isIndependentClean
           ? 'clean'
           : 'failed';
   return attachLedgerDrafts(nextSave, {
     sessionId: `conj_${Math.floor(now / 1_800_000)}`,
     attemptIndexInSession: 1,
-    attemptNumberOnItem: nextConj.formAttempts + nextPracticeRepeats,
+    attemptNumberOnItem: nextItemAttempts,
     ts: now,
     arena: 'living_grammar',
     contentRevision: Number(contentRevision) || 1,
@@ -2406,7 +2781,15 @@ export function recordConjugationForgeOutcome(
     aidsUsed: isAssisted ? ['coach'] : [],
     primaryUri,
     skillUris: [primaryUri, ...existingTargets.map((ch) => kanjiUri(ch))],
-    facets: [{ facet: 'grammar', uri: primaryUri }],
+    facets: [
+      {
+        facet: 'grammar',
+        uri: primaryUri,
+        ...(cls.elapsedDaysSinceLastSeen !== undefined
+          ? { elapsedDaysSinceLastTest: cls.elapsedDaysSinceLastSeen }
+          : {}),
+      },
+    ],
     activeMs: engaged.activeMs,
     elapsedMs: Math.max(0, Math.round(params.elapsedMs)),
     timingProvenance: engaged.timingProvenance,

@@ -31,6 +31,7 @@ import { buildFullProfileArchive } from './profileArchive';
 import { mergeProfileArchives } from './profileMerge';
 import { createBackingMemoryState, LifelongVault } from './lifelongIdb';
 import { buildObservatoryFullSnapshot } from './observatoryAnalytics';
+import { getAttachedLedgerDrafts } from './learningLedger';
 import type { ImmersionQuestionKind } from '../types/livingImmersion';
 
 const BASE_TS = Date.parse('2025-03-01T10:00:00.000Z');
@@ -357,14 +358,16 @@ test('Regression: semantic contradiction & speech-act grading reject swapped dat
   assert.equal(evaluateTransferAttempt(wTr, '大丈夫だよ、明日じゃなくて今日でお願いね。').passed, false);
 });
 
-test('Regression: recovered answers never earn clean mastery and repeated submits never duplicate credit', () => {
+test('Regression: immediate correction is recovered, duplicate submit is practice only, and 7d/30d later reviews earn independent recall & long-term Aura', async () => {
   const enc = READING_ENCOUNTERS[0];
   const q = enc.questions[0];
 
-  let save = createEmptySaveData();
+  let save = normalizePlayerSave(createEmptySaveData());
+  save.profileMeta!.profileId = 'prof_imm_lifecycle';
+  save.profileMeta!.createdAt = BASE_TS;
   save.progress['駅'] = createEmptyKanjiProgress('駅');
 
-  // Wrong first attempt -> retry right => recovered practice ONLY (zero cleanPasses, zero Aura 3.0 clean credit!)
+  // 1. Immediate wrong -> right during same exercise = recovered practice (never locks lifetime eligibility!)
   save = recordImmersionQuestionOutcome(save, {
     encounterId: enc.id,
     questionId: q.id,
@@ -379,6 +382,11 @@ test('Regression: recovered answers never earn clean mastery and repeated submit
     elapsedMs: 3000,
     now: BASE_TS,
   });
+  // Single audio-first miss must NEVER double-strike Eclipse into verifiedStruggleOrigin
+  assert.equal(save.progress['駅'].aura3?.eclipse.activeFailStreak, 1);
+  assert.equal(save.progress['駅'].aura3?.eclipse.verifiedStruggleOrigin, false);
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'failed');
+
   save = recordImmersionQuestionOutcome(save, {
     encounterId: enc.id,
     questionId: q.id,
@@ -395,18 +403,70 @@ test('Regression: recovered answers never earn clean mastery and repeated submit
   });
   const recQ = save.living?.immersionQuestions?.[`${enc.id}/${q.id}`];
   assert.equal(recQ?.attempts, 2);
-  assert.equal(recQ?.cleanPasses, 0, 'Recovered retry must NOT award cleanPasses');
-  assert.equal(recQ?.recoveredPasses, 1, 'Recovered retry must be tracked as recoveredPasses');
+  assert.equal(recQ?.cleanPasses, 0, 'Immediate correction must NOT award cleanPasses');
+  assert.equal(recQ?.recoveredPasses, 1, 'Immediate correction must be tracked as recoveredPasses');
+  assert.equal(recQ?.hasFailed, true);
+  assert.equal(recQ?.lastOutcome, 'recovered');
   assert.equal(save.progress['駅'].aura3?.context.cleanCount ?? 0, 0, 'Recovered retry must NOT inflate Sakura/context');
   assert.equal(save.progress['駅'].aura3?.hibiki.cleanCount ?? 0, 0, 'Recovered retry must NOT inflate Hibiki');
   assert.equal(evaluateLiveKanjiAura3('駅', save.progress['駅'], BASE_TS + 15_000).tiers.hibiki, 0);
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'recovered');
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.tier, 'E1_SCAFFOLDED');
 
-  // Clean first-attempt question submitted 3 times => counted ONCE (zero duplicate mastery/Aura credit!)
-  const q2Id = `${q.id}_idemp`;
-  for (let i = 0; i < 3; i++) {
+  // Spamming right again 5s after recovery stays practice_repeat (no recovery inflation, no mastery inflation)
+  save = recordImmersionQuestionOutcome(save, {
+    encounterId: enc.id,
+    questionId: q.id,
+    questionKind: q.kind,
+    correct: true,
+    usedEnglish: false,
+    usedFurigana: false,
+    audioFirst: true,
+    heardAudio: true,
+    transcriptRevealedBeforeAnswer: false,
+    assessedWords: ['駅'],
+    elapsedMs: 2200,
+    now: BASE_TS + 20_000,
+  });
+  assert.equal(save.living?.immersionQuestions?.[`${enc.id}/${q.id}`]?.recoveredPasses, 1);
+  assert.equal(save.living?.immersionQuestions?.[`${enc.id}/${q.id}`]?.practiceRepeats, 1);
+  assert.equal(save.living?.immersionQuestions?.[`${enc.id}/${q.id}`]?.cleanPasses, 0);
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'exposed');
+
+  // 2. Returning 7 days later to the previously failed item and answering right on 1st attempt -> independent recall!
+  const day7 = BASE_TS + 7 * DAY_MS;
+  save = recordImmersionQuestionOutcome(save, {
+    encounterId: enc.id,
+    questionId: q.id,
+    questionKind: q.kind,
+    correct: true,
+    usedEnglish: false,
+    usedFurigana: false,
+    audioFirst: true,
+    heardAudio: true,
+    transcriptRevealedBeforeAnswer: false,
+    assessedWords: ['駅'],
+    elapsedMs: 3100,
+    now: day7,
+  });
+  const qAfter7 = save.living?.immersionQuestions?.[`${enc.id}/${q.id}`];
+  assert.equal(qAfter7?.cleanPasses, 1, '7d independent first-attempt recall must unlock mastery even after historical failure');
+  assert.equal(qAfter7?.independentReviews, 1);
+  assert.equal(qAfter7?.hasFailed, true, 'Historical mistake must be preserved');
+  assert.equal(qAfter7?.recoveredPasses, 1, 'Historical recovery record must be preserved');
+  assert.equal(qAfter7?.lastOutcome, 'clean');
+  assert.equal(save.progress['駅'].aura3?.context.cleanCount, 1);
+  assert.equal(save.progress['駅'].aura3?.hibiki.cleanCount, 1);
+  assert.equal(save.progress['駅'].aura3?.singularity.d7Count, 1, '7d review must register in Singularity d7Count');
+  assert.ok((save.progress['駅'].aura3?.singularity.maxObservedGapDays ?? 0) >= 7);
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'clean');
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.tier, 'E4_DELAYED_RECALL');
+
+  // 3. Repeated submission right after answering on Day 7 (same exercise window) -> practice only, zero duplicate credit!
+  for (const offsetMs of [3_000, 12_000]) {
     save = recordImmersionQuestionOutcome(save, {
       encounterId: enc.id,
-      questionId: q2Id,
+      questionId: q.id,
       questionKind: q.kind,
       correct: true,
       usedEnglish: false,
@@ -415,56 +475,173 @@ test('Regression: recovered answers never earn clean mastery and repeated submit
       heardAudio: true,
       transcriptRevealedBeforeAnswer: false,
       assessedWords: ['駅'],
-      elapsedMs: 3200,
-      now: BASE_TS + (i + 1) * DAY_MS,
+      elapsedMs: 2800,
+      now: day7 + offsetMs,
     });
   }
-  const idempQ = save.living?.immersionQuestions?.[`${enc.id}/${q2Id}`];
-  assert.equal(idempQ?.attempts, 3, 'Unlimited practice attempts stay tracked');
-  assert.equal(idempQ?.cleanPasses, 1, 'cleanPasses must cap at 1 per unique question');
-  assert.equal(idempQ?.practiceRepeats, 2, 'Extra submits recorded as practiceRepeats');
-  assert.equal(save.progress['駅'].aura3?.context.cleanCount ?? 0, 1, 'Aura context credit must fire once');
-  assert.equal(save.progress['駅'].aura3?.hibiki.cleanCount ?? 0, 1, 'Hibiki credit must fire once');
+  assert.equal(save.living?.immersionQuestions?.[`${enc.id}/${q.id}`]?.cleanPasses, 1);
+  assert.equal(save.living?.immersionQuestions?.[`${enc.id}/${q.id}`]?.independentReviews, 1);
+  assert.equal(save.living?.immersionQuestions?.[`${enc.id}/${q.id}`]?.practiceRepeats, 3);
+  assert.equal(save.progress['駅'].aura3?.context.cleanCount, 1, 'Same-window duplicates must NOT inflate context');
+  assert.equal(save.progress['駅'].aura3?.hibiki.cleanCount, 1, 'Same-window duplicates must NOT inflate Hibiki');
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'exposed');
 
-  // Transfer: wrong -> right = recovered; clean x 3 = 1 livingRoutesCompleted & 1 Mercury credit
+  // 4. Returning 30 days later (day37) -> advances long-term Aura 3.0 WITHOUT duplicating unique completion count!
+  const day37 = day7 + 30 * DAY_MS;
+  save = recordImmersionQuestionOutcome(save, {
+    encounterId: enc.id,
+    questionId: q.id,
+    questionKind: q.kind,
+    correct: true,
+    usedEnglish: false,
+    usedFurigana: false,
+    audioFirst: true,
+    heardAudio: true,
+    transcriptRevealedBeforeAnswer: false,
+    assessedWords: ['駅'],
+    elapsedMs: 2900,
+    now: day37,
+  });
+  const qAfter37 = save.living?.immersionQuestions?.[`${enc.id}/${q.id}`];
+  assert.equal(qAfter37?.cleanPasses, 1, 'Unique question completion count must NOT duplicate on 30d review');
+  assert.equal(qAfter37?.independentReviews, 2, 'Subsequent independent recall count must advance');
+  assert.equal(qAfter37?.hasFailed, true);
+  assert.equal(qAfter37?.recoveredPasses, 1);
+  assert.equal(save.progress['駅'].aura3?.context.cleanCount, 2, 'Long-term Sakura/context advances on 30d review');
+  assert.equal(save.progress['駅'].aura3?.context.distinctDayCount, 2);
+  assert.ok((save.progress['駅'].aura3?.context.maxGapDays ?? 0) >= 30);
+  assert.equal(save.progress['駅'].aura3?.hibiki.cleanCount, 2, 'Long-term Hibiki advances on 30d review');
+  assert.equal(save.progress['駅'].aura3?.hibiki.distinctDayCount, 2);
+  assert.equal(save.progress['駅'].aura3?.singularity.d30Count, 1, '30d review must register in Singularity d30Count');
+  assert.ok((save.progress['駅'].aura3?.singularity.maxObservedGapDays ?? 0) >= 30);
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'clean');
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.tier, 'E4_DELAYED_RECALL');
+
+  // 5. Transfer lifecycle: fail -> immediate correction (recovered) -> 7d clean (1st completion) -> immediate duplicate (practice) -> 30d clean (long-term Aura, livingRoutesCompleted stays 1!)
+  save.progress['店'] = createEmptyKanjiProgress('店');
   save = recordImmersionTransferOutcome(save, {
     encounterId: enc.id,
-    transferId: 'tr_rec',
+    transferId: 'tr_lifecycle',
     passed: false,
     assisted: false,
     typedInput: true,
-    assessedWords: ['駅'],
+    assessedWords: ['店'],
     elapsedMs: 4000,
-    now: BASE_TS + 4 * DAY_MS,
+    now: BASE_TS,
   });
   save = recordImmersionTransferOutcome(save, {
     encounterId: enc.id,
-    transferId: 'tr_rec',
+    transferId: 'tr_lifecycle',
     passed: true,
     assisted: false,
     typedInput: true,
-    assessedWords: ['駅'],
+    assessedWords: ['店'],
     elapsedMs: 5000,
-    now: BASE_TS + 4 * DAY_MS + 10_000,
+    now: BASE_TS + 10_000,
   });
-  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_rec`]?.cleanPasses, 0);
-  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_rec`]?.recoveredPasses, 1);
-  assert.equal(save.progress['駅'].livingRoutesCompleted ?? 0, 0);
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_lifecycle`]?.cleanPasses, 0);
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_lifecycle`]?.recoveredPasses, 1);
+  assert.equal(save.progress['店'].livingRoutesCompleted ?? 0, 0);
+  assert.equal(save.progress['店'].aura3?.mercury.cleanCount ?? 0, 0);
+  assert.equal(getAttachedLedgerDrafts(save).at(-1)?.outcome, 'recovered');
 
-  for (let i = 0; i < 3; i++) {
+  // 7 days later: clean first-attempt transfer -> unlocks unique completion & livingRoutesCompleted=1 + Singularity d7
+  save = recordImmersionTransferOutcome(save, {
+    encounterId: enc.id,
+    transferId: 'tr_lifecycle',
+    passed: true,
+    assisted: false,
+    typedInput: true,
+    assessedWords: ['店'],
+    elapsedMs: 4800,
+    now: BASE_TS + 7 * DAY_MS,
+  });
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_lifecycle`]?.cleanPasses, 1);
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_lifecycle`]?.independentReviews, 1);
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_lifecycle`]?.hasFailed, true);
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_lifecycle`]?.recoveredPasses, 1);
+  assert.equal(save.progress['店'].livingRoutesCompleted, 1);
+  assert.equal(save.progress['店'].aura3?.mercury.cleanCount, 1);
+  assert.equal(save.progress['店'].aura3?.singularity.d7Count, 1);
+
+  // Same-window duplicates on Day 7 -> practice only, zero duplicate credit
+  for (const offsetMs of [4_000, 9_000]) {
     save = recordImmersionTransferOutcome(save, {
       encounterId: enc.id,
-      transferId: 'tr_clean_once',
+      transferId: 'tr_lifecycle',
       passed: true,
       assisted: false,
       typedInput: true,
-      assessedWords: ['駅'],
-      elapsedMs: 5000,
-      now: BASE_TS + (5 + i) * DAY_MS,
+      assessedWords: ['店'],
+      elapsedMs: 4200,
+      now: BASE_TS + 7 * DAY_MS + offsetMs,
     });
   }
-  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_clean_once`]?.cleanPasses, 1);
-  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_clean_once`]?.practiceRepeats, 2);
-  assert.equal(save.progress['駅'].livingRoutesCompleted, 1);
-  assert.equal(save.progress['駅'].aura3?.mercury.cleanCount, 1);
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_lifecycle`]?.practiceRepeats, 2);
+  assert.equal(save.progress['店'].livingRoutesCompleted, 1);
+  assert.equal(save.progress['店'].aura3?.mercury.cleanCount, 1);
+
+  // 30 days after Day 7 (Day 37): independent review -> long-term Aura grows, livingRoutesCompleted stays 1!
+  save = recordImmersionTransferOutcome(save, {
+    encounterId: enc.id,
+    transferId: 'tr_lifecycle',
+    passed: true,
+    assisted: false,
+    typedInput: true,
+    assessedWords: ['店'],
+    elapsedMs: 4500,
+    now: BASE_TS + 37 * DAY_MS,
+  });
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_lifecycle`]?.cleanPasses, 1);
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_lifecycle`]?.independentReviews, 2);
+  assert.equal(save.progress['店'].livingRoutesCompleted, 1, 'First-time livingRoutesCompleted milestone must NOT duplicate on 30d review');
+  assert.equal(save.progress['店'].aura3?.mercury.cleanCount, 2, 'Long-term Mercury advances on 30d transfer review');
+  assert.equal(save.progress['店'].aura3?.mercury.distinctDayCount, 2);
+  assert.equal(save.progress['店'].aura3?.singularity.d30Count, 1);
+  assert.equal(save.progress['店'].aura3?.quasar.unfamiliarTransferCount, 1, '30d repeat review must NOT inflate Quasar unfamiliarTransferCount');
+
+  // 6. Legacy commit-7580d84 save (hasFailed=true, no lastOutcome) unlocks mastery on 30d later review & merges commutatively
+  let legacySave = normalizePlayerSave(createEmptySaveData());
+  legacySave.profileMeta!.profileId = 'prof_imm_lifecycle';
+  legacySave.profileMeta!.createdAt = BASE_TS;
+  legacySave.progress['駅'] = createEmptyKanjiProgress('駅');
+  legacySave.living = {
+    version: 1,
+    serial: 1,
+    items: {},
+    history: [],
+    immersionQuestions: {
+      [`${enc.id}/q_legacy_fail`]: {
+        attempts: 2,
+        cleanPasses: 0,
+        recoveredPasses: 1,
+        hasFailed: true,
+        lastSeen: BASE_TS,
+      },
+    },
+  };
+  legacySave = recordImmersionQuestionOutcome(legacySave, {
+    encounterId: enc.id,
+    questionId: 'q_legacy_fail',
+    questionKind: q.kind,
+    correct: true,
+    usedEnglish: false,
+    usedFurigana: false,
+    assessedWords: ['駅'],
+    elapsedMs: 3000,
+    now: BASE_TS + 30 * DAY_MS,
+  });
+  const legRestored = restoreLiving(legacySave.living);
+  assert.equal(legRestored?.immersionQuestions?.[`${enc.id}/q_legacy_fail`]?.cleanPasses, 1);
+  assert.equal(legRestored?.immersionQuestions?.[`${enc.id}/q_legacy_fail`]?.hasFailed, true);
+  assert.equal(legRestored?.immersionQuestions?.[`${enc.id}/q_legacy_fail`]?.recoveredPasses, 1);
+
+  const makeVault = () =>
+    new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState() });
+  const aA = await buildFullProfileArchive({ save, vault: makeVault() });
+  const aB = await buildFullProfileArchive({ save: legacySave, vault: makeVault() });
+  const ab = mergeProfileArchives(aA, aB).mergedArchive.playerSave;
+  const ba = mergeProfileArchives(aB, aA).mergedArchive.playerSave;
+  assert.deepEqual(ab.living?.immersionQuestions, ba.living?.immersionQuestions);
+  assert.deepEqual(ab.living?.immersionTransfers, ba.living?.immersionTransfers);
 });
