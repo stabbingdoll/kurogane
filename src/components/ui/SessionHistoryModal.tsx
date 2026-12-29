@@ -620,7 +620,7 @@ export function SessionHistoryModal({
         <div className="px-5 py-3 border-t border-white/[0.08] flex items-center justify-between text-xs text-[#8994a9] shrink-0">
           <span className="inline-flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-[#38bdf8]" />
-            Click any highlighted kanji chip to open its Aura 2.0 &amp; Lexicon profile
+            Click any highlighted kanji chip to open its Aura 3.0 &amp; Lexicon profile
           </span>
           <button
             type="button"

@@ -64,6 +64,7 @@ import {
   type RescuePracticeConfig,
   type SavedRescueSentenceV1,
 } from '../types/rescueWorkshop';
+import { describeHibikiPlaybackFailure } from '../engine/hibikiListeningEngine';
 import { fetchJpVoiceServerStatus, speakAiriVoice } from '../utils/japaneseSpeech';
 import type { JpVoiceServerStatus } from '../engine/jpVoiceCatalog';
 import { RescueDictionaryDrawer } from './RescueDictionaryDrawer';
@@ -224,6 +225,8 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
   const [resolved, setResolved] = useState<ResolvedRoundState | null>(null);
   const [audioFirstVeil, setAudioFirstVeil] = useState(false);
   const [audioFirstHeard, setAudioFirstHeard] = useState(false);
+  const [audioFirstReplayCount, setAudioFirstReplayCount] = useState(0);
+  const [audioFirstPlaybackError, setAudioFirstPlaybackError] = useState<string | null>(null);
   const [typedBlitzMode, setTypedBlitzMode] = useState(false);
   const [typedBlitzValue, setTypedBlitzValue] = useState('');
   const [typedUsedThisRound, setTypedUsedThisRound] = useState(false);
@@ -292,21 +295,34 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
     void refreshVoiceStatus(false);
   }, [refreshVoiceStatus]);
 
-  const speakManual = useCallback((textJp: string, fallbackKana: string, key: string) => {
-    setActiveSpokenKey(key);
-    playSound('uiClick');
-    const sentence = /^(ws|pr|res|summary)-/.test(key);
-    speakAiriVoice(fallbackKana || textJp, {
-      force: true,
-      speechKind: sentence ? 'sentence' : 'isolated_vocab',
-      voisonaPresetId: 'dictionary_crisp',
-      fallbackText: fallbackKana || textJp,
-    });
-    if (speakTimerRef.current) window.clearTimeout(speakTimerRef.current);
-    speakTimerRef.current = window.setTimeout(() => {
-      setActiveSpokenKey((cur) => (cur === key ? null : cur));
-    }, 2200);
-  }, []);
+  const speakManual = useCallback(
+    (
+      textJp: string,
+      fallbackKana: string,
+      key: string,
+      callbacks?: {
+        onPlaybackStart?: (info: { engine: 'voisona' | 'voicevox' | 'neural' | 'browser'; voiceLabel: string }) => void;
+        onPlaybackFail?: (reason: string) => void;
+      }
+    ) => {
+      setActiveSpokenKey(key);
+      playSound('uiClick');
+      const sentence = /^(ws|pr|res|summary|af)-/.test(key);
+      speakAiriVoice(fallbackKana || textJp, {
+        force: true,
+        speechKind: sentence ? 'sentence' : 'isolated_vocab',
+        voisonaPresetId: 'dictionary_crisp',
+        fallbackText: fallbackKana || textJp,
+        onPlaybackStart: callbacks?.onPlaybackStart,
+        onPlaybackFail: callbacks?.onPlaybackFail,
+      });
+      if (speakTimerRef.current) window.clearTimeout(speakTimerRef.current);
+      speakTimerRef.current = window.setTimeout(() => {
+        setActiveSpokenKey((cur) => (cur === key ? null : cur));
+      }, 2200);
+    },
+    []
+  );
 
   const sayAiri = useCallback(
     (
@@ -576,6 +592,8 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
     }
     setRoundIdx((i) => i + 1);
     setAudioFirstHeard(false);
+    setAudioFirstReplayCount(0);
+    setAudioFirstPlaybackError(null);
     setTypedBlitzValue('');
     setTypedUsedThisRound(false);
     setTileStates({});
@@ -829,6 +847,8 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                       playSound('uiClick');
                       setAudioFirstVeil((v) => !v);
                       setAudioFirstHeard(false);
+                      setAudioFirstReplayCount(0);
+                      setAudioFirstPlaybackError(null);
                     }}
                     className={`px-2 py-0.5 rounded-full text-[10px] font-mono border cursor-pointer transition-colors ${
                       audioFirstVeil
@@ -875,20 +895,51 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                 </div>
 
                 {audioFirstVeil && !resolved ? (
-                  <div className="max-w-md mx-auto">
+                  <div className="max-w-md mx-auto space-y-2">
                     <HibikiWaveformBar
                       speaking={activeSpokenKey === `af-${activeRound.id}`}
                       label={audioFirstHeard ? 'Replay spoken line' : 'Play spoken line'}
-                      replayCount={audioFirstHeard ? 1 : 0}
+                      replayCount={audioFirstReplayCount}
                       onPlay={() => {
-                        setAudioFirstHeard(true);
+                        const targetRoundId = activeRound.id;
+                        setAudioFirstPlaybackError(null);
                         speakManual(
                           activeRound.sentence.sentenceJp,
                           activeRound.sentence.fullHiragana,
-                          `af-${activeRound.id}`
+                          `af-${targetRoundId}`,
+                          {
+                            onPlaybackStart: () => {
+                              setAudioFirstHeard(true);
+                              setAudioFirstReplayCount((c) => c + 1);
+                              setAudioFirstPlaybackError(null);
+                            },
+                            onPlaybackFail: (reason) => {
+                              setAudioFirstPlaybackError(describeHibikiPlaybackFailure(reason));
+                              setActiveSpokenKey((cur) => (cur === `af-${targetRoundId}` ? null : cur));
+                            },
+                          }
                         );
                       }}
                     />
+                    {audioFirstPlaybackError && (
+                      <div
+                        role="status"
+                        data-testid="rescue-audio-playback-error"
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[10px] border border-[#fde68a]/35 bg-[#fde68a]/[0.08] text-[#fde68a] text-xs text-left"
+                      >
+                        <span>{audioFirstPlaybackError}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAudioFirstVeil(false);
+                            setAudioFirstPlaybackError(null);
+                          }}
+                          className="px-2 py-1 rounded-md border border-[#fde68a]/40 bg-black/60 text-[#fde68a] hover:bg-[#fde68a]/15 cursor-pointer"
+                        >
+                          Show text
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div

@@ -52,7 +52,18 @@ import { boundedStability, recordClock } from './retrieval';
 import { createEmptyKanjiProgress } from './storage';
 import { resolveCanonicalSkillUri } from './skillUriRegistry';
 import type { CognitiveObservation } from './viterbiCognitiveEngine';
-import { mergeAura3Evidence } from './aura3Evidence';
+import {
+  createEmptyAura3Evidence,
+  mergeAura3Evidence,
+  recordAura3FieldArchiveEvidence,
+  recordAura3ForgeEvidence,
+  recordAura3FudeEvidence,
+  recordAura3KiwamiEvidence,
+  recordAura3ListeningEvidence,
+  recordAura3LivingEvidence,
+  recordAura3Mode1Evidence,
+  recordAura3RescueEvidence,
+} from './aura3Evidence';
 
 export class CrossProfileMismatchError extends Error {
   readonly code = 'CROSS_PROFILE_MISMATCH' as const;
@@ -123,6 +134,7 @@ function replayKanjiFromCommonAnchor(
   let mastered = Boolean(anchor?.mastered || localState?.mastered || remoteState?.mastered);
 
   const replayedViterbi: CognitiveObservation[] = [];
+  let replayedAura3 = createEmptyAura3Evidence();
 
   for (const ev of charEvents) {
     // Historical Mode 2 events remain preserved in archives.ledgerEvents, but NEVER mutate active kanji proficiency!
@@ -138,6 +150,121 @@ function replayKanjiFromCommonAnchor(
       ev.arena === 'field_archive' ||
       ev.arena === 'new_sekai' ||
       ev.facets.some((f) => f.facet === 'grammar' || f.facet === 'transfer' || f.facet === 'comprehension');
+
+    const paceRatio = ev.parMs && ev.parMs > 0 ? Number((ev.elapsedMs / ev.parMs).toFixed(2)) : undefined;
+    const isCleanOutcome = ev.outcome === 'clean';
+    const isFailedOutcome = ev.outcome === 'failed';
+    const isTyped = ev.modality === 'typed_kana' || ev.modality === 'typed_kanji_jp' || ev.modality === 'free_response';
+
+    // P.S. #4: Replay active non-exposure events into Aura 3.0 evidence in total (hlc, eventUid) order.
+    if (ev.tier !== 'E0_EXPOSURE') {
+      if (ev.arena === 'mode1_forge') {
+        replayedAura3 = recordAura3Mode1Evidence(replayedAura3, {
+          timestamp: ev.ts,
+          tzMin: ev.tzMin,
+          promptType: isReadingFacet ? 'hiragana' : 'english',
+          clean: isCleanOutcome,
+          usedHint: isAssisted,
+          lost: isFailedOutcome,
+          wrongAttempts: ev.wrongAttempts,
+          choiceCount: ev.choiceSpace?.k,
+          isHardCrucible: Boolean(ev.errorDiagnostics?.trapTag?.includes('crucible')),
+          isConfuserTrap: ev.errorDiagnostics?.confusionKind === 'visual_twin',
+          paceRatio,
+        });
+      } else if (ev.arena === 'mode1_golden_recall') {
+        replayedAura3 = recordAura3ForgeEvidence(replayedAura3, {
+          timestamp: ev.ts,
+          tzMin: ev.tzMin,
+          clean: isCleanOutcome,
+          targetKey: ev.primaryUri,
+          paceRatio,
+        });
+      } else if (ev.arena === 'specialized_rescue') {
+        const ctxId = ev.rescueDiagnostics?.sentenceId;
+        const wordKey = ev.rescueDiagnostics?.featuredWord;
+        const isNovelCtx = Boolean(ctxId && !replayedAura3.context.contextIds.includes(ctxId));
+        const isNovelWord = Boolean(wordKey && !replayedAura3.context.wordKeys.includes(wordKey));
+        const isTransfer = ev.rescueDiagnostics?.clueType === 'transfer_cloze';
+        const isReadCh = ev.rescueDiagnostics?.clueType === 'reading_challenge';
+        replayedAura3 = recordAura3RescueEvidence(replayedAura3, {
+          timestamp: ev.ts,
+          tzMin: ev.tzMin,
+          clean: isCleanOutcome,
+          usedHint: isAssisted,
+          lost: isFailedOutcome,
+          wrongAttempts: ev.wrongAttempts,
+          contextId: ctxId,
+          wordKey,
+          senseKey: ev.rescueDiagnostics?.meaningKey,
+          readingTestedKeys: isReadCh && ev.rescueDiagnostics?.vocabReading ? [ev.rescueDiagnostics.vocabReading] : undefined,
+          isHardReading: isReadCh,
+          isConfuserTrap: ev.errorDiagnostics?.confusionKind === 'visual_twin',
+          isUnfamiliar: (isTransfer || isReadCh) && (isNovelCtx || isNovelWord),
+          typedTargetKey: isTyped ? wordKey ?? char : undefined,
+          paceRatio,
+        });
+      } else if (ev.arena.startsWith('living_') && ev.listeningDiagnostics) {
+        replayedAura3 = recordAura3ListeningEvidence(replayedAura3, {
+          timestamp: ev.ts,
+          tzMin: ev.tzMin,
+          level: ev.listeningDiagnostics.level,
+          clean: isCleanOutcome,
+          heardAudio: ev.listeningDiagnostics.heardAudio,
+          transcriptRevealedBeforeAnswer: ev.listeningDiagnostics.transcriptRevealedBeforeAnswer,
+          usedHint: isAssisted,
+          contextId: ev.listeningDiagnostics.contextId,
+          isUnfamiliar: ev.listeningDiagnostics.isUnfamiliar,
+          paceRatio,
+        });
+      } else if (ev.arena.startsWith('living_')) {
+        const ctxId = ev.primaryUri;
+        const isNovelCtx = Boolean(ctxId && !replayedAura3.context.contextIds.includes(ctxId));
+        replayedAura3 = recordAura3LivingEvidence(replayedAura3, {
+          timestamp: ev.ts,
+          tzMin: ev.tzMin,
+          clean: isCleanOutcome,
+          usedHint: isAssisted,
+          contextId: ctxId,
+          typedTargetKey: isTyped ? ev.primaryUri : undefined,
+          isJpOnly: ev.tier === 'E3_PRODUCTION' || ev.tier === 'E5_FAR_TRANSFER' || ev.facets.some((f) => f.facet === 'comprehension'),
+          isSentence: Boolean(ev.readingDiagnostics),
+          isNuance: ev.readingDiagnostics?.comprehensionSubskill === 'implicit_stance' || ev.readingDiagnostics?.comprehensionSubskill === 'irony_nuance',
+          isUnfamiliar: ev.tier === 'E5_FAR_TRANSFER' && isNovelCtx,
+          paceRatio,
+        });
+      } else if (ev.arena === 'field_archive') {
+        replayedAura3 = recordAura3FieldArchiveEvidence(replayedAura3, {
+          timestamp: ev.ts,
+          tzMin: ev.tzMin,
+          clean: isCleanOutcome,
+          contextId: ev.primaryUri,
+          readingKey: isReadingFacet ? ev.primaryUri : undefined,
+          isUnfamiliar: ev.tier === 'E5_FAR_TRANSFER',
+        });
+      } else if (ev.arena === 'mode4_fude') {
+        replayedAura3 = recordAura3FudeEvidence(replayedAura3, {
+          timestamp: ev.ts,
+          tzMin: ev.tzMin,
+          isBlindExam: ev.strokeDiagnostics?.strictness === 'blind',
+          passed: isCleanOutcome,
+          flawless:
+            ev.strokeDiagnostics?.strictness === 'blind' &&
+            isCleanOutcome &&
+            ev.wrongAttempts === 0 &&
+            (ev.strokeDiagnostics?.meanGeometricAccuracy ?? 0) >= 86,
+          accuracyPct: ev.strokeDiagnostics?.meanGeometricAccuracy,
+        });
+      } else if (ev.arena === 'mode3_kiwami') {
+        replayedAura3 = recordAura3KiwamiEvidence(replayedAura3, {
+          timestamp: ev.ts,
+          tzMin: ev.tzMin,
+          score: isCleanOutcome ? 90 : isPass ? 78 : 40,
+          passed: isPass,
+          mastered: isCleanOutcome,
+        });
+      }
+    }
 
     let facetStabilityAfter = curMeaningS;
 
@@ -321,9 +448,10 @@ function replayKanjiFromCommonAnchor(
     mode2FsrsStabilityDays: legacyMode2S,
     mode2FsrsDifficulty: legacyMode2D,
     retrievalV1,
-    ...(localState?.aura3 || remoteState?.aura3
-      ? { aura3: mergeAura3Evidence(localState?.aura3, remoteState?.aura3) }
-      : {}),
+    aura3: mergeAura3Evidence(
+      replayedAura3,
+      mergeAura3Evidence(localState?.aura3, remoteState?.aura3)
+    ),
     viterbiHistory: replayedViterbi.slice(-32),
     ...(extMerged ? { unknownExtensions: extMerged } : {}),
   };
@@ -912,11 +1040,133 @@ export function mergeProfileArchives(
       : {}),
     ...(localSave.living || remoteSave.living
       ? {
-          living: {
-            ...(localSave.living ?? remoteSave.living)!,
-            serial: Math.max(localSave.living?.serial ?? 0, remoteSave.living?.serial ?? 0),
-            items: mergedLivingItems,
-          },
+          living: (() => {
+            const lA = localSave.living as (NonNullable<PlayerSaveData['living']> & {
+              immersionQuestions?: Record<string, { attempts: number; cleanPasses: number; lastSeen: number; lastCleanAt?: number; jpOnly?: boolean; audioFirst?: boolean }>;
+              immersionTransfers?: Record<string, { attempts: number; cleanPasses: number; lastSeen: number }>;
+              grammar?: { conjugation?: { formAttempts?: number; formCleanPasses?: number; sentenceSolvedIds?: string[]; surgerySolvedIds?: string[]; practicedClasses?: string[]; practicedForms?: string[]; completedModules?: string[]; lastPracticedAt?: number } } & Record<string, unknown>;
+            }) | undefined;
+            const lB = remoteSave.living as typeof lA;
+            const pickA = (lA?.serial ?? 0) >= (lB?.serial ?? 0);
+            const baseLiving = (pickA ? lA ?? lB : lB ?? lA)!;
+
+            // Commutative merge of immersionQuestions
+            const iqA = lA?.immersionQuestions;
+            const iqB = lB?.immersionQuestions;
+            let mergedIq: typeof iqA;
+            if (iqA || iqB) {
+              mergedIq = {};
+              const keys = Array.from(new Set([...Object.keys(iqA ?? {}), ...Object.keys(iqB ?? {})])).sort();
+              for (const k of keys) {
+                const a = iqA?.[k];
+                const b = iqB?.[k];
+                if (!a) mergedIq[k] = { ...b! };
+                else if (!b) mergedIq[k] = { ...a };
+                else {
+                  const firstClean =
+                    a.lastCleanAt && b.lastCleanAt
+                      ? Math.max(a.lastCleanAt, b.lastCleanAt)
+                      : a.lastCleanAt || b.lastCleanAt;
+                  mergedIq[k] = {
+                    attempts: Math.max(a.attempts, b.attempts),
+                    cleanPasses: Math.max(a.cleanPasses, b.cleanPasses),
+                    lastSeen: Math.max(a.lastSeen, b.lastSeen),
+                    ...(firstClean ? { lastCleanAt: firstClean } : {}),
+                    ...(a.jpOnly || b.jpOnly ? { jpOnly: true } : {}),
+                    ...(a.audioFirst || b.audioFirst ? { audioFirst: true } : {}),
+                  };
+                }
+              }
+            }
+
+            // Commutative merge of immersionTransfers
+            const itA = lA?.immersionTransfers;
+            const itB = lB?.immersionTransfers;
+            let mergedIt: typeof itA;
+            if (itA || itB) {
+              mergedIt = {};
+              const keys = Array.from(new Set([...Object.keys(itA ?? {}), ...Object.keys(itB ?? {})])).sort();
+              for (const k of keys) {
+                const a = itA?.[k];
+                const b = itB?.[k];
+                if (!a) mergedIt[k] = { ...b! };
+                else if (!b) mergedIt[k] = { ...a };
+                else {
+                  mergedIt[k] = {
+                    attempts: Math.max(a.attempts, b.attempts),
+                    cleanPasses: Math.max(a.cleanPasses, b.cleanPasses),
+                    lastSeen: Math.max(a.lastSeen, b.lastSeen),
+                  };
+                }
+              }
+            }
+
+            // Commutative merge of grammar.quizzes, grammar.puzzles, lastTrapRemediation, and grammar.conjugation
+            const gA = lA?.grammar;
+            const gB = lB?.grammar;
+            const cA = gA?.conjugation;
+            const cB = gB?.conjugation;
+            let mergedGrammar: typeof gA;
+            if (gA || gB) {
+              const unionArr = (x?: string[], y?: string[]) =>
+                Array.from(new Set([...(x ?? []), ...(y ?? [])])).sort();
+              const mergeNumRec = (
+                x?: Record<string, number>,
+                y?: Record<string, number>
+              ): Record<string, number> => {
+                const out: Record<string, number> = {};
+                const keys = Array.from(
+                  new Set([...Object.keys(x ?? {}), ...Object.keys(y ?? {})])
+                ).sort();
+                for (const k of keys) {
+                  const xv = x?.[k];
+                  const yv = y?.[k];
+                  if (typeof xv === 'number' && typeof yv === 'number') {
+                    out[k] = Math.max(xv, yv);
+                  } else if (typeof xv === 'number') {
+                    out[k] = xv;
+                  } else if (typeof yv === 'number') {
+                    out[k] = yv;
+                  }
+                }
+                return out;
+              };
+              const mergedTraps =
+                gA?.lastTrapRemediation || gB?.lastTrapRemediation
+                  ? mergeNumRec(gA?.lastTrapRemediation, gB?.lastTrapRemediation)
+                  : undefined;
+              mergedGrammar = {
+                quizzes: mergeNumRec(gA?.quizzes, gB?.quizzes),
+                puzzles: mergeNumRec(gA?.puzzles, gB?.puzzles),
+                ...(mergedTraps ? { lastTrapRemediation: mergedTraps } : {}),
+                ...(cA || cB
+                  ? {
+                      conjugation: {
+                        formAttempts: Math.max(cA?.formAttempts ?? 0, cB?.formAttempts ?? 0),
+                        formCleanPasses: Math.max(cA?.formCleanPasses ?? 0, cB?.formCleanPasses ?? 0),
+                        sentenceSolvedIds: unionArr(cA?.sentenceSolvedIds, cB?.sentenceSolvedIds),
+                        surgerySolvedIds: unionArr(cA?.surgerySolvedIds, cB?.surgerySolvedIds),
+                        practicedClasses: unionArr(cA?.practicedClasses, cB?.practicedClasses),
+                        practicedForms: unionArr(cA?.practicedForms, cB?.practicedForms),
+                        completedModules: unionArr(cA?.completedModules, cB?.completedModules),
+                        ...(Math.max(cA?.lastPracticedAt ?? 0, cB?.lastPracticedAt ?? 0) > 0
+                          ? { lastPracticedAt: Math.max(cA?.lastPracticedAt ?? 0, cB?.lastPracticedAt ?? 0) }
+                          : {}),
+                      },
+                    }
+                  : {}),
+              };
+            }
+
+            return {
+              ...baseLiving,
+              serial: Math.max(localSave.living?.serial ?? 0, remoteSave.living?.serial ?? 0),
+              items: mergedLivingItems,
+              ...(mergedIq ? { immersionQuestions: mergedIq } : {}),
+              ...(mergedIt ? { immersionTransfers: mergedIt } : {}),
+              ...(mergedGrammar ? { grammar: mergedGrammar } : {}),
+            } as NonNullable<PlayerSaveData['living']>;
+          })(),
         }
       : {}),
     ...(mergedFaEntries.length > 0 || localSave.fieldArchive || remoteSave.fieldArchive

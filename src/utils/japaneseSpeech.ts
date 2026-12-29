@@ -38,6 +38,8 @@ export interface JapaneseSpeechLiveState {
   emotion: AiriVoiceEmotion;
   text: string;
   voiceLabel?: string;
+  playbackStatus?: 'idle' | 'loading' | 'playing' | 'failed';
+  lastFailureReason?: string;
   /** Persists the exact VoiSona / VOICEVOX / Neural voicebank + style from the most recent utterance */
   lastVoiceLabel?: string;
   lastEngine?: 'voisona' | 'voicevox' | 'neural' | 'browser';
@@ -61,6 +63,7 @@ let liveSpeechState: JapaneseSpeechLiveState = {
   owner: 'airi',
   emotion: 'normal',
   text: '',
+  playbackStatus: 'idle',
 };
 import { getVoiceVolume, subscribeSoundPrefs } from '../engine/soundEngine';
 
@@ -268,10 +271,25 @@ function playDecodedClip(
     emotion: AiriVoiceEmotion;
     text: string;
     rateOverride?: number;
+    onPlaybackStart?: (info: { engine: 'voisona' | 'voicevox' | 'neural' | 'browser'; voiceLabel: string }) => void;
+    onPlaybackFail?: (reason: string) => void;
   }
 ): boolean {
   const ctx = getAudioContext();
-  if (!ctx) return false;
+  if (!ctx) {
+    emitSpeechState({
+      ...liveSpeechState,
+      active: false,
+      text: '',
+      playbackStatus: 'failed',
+      lastFailureReason: 'audio_context_unavailable',
+    });
+    meta.onPlaybackFail?.('audio_context_unavailable');
+    return false;
+  }
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
 
   if (activeSourceNode) {
     try {
@@ -349,17 +367,6 @@ function playDecodedClip(
   }
 
   activeSourceNode = source;
-  emitSpeechState({
-    active: true,
-    owner: meta.owner,
-    emotion: meta.emotion,
-    text: meta.text,
-    voiceLabel: clip.voiceLabel,
-    lastVoiceLabel: clip.voiceLabel,
-    lastEngine: clip.engine,
-    lastEmotion: meta.emotion,
-    lastPresetId: clip.presetId,
-  });
 
   source.onended = () => {
     if (activeSourceNode === source) {
@@ -372,6 +379,7 @@ function playDecodedClip(
         emotion: meta.emotion,
         text: '',
         voiceLabel: clip.voiceLabel,
+        playbackStatus: 'idle',
         lastVoiceLabel: clip.voiceLabel,
         lastEngine: clip.engine,
         lastEmotion: meta.emotion,
@@ -379,7 +387,42 @@ function playDecodedClip(
       });
     }
   };
-  source.start(0);
+  try {
+    source.start(0);
+  } catch {
+    if (activeSourceNode === source) {
+      activeSourceNode = null;
+    }
+    try {
+      source.disconnect();
+    } catch {
+      // ignore
+    }
+    emitSpeechState({
+      ...liveSpeechState,
+      active: false,
+      text: '',
+      playbackStatus: 'failed',
+      lastFailureReason: 'audio_decode_or_start_failed',
+    });
+    meta.onPlaybackFail?.('audio_decode_or_start_failed');
+    return false;
+  }
+
+  emitSpeechState({
+    active: true,
+    owner: meta.owner,
+    emotion: meta.emotion,
+    text: meta.text,
+    voiceLabel: clip.voiceLabel,
+    playbackStatus: 'playing',
+    lastFailureReason: undefined,
+    lastVoiceLabel: clip.voiceLabel,
+    lastEngine: clip.engine,
+    lastEmotion: meta.emotion,
+    lastPresetId: clip.presetId,
+  });
+  meta.onPlaybackStart?.({ engine: clip.engine, voiceLabel: clip.voiceLabel });
   return true;
 }
 
@@ -391,6 +434,8 @@ function speakBrowserFallback(
     owner: 'airi' | 'kanji';
     emotion: AiriVoiceEmotion;
     rateOverride?: number;
+    onPlaybackStart?: (info: { engine: 'voisona' | 'voicevox' | 'neural' | 'browser'; voiceLabel: string }) => void;
+    onPlaybackFail?: (reason: string) => void;
   }
 ): boolean {
   if (
@@ -398,6 +443,14 @@ function speakBrowserFallback(
     !('speechSynthesis' in window) ||
     typeof SpeechSynthesisUtterance === 'undefined'
   ) {
+    emitSpeechState({
+      ...liveSpeechState,
+      active: false,
+      text: '',
+      playbackStatus: 'failed',
+      lastFailureReason: 'browser_tts_unavailable',
+    });
+    meta.onPlaybackFail?.('browser_tts_unavailable');
     return false;
   }
   try {
@@ -440,28 +493,80 @@ function speakBrowserFallback(
     }
 
     const browserLabel = jpVoice?.name ?? 'Browser TTS';
-    utter.onstart = () => {
-      if (meta.seq === speakSeq) {
+    let started = false;
+    let failed = false;
+    let startTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      startTimer = null;
+      if (meta.seq !== speakSeq || started || failed) return;
+      if (synth.speaking) {
+        started = true;
         emitSpeechState({
           active: true,
           owner: meta.owner,
           emotion: meta.emotion,
           text,
           voiceLabel: browserLabel,
+          playbackStatus: 'playing',
+          lastFailureReason: undefined,
           lastVoiceLabel: browserLabel,
           lastEngine: 'browser',
           lastEmotion: meta.emotion,
         });
+        meta.onPlaybackStart?.({ engine: 'browser', voiceLabel: browserLabel });
+        return;
+      }
+      failed = true;
+      emitSpeechState({
+        active: false,
+        owner: meta.owner,
+        emotion: meta.emotion,
+        text: '',
+        voiceLabel: browserLabel,
+        playbackStatus: 'failed',
+        lastFailureReason: 'browser_tts_suppressed',
+        lastVoiceLabel: browserLabel,
+        lastEngine: 'browser',
+        lastEmotion: meta.emotion,
+      });
+      meta.onPlaybackFail?.('browser_tts_suppressed');
+    }, 900);
+
+    const clearTimer = () => {
+      if (startTimer !== null) {
+        clearTimeout(startTimer);
+        startTimer = null;
+      }
+    };
+
+    utter.onstart = () => {
+      clearTimer();
+      if (meta.seq === speakSeq && !started && !failed) {
+        started = true;
+        emitSpeechState({
+          active: true,
+          owner: meta.owner,
+          emotion: meta.emotion,
+          text,
+          voiceLabel: browserLabel,
+          playbackStatus: 'playing',
+          lastFailureReason: undefined,
+          lastVoiceLabel: browserLabel,
+          lastEngine: 'browser',
+          lastEmotion: meta.emotion,
+        });
+        meta.onPlaybackStart?.({ engine: 'browser', voiceLabel: browserLabel });
       }
     };
     const finish = () => {
-      if (meta.seq === speakSeq) {
+      clearTimer();
+      if (meta.seq === speakSeq && !failed) {
         emitSpeechState({
           active: false,
           owner: meta.owner,
           emotion: meta.emotion,
           text: '',
           voiceLabel: browserLabel,
+          playbackStatus: 'idle',
           lastVoiceLabel: browserLabel,
           lastEngine: 'browser',
           lastEmotion: meta.emotion,
@@ -469,11 +574,39 @@ function speakBrowserFallback(
       }
     };
     utter.onend = finish;
-    utter.onerror = finish;
+    utter.onerror = () => {
+      clearTimer();
+      if (meta.seq === speakSeq && !started && !failed) {
+        failed = true;
+        emitSpeechState({
+          active: false,
+          owner: meta.owner,
+          emotion: meta.emotion,
+          text: '',
+          voiceLabel: browserLabel,
+          playbackStatus: 'failed',
+          lastFailureReason: 'browser_tts_error',
+          lastVoiceLabel: browserLabel,
+          lastEngine: 'browser',
+          lastEmotion: meta.emotion,
+        });
+        meta.onPlaybackFail?.('browser_tts_error');
+        return;
+      }
+      finish();
+    };
 
     synth.speak(utter);
     return true;
   } catch {
+    emitSpeechState({
+      ...liveSpeechState,
+      active: false,
+      text: '',
+      playbackStatus: 'failed',
+      lastFailureReason: 'browser_tts_error',
+    });
+    meta.onPlaybackFail?.('browser_tts_error');
     return false;
   }
 }
@@ -488,6 +621,8 @@ export interface SpeakJapaneseOptions {
   /** Optional verified pure-kana fallback so VoiSona Ui never falls back to older TTS on rare kanji/symbols */
   fallbackText?: string;
   prefsOverride?: Partial<JpVoicePreferences>;
+  onPlaybackStart?: (info: { engine: 'voisona' | 'voicevox' | 'neural' | 'browser'; voiceLabel: string }) => void;
+  onPlaybackFail?: (reason: string) => void;
 }
 
 /**
@@ -521,6 +656,8 @@ export function speakJapanese(
       owner,
       emotion,
       rateOverride: opts.rate,
+      onPlaybackStart: opts.onPlaybackStart,
+      onPlaybackFail: opts.onPlaybackFail,
     });
   }
 
@@ -534,9 +671,21 @@ export function speakJapanese(
         owner,
         emotion,
         text: cleanText,
+        onPlaybackStart: opts.onPlaybackStart,
+        onPlaybackFail: opts.onPlaybackFail,
       });
     }
   }
+
+  emitSpeechState({
+    ...liveSpeechState,
+    active: false,
+    owner,
+    emotion,
+    text: cleanText,
+    playbackStatus: 'loading',
+    lastFailureReason: undefined,
+  });
 
   // Unlock AudioContext immediately inside the user gesture turn before async fetch!
   const ctx = getAudioContext();
@@ -582,6 +731,8 @@ export function speakJapanese(
           owner,
           emotion,
           rateOverride: opts.rate,
+          onPlaybackStart: opts.onPlaybackStart,
+          onPlaybackFail: opts.onPlaybackFail,
         });
         return;
       }
@@ -619,17 +770,31 @@ export function speakJapanese(
         emotion,
         text: cleanText,
         rateOverride: opts.rate,
+        onPlaybackStart: opts.onPlaybackStart,
+        onPlaybackFail: opts.onPlaybackFail,
       });
     })
     .catch((err: unknown) => {
       if (err instanceof Error && err.name === 'AbortError') return;
       if (mySeq !== speakSeq) return;
-      speakBrowserFallback(cleanText, prefs, {
+      const startedFallback = speakBrowserFallback(cleanText, prefs, {
         seq: mySeq,
         owner,
         emotion,
         rateOverride: opts.rate,
+        onPlaybackStart: opts.onPlaybackStart,
+        onPlaybackFail: opts.onPlaybackFail,
       });
+      if (!startedFallback) {
+        emitSpeechState({
+          ...liveSpeechState,
+          active: false,
+          text: '',
+          playbackStatus: 'failed',
+          lastFailureReason: 'tts_http_and_browser_unavailable',
+        });
+        opts.onPlaybackFail?.('tts_http_and_browser_unavailable');
+      }
     })
     .finally(() => {
       if (activeFetchController === controller) {
@@ -654,6 +819,8 @@ export function speakAiriVoice(
     fallbackText?: string;
     force?: boolean;
     rate?: number;
+    onPlaybackStart?: (info: { engine: 'voisona' | 'voicevox' | 'neural' | 'browser'; voiceLabel: string }) => void;
+    onPlaybackFail?: (reason: string) => void;
   }
 ): boolean {
   if (!text?.trim()) return false;
@@ -665,5 +832,7 @@ export function speakAiriVoice(
     fallbackText: opts?.fallbackText,
     owner: 'airi',
     rate: opts?.rate,
+    onPlaybackStart: opts?.onPlaybackStart,
+    onPlaybackFail: opts?.onPlaybackFail,
   });
 }

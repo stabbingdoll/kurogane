@@ -377,6 +377,15 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   e.peakEarnedAt = sanitizeTimeRecord(r.peakEarnedAt);
   e.tierHistory = sanitizeTierHistory(r.tierHistory);
   e.legacyPreservedTiers = sanitizeTierRecord(r.legacyPreservedTiers);
+  // P.S. #6: Strip old grandfathered peakTiers that lack genuine Aura 3.0 tierHistory backing.
+  for (const id of CONDENSED_ESSENCE_ORDER) {
+    const peak = e.peakTiers[id] ?? 0;
+    const legacy = e.legacyPreservedTiers[id] ?? 0;
+    if (peak > 0 && legacy >= peak && !e.tierHistory?.[id]?.[peak as 1 | 2 | 3 | 4 | 5]) {
+      delete e.peakTiers[id];
+      if (e.peakEarnedAt) delete e.peakEarnedAt[id];
+    }
+  }
   e.bootstrappedFromLegacy = r.bootstrappedFromLegacy === true;
   e.firstVerifiedCleanAt = posInt(r.firstVerifiedCleanAt);
   e.lastVerifiedCleanAt = posInt(r.lastVerifiedCleanAt);
@@ -609,11 +618,24 @@ export function mergeAura3Evidence(
   const b = normalizeAura3Evidence(rawB);
   const out = createEmptyAura3Evidence();
 
+  out.tierHistory = mergeTierHistory(a.tierHistory, b.tierHistory);
   for (const id of CONDENSED_ESSENCE_ORDER) {
-    const peak = Math.max(a.peakTiers[id] ?? 0, b.peakTiers[id] ?? 0) as EvolutionTier;
-    if (peak > 0) out.peakTiers[id] = peak;
-    const earned = minNonZero(a.peakEarnedAt?.[id] ?? 0, b.peakEarnedAt?.[id] ?? 0);
-    if (earned > 0) out.peakEarnedAt![id] = earned;
+    const tA = a.peakTiers[id] ?? 0;
+    const tB = b.peakTiers[id] ?? 0;
+    const peak = Math.max(tA, tB) as EvolutionTier;
+    if (peak > 0) {
+      out.peakTiers[id] = peak;
+      const fromHistory = out.tierHistory[id]?.[peak as 1 | 2 | 3 | 4 | 5] ?? 0;
+      const earned =
+        fromHistory > 0
+          ? fromHistory
+          : tA !== tB
+            ? tA > tB
+              ? posInt(a.peakEarnedAt?.[id])
+              : posInt(b.peakEarnedAt?.[id])
+            : minNonZero(posInt(a.peakEarnedAt?.[id]), posInt(b.peakEarnedAt?.[id]));
+      if (earned > 0) out.peakEarnedAt![id] = earned;
+    }
     const legacy = Math.max(
       a.legacyPreservedTiers?.[id] ?? 0,
       b.legacyPreservedTiers?.[id] ?? 0
@@ -621,14 +643,28 @@ export function mergeAura3Evidence(
     if (legacy > 0) out.legacyPreservedTiers![id] = legacy;
   }
 
-  out.tierHistory = mergeTierHistory(a.tierHistory, b.tierHistory);
+  const mergeDistinctDays = (
+    countA: number,
+    dayA: string,
+    countB: number,
+    dayB: string
+  ): number => {
+    const base = Math.max(countA, countB);
+    return dayA && dayB && dayA !== dayB ? Math.max(base, 2) : base;
+  };
+
   out.bootstrappedFromLegacy = Boolean(a.bootstrappedFromLegacy || b.bootstrappedFromLegacy);
   out.firstVerifiedCleanAt = minNonZero(a.firstVerifiedCleanAt, b.firstVerifiedCleanAt);
   out.lastVerifiedCleanAt = Math.max(a.lastVerifiedCleanAt, b.lastVerifiedCleanAt);
 
   out.meaning = {
     cleanCount: Math.max(a.meaning.cleanCount, b.meaning.cleanCount),
-    distinctDayCount: Math.max(a.meaning.distinctDayCount, b.meaning.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.meaning.distinctDayCount,
+      a.meaning.lastDay,
+      b.meaning.distinctDayCount,
+      b.meaning.lastDay
+    ),
     lastDay: a.meaning.lastDay >= b.meaning.lastDay ? a.meaning.lastDay : b.meaning.lastDay,
     firstCleanAt: minNonZero(a.meaning.firstCleanAt, b.meaning.firstCleanAt),
     lastCleanAt: Math.max(a.meaning.lastCleanAt, b.meaning.lastCleanAt),
@@ -641,7 +677,12 @@ export function mergeAura3Evidence(
     contextIds: unionCappedStrings(a.context.contextIds, b.context.contextIds),
     wordKeys: unionCappedStrings(a.context.wordKeys, b.context.wordKeys),
     senseKeys: unionCappedStrings(a.context.senseKeys, b.context.senseKeys),
-    distinctDayCount: Math.max(a.context.distinctDayCount, b.context.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.context.distinctDayCount,
+      a.context.lastDay,
+      b.context.distinctDayCount,
+      b.context.lastDay
+    ),
     lastDay: a.context.lastDay >= b.context.lastDay ? a.context.lastDay : b.context.lastDay,
     firstCleanAt: minNonZero(a.context.firstCleanAt, b.context.firstCleanAt),
     lastCleanAt: Math.max(a.context.lastCleanAt, b.context.lastCleanAt),
@@ -655,7 +696,12 @@ export function mergeAura3Evidence(
   }
   out.pace = {
     buckets: mergedBuckets,
-    fastDistinctDayCount: Math.max(a.pace.fastDistinctDayCount, b.pace.fastDistinctDayCount),
+    fastDistinctDayCount: mergeDistinctDays(
+      a.pace.fastDistinctDayCount,
+      a.pace.lastFastDay,
+      b.pace.fastDistinctDayCount,
+      b.pace.lastFastDay
+    ),
     lastFastDay: a.pace.lastFastDay >= b.pace.lastFastDay ? a.pace.lastFastDay : b.pace.lastFastDay,
   };
 
@@ -673,7 +719,12 @@ export function mergeAura3Evidence(
       a.solaris.independentAttemptCount,
       b.solaris.independentAttemptCount
     ),
-    distinctDayCount: Math.max(a.solaris.distinctDayCount, b.solaris.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.solaris.distinctDayCount,
+      a.solaris.lastDay,
+      b.solaris.distinctDayCount,
+      b.solaris.lastDay
+    ),
     lastDay: a.solaris.lastDay >= b.solaris.lastDay ? a.solaris.lastDay : b.solaris.lastDay,
     firstCleanAt: minNonZero(a.solaris.firstCleanAt, b.solaris.firstCleanAt),
     lastCleanAt: Math.max(a.solaris.lastCleanAt, b.solaris.lastCleanAt),
@@ -687,7 +738,12 @@ export function mergeAura3Evidence(
     scoreSum: Math.max(a.challenge.scoreSum, b.challenge.scoreSum),
     attemptCount: Math.max(a.challenge.attemptCount, b.challenge.attemptCount),
     kinds: unionEnum(a.challenge.kinds, b.challenge.kinds, VALID_CHALLENGE_KINDS),
-    distinctDayCount: Math.max(a.challenge.distinctDayCount, b.challenge.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.challenge.distinctDayCount,
+      a.challenge.lastDay,
+      b.challenge.distinctDayCount,
+      b.challenge.lastDay
+    ),
     lastDay: a.challenge.lastDay >= b.challenge.lastDay ? a.challenge.lastDay : b.challenge.lastDay,
     firstCleanAt: minNonZero(a.challenge.firstCleanAt, b.challenge.firstCleanAt),
     lastCleanAt: Math.max(a.challenge.lastCleanAt, b.challenge.lastCleanAt),
@@ -699,7 +755,12 @@ export function mergeAura3Evidence(
     canonicalKeys: unionCappedStrings(a.reading.canonicalKeys, b.reading.canonicalKeys),
     vocabWordKeys: unionCappedStrings(a.reading.vocabWordKeys, b.reading.vocabWordKeys),
     unfamiliarCleanCount: Math.max(a.reading.unfamiliarCleanCount, b.reading.unfamiliarCleanCount),
-    distinctDayCount: Math.max(a.reading.distinctDayCount, b.reading.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.reading.distinctDayCount,
+      a.reading.lastDay,
+      b.reading.distinctDayCount,
+      b.reading.lastDay
+    ),
     lastDay: a.reading.lastDay >= b.reading.lastDay ? a.reading.lastDay : b.reading.lastDay,
     firstCleanAt: minNonZero(a.reading.firstCleanAt, b.reading.firstCleanAt),
     lastCleanAt: Math.max(a.reading.lastCleanAt, b.reading.lastCleanAt),
@@ -716,7 +777,12 @@ export function mergeAura3Evidence(
     ),
     richSpeechCleanCount: Math.max(a.hibiki.richSpeechCleanCount, b.hibiki.richSpeechCleanCount),
     contextIds: unionCappedStrings(a.hibiki.contextIds, b.hibiki.contextIds),
-    distinctDayCount: Math.max(a.hibiki.distinctDayCount, b.hibiki.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.hibiki.distinctDayCount,
+      a.hibiki.lastDay,
+      b.hibiki.distinctDayCount,
+      b.hibiki.lastDay
+    ),
     lastDay: a.hibiki.lastDay >= b.hibiki.lastDay ? a.hibiki.lastDay : b.hibiki.lastDay,
     firstCleanAt: minNonZero(a.hibiki.firstCleanAt, b.hibiki.firstCleanAt),
     lastCleanAt: Math.max(a.hibiki.lastCleanAt, b.hibiki.lastCleanAt),
@@ -726,7 +792,12 @@ export function mergeAura3Evidence(
   out.mercury = {
     cleanCount: Math.max(a.mercury.cleanCount, b.mercury.cleanCount),
     targetKeys: unionCappedStrings(a.mercury.targetKeys, b.mercury.targetKeys),
-    distinctDayCount: Math.max(a.mercury.distinctDayCount, b.mercury.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.mercury.distinctDayCount,
+      a.mercury.lastDay,
+      b.mercury.distinctDayCount,
+      b.mercury.lastDay
+    ),
     lastDay: a.mercury.lastDay >= b.mercury.lastDay ? a.mercury.lastDay : b.mercury.lastDay,
     firstCleanAt: minNonZero(a.mercury.firstCleanAt, b.mercury.firstCleanAt),
     lastCleanAt: Math.max(a.mercury.lastCleanAt, b.mercury.lastCleanAt),
@@ -767,9 +838,11 @@ export function mergeAura3Evidence(
       a.eclipse.postStruggleCleanCount,
       b.eclipse.postStruggleCleanCount
     ),
-    postStruggleDistinctDayCount: Math.max(
+    postStruggleDistinctDayCount: mergeDistinctDays(
       a.eclipse.postStruggleDistinctDayCount,
-      b.eclipse.postStruggleDistinctDayCount
+      a.eclipse.postStruggleLastDay,
+      b.eclipse.postStruggleDistinctDayCount,
+      b.eclipse.postStruggleLastDay
     ),
     postStruggleLastDay:
       a.eclipse.postStruggleLastDay >= b.eclipse.postStruggleLastDay
@@ -796,7 +869,12 @@ export function mergeAura3Evidence(
     meaningPassCount: Math.max(a.sumi.meaningPassCount, b.sumi.meaningPassCount),
     kanaPassCount: Math.max(a.sumi.kanaPassCount, b.sumi.kanaPassCount),
     bestAccuracy: Math.max(a.sumi.bestAccuracy, b.sumi.bestAccuracy),
-    distinctDayCount: Math.max(a.sumi.distinctDayCount, b.sumi.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.sumi.distinctDayCount,
+      a.sumi.lastDay,
+      b.sumi.distinctDayCount,
+      b.sumi.lastDay
+    ),
     lastDay: a.sumi.lastDay >= b.sumi.lastDay ? a.sumi.lastDay : b.sumi.lastDay,
     firstPassAt: minNonZero(a.sumi.firstPassAt, b.sumi.firstPassAt),
     lastPassAt: Math.max(a.sumi.lastPassAt, b.sumi.lastPassAt),
@@ -809,7 +887,12 @@ export function mergeAura3Evidence(
       a.quasar.unfamiliarTransferCount,
       b.quasar.unfamiliarTransferCount
     ),
-    distinctDayCount: Math.max(a.quasar.distinctDayCount, b.quasar.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.quasar.distinctDayCount,
+      a.quasar.lastDay,
+      b.quasar.distinctDayCount,
+      b.quasar.lastDay
+    ),
     lastDay: a.quasar.lastDay >= b.quasar.lastDay ? a.quasar.lastDay : b.quasar.lastDay,
     firstCleanAt: minNonZero(a.quasar.firstCleanAt, b.quasar.firstCleanAt),
     lastCleanAt: Math.max(a.quasar.lastCleanAt, b.quasar.lastCleanAt),
@@ -839,7 +922,12 @@ export function mergeAura3Evidence(
     canonicalReadingsProved: Boolean(
       a.kotodama.canonicalReadingsProved || b.kotodama.canonicalReadingsProved
     ),
-    distinctDayCount: Math.max(a.kotodama.distinctDayCount, b.kotodama.distinctDayCount),
+    distinctDayCount: mergeDistinctDays(
+      a.kotodama.distinctDayCount,
+      a.kotodama.lastDay,
+      b.kotodama.distinctDayCount,
+      b.kotodama.lastDay
+    ),
     lastDay: a.kotodama.lastDay >= b.kotodama.lastDay ? a.kotodama.lastDay : b.kotodama.lastDay,
     firstCleanAt: minNonZero(a.kotodama.firstCleanAt, b.kotodama.firstCleanAt),
     lastCleanAt: Math.max(a.kotodama.lastCleanAt, b.kotodama.lastCleanAt),
@@ -1092,11 +1180,12 @@ export function ensureBootstrappedAura3(
     }
   }
 
-  // Genuine non-Mode-2 struggle origin for Eclipse ONLY when real failures/losses occurred.
+  // Genuine non-Mode-2 struggle origin for Eclipse ONLY when real repeated failure or loss occurred (P.S. #3).
   const hasRealFailure =
-    (progress.wrongCount ?? 0) > 0 ||
-    (progress.mode1LossCount ?? 0) > 0 ||
-    (progress.consecutiveFailures ?? 0) > 0;
+    (progress.mode1LossCount ?? 0) >= 1 ||
+    (progress.wrongCount ?? 0) >= 2 ||
+    (progress.consecutiveFailures ?? 0) >= 2 ||
+    (progress.historicalStrugglePeak ?? 0) >= 2;
   if (hasRealFailure && !ev.eclipse.verifiedStruggleOrigin) {
     ev.eclipse.verifiedStruggleOrigin = true;
     ev.eclipse.struggleModeOrigin = ev.eclipse.struggleModeOrigin || 'legacy_mode1';
@@ -1110,78 +1199,24 @@ export function ensureBootstrappedAura3(
       ev.eclipse.struggleFirstAt || posInt(progress.mode1LastLossAt) || ts;
   }
 
-  // Legacy Mode 2 preservation snapshot (strictly historical, never drives live counters!)
-  const hasLegacyMode2 = Boolean(
-    (progress.mode2Attempts ?? 0) > 0 || (progress.mode25Attempts ?? 0) > 0
-  );
-  if (hasLegacyMode2) {
-    const legacyPreserved: Partial<Record<EssenceId, EvolutionTier>> = {
-      ...(ev.legacyPreservedTiers ?? {}),
-    };
-    const peakTiers: Partial<Record<EssenceId, EvolutionTier>> = { ...ev.peakTiers };
-    const peakEarnedAt: Partial<Record<EssenceId, number>> = { ...(ev.peakEarnedAt ?? {}) };
-
-    const m2Words = (progress.mode2AcquaintedWords?.length ?? 0) + (progress.mode2MasteredWords?.length ?? 0);
-    const m2Correct = progress.mode2Correct ?? 0;
-    const m25Clean = progress.mode25CleanSolves ?? 0;
-    const m2Stab = progress.mode2FsrsStabilityDays ?? 0;
-
-    const addPreserved = (id: EssenceId, tier: EvolutionTier) => {
-      if (tier <= 0) return;
-      legacyPreserved[id] = Math.max(legacyPreserved[id] ?? 0, tier) as EvolutionTier;
-      peakTiers[id] = Math.max(peakTiers[id] ?? 0, tier) as EvolutionTier;
-      if (!peakEarnedAt[id]) peakEarnedAt[id] = ts;
-    };
-
-    const legacySakura: EvolutionTier =
-      m2Words >= 8 || m25Clean >= 5 ? 3 : m2Words >= 3 || m2Correct >= 4 ? 2 : m2Correct >= 1 ? 1 : 0;
-    addPreserved('sakura', legacySakura);
-    if (m2Stab >= 30) addPreserved('singularity', 2);
-    else if (m2Stab >= 7) addPreserved('singularity', 1);
-
-    ev.legacyPreservedTiers = legacyPreserved;
-    ev.peakTiers = peakTiers;
-    ev.peakEarnedAt = peakEarnedAt;
-  }
-
+  // P.S. #6: Never grandfather inflated old Aura 2.0 / Mode 2 tiers into peakTiers or peakEarnedAt.
   ev.bootstrappedFromLegacy = true;
   return ev;
 }
 
 /**
- * One-time legacy bootstrapper preserving exact caller-supplied legacy tiers in
- * `legacyPreservedTiers` and `peakTiers` without letting legacy Mode 2 stats drive live progression.
+ * One-time legacy bootstrapper. Per P.S. #6, does NOT grandfather old inflated Aura 2.0
+ * tiers into `peakTiers` / `peakEarnedAt`; records only honest active-mode evidence.
  */
 export function bootstrapLegacyAura3Evidence(
   progress: KanjiProgress | undefined,
-  legacyTiers: Partial<EssenceTierMap>,
+  _legacyTiers: Partial<EssenceTierMap>,
   nowMs: number = Date.now()
 ): KanjiAura3EvidenceV1 {
   const existing = normalizeAura3Evidence(progress?.aura3);
   if (existing.bootstrappedFromLegacy) return existing;
 
   const ev = ensureBootstrappedAura3(progress?.char ?? '', progress, nowMs);
-  const hasLegacyMode2 = Boolean(
-    progress && ((progress.mode2Attempts ?? 0) > 0 || (progress.mode25Attempts ?? 0) > 0)
-  );
-  if (hasLegacyMode2) {
-    const legacyPreservedTiers: Partial<Record<EssenceId, EvolutionTier>> = {
-      ...(ev.legacyPreservedTiers ?? {}),
-    };
-    const peakTiers: Partial<Record<EssenceId, EvolutionTier>> = { ...ev.peakTiers };
-    const peakEarnedAt: Partial<Record<EssenceId, number>> = { ...(ev.peakEarnedAt ?? {}) };
-    for (const id of CONDENSED_ESSENCE_ORDER) {
-      const t = clampTier(legacyTiers[id] ?? 0);
-      if (t > 0) {
-        legacyPreservedTiers[id] = Math.max(legacyPreservedTiers[id] ?? 0, t) as EvolutionTier;
-        peakTiers[id] = Math.max(peakTiers[id] ?? 0, t) as EvolutionTier;
-        if (!peakEarnedAt[id]) peakEarnedAt[id] = progress?.lastSeenAt || nowMs;
-      }
-    }
-    ev.legacyPreservedTiers = legacyPreservedTiers;
-    ev.peakTiers = peakTiers;
-    ev.peakEarnedAt = peakEarnedAt;
-  }
   ev.bootstrappedFromLegacy = true;
   return ev;
 }
@@ -1369,16 +1404,24 @@ function recordEclipseStruggle(
   ev: KanjiAura3EvidenceV1,
   modeOrigin: string,
   missPeak: number,
-  ts: number
+  ts: number,
+  opts?: { isSevereLoss?: boolean }
 ): void {
-  ev.eclipse.verifiedStruggleOrigin = true;
-  if (!ev.eclipse.struggleModeOrigin) ev.eclipse.struggleModeOrigin = modeOrigin;
-  ev.eclipse.struggleMissPeak = Math.max(ev.eclipse.struggleMissPeak, Math.max(1, missPeak));
-  ev.eclipse.struggleFirstAt = minNonZero(ev.eclipse.struggleFirstAt, ts);
   ev.eclipse.activeFailStreak += 1;
-  if (ev.eclipse.postStruggleCleanCount > 0) {
+  ev.eclipse.struggleMissPeak = Math.max(
+    ev.eclipse.struggleMissPeak,
+    ev.eclipse.activeFailStreak,
+    Math.max(1, missPeak)
+  );
+  const qualifies =
+    opts?.isSevereLoss === true || ev.eclipse.activeFailStreak >= 2 || missPeak >= 2;
+  if (!qualifies) return;
+  if (ev.eclipse.verifiedStruggleOrigin && ev.eclipse.postStruggleCleanCount > 0) {
     ev.eclipse.relapseCount += 1;
   }
+  ev.eclipse.verifiedStruggleOrigin = true;
+  if (!ev.eclipse.struggleModeOrigin) ev.eclipse.struggleModeOrigin = modeOrigin;
+  ev.eclipse.struggleFirstAt = minNonZero(ev.eclipse.struggleFirstAt, ts);
 }
 
 function recordEclipseRecovery(
@@ -1386,8 +1429,8 @@ function recordEclipseRecovery(
   ts: number,
   dayKey: string
 ): void {
-  if (!ev.eclipse.verifiedStruggleOrigin) return;
   ev.eclipse.activeFailStreak = 0;
+  if (!ev.eclipse.verifiedStruggleOrigin) return;
   ev.eclipse.postStruggleCleanCount += 1;
   ev.eclipse.postStruggleMaxGapDays = updateGap(
     ev.eclipse.postStruggleLastRecoveryAt,
@@ -1529,7 +1572,9 @@ export function recordAura3Mode1Evidence(
 
   if (!isClean) {
     if (params.lost || wrongAttempts >= 2) {
-      recordEclipseStruggle(ev, 'mode1', Math.max(1, wrongAttempts), ts);
+      recordEclipseStruggle(ev, 'mode1', Math.max(1, wrongAttempts), ts, {
+        isSevereLoss: Boolean(params.lost),
+      });
     }
     if (params.isHardCrucible || params.isConfuserTrap || (params.choiceCount ?? 0) >= 12) {
       const kind: Aura3ChallengeKind = params.isHardCrucible
@@ -1684,7 +1729,8 @@ export function recordAura3RescueEvidence(
         ev,
         params.struggleModeOrigin || 'rescue',
         Math.max(1, wrongAttempts),
-        ts
+        ts,
+        { isSevereLoss: Boolean(params.lost) }
       );
     }
     if (params.isHardReading || params.isConfuserTrap) {
@@ -1704,6 +1750,22 @@ export function recordAura3RescueEvidence(
   // STRICT: Clean Rescue with NO prior struggle does NOT unlock Eclipse!
   recordEclipseRecovery(ev, ts, dayKey);
 
+  // P.S. #2: Capture novelty BEFORE mutating context/reading sets; increment unfamiliarTransferCount at most once.
+  const isNovelContext = Boolean(params.contextId && !ev.context.contextIds.includes(params.contextId));
+  const isNovelWord = Boolean(params.wordKey && !ev.context.wordKeys.includes(params.wordKey));
+  const isNovelReadingWord = Boolean(
+    params.wordKey && !ev.reading.vocabWordKeys.includes(params.wordKey)
+  );
+  const canCountUnfamiliar = Boolean(
+    params.isUnfamiliar && (isNovelContext || isNovelWord || isNovelReadingWord)
+  );
+  let unfamiliarCountedThisSolve = false;
+  const takeUnfamiliar = (): boolean => {
+    if (!canCountUnfamiliar || unfamiliarCountedThisSolve) return false;
+    unfamiliarCountedThisSolve = true;
+    return true;
+  };
+
   ev.context.cleanCount += 1;
   if (params.contextId) ev.context.contextIds = addCappedUnique(ev.context.contextIds, params.contextId);
   if (params.wordKey) ev.context.wordKeys = addCappedUnique(ev.context.wordKeys, params.wordKey);
@@ -1716,16 +1778,16 @@ export function recordAura3RescueEvidence(
   ev.context.lastDay = day.lastDay;
 
   recordPace(ev, 'context_cloze', params.paceRatio, true, ts, dayKey);
-  recordChannel(ev, 'context', Boolean(params.isUnfamiliar), ts, dayKey);
+  recordChannel(ev, 'context', takeUnfamiliar(), ts, dayKey);
 
   if (params.typedTargetKey) {
     recordMercuryClean(ev, [params.typedTargetKey], ts, dayKey);
-    recordChannel(ev, 'typed_production', Boolean(params.isUnfamiliar), ts, dayKey);
+    recordChannel(ev, 'typed_production', takeUnfamiliar(), ts, dayKey);
   }
 
   if (params.meaningTestedKeys && params.meaningTestedKeys.length > 0) {
     recordMeaningClean(ev, params.meaningTestedKeys, ts, dayKey);
-    recordChannel(ev, 'meaning', Boolean(params.isUnfamiliar), ts, dayKey);
+    recordChannel(ev, 'meaning', takeUnfamiliar(), ts, dayKey);
   }
 
   if (params.readingTestedKeys && params.readingTestedKeys.length > 0) {
@@ -1733,14 +1795,14 @@ export function recordAura3RescueEvidence(
       ev,
       params.readingTestedKeys,
       params.wordKey,
-      Boolean(params.isUnfamiliar || params.isHardReading),
+      Boolean(canCountUnfamiliar || params.isHardReading),
       ts,
       dayKey
     );
-    recordChannel(ev, 'reading', Boolean(params.isUnfamiliar || params.isHardReading), ts, dayKey);
+    recordChannel(ev, 'reading', takeUnfamiliar(), ts, dayKey);
   } else if (params.isHardReading) {
     recordReadingClean(ev, [], params.wordKey, true, ts, dayKey);
-    recordChannel(ev, 'reading', true, ts, dayKey);
+    recordChannel(ev, 'reading', takeUnfamiliar(), ts, dayKey);
   }
 
   if (
@@ -1749,17 +1811,7 @@ export function recordAura3RescueEvidence(
     params.audioFirstTranscriptHidden === true
   ) {
     recordHibikiClean(ev, params.audioFirstLevel, params.contextId, ts, dayKey);
-    recordChannel(
-      ev,
-      'listening',
-      Boolean(
-        params.isUnfamiliar ||
-          params.audioFirstLevel === 'unfamiliar_sentence' ||
-          params.audioFirstLevel === 'rich_speech'
-      ),
-      ts,
-      dayKey
-    );
+    recordChannel(ev, 'listening', takeUnfamiliar(), ts, dayKey);
   }
 
   if (params.isHardReading) {
@@ -1780,7 +1832,7 @@ export function recordAura3RescueEvidence(
     const kday = advanceDay(ev.kotodama.distinctDayCount, ev.kotodama.lastDay, dayKey);
     ev.kotodama.distinctDayCount = kday.distinctDayCount;
     ev.kotodama.lastDay = kday.lastDay;
-    recordChannel(ev, 'japanese_only', Boolean(params.isUnfamiliar), ts, dayKey);
+    recordChannel(ev, 'japanese_only', takeUnfamiliar(), ts, dayKey);
   }
 
   return ev;
@@ -1828,6 +1880,18 @@ export function recordAura3LivingEvidence(
   touchGlobalClean(ev, ts);
   recordEclipseRecovery(ev, ts, dayKey);
 
+  // P.S. #2: Capture novelty BEFORE mutating context/word sets; increment unfamiliarTransferCount at most once.
+  const isNovelContext = Boolean(params.contextId && !ev.context.contextIds.includes(params.contextId));
+  const livingWord = params.vocabWordKey ?? params.wordKey;
+  const isNovelWord = Boolean(livingWord && !ev.context.wordKeys.includes(livingWord));
+  const canCountUnfamiliar = Boolean(params.isUnfamiliar && (isNovelContext || isNovelWord));
+  let unfamiliarCountedThisSolve = false;
+  const takeUnfamiliar = (): boolean => {
+    if (!canCountUnfamiliar || unfamiliarCountedThisSolve) return false;
+    unfamiliarCountedThisSolve = true;
+    return true;
+  };
+
   ev.context.cleanCount += 1;
   if (params.contextId) ev.context.contextIds = addCappedUnique(ev.context.contextIds, params.contextId);
   if (params.wordKey) ev.context.wordKeys = addCappedUnique(ev.context.wordKeys, params.wordKey);
@@ -1840,23 +1904,23 @@ export function recordAura3LivingEvidence(
   ev.context.lastDay = cday.lastDay;
 
   recordPace(ev, 'context_cloze', params.paceRatio, true, ts, dayKey);
-  recordChannel(ev, 'context', Boolean(params.isUnfamiliar), ts, dayKey);
+  recordChannel(ev, 'context', takeUnfamiliar(), ts, dayKey);
 
   if (params.readingKey || params.vocabWordKey) {
     recordReadingClean(
       ev,
       params.readingKey ? [params.readingKey] : [],
       params.vocabWordKey ?? params.wordKey,
-      Boolean(params.isUnfamiliar),
+      canCountUnfamiliar,
       ts,
       dayKey
     );
-    recordChannel(ev, 'reading', Boolean(params.isUnfamiliar), ts, dayKey);
+    recordChannel(ev, 'reading', takeUnfamiliar(), ts, dayKey);
   }
 
   if (params.typedTargetKey) {
     recordMercuryClean(ev, [params.typedTargetKey], ts, dayKey);
-    recordChannel(ev, 'typed_production', Boolean(params.isUnfamiliar), ts, dayKey);
+    recordChannel(ev, 'typed_production', takeUnfamiliar(), ts, dayKey);
   }
 
   if (params.isAdvancedContext) {
@@ -1877,7 +1941,7 @@ export function recordAura3LivingEvidence(
     const kday = advanceDay(ev.kotodama.distinctDayCount, ev.kotodama.lastDay, dayKey);
     ev.kotodama.distinctDayCount = kday.distinctDayCount;
     ev.kotodama.lastDay = kday.lastDay;
-    recordChannel(ev, 'japanese_only', Boolean(params.isUnfamiliar), ts, dayKey);
+    recordChannel(ev, 'japanese_only', takeUnfamiliar(), ts, dayKey);
   }
 
   return ev;
@@ -2049,7 +2113,7 @@ export function recordAura3KiwamiEvidence(
   recordDelayedRecall(ev, params.passed, ts, params.elapsedDays);
 
   if (!params.passed) {
-    recordEclipseStruggle(ev, 'kiwami', 1, ts);
+    recordEclipseStruggle(ev, 'kiwami', 1, ts, { isSevereLoss: true });
     recordChallenge(ev, 'kiwami', 0, false, ts, dayKey);
     return ev;
   }

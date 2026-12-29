@@ -2546,6 +2546,40 @@ export function LivingSkillGraph({
                   </div>
                 )}
               </div>
+
+              {(() => {
+                const listenDone = Boolean(save.living?.items[`${selected.id}/listen`]?.lastIndependent);
+                const immQClean = Object.values(save.living?.immersionQuestions ?? {}).filter((q) => q.cleanPasses >= 1).length;
+                const conj = save.living?.grammar?.conjugation;
+                return (
+                  <div
+                    data-testid="sg-academy-readiness"
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 6,
+                      paddingTop: 6,
+                    }}
+                  >
+                    <span
+                      className="lj-sg-dep-chip"
+                      style={{
+                        cursor: 'default',
+                        color: listenDone ? '#a5f3fc' : 'var(--sg-sub)',
+                        borderColor: listenDone ? 'rgba(34,211,238,0.4)' : undefined,
+                      }}
+                    >
+                      響 Listening: {listenDone ? 'Unaided' : 'Pending'}
+                    </span>
+                    <span className="lj-sg-dep-chip" style={{ cursor: 'default' }}>
+                      JP Qs: {immQClean} clean
+                    </span>
+                    <span className="lj-sg-dep-chip" style={{ cursor: 'default' }}>
+                      Forge: {conj?.formCleanPasses ?? 0} forms · {(conj?.sentenceSolvedIds.length ?? 0) + (conj?.surgerySolvedIds.length ?? 0)} drills
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
           </SpotlightGlowCard>
 

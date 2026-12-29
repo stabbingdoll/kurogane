@@ -63,7 +63,7 @@ function formatRelativeTime(timestamp: number): string {
  * Interactive 4-Tab Kurogane Telemetry & Mastery Command Modal:
  * Opens when clicking any of the 4 cards in the top telemetry strip, surfacing
  * real progression, active Rank Perks, 12-Rank Cyberpunk Ascension Ladder,
- * Stage/Struggle analytics, Unified Lexicon & 17 Auras, and Kiwami Readiness + Session Grades.
+ * Stage/Struggle analytics, Unified Lexicon & 14 Auras (Aura 3.0), and Kiwami Readiness + Session Grades.
  */
 export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
   initialTab,
@@ -139,7 +139,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
               <h2 className="font-[var(--font-display)] text-lg sm:text-xl font-bold tracking-tight truncate">
                 {tab === 'ranks' && 'Mastery Ranks & Active Perks'}
                 {tab === 'kanji' && 'Kanji Atlas & Struggle Telemetry'}
-                {tab === 'lexicon' && 'Lexicon Discovery & 10 Cosmic Auras (Aura 2.0)'}
+                {tab === 'lexicon' && 'Lexicon Discovery & 14 Auras (Aura 3.0)'}
                 {tab === 'kiwami' && 'Kiwami Seals 「極」 & Session History'}
               </h2>
             </div>
@@ -684,11 +684,11 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
           )}
 
           {/* =============================================================== */}
-          {/* TAB 3: LEXICON DISCOVERY & 17 LIVING GLYPH AURAS                */}
+          {/* TAB 3: LEXICON DISCOVERY & 14 AURA 3.0 IDENTITIES               */}
           {/* =============================================================== */}
           {tab === 'lexicon' && (
             <>
-              {/* Unified Word Discovery + Bishoujo Worlds Breakdown */}
+              {/* Unified Word Discovery + Archived Mode 2 Breakdown */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 <div className={`rounded-[8px] border p-4 space-y-3 ${subCardSurface}`}>
                   <div className="flex items-center justify-between gap-2">
@@ -735,7 +735,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold inline-flex items-center gap-1.5">
                       <Layers className="w-3.5 h-3.5 text-[#c084fc]" />
-                      Mode 2 Bishoujo Story Words
+                      Mode 2 Archived Words (Legacy)
                     </span>
                     <span className={`text-[11px] font-mono ${mutedText}`}>
                       {snapshot.earnedMode25Count} M2.5 ready
@@ -844,7 +844,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
                   </div>
                 ) : (
                   <div className={`rounded-[8px] border p-4 text-xs ${subCardSurface} ${mutedText}`}>
-                    No auras awakened yet — build clean streaks in Mode 1, use the Golden Typing Forge, or solve Mode 2 stories to awaken up to 17 overlapping Living Auras!
+                    No auras awakened yet. Build clean streaks in Mode 1, type in the Golden Recall Forge, practice Rescue, Living Japanese, Listening, or Fude to evolve all 14 Aura 3.0 identities.
                   </div>
                 )}
 

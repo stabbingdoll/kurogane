@@ -1,0 +1,1163 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Headphones,
+  Keyboard,
+  Languages,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Sparkles,
+  Volume2,
+  X,
+} from 'lucide-react';
+import type { PlayerSaveData } from '../types/kanji';
+import type {
+  ImmersionEncounter,
+  ImmersionQuestion,
+} from '../types/livingImmersion';
+import {
+  evaluateTransferAttempt,
+  evaluateTypedImmersionAnswer,
+  IMMERSION_QUESTION_KIND_META,
+  tokenizeImmersionLine,
+  type ImmersionCalibration,
+} from '../engine/livingImmersion';
+import {
+  recordImmersion,
+  recordImmersionQuestionOutcome,
+  recordImmersionTransferOutcome,
+} from '../engine/livingJapanese';
+import { playSound } from '../engine/soundEngine';
+import {
+  speakAiriVoice,
+  speakJapanese,
+  stopJapaneseSpeech,
+  subscribeJapaneseSpeechState,
+} from '../utils/japaneseSpeech';
+import { HiraganaKeyboard } from './HiraganaKeyboard';
+import { sanitizeLivingCopy } from './LivingCompanion';
+import { FluxVolumeSlider } from './ui/FluxVolumeSlider';
+import { HibikiWaveformBar } from './ui/HibikiWaveformBar';
+import { ProgressiveFluxBar } from './ui/ProgressiveFluxBar';
+import { SpotlightGlowCard } from './ui/SpotlightGlowCard';
+
+export interface ImmersionQuestionOutcomePayload {
+  encounterId: string;
+  questionId: string;
+  questionKind: ImmersionQuestion['kind'];
+  correct: boolean;
+  usedEnglish: boolean;
+  usedFurigana: boolean;
+  audioFirst?: boolean;
+  heardAudio?: boolean;
+  transcriptRevealedBeforeAnswer?: boolean;
+  typedInput?: boolean;
+  assessedWords?: string[];
+  elapsedMs: number;
+  playbackSpeed?: number;
+  choiceCount?: number;
+  now?: number;
+}
+
+export interface ImmersionTransferOutcomePayload {
+  encounterId: string;
+  transferId: string;
+  passed: boolean;
+  assisted: boolean;
+  typedInput: boolean;
+  assessedWords?: string[];
+  elapsedMs: number;
+  now?: number;
+}
+
+export interface LivingImmersionReaderProps {
+  encounter: ImmersionEncounter;
+  calibration: ImmersionCalibration;
+  save: PlayerSaveData;
+  update: (updater: (prev: PlayerSaveData) => PlayerSaveData) => void;
+  openCodex: (ch: string) => void;
+  onClose: () => void;
+  onNextEncounter?: () => void;
+  onLaunchRoute?: (routeId: string) => void;
+  onOpenGrammarTab?: (tab?: string) => void;
+  onRecordQuestionOutcome?: (payload: ImmersionQuestionOutcomePayload) => void;
+  onRecordTransferOutcome?: (payload: ImmersionTransferOutcomePayload) => void;
+}
+
+function applyModifier(text: string, mod: 'dakuten' | 'handakuten' | 'small'): string {
+  if (!text) return text;
+  const last = text[text.length - 1];
+  const rest = text.slice(0, -1);
+  const dakuten: Record<string, string> = {
+    か: 'が', き: 'ぎ', く: 'ぐ', け: 'げ', こ: 'ご',
+    さ: 'ざ', し: 'じ', す: 'ず', せ: 'ぜ', そ: 'ぞ',
+    た: 'だ', ち: 'ぢ', つ: 'づ', て: 'で', と: 'ど',
+    は: 'ば', ひ: 'び', ふ: 'ぶ', へ: 'べ', ほ: 'ぼ',
+    が: 'か', ぎ: 'き', ぐ: 'く', げ: 'け', ご: 'こ',
+    ざ: 'さ', じ: 'し', ず: 'す', ぜ: 'せ', ぞ: 'そ',
+    だ: 'た', ぢ: 'ち', づ: 'つ', で: 'て', ど: 'と',
+    ば: 'は', び: 'ひ', ぶ: 'ふ', べ: 'へ', ぼ: 'ほ',
+  };
+  const handakuten: Record<string, string> = {
+    は: 'ぱ', ひ: 'ぴ', ふ: 'ぷ', へ: 'ぺ', ほ: 'ぽ',
+    ぱ: 'は', ぴ: 'ひ', ぷ: 'ふ', ぺ: 'へ', ぽ: 'ほ',
+  };
+  const small: Record<string, string> = {
+    や: 'ゃ', ゆ: 'ゅ', よ: 'ょ', つ: 'っ', あ: 'ぁ', い: 'ぃ', う: 'ぅ', え: 'ぇ', お: 'ぉ',
+    ゃ: 'や', ゅ: 'ゆ', ょ: 'よ', っ: 'つ', ぁ: 'あ', ぃ: 'い', ぅ: 'う', ぇ: 'え', ぉ: 'お',
+  };
+  const map = mod === 'dakuten' ? dakuten : mod === 'handakuten' ? handakuten : small;
+  return rest + (map[last] ?? last);
+}
+
+/**
+ * Dedicated Pitch-Black #050506 Noir Full Immersion Reader & Comprehension Studio.
+ * Supports wide publication reading, P.S. #1 real playback confirmation, multi-question
+ * JP-first stepper (MCQ + typed JP), evidence highlighting, and AI.RI Conversation Transfer.
+ */
+export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
+  encounter,
+  calibration,
+  save,
+  update,
+  openCodex,
+  onClose,
+  onNextEncounter,
+  onLaunchRoute,
+  onOpenGrammarTab,
+  onRecordQuestionOutcome,
+  onRecordTransferOutcome,
+}) => {
+  const [focusMode, setFocusMode] = useState(Boolean(encounter.isLongForm));
+  const [fontSizePx, setFontSizePx] = useState(encounter.isLongForm ? 19 : 21);
+  const [showFurigana, setShowFurigana] = useState(false);
+  const [showEnglish, setShowEnglish] = useState(false);
+  const [listenFirst, setListenFirst] = useState(encounter.modalityFocus === 'listening');
+  const [speechSpeed, setSpeechSpeed] = useState<1 | 1.15>(1);
+  const [heardAudio, setHeardAudio] = useState(false);
+  const [playbackFailed, setPlaybackFailed] = useState<string | null>(null);
+  const [replayCount, setReplayCount] = useState(0);
+  const [clipSpeaking, setClipSpeaking] = useState(false);
+  const [speakingLineIdx, setSpeakingLineIdx] = useState<number | null>(null);
+  const [transcriptRevealed, setTranscriptRevealed] = useState(false);
+
+  const [panelTab, setPanelTab] = useState<'questions' | 'transfer'>('questions');
+  const [qIdx, setQIdx] = useState(0);
+  const [qAnswers, setQAnswers] = useState<
+    Record<string, { pickedIdx?: number; typedText?: string; correct: boolean; feedbackJp: string; feedbackEn: string }>
+  >({});
+  const [typedQDraft, setTypedQDraft] = useState('');
+  const [showQKeyboard, setShowQKeyboard] = useState(false);
+
+  // Conversation Transfer state
+  const [transferDraft, setTransferDraft] = useState('');
+  const [showTransferKeyboard, setShowTransferKeyboard] = useState(false);
+  const [transferRevealSample, setTransferRevealSample] = useState(false);
+  const [transferResult, setTransferResult] = useState<{
+    passed: boolean;
+    matchedKeywords: string[];
+    feedbackJp: string;
+    feedbackEn: string;
+  } | null>(null);
+  const [deepReviewLoading, setDeepReviewLoading] = useState(false);
+  const [deepReviewNote, setDeepReviewNote] = useState<string | null>(null);
+
+  const seqRunIdRef = useRef(0);
+  const seqQueueRef = useRef<{ lines: string[]; idx: number; runId: number; sawActive: boolean; speed: number } | null>(null);
+  const startedAtRef = useRef(Date.now());
+
+  const currentQuestion: ImmersionQuestion | undefined = encounter.questions[qIdx];
+  const currentQState = currentQuestion ? qAnswers[currentQuestion.id] : undefined;
+  const isVeiled = listenFirst && !transcriptRevealed && Object.keys(qAnswers).length === 0;
+  const newTargetSet = useMemo(() => new Set(calibration.newTargetKanji), [calibration.newTargetKanji]);
+
+  const activeEvidenceQuote = currentQState ? currentQuestion?.evidenceQuoteJp?.trim() : '';
+
+  useEffect(() => {
+    setQIdx(0);
+    setQAnswers({});
+    setTypedQDraft('');
+    setTransferDraft('');
+    setTransferResult(null);
+    setTransferRevealSample(false);
+    setDeepReviewNote(null);
+    setListenFirst(encounter.modalityFocus === 'listening');
+    setHeardAudio(false);
+    setPlaybackFailed(null);
+    setReplayCount(0);
+    setTranscriptRevealed(false);
+    setClipSpeaking(false);
+    setSpeakingLineIdx(null);
+    startedAtRef.current = Date.now();
+    seqRunIdRef.current += 1;
+    seqQueueRef.current = null;
+    stopJapaneseSpeech();
+  }, [encounter.id, encounter.modalityFocus]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  useEffect(() => {
+    const unsub = subscribeJapaneseSpeechState((st) => {
+      const q = seqQueueRef.current;
+      if (!q || q.runId !== seqRunIdRef.current) return;
+      if (st.active) {
+        q.sawActive = true;
+        setClipSpeaking(true);
+        setSpeakingLineIdx(q.idx);
+        return;
+      }
+      if (q.sawActive && !st.active) {
+        const nextIdx = q.idx + 1;
+        if (nextIdx < q.lines.length) {
+          q.idx = nextIdx;
+          q.sawActive = false;
+          setSpeakingLineIdx(nextIdx);
+          const ok = speakJapanese(q.lines[nextIdx], {
+            owner: 'airi',
+            emotion: 'normal',
+            voisonaPresetId: 'dictionary_crisp',
+            speechKind: 'sentence',
+            rate: q.speed,
+            prefsOverride: q.speed !== 1 ? { speedScale: q.speed } : undefined,
+            onPlaybackStart: () => {
+              setHeardAudio(true);
+              setPlaybackFailed(null);
+            },
+            onPlaybackFail: () => {
+              setPlaybackFailed('Audio playback could not start. You can retry playback or reveal the text to continue.');
+              seqQueueRef.current = null;
+              setClipSpeaking(false);
+              setSpeakingLineIdx(null);
+            },
+          });
+          if (!ok) {
+            seqQueueRef.current = null;
+            setClipSpeaking(false);
+            setSpeakingLineIdx(null);
+          }
+        } else {
+          seqQueueRef.current = null;
+          setClipSpeaking(false);
+          setSpeakingLineIdx(null);
+        }
+      }
+    });
+    return () => {
+      unsub();
+      seqRunIdRef.current += 1;
+      seqQueueRef.current = null;
+    };
+  }, []);
+
+  // P.S. #1 REAL PLAYBACK CONFIRMATION: never set heardAudio optimistically on click!
+  const handlePlayClip = useCallback(() => {
+    const lines = encounter.lines.map((l) => l.jp.trim()).filter(Boolean);
+    if (lines.length === 0) return;
+    const runId = seqRunIdRef.current + 1;
+    seqRunIdRef.current = runId;
+    seqQueueRef.current = {
+      lines,
+      idx: 0,
+      runId,
+      sawActive: false,
+      speed: speechSpeed,
+    };
+    setReplayCount((c) => c + 1);
+    setPlaybackFailed(null);
+    setClipSpeaking(true);
+    setSpeakingLineIdx(0);
+    const ok = speakJapanese(lines[0], {
+      owner: 'airi',
+      emotion: 'normal',
+      voisonaPresetId: 'dictionary_crisp',
+      speechKind: 'sentence',
+      rate: speechSpeed,
+      prefsOverride: speechSpeed !== 1 ? { speedScale: speechSpeed } : undefined,
+      onPlaybackStart: () => {
+        setHeardAudio(true);
+        setPlaybackFailed(null);
+      },
+      onPlaybackFail: () => {
+        setPlaybackFailed('Audio playback could not start. You can retry playback or reveal the text to continue.');
+        seqQueueRef.current = null;
+        setClipSpeaking(false);
+        setSpeakingLineIdx(null);
+      },
+    });
+    if (!ok) {
+      setPlaybackFailed('Audio playback could not start. You can retry playback or reveal the text to continue.');
+      seqQueueRef.current = null;
+      setClipSpeaking(false);
+      setSpeakingLineIdx(null);
+    }
+  }, [encounter.lines, speechSpeed]);
+
+  const handlePlaySingleLine = (jp: string, idx: number) => {
+    seqRunIdRef.current += 1;
+    seqQueueRef.current = null;
+    setClipSpeaking(false);
+    setSpeakingLineIdx(idx);
+    speakAiriVoice(jp, {
+      force: true,
+      emotion: 'normal',
+      voisonaPresetId: 'dictionary_crisp',
+      speechKind: 'sentence',
+      rate: speechSpeed,
+      onPlaybackStart: () => {
+        setHeardAudio(true);
+        setPlaybackFailed(null);
+      },
+      onPlaybackFail: () => {
+        setPlaybackFailed('Audio playback could not start. You can retry playback or reveal the text to continue.');
+        setSpeakingLineIdx(null);
+      },
+    });
+    window.setTimeout(() => setSpeakingLineIdx((cur) => (cur === idx ? null : cur)), 2500);
+  };
+
+  const commitQuestionOutcome = (q: ImmersionQuestion, correct: boolean, typedInput: boolean) => {
+    const elapsedMs = Math.max(0, Date.now() - startedAtRef.current);
+    const payload: ImmersionQuestionOutcomePayload = {
+      encounterId: encounter.id,
+      questionId: q.id,
+      questionKind: q.kind,
+      correct,
+      usedEnglish: showEnglish,
+      usedFurigana: showFurigana || (listenFirst && transcriptRevealed),
+      audioFirst: listenFirst,
+      heardAudio,
+      transcriptRevealedBeforeAnswer: transcriptRevealed || showFurigana || showEnglish,
+      typedInput,
+      assessedWords: q.assessedWords,
+      elapsedMs,
+      playbackSpeed: speechSpeed,
+      choiceCount: q.optionsJp?.length,
+      now: Date.now(),
+    };
+
+    if (onRecordQuestionOutcome) {
+      onRecordQuestionOutcome(payload);
+    } else {
+      update((prev) => {
+        let next = recordImmersionQuestionOutcome(prev, payload);
+        if (q.id === encounter.questions[0]?.id) {
+          next = recordImmersion(next, encounter.id, {
+            id: (next.living?.serial ?? 0) + 1,
+            now: payload.now ?? Date.now(),
+            correct,
+            usedTranslation: payload.usedEnglish,
+            usedFurigana: payload.usedFurigana,
+            elapsedMs,
+            audioFirst: listenFirst && heardAudio && !payload.transcriptRevealedBeforeAnswer,
+            playbackSpeed: speechSpeed,
+          });
+        }
+        return next;
+      });
+    }
+
+    playSound(correct ? (showEnglish || showFurigana ? 'correct' : 'perfect') : 'wrong');
+  };
+
+  const handlePickMcq = (idx: number) => {
+    if (!currentQuestion || currentQState) return;
+    const correct = idx === currentQuestion.correctIndex;
+    setQAnswers((prev) => ({
+      ...prev,
+      [currentQuestion.id]: {
+        pickedIdx: idx,
+        correct,
+        feedbackJp: currentQuestion.explanationJp,
+        feedbackEn: currentQuestion.explanationEn,
+      },
+    }));
+    commitQuestionOutcome(currentQuestion, correct, false);
+  };
+
+  const handleSubmitTypedQuestion = () => {
+    if (!currentQuestion || currentQState) return;
+    const res = evaluateTypedImmersionAnswer(currentQuestion, typedQDraft);
+    const correct = res.verdict === 'match';
+    setQAnswers((prev) => ({
+      ...prev,
+      [currentQuestion.id]: {
+        typedText: typedQDraft,
+        correct,
+        feedbackJp: res.feedbackJp,
+        feedbackEn: res.feedbackEn,
+      },
+    }));
+    commitQuestionOutcome(currentQuestion, correct, true);
+  };
+
+  const handleSubmitTransfer = () => {
+    const task = encounter.conversationTransfer;
+    if (!task) return;
+    const res = evaluateTransferAttempt(task, transferDraft);
+    setTransferResult(res);
+    const elapsedMs = Math.max(0, Date.now() - startedAtRef.current);
+    const payload: ImmersionTransferOutcomePayload = {
+      encounterId: encounter.id,
+      transferId: task.id,
+      passed: res.passed,
+      assisted: transferRevealSample,
+      typedInput: true,
+      assessedWords: task.assessedWords,
+      elapsedMs,
+      now: Date.now(),
+    };
+    if (onRecordTransferOutcome) {
+      onRecordTransferOutcome(payload);
+    } else {
+      update((prev) => recordImmersionTransferOutcome(prev, payload));
+    }
+    playSound(res.passed ? 'perfect' : 'wrong');
+  };
+
+  const handleDeepReview = async () => {
+    const task = encounter.conversationTransfer;
+    if (!task || !transferDraft.trim() || deepReviewLoading) return;
+    setDeepReviewLoading(true);
+    setDeepReviewNote(null);
+    try {
+      const resp = await fetch('/api/living/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: task.goalJp,
+          scenario: task.scenarioEn,
+          sample: task.sampleReplyJp,
+          answer: transferDraft,
+          register: task.register,
+        }),
+      });
+      if (!resp.ok) throw new Error('offline');
+      const data = (await resp.json()) as { feedbackEn?: string; feedback?: string; note?: string };
+      setDeepReviewNote(
+        (data.feedbackEn || data.feedback || data.note || 'AI.RI reviewed your reply.').replace(/—/g, ', ')
+      );
+    } catch {
+      setDeepReviewNote('Offline mode: AI.RI deep review endpoint is unavailable. Offline feedback remains active.');
+    } finally {
+      setDeepReviewLoading(false);
+    }
+  };
+
+  const clearedCount = encounter.questions.filter((q) => qAnswers[q.id]?.correct).length;
+  const progressPct =
+    encounter.questions.length > 0
+      ? Math.round((Object.keys(qAnswers).length / encounter.questions.length) * 100)
+      : 0;
+
+  return (
+    <div
+      data-testid="living-immersion-full-reader"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Full Immersion Reader: ${encounter.title}`}
+      className="fixed inset-0 z-50 bg-[#050506]/96 backdrop-blur-xl overflow-y-auto text-white"
+    >
+      <div
+        className={`mx-auto px-4 sm:px-6 py-5 space-y-5 ${
+          focusMode ? 'max-w-4xl' : 'max-w-7xl'
+        }`}
+      >
+        {/* Top Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.10]">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              data-testid="immersion-reader-close-btn"
+              className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Feed
+            </button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[#7dd3fc]">
+                <span>{encounter.band}</span>
+                <span>·</span>
+                <span>{encounter.genre.replace(/_/g, ' ')}</span>
+                {encounter.isLongForm && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#a855f7]/20 border border-[#a855f7]/40 text-[#e9d5ff]">
+                    Long-Form
+                  </span>
+                )}
+              </div>
+              <h2 className="text-base sm:text-xl font-bold truncate mt-0.5">
+                {encounter.titleJp ? (
+                  <>
+                    <span className="font-[var(--font-jp)] mr-2" lang="ja">
+                      {encounter.titleJp}
+                    </span>
+                    <span className="text-xs font-normal text-[#94a3b8]">{encounter.title}</span>
+                  </>
+                ) : (
+                  encounter.title
+                )}
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFocusMode((v) => !v)}
+              className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              title="Toggle wide publication focus layout"
+            >
+              {focusMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span>{focusMode ? 'Split View' : 'Focus Mode'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close full reader"
+              className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <ProgressiveFluxBar
+          progress={progressPct}
+          label="Comprehension Progress"
+          sublabel={`${clearedCount}/${encounter.questions.length} correct · ${calibration.knownPct}% known kanji`}
+          tone="flux"
+          size="sm"
+          ariaLabel="Full reader comprehension progress"
+        />
+
+        {/* Reader Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#0a0a0e] border border-white/[0.08] p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={listenFirst}
+              onClick={() => {
+                const next = !listenFirst;
+                setListenFirst(next);
+                setTranscriptRevealed(false);
+                if (next) {
+                  setShowFurigana(false);
+                  setShowEnglish(false);
+                }
+              }}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                listenFirst
+                  ? 'bg-[#06b6d4]/20 border-[#22d3ee]/60 text-[#a5f3fc]'
+                  : 'bg-white/[0.04] border-white/[0.10] text-[#cbd5e1]'
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span>Listen First · 響</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={showFurigana}
+              onClick={() => setShowFurigana((v) => !v)}
+              className={`px-3 py-1.5 rounded-lg border text-xs inline-flex items-center gap-1.5 cursor-pointer ${
+                showFurigana
+                  ? 'bg-white/[0.12] border-white/[0.25] text-white'
+                  : 'bg-white/[0.04] border-white/[0.10] text-[#cbd5e1]'
+              }`}
+            >
+              {showFurigana ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{showFurigana ? 'Hide Reading' : 'Furigana'}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={showEnglish}
+              onClick={() => setShowEnglish((v) => !v)}
+              className={`px-3 py-1.5 rounded-lg border text-xs inline-flex items-center gap-1.5 cursor-pointer ${
+                showEnglish
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                  : 'bg-white/[0.04] border-white/[0.10] text-[#cbd5e1]'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>{showEnglish ? 'Hide English' : 'English (assisted)'}</span>
+            </button>
+          </div>
+
+          <div className="w-full sm:w-52">
+            <FluxVolumeSlider
+              label="Text Size"
+              value={fontSizePx}
+              min={15}
+              max={26}
+              step={1}
+              size="xs"
+              showScale={false}
+              formatValue={(v) => `${Math.round(v)}px`}
+              onChange={setFontSizePx}
+              data-testid="immersion-reader-fontsize-slider"
+            />
+          </div>
+        </div>
+
+        {/* Main Content Grid */}
+        <div
+          className={`grid gap-5 items-start ${
+            focusMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'
+          }`}
+        >
+          {/* Passage / Listening Stage */}
+          <SpotlightGlowCard
+            glowColor="blue"
+            intensity="subtle"
+            padding="lg"
+            radius={18}
+            className={focusMode ? 'w-full' : 'lg:col-span-7'}
+          >
+            <div className="space-y-4">
+              {playbackFailed && (
+                <div
+                  role="alert"
+                  data-testid="immersion-reader-playback-error"
+                  className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-300" />
+                    {playbackFailed}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handlePlayClip}
+                      className="px-2.5 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 cursor-pointer"
+                    >
+                      Retry audio
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTranscriptRevealed(true)}
+                      className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                    >
+                      Reveal text
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {isVeiled ? (
+                <div className="space-y-3 py-4">
+                  <HibikiWaveformBar
+                    speaking={clipSpeaking}
+                    label={`Play spoken clip (${encounter.lines.length} ${encounter.lines.length === 1 ? 'line' : 'lines'})`}
+                    speed={speechSpeed}
+                    onToggleSpeed={() => setSpeechSpeed((s) => (s === 1 ? 1.15 : 1))}
+                    onPlay={handlePlayClip}
+                    replayCount={replayCount}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#94a3b8]">
+                    <span>
+                      {heardAudio
+                        ? 'Audio confirmed. Answer below while veiled for independent Hibiki credit.'
+                        : 'Press Play to listen before answering. Audio credit requires confirmed playback.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTranscriptRevealed(true)}
+                      className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-white cursor-pointer"
+                    >
+                      Reveal text (assisted)
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono text-[#94a3b8]">
+                      {encounter.author} · {encounter.metaTag}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handlePlayClip}
+                      className="px-2.5 py-1 rounded-lg bg-[#06b6d4]/15 hover:bg-[#06b6d4]/25 border border-[#22d3ee]/40 text-xs text-[#a5f3fc] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>Play all ({speechSpeed}×)</span>
+                    </button>
+                  </div>
+
+                  {encounter.lines.map((line, li) => {
+                    const isEvidence =
+                      Boolean(activeEvidenceQuote) && line.jp.includes(activeEvidenceQuote!);
+                    const tokens = tokenizeImmersionLine(line.jp, encounter.highlights, newTargetSet);
+                    return (
+                      <div
+                        key={li}
+                        data-evidence-line={isEvidence ? 'true' : undefined}
+                        className={`rounded-xl border p-4 transition-colors ${
+                          isEvidence
+                            ? 'bg-emerald-500/10 border-emerald-400/50'
+                            : speakingLineIdx === li
+                              ? 'bg-[#0e1520] border-[#38bdf8]/50'
+                              : 'bg-[#0b0b10] border-white/[0.08]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="space-y-1.5 min-w-0 flex-1">
+                            {line.speaker && (
+                              <div className="text-[11px] font-mono text-[#7dd3fc]" lang="ja">
+                                {sanitizeLivingCopy(line.speaker)}
+                              </div>
+                            )}
+                            <p
+                              className="font-[var(--font-jp)] leading-[1.85] text-white"
+                              style={{ fontSize: `${fontSizePx}px` }}
+                              lang="ja"
+                            >
+                              {tokens.map((tok, ti) =>
+                                tok.isHighlight ? (
+                                  <button
+                                    key={ti}
+                                    type="button"
+                                    onClick={() =>
+                                      speakAiriVoice(tok.word?.reading ?? tok.text, {
+                                        force: true,
+                                        emotion: 'normal',
+                                        voisonaPresetId: 'dictionary_crisp',
+                                        speechKind: 'isolated_vocab',
+                                      })
+                                    }
+                                    className={`inline px-1 mx-0.5 rounded cursor-pointer border-b ${
+                                      tok.hasNewKanji
+                                        ? 'text-[#7dd3fc] border-[#38bdf8]/60 bg-[#38bdf8]/10'
+                                        : 'text-white border-white/25 hover:bg-white/10'
+                                    }`}
+                                    title={`Hear 「${tok.text}」${tok.word?.meaning ? `: ${tok.word.meaning}` : ''}`}
+                                  >
+                                    {tok.text}
+                                  </button>
+                                ) : (
+                                  <span key={ti}>{tok.text}</span>
+                                )
+                              )}
+                            </p>
+                            {showFurigana && (
+                              <p className="font-[var(--font-jp)] text-xs text-[#a5b4fc]" lang="ja">
+                                {line.reading}
+                              </p>
+                            )}
+                            {showEnglish && (
+                              <p className="text-sm text-[#cbd5e1] leading-relaxed">{line.en}</p>
+                            )}
+                            {isEvidence && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-300 pt-1">
+                                <CheckCircle2 className="w-3 h-3" /> Evidence quote highlighted
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handlePlaySingleLine(line.jp, li)}
+                            aria-label={`Play line ${li + 1}`}
+                            className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-[#94a3b8] hover:text-white shrink-0 cursor-pointer"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Jump-Link Footer */}
+              {((encounter.linkedRouteIds?.length ?? 0) > 0 ||
+                (encounter.linkedGrammarTags?.length ?? 0) > 0 ||
+                calibration.allKanji.length > 0) && (
+                <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center gap-2 text-xs">
+                  {encounter.linkedRouteIds?.slice(0, 3).map((rid) => (
+                    <button
+                      key={rid}
+                      type="button"
+                      onClick={() => onLaunchRoute?.(rid)}
+                      className="px-2.5 py-1 rounded-lg bg-[#34d399]/12 border border-[#34d399]/35 text-[#a7f3d0] hover:bg-[#34d399]/22 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <BookOpen className="w-3 h-3" /> Route: {rid}
+                    </button>
+                  ))}
+                  {encounter.linkedGrammarTags?.slice(0, 3).map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => onOpenGrammarTab?.(tag)}
+                      className="px-2.5 py-1 rounded-lg bg-[#a855f7]/12 border border-[#a855f7]/35 text-[#e9d5ff] hover:bg-[#a855f7]/22 cursor-pointer"
+                    >
+                      Grammar: {tag}
+                    </button>
+                  ))}
+                  {calibration.newTargetKanji.slice(0, 5).map((ch) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => openCodex(ch)}
+                      className="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] font-[var(--font-jp)] text-[#7dd3fc] cursor-pointer"
+                      lang="ja"
+                      title={`Inspect ${ch} in Codex`}
+                    >
+                      {ch}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </SpotlightGlowCard>
+
+          {/* Right Panel: Multi-Question JP-First Stepper & Conversation Transfer */}
+          <div className={`space-y-4 ${focusMode ? 'w-full' : 'lg:col-span-5'}`}>
+            {/* Panel Mode Tabs */}
+            <div className="flex items-center gap-2 p-1 rounded-xl bg-[#0a0a0e] border border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setPanelTab('questions')}
+                data-testid="reader-tab-questions"
+                className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                  panelTab === 'questions' ? 'bg-white text-black' : 'text-[#94a3b8] hover:text-white'
+                }`}
+              >
+                Comprehension ({Object.keys(qAnswers).length}/{encounter.questions.length})
+              </button>
+              {encounter.conversationTransfer && (
+                <button
+                  type="button"
+                  onClick={() => setPanelTab('transfer')}
+                  data-testid="reader-tab-transfer"
+                  className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    panelTab === 'transfer' ? 'bg-white text-black' : 'text-[#94a3b8] hover:text-white'
+                  }`}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  Conversation Transfer
+                </button>
+              )}
+            </div>
+
+            {panelTab === 'questions' && currentQuestion && (
+              <div className="rounded-2xl bg-[#0a0a0e] border border-white/[0.10] p-5 space-y-4">
+                {/* Question Stepper Pills */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {encounter.questions.map((q, idx) => {
+                      const st = qAnswers[q.id];
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => {
+                            setQIdx(idx);
+                            setTypedQDraft('');
+                          }}
+                          className={`w-7 h-7 rounded-lg font-mono text-xs border cursor-pointer ${
+                            idx === qIdx
+                              ? 'bg-[#38bdf8] text-black border-[#38bdf8] font-bold'
+                              : st?.correct
+                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                : st
+                                  ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                                  : 'bg-white/[0.04] border-white/[0.10] text-[#94a3b8]'
+                          }`}
+                        >
+                          {idx + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/35 text-[10px] font-mono text-[#bae6fd]">
+                    {IMMERSION_QUESTION_KIND_META[currentQuestion.kind].jpLabel} ·{' '}
+                    {IMMERSION_QUESTION_KIND_META[currentQuestion.kind].label}
+                  </span>
+                </div>
+
+                {/* Question Prompt (JP-first!) */}
+                <div className="space-y-1">
+                  <h3 className="font-[var(--font-jp)] text-base sm:text-lg font-semibold leading-relaxed" lang="ja">
+                    {sanitizeLivingCopy(currentQuestion.promptJp)}
+                  </h3>
+                  {showFurigana && currentQuestion.promptReading && (
+                    <p className="font-[var(--font-jp)] text-xs text-[#a5b4fc]" lang="ja">
+                      {currentQuestion.promptReading}
+                    </p>
+                  )}
+                  {showEnglish && (
+                    <p className="text-xs text-[#94a3b8]">{currentQuestion.promptEn}</p>
+                  )}
+                </div>
+
+                {currentQuestion.format === 'mcq_jp' && currentQuestion.optionsJp ? (
+                  <div className="space-y-2">
+                    {currentQuestion.optionsJp.map((optJp, oi) => {
+                      const picked = currentQState?.pickedIdx === oi;
+                      const isRight = oi === currentQuestion.correctIndex;
+                      return (
+                        <button
+                          key={oi}
+                          type="button"
+                          disabled={Boolean(currentQState)}
+                          onClick={() => handlePickMcq(oi)}
+                          className={`w-full text-left rounded-xl border p-3.5 text-sm font-[var(--font-jp)] transition-colors cursor-pointer ${
+                            !currentQState
+                              ? 'bg-[#111116] hover:bg-[#1a1a22] border-white/[0.10] text-white'
+                              : isRight
+                                ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-100'
+                                : picked
+                                  ? 'bg-rose-500/15 border-rose-400/60 text-rose-100'
+                                  : 'bg-[#0b0b0f] border-white/[0.06] text-[#64748b]'
+                          }`}
+                          lang="ja"
+                        >
+                          <div>{sanitizeLivingCopy(optJp)}</div>
+                          {showFurigana && currentQuestion.optionsReading?.[oi] && (
+                            <div className="text-[11px] text-[#a5b4fc] mt-0.5">
+                              {currentQuestion.optionsReading[oi]}
+                            </div>
+                          )}
+                          {showEnglish && currentQuestion.optionsEn?.[oi] && (
+                            <div className="text-xs font-sans text-[#94a3b8] mt-0.5">
+                              {currentQuestion.optionsEn[oi]}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <textarea
+                      value={typedQDraft}
+                      disabled={Boolean(currentQState)}
+                      onChange={(e) => setTypedQDraft(e.target.value)}
+                      rows={2}
+                      placeholder="日本語で短く答えてみよう..."
+                      className="w-full rounded-xl bg-[#050507] border border-white/[0.14] px-3 py-2.5 text-sm font-[var(--font-jp)] text-white placeholder:text-[#64748b] focus:border-[#38bdf8] outline-none"
+                      lang="ja"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowQKeyboard((v) => !v)}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Keyboard className="w-3.5 h-3.5" />
+                        <span>{showQKeyboard ? 'Hide Kana Pad' : 'Kana Pad'}</span>
+                      </button>
+                      {!currentQState && (
+                        <button
+                          type="button"
+                          onClick={handleSubmitTypedQuestion}
+                          className="px-4 py-1.5 rounded-lg bg-[#38bdf8] hover:brightness-110 text-black text-xs font-semibold cursor-pointer"
+                        >
+                          Check Answer
+                        </button>
+                      )}
+                    </div>
+                    {showQKeyboard && !currentQState && (
+                      <HiraganaKeyboard
+                        onChar={(ch) => setTypedQDraft((s) => s + ch)}
+                        onModifier={(mod) => setTypedQDraft((s) => applyModifier(s, mod))}
+                        onBackspace={() => setTypedQDraft((s) => s.slice(0, -1))}
+                        onClear={() => setTypedQDraft('')}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {currentQState && (
+                  <div
+                    className={`rounded-xl border p-3.5 space-y-1.5 text-xs ${
+                      currentQState.correct
+                        ? 'bg-emerald-500/10 border-emerald-400/40'
+                        : 'bg-rose-500/10 border-rose-400/40'
+                    }`}
+                  >
+                    <div className="font-semibold flex items-center justify-between gap-2">
+                      <span className={currentQState.correct ? 'text-emerald-200' : 'text-rose-200'}>
+                        {currentQState.correct ? 'Understood · Verified' : 'Review the evidence line'}
+                      </span>
+                      <span className="font-mono text-[10px] text-[#94a3b8]">AI.RI</span>
+                    </div>
+                    <p className="font-[var(--font-jp)] text-[#f1f5f9] leading-relaxed" lang="ja">
+                      {sanitizeLivingCopy(currentQState.feedbackJp)}
+                    </p>
+                    <p className="text-[#cbd5e1] leading-relaxed">
+                      {sanitizeLivingCopy(currentQState.feedbackEn)}
+                    </p>
+                    <div className="flex items-center justify-between pt-2">
+                      {qIdx < encounter.questions.length - 1 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQIdx((i) => i + 1);
+                            setTypedQDraft('');
+                          }}
+                          className="px-3.5 py-1.5 rounded-lg bg-white text-black text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          Next Question <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : encounter.conversationTransfer ? (
+                        <button
+                          type="button"
+                          onClick={() => setPanelTab('transfer')}
+                          className="px-3.5 py-1.5 rounded-lg bg-white text-black text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          Conversation Transfer <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : onNextEncounter ? (
+                        <button
+                          type="button"
+                          onClick={onNextEncounter}
+                          className="px-3.5 py-1.5 rounded-lg bg-white text-black text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          Next Encounter <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {panelTab === 'transfer' && encounter.conversationTransfer && (
+              <div className="rounded-2xl bg-[#0a0a0e] border border-white/[0.10] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#a5f3fc]">
+                    AI.RI Conversation Transfer
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.12] text-[10px] font-mono">
+                    {encounter.conversationTransfer.register} · {encounter.conversationTransfer.partnerRole}
+                  </span>
+                </div>
+
+                <div className="space-y-1 text-sm">
+                  <p className="font-[var(--font-jp)] text-white leading-relaxed" lang="ja">
+                    {sanitizeLivingCopy(encounter.conversationTransfer.scenarioJp)}
+                  </p>
+                  <p className="text-xs text-[#94a3b8]">{encounter.conversationTransfer.scenarioEn}</p>
+                </div>
+
+                <div className="rounded-xl bg-[#050507] border border-white/[0.08] p-3 text-xs space-y-1">
+                  <div className="text-[10px] font-mono uppercase text-[#7dd3fc]">Your Goal</div>
+                  <p className="font-[var(--font-jp)] text-white" lang="ja">
+                    {sanitizeLivingCopy(encounter.conversationTransfer.goalJp)}
+                  </p>
+                  <p className="text-[#94a3b8]">{encounter.conversationTransfer.goalEn}</p>
+                </div>
+
+                <textarea
+                  value={transferDraft}
+                  onChange={(e) => setTransferDraft(e.target.value)}
+                  rows={3}
+                  placeholder="あなたの返答を日本語で入力..."
+                  className="w-full rounded-xl bg-[#050507] border border-white/[0.14] px-3 py-2.5 text-sm font-[var(--font-jp)] text-white placeholder:text-[#64748b] focus:border-[#38bdf8] outline-none"
+                  lang="ja"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowTransferKeyboard((v) => !v)}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Keyboard className="w-3.5 h-3.5" />
+                      <span>Kana Pad</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTransferRevealSample((v) => !v)}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs cursor-pointer"
+                    >
+                      {transferRevealSample ? 'Hide Sample' : 'Reveal Sample (assisted)'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!transferDraft.trim() || deepReviewLoading}
+                      onClick={handleDeepReview}
+                      className="px-3 py-1.5 rounded-lg bg-[#a855f7]/20 hover:bg-[#a855f7]/30 border border-[#a855f7]/45 text-xs text-[#e9d5ff] inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>{deepReviewLoading ? 'Reviewing...' : 'Ask AI.RI (Deep Review)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSubmitTransfer}
+                      className="px-4 py-1.5 rounded-lg bg-white text-black text-xs font-semibold cursor-pointer"
+                    >
+                      Check Reply
+                    </button>
+                  </div>
+                </div>
+
+                {showTransferKeyboard && (
+                  <HiraganaKeyboard
+                    onChar={(ch) => setTransferDraft((s) => s + ch)}
+                    onModifier={(mod) => setTransferDraft((s) => applyModifier(s, mod))}
+                    onBackspace={() => setTransferDraft((s) => s.slice(0, -1))}
+                    onClear={() => setTransferDraft('')}
+                  />
+                )}
+
+                {transferRevealSample && (
+                  <div className="rounded-xl bg-[#0e1018] border border-white/[0.10] p-3 text-xs space-y-1">
+                    <div className="font-mono text-[10px] text-amber-300">Sample Reply (assisted)</div>
+                    <p className="font-[var(--font-jp)] text-white" lang="ja">
+                      {encounter.conversationTransfer.sampleReplyJp}
+                    </p>
+                    <p className="text-[#94a3b8]">{encounter.conversationTransfer.sampleReplyEn}</p>
+                  </div>
+                )}
+
+                {transferResult && (
+                  <div
+                    className={`rounded-xl border p-3.5 text-xs space-y-1 ${
+                      transferResult.passed
+                        ? 'bg-emerald-500/10 border-emerald-400/40'
+                        : 'bg-amber-500/10 border-amber-400/40'
+                    }`}
+                  >
+                    <div className="font-semibold">
+                      {transferResult.passed ? 'Transfer Complete' : 'Refine Your Reply'}
+                    </div>
+                    <p className="font-[var(--font-jp)]" lang="ja">
+                      {transferResult.feedbackJp}
+                    </p>
+                    <p className="text-[#cbd5e1]">{transferResult.feedbackEn}</p>
+                  </div>
+                )}
+
+                {deepReviewNote && (
+                  <div className="rounded-xl border border-[#a855f7]/35 bg-[#a855f7]/10 p-3 text-xs text-[#f3e8ff]">
+                    <strong>AI.RI:</strong> {deepReviewNote}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

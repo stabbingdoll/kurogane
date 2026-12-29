@@ -409,6 +409,22 @@ export function buildHibikiIsolatedVocabDrill(
   return questions;
 }
 
+/** Classifies a playback failure code into a clear non-blocking user notice (zero em-dashes). */
+export function describeHibikiPlaybackFailure(reason?: string): string {
+  switch (reason) {
+    case 'browser_tts_suppressed':
+      return 'Browser voice playback was blocked or muted. Tap Replay to retry, or reveal the text for assisted practice.';
+    case 'browser_tts_unavailable':
+    case 'tts_http_and_browser_unavailable':
+      return 'No Japanese voice engine is currently available. Check your audio setup or reveal the text for assisted practice.';
+    case 'audio_context_unavailable':
+    case 'audio_decode_or_start_failed':
+      return 'Audio playback could not start on this device. Tap Replay to try again, or reveal the text for assisted practice.';
+    default:
+      return 'Audio playback did not start. Tap Replay to retry, or reveal the text for assisted practice.';
+  }
+}
+
 /** Classifies a Hibiki listening attempt cleanly for UI feedback chips. */
 export function classifyHibikiListeningOutcome(params: {
   correct: boolean;

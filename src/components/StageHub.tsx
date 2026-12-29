@@ -596,7 +596,7 @@ export function StageHub({
           </LiquidButton>
         </div>
 
-        {/* CARD 2: STORY CONTEXT (BISHOUJO VN SESSIONS) */}
+        {/* CARD 2: ARCHIVED MODE 2 STORY CONTEXT (LEGACY COMPATIBILITY) */}
         <div className="squircle-panel p-5 sm:p-6 border border-[#818cf8]/32 bg-gradient-to-br from-[#13172c] via-[#151828] to-[#1a1529] flex flex-col justify-between gap-4 shadow-xl shadow-[#6366f1]/10">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -629,7 +629,7 @@ export function StageHub({
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-[#b8c6de] leading-relaxed mt-1.5">
-                Customizable Bishoujo story sessions with <span className="text-white font-medium">12 or 18 randomized kanji</span>, speed par bonuses, strict loss tracking, Type-Bar Promotion Trials, and exclusive Auras.
+                Legacy story context sessions with <span className="text-white font-medium">12 or 18 archived kanji cards</span>, speed par bonuses, and Type-Bar Promotion Trials. Use Living Japanese and AI.RI for active contextual learning.
               </p>
             </div>
 
@@ -638,7 +638,7 @@ export function StageHub({
                 {mode2SolvedWordCount} solved
               </span>
               <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08]">
-                {ALL_STARTER_WORDS.length.toLocaleString()} Bishoujo words
+                {ALL_STARTER_WORDS.length.toLocaleString()} archived words
               </span>
               <span className="px-2.5 py-1 rounded-[10px] bg-white/[0.04] border border-white/[0.08]">
                 {globalStats.acquainted} Forge synced
@@ -712,7 +712,7 @@ export function StageHub({
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-[#c6bdd9] leading-relaxed mt-1.5">
-                Match a standalone kanji back to your earned Bishoujo sentences across <span className="text-white font-medium">4 or 6 sentence grids</span> — with speed par, Bishoujo hints, loss rematches, and Resonance Echo.
+                Match a standalone kanji back to archived sentences across <span className="text-white font-medium">4 or 6 sentence grids</span> with speed par and rematches.
               </p>
             </div>
 

@@ -49,6 +49,10 @@ import type { PlayerSaveData } from '../types/kanji';
 import { speakAiriVoice } from '../utils/japaneseSpeech';
 import { Coach } from './LivingCompanion';
 import {
+  LivingConjugationForge,
+  type ForgeViewTab,
+} from './LivingConjugationForge';
+import {
   LivingParticleVerbTrainer,
   type GrammarSenseiCue,
 } from './LivingParticleVerbTrainer';
@@ -71,6 +75,7 @@ export type GrammarStudioTab =
   | 'particles'
   | 'blocks'
   | 'conjugation'
+  | 'forge'
   | 'sandbox';
 
 type ConjFormKey = keyof (typeof CONJUGATION_DRILLS)[number]['forms'];
@@ -88,8 +93,18 @@ const CONJ_FORM_LABELS: Array<{ key: ConjFormKey; label: string; jp: string }> =
   { key: 'negative', label: 'Negative', jp: 'ない' },
   { key: 'past', label: 'Past', jp: 'た / かった' },
   { key: 'request', label: 'Request / Link', jp: 'て / くて' },
-  { key: 'potential', label: 'Can / Nominal', jp: '可能 / の' },
+  { key: 'potential', label: 'Potential', jp: '可能形' },
 ];
+
+function getConjFormMeta(
+  f: { key: ConjFormKey; label: string; jp: string },
+  kind: (typeof CONJUGATION_DRILLS)[number]['kind']
+): { label: string; jp: string } {
+  if (f.key === 'potential' && (kind === 'い-Adjective' || kind === 'な-Adjective')) {
+    return { label: 'Modifier / Nominal', jp: '連体・の / そう' };
+  }
+  return f;
+}
 
 const CONJ_CATEGORY_ITEMS: ReadonlyArray<SegmentedPillTabItem<ConjCategory>> = [
   { id: 'All', label: 'All', badge: CONJUGATION_DRILLS.length },
@@ -141,12 +156,22 @@ function defaultCueForTab(tab: GrammarStudioTab): GrammarSenseiCue {
   }
   if (tab === 'conjugation') {
     return {
-      jpLead: '語幹はそのまま、語尾だけ変えるよ。',
+      jpLead: '語幹と変わるかなを比べよう。',
       enBody:
-        'Japanese verbs and adjectives keep their core stem steady and swap only the tail. Click any row in the 6-form matrix to hear it live.',
+        'Verbs and adjectives inflect by class. Click any card in the 6-form matrix to hear it live, or launch Conjugation Forge for open-lexicon drills and sentence surgery.',
       badge: 'Conjugation Lab',
       state: 'study',
       speakJp: '待つ、待ちます、待たない、待った。',
+    };
+  }
+  if (tab === 'forge') {
+    return {
+      jpLead: '作って、比べて、文を書き換えよう。',
+      enBody:
+        'Open-lexicon conjugation analyzer, 13-row tense and 10-row -ing studios, Form Forge, 54 contextual sentences, 38 Sentence Surgery drills, and the 10-module curriculum.',
+      badge: 'Conjugation Forge',
+      state: 'guide',
+      speakJp: '駅で待っているよ。駅で待っています。',
     };
   }
   if (tab === 'sandbox') {
@@ -706,6 +731,8 @@ export function LivingGrammarStudio({
   const [conjCategory, setConjCategory] = useState<ConjCategory>('All');
   const [conjId, setConjId] = useState<string>(CONJUGATION_DRILLS[0].id);
   const [conjForm, setConjForm] = useState<ConjFormKey>('polite');
+  const [forgeInitialView, setForgeInitialView] = useState<ForgeViewTab>('analyzer');
+  const [forgeInitialWord, setForgeInitialWord] = useState<string | undefined>(undefined);
 
   // Build Sandbox state
   const [puzzleIdx, setPuzzleIdx] = useState(0);
@@ -1033,6 +1060,13 @@ export function LivingGrammarStudio({
         icon: <Sliders size={14} />,
         badge: CONJUGATION_DRILLS.length,
         testId: 'grammar-tab-conjugation',
+      },
+      {
+        id: 'forge',
+        label: 'Conjugation Forge',
+        icon: <Sparkles size={14} />,
+        badge: 'New',
+        testId: 'grammar-tab-forge',
       },
       {
         id: 'sandbox',
@@ -2044,10 +2078,23 @@ export function LivingGrammarStudio({
               <div className="lj-grammar-card">
                 <div className="lj-gs-rule-banner">
                   <span>
-                    <strong>Stem + Tail Engine:</strong> Japanese verbs and adjectives keep their
-                    core stem steady and swap only the tail for politeness, negation, past,
-                    requests, or potential.
+                    <strong>Stem &amp; Tail Reference:</strong> Godan sound changes shift the final
+                    kana row, ichidan drops る, and adjectives use modifiers/nominalizers rather than
+                    verb potential forms. Open <strong>Conjugation Forge</strong> for live drills,
+                    open-lexicon search, tense/-ing comparisons, and Sentence Surgery.
                   </span>
+                  <button
+                    type="button"
+                    className="lj-primary"
+                    data-testid="open-forge-from-conj-btn"
+                    onClick={() => {
+                      setForgeInitialWord(activeConj.base);
+                      setForgeInitialView('analyzer');
+                      switchTab('forge');
+                    }}
+                  >
+                    Open in Forge <ArrowRight size={14} />
+                  </button>
                 </div>
 
                 <SegmentedPillTabs
@@ -2138,18 +2185,19 @@ export function LivingGrammarStudio({
                     All 6 Live Forms · Click Any Card to Inspect &amp; Hear AI.RI
                   </span>
                   <div className="lj-gs-conj-matrix" data-testid="grammar-conj-matrix">
-                    {CONJ_FORM_LABELS.map((f) => {
-                      const entry = activeConj.forms[f.key];
-                      const active = conjForm === f.key;
+                    {CONJ_FORM_LABELS.map((rawF) => {
+                      const f = getConjFormMeta(rawF, activeConj.kind);
+                      const entry = activeConj.forms[rawF.key];
+                      const active = conjForm === rawF.key;
                       return (
                         <button
-                          key={f.key}
+                          key={rawF.key}
                           type="button"
                           data-sfx="custom"
                           aria-pressed={active}
                           className="lj-gs-conj-row"
                           onClick={() => {
-                            setConjForm(f.key);
+                            setConjForm(rawF.key);
                             speakJp(entry.reading);
                             pushSensei({
                               jpLead: `${entry.stem}${entry.tail}`,
@@ -2180,6 +2228,18 @@ export function LivingGrammarStudio({
                 </div>
               </div>
             </SpotlightGlowCard>
+          )}
+
+          {/* LAB 5B: PRACTICAL CONJUGATION & SENTENCE FORGE */}
+          {tab === 'forge' && (
+            <LivingConjugationForge
+              save={save}
+              update={update}
+              initialView={forgeInitialView}
+              initialWord={forgeInitialWord}
+              onReward={(msg) => setRewardBanner(msg)}
+              onSenseiCue={(cue) => pushSensei(cue)}
+            />
           )}
 
           {/* LAB 6: BUILD SANDBOX (16 PUZZLES) */}

@@ -51,6 +51,7 @@ import {
 import {
   buildHibikiIsolatedVocabDrill,
   classifyHibikiListeningOutcome,
+  describeHibikiPlaybackFailure,
   recordHibikiListeningOutcome,
   type HibikiIsolatedVocabQuestion,
   type HibikiOutcomeClassification,
@@ -2958,9 +2959,11 @@ function WordPrompt({
   const [listenSpeed, setListenSpeed] = useState<1 | 1.15>(1);
   const [heardAudio, setHeardAudio] = useState(false);
   const [replayCount, setReplayCount] = useState(0);
+  const [playbackFailed, setPlaybackFailed] = useState<string | null>(null);
   const [textRevealed, setTextRevealed] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [hibikiChip, setHibikiChip] = useState<HibikiOutcomeClassification | null>(null);
+  const playSeqRef = useRef(0);
   const log = save.living?.history.at(-1);
   const finish = result === 'match' || result === 'study';
 
@@ -2972,8 +2975,8 @@ function WordPrompt({
   }, []);
 
   const playWordAudio = () => {
-    setHeardAudio(true);
-    setReplayCount((c) => c + 1);
+    const seq = ++playSeqRef.current;
+    setPlaybackFailed(null);
     speakJapanese(w.word, {
       owner: 'kanji',
       voisonaPresetId: 'dictionary_crisp',
@@ -2981,6 +2984,16 @@ function WordPrompt({
       fallbackText: w.reading,
       rate: listenSpeed,
       prefsOverride: listenSpeed !== 1 ? { speedScale: listenSpeed } : undefined,
+      onPlaybackStart: () => {
+        if (playSeqRef.current !== seq) return;
+        setHeardAudio(true);
+        setReplayCount((c) => c + 1);
+        setPlaybackFailed(null);
+      },
+      onPlaybackFail: (reason) => {
+        if (playSeqRef.current !== seq) return;
+        setPlaybackFailed(describeHibikiPlaybackFailure(reason));
+      },
     });
   };
   const maskedFrame = useMemo(() => {
@@ -3097,7 +3110,9 @@ function WordPrompt({
             />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span className="lj-muted" style={{ fontSize: 12.5 }}>
-                Meaning and text are veiled for independent Hibiki 響 T1 credit.
+                {heardAudio
+                  ? 'Meaning and text are veiled for independent Hibiki 響 T1 credit.'
+                  : 'Play the audio first so playback is confirmed before earning Hibiki 響 T1 credit.'}
               </span>
               <button
                 type="button"
@@ -3107,6 +3122,34 @@ function WordPrompt({
                 Reveal meaning (assisted)
               </button>
             </div>
+            {playbackFailed && (
+              <div
+                role="status"
+                data-testid="word-prompt-playback-error"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  padding: '8px 11px',
+                  borderRadius: 10,
+                  border: '1px solid rgba(253, 230, 138, 0.35)',
+                  background: 'rgba(253, 230, 138, 0.08)',
+                  color: '#fde68a',
+                  fontSize: 12,
+                }}
+              >
+                <span>{playbackFailed}</span>
+                <button
+                  type="button"
+                  className="lj-kidx-pill-btn"
+                  onClick={playWordAudio}
+                >
+                  Retry audio
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <>
@@ -3280,6 +3323,7 @@ function HibikiVocabDrill({
   const [pickedIndex, setPickedIndex] = useState<number | null>(null);
   const [heardAudio, setHeardAudio] = useState(false);
   const [replayCount, setReplayCount] = useState(0);
+  const [playbackFailed, setPlaybackFailed] = useState<string | null>(null);
   const [textRevealed, setTextRevealed] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [startedAt, setStartedAt] = useState(Date.now);
@@ -3287,6 +3331,7 @@ function HibikiVocabDrill({
   const [creditedCount, setCreditedCount] = useState(0);
   const [assistedCount, setAssistedCount] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
+  const questionSeqRef = useRef(0);
 
   const q = questions[index];
 
@@ -3299,8 +3344,8 @@ function HibikiVocabDrill({
 
   const playQuestionAudio = (question: HibikiIsolatedVocabQuestion | undefined, pace: number) => {
     if (!question) return;
-    setHeardAudio(true);
-    setReplayCount((c) => c + 1);
+    const seq = ++questionSeqRef.current;
+    setPlaybackFailed(null);
     speakJapanese(question.spokenText, {
       owner: 'kanji',
       voisonaPresetId: 'dictionary_crisp',
@@ -3308,6 +3353,16 @@ function HibikiVocabDrill({
       fallbackText: question.fallbackText,
       rate: pace,
       prefsOverride: pace !== 1 ? { speedScale: pace } : undefined,
+      onPlaybackStart: () => {
+        if (questionSeqRef.current !== seq) return;
+        setHeardAudio(true);
+        setReplayCount((c) => c + 1);
+        setPlaybackFailed(null);
+      },
+      onPlaybackFail: (reason) => {
+        if (questionSeqRef.current !== seq) return;
+        setPlaybackFailed(describeHibikiPlaybackFailure(reason));
+      },
     });
   };
 
@@ -3403,6 +3458,7 @@ function HibikiVocabDrill({
   };
 
   const handleNext = () => {
+    questionSeqRef.current += 1;
     const nextIdx = index + 1;
     setIndex(nextIdx);
     setPickedIndex(null);
@@ -3410,6 +3466,7 @@ function HibikiVocabDrill({
     setTextRevealed(false);
     setHeardAudio(false);
     setReplayCount(0);
+    setPlaybackFailed(null);
     setStartedAt(Date.now());
     const nextQ = questions[nextIdx];
     if (nextQ) {
@@ -3467,21 +3524,52 @@ function HibikiVocabDrill({
           </div>
 
           {!isAnswered && !textRevealed && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-              <span className="lj-muted" style={{ fontSize: 12.5 }}>
-                {heardAudio
-                  ? 'Select the matching meaning while text stays veiled to earn T1 Hibiki credit.'
-                  : 'Tap Play to hear the spoken Japanese word.'}
-              </span>
-              <button
-                type="button"
-                className="lj-kidx-pill-btn"
-                data-testid="hibiki-drill-reveal-btn"
-                onClick={() => setTextRevealed(true)}
-              >
-                Reveal text (assisted)
-              </button>
-            </div>
+            <>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                <span className="lj-muted" style={{ fontSize: 12.5 }}>
+                  {heardAudio
+                    ? 'Select the matching meaning while text stays veiled to earn T1 Hibiki credit.'
+                    : 'Tap Play to confirm audio playback before earning T1 Hibiki credit.'}
+                </span>
+                <button
+                  type="button"
+                  className="lj-kidx-pill-btn"
+                  data-testid="hibiki-drill-reveal-btn"
+                  onClick={() => setTextRevealed(true)}
+                >
+                  Reveal text (assisted)
+                </button>
+              </div>
+              {playbackFailed && (
+                <div
+                  role="status"
+                  data-testid="hibiki-drill-playback-error"
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '8px 11px',
+                    borderRadius: 10,
+                    marginBottom: 8,
+                    border: '1px solid rgba(253, 230, 138, 0.35)',
+                    background: 'rgba(253, 230, 138, 0.08)',
+                    color: '#fde68a',
+                    fontSize: 12,
+                  }}
+                >
+                  <span>{playbackFailed}</span>
+                  <button
+                    type="button"
+                    className="lj-kidx-pill-btn"
+                    onClick={() => playQuestionAudio(q, speed)}
+                  >
+                    Retry audio
+                  </button>
+                </div>
+              )}
+            </>
           )}
 
           {(isAnswered || textRevealed) && (

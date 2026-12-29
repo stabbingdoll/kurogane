@@ -819,3 +819,50 @@ export function buildItemForensicDossier(
     lastReviewedAt,
   };
 }
+
+export interface LivingAcademyObservatoryCounts {
+  jpFirstQuestionsAttempted: number;
+  jpFirstQuestionsClean: number;
+  jpOnlyClean: number;
+  hibikiConfirmedListeningClean: number;
+  transfersAttempted: number;
+  transfersClean: number;
+  conjugationFormsAttempted: number;
+  conjugationFormsClean: number;
+  conjugationSentencesSolved: number;
+  conjugationSurgerySolved: number;
+  conjugationModulesCompleted: number;
+}
+
+export function computeLivingAcademyCounts(
+  save: PlayerSaveData,
+  events: readonly LedgerEventV2[]
+): LivingAcademyObservatoryCounts {
+  const immQ = Object.values(save.living?.immersionQuestions ?? {});
+  const immT = Object.values(save.living?.immersionTransfers ?? {});
+  const conj = save.living?.grammar?.conjugation;
+  let hibikiConfirmedListeningClean = 0;
+  for (const ev of events) {
+    if (
+      !isDeprecatedLegacyArena(ev.arena) &&
+      ev.outcome === 'clean' &&
+      ev.listeningDiagnostics?.heardAudio === true &&
+      ev.listeningDiagnostics?.transcriptRevealedBeforeAnswer === false
+    ) {
+      hibikiConfirmedListeningClean += 1;
+    }
+  }
+  return {
+    jpFirstQuestionsAttempted: immQ.length,
+    jpFirstQuestionsClean: immQ.filter((q) => q.cleanPasses >= 1).length,
+    jpOnlyClean: immQ.filter((q) => q.jpOnly && q.cleanPasses >= 1).length,
+    hibikiConfirmedListeningClean,
+    transfersAttempted: immT.length,
+    transfersClean: immT.filter((t) => t.cleanPasses >= 1).length,
+    conjugationFormsAttempted: conj?.formAttempts ?? 0,
+    conjugationFormsClean: conj?.formCleanPasses ?? 0,
+    conjugationSentencesSolved: conj?.sentenceSolvedIds.length ?? 0,
+    conjugationSurgerySolved: conj?.surgerySolvedIds.length ?? 0,
+    conjugationModulesCompleted: conj?.completedModules.length ?? 0,
+  };
+}

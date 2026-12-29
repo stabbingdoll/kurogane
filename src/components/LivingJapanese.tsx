@@ -681,6 +681,58 @@ function Journal({save,update,accentHex}:{save:PlayerSaveData;update:Props['upda
                 </div>
               ))}
             </div>
+            {(() => {
+              const immQ = Object.values(save.living?.immersionQuestions ?? {});
+              const immQClean = immQ.filter((q) => q.cleanPasses >= 1).length;
+              const immQJp = immQ.filter((q) => q.jpOnly && q.cleanPasses >= 1).length;
+              const immT = Object.values(save.living?.immersionTransfers ?? {});
+              const immTClean = immT.filter((t) => t.cleanPasses >= 1).length;
+              const conj = save.living?.grammar?.conjugation;
+              return (
+                <div
+                  data-testid="living-journal-academy-stats"
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))',
+                    gap: 8,
+                    margin: '10px 0 14px',
+                  }}
+                >
+                  <div className="lj-card squircle-panel" style={{ padding: '10px 12px' }}>
+                    <span className="lj-kicker">JP Comprehension</span>
+                    <strong style={{ display: 'block', fontSize: 17, marginTop: 4 }}>
+                      {immQClean}{' '}
+                      <small className="lj-muted" style={{ fontSize: 11 }}>
+                        clean ({immQJp} JP-only)
+                      </small>
+                    </strong>
+                    <small className="lj-muted">{immQ.length} questions answered</small>
+                  </div>
+                  <div className="lj-card squircle-panel" style={{ padding: '10px 12px' }}>
+                    <span className="lj-kicker">Conversation Transfer</span>
+                    <strong style={{ display: 'block', fontSize: 17, marginTop: 4 }}>
+                      {immTClean}{' '}
+                      <small className="lj-muted" style={{ fontSize: 11 }}>
+                        cleared
+                      </small>
+                    </strong>
+                    <small className="lj-muted">{immT.length} tasks attempted</small>
+                  </div>
+                  <div className="lj-card squircle-panel" style={{ padding: '10px 12px' }}>
+                    <span className="lj-kicker">Conjugation Forge</span>
+                    <strong style={{ display: 'block', fontSize: 17, marginTop: 4 }}>
+                      {conj?.formCleanPasses ?? 0}{' '}
+                      <small className="lj-muted" style={{ fontSize: 11 }}>
+                        forms clean
+                      </small>
+                    </strong>
+                    <small className="lj-muted">
+                      {conj?.sentenceSolvedIds.length ?? 0} sentences · {conj?.surgerySolvedIds.length ?? 0} surgery · {conj?.completedModules.length ?? 0} modules
+                    </small>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
           <h3>Reverse recall</h3>
           <p>
@@ -798,6 +850,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
   const [listenSpeaking, setListenSpeaking] = useState(false);
   const [listenSpeed, setListenSpeed] = useState(1.0);
   const [listenReplayCount, setListenReplayCount] = useState(0);
+  const [listenPlaybackFailed, setListenPlaybackFailed] = useState(false);
   const listenSpeakTimerRef = useRef<number | null>(null);
 
   const activeWeaknessKey = getTopGrammarWeaknesses(save, 3).map((w) => w.tag).join(',');
@@ -852,6 +905,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
     setTypedReplyFlag(false);
     setListenReplayCount(0);
     setListenSpeaking(false);
+    setListenPlaybackFailed(false);
     if (listenSpeakTimerRef.current) {
       window.clearTimeout(listenSpeakTimerRef.current);
       listenSpeakTimerRef.current = null;
@@ -1201,6 +1255,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
       aids: studied ? [...aids, 'example'] : aids,
       studied,
       typedInput: !build && !listen && typedReplyFlag,
+      ...(listen ? { heardAudio: heard } : {}),
       semanticOverride: !studied
         ? {
             verdict: evaluated.verdict,
@@ -2096,28 +2151,45 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
               replayCount={listenReplayCount}
               onToggleSpeed={() => setListenSpeed((s) => (s >= 1.1 ? 1.0 : 1.15))}
               onPlay={() => {
-                setHeard(true);
+                setListenPlaybackFailed(false);
                 setListenReplayCount((c) => c + 1);
-                setListenSpeaking(true);
+                if (listenSpeakTimerRef.current) {
+                  window.clearTimeout(listenSpeakTimerRef.current);
+                  listenSpeakTimerRef.current = null;
+                }
                 speakAiriVoice(r.listen[0], {
                   emotion: 'normal',
                   voisonaPresetId: 'default_deadpan',
                   rate: listenSpeed,
                   force: true,
+                  onPlaybackStart: () => {
+                    setHeard(true);
+                    setListenPlaybackFailed(false);
+                    setListenSpeaking(true);
+                    const estMs = Math.max(1600, Math.min(4800, Math.round((r.listen[0].length * 240) / listenSpeed)));
+                    listenSpeakTimerRef.current = window.setTimeout(() => {
+                      setListenSpeaking(false);
+                      listenSpeakTimerRef.current = null;
+                    }, estMs);
+                  },
+                  onPlaybackFail: () => {
+                    setListenSpeaking(false);
+                    setListenPlaybackFailed(true);
+                  },
                 });
-                if (listenSpeakTimerRef.current) {
-                  window.clearTimeout(listenSpeakTimerRef.current);
-                }
-                const estMs = Math.max(1600, Math.min(4800, Math.round((r.listen[0].length * 240) / listenSpeed)));
-                listenSpeakTimerRef.current = window.setTimeout(() => {
-                  setListenSpeaking(false);
-                  listenSpeakTimerRef.current = null;
-                }, estMs);
               }}
             />
           </div>
           {!transcript && !feedback && <button onClick={()=>{assisted('transcript');speakAiriVoice('字幕を出しておいたよ。ゆっくり確認して。',{emotion:'normal',voisonaPresetId:'default_deadpan'});}}>Read transcript</button>}
         </div>
+        {listenPlaybackFailed && !heard && !transcript && !feedback && (
+          <small
+            data-testid="living-listen-playback-error"
+            style={{ display: 'block', marginTop: 6, color: '#fde68a' }}
+          >
+            Audio playback could not start. Retry Play message or open Read transcript (marks assisted) to continue.
+          </small>
+        )}
         {(transcript || finished) && (
           <p className="lj-jp" lang="ja">
             <FuriganaText text={r.listen[0]} show={showPromptFurigana} save={save} onInspectWord={setInspectedWord} />
@@ -3527,7 +3599,19 @@ export function LivingJapanese({
           }}
         />
       )}
-      {view==='immersion' && <LivingImmersionFeed {...{save,update,openCodex}} initialSnippetId={initialSnippetId} onActivityChange={setImmersionInProgress} pauseMs={pausedMs}/>}
+      {view==='immersion' && (
+        <LivingImmersionFeed
+          {...{save,update,openCodex}}
+          initialSnippetId={initialSnippetId}
+          onActivityChange={setImmersionInProgress}
+          pauseMs={pausedMs}
+          onOpenGrammarTab={(tab) => openGrammarTab(tab as Parameters<typeof openGrammarTab>[0])}
+          onLaunchRoute={(routeId) => {
+            const target = routes.find((rt) => rt.id === routeId) ?? next;
+            choose(target);
+          }}
+        />
+      )}
       {view==='graph' && <LivingSkillGraph save={save} now={now} choose={choose}/>}
       {view==='journal' && <Journal {...{save,update}} accentHex={activeAccentHex}/>}
       {view==='index' && <LivingIndex {...{save,update,choose,openCodex,openFudeDojo}} start={practice}/>}

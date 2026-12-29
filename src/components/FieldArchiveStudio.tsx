@@ -898,7 +898,7 @@ export function FieldArchiveStudio({
                 <span className="fa-badge-accent">
                   <Feather size={12} /> Personal Immersion Notebook
                 </span>
-                <span className="fa-badge-soft">FSRS · Viterbi · Aura 2.0 Synced</span>
+                <span className="fa-badge-soft">FSRS · Viterbi · Aura 3.0 Synced</span>
               </div>
               <h1>
                 {stats.total === 0
@@ -1606,7 +1606,7 @@ export function FieldArchiveStudio({
 
                 {activeStudyInspection && activeStudyInspection.kanjiDetails.length > 0 && (
                   <div className="fa-study-section">
-                    <div className="fa-kicker">Component Kanji · Mode 1 &amp; Aura 2.0 Bridge</div>
+                    <div className="fa-kicker">Component Kanji · Mode 1 &amp; Aura 3.0 Bridge</div>
                     <div className="fa-kanji-bridge-grid">
                       {activeStudyInspection.kanjiDetails.map((kd) => {
                         const kRaw = KANJI_BY_CHAR[kd.char];

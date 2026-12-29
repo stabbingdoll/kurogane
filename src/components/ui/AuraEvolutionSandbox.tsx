@@ -91,7 +91,7 @@ const MINI_CODEX_SHELF: Array<{
 ];
 
 /**
- * Isolated Dev-Only Prototype v4: 10 Cosmic & Physical-Material Auras arranged in 5 Vertical Prestige Ranks.
+ * Isolated Dev-Only Prototype v4: 14 Aura 3.0 Identities arranged in 5 Vertical Prestige Ranks.
  * Features zero color overlap, physical 3D tilt, brushed-chrome Mercury specular reflections,
  * black-ceramic 24K Eclipse veins, Aurora curtains, Redshift cinema lens flare, Quasar RGB aberration,
  * Singularity event horizon, and Celestial 3D holographic rainbow foil.
@@ -367,7 +367,7 @@ export const AuraEvolutionSandbox: React.FC = () => {
           : 'bg-[#08080a] border-white/[0.10] text-white'
       }`}
     >
-      <GlowingEffect targetId="dev-aura-evolution" targetLabel="Aura 2.0 Vertical Prestige Studio" />
+      <GlowingEffect targetId="dev-aura-evolution" targetLabel="Aura 3.0 Vertical Prestige Studio" />
 
       {/* Header */}
       <div
@@ -378,10 +378,10 @@ export const AuraEvolutionSandbox: React.FC = () => {
         <div>
           <div className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.16em] text-[#e2e8f0]">
             <Wand2 className="w-3.5 h-3.5 text-[#38bdf8]" />
-            Isolated Prototype v4 (Sandbox Only) · 5 Vertical Prestige Ranks · 10 Cosmic &amp; Physical Auras
+            Isolated Prototype v4 (Sandbox Only) · 5 Vertical Prestige Ranks · 14 Aura 3.0 Identities
           </div>
           <h3 className="text-sm sm:text-base font-semibold mt-0.5">
-            Aura 2.0 Prestige Studio · Reflective Mercury Metal · Black-Gold Eclipse · 3D Holo Foil
+            Aura 3.0 Prestige Studio · Reflective Mercury Metal · Black-Gold Eclipse · 3D Holo Foil
           </h3>
         </div>
 

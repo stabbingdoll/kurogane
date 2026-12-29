@@ -348,7 +348,7 @@ export function ReflectStageHub({
           </h1>
 
           <p className="text-sm sm:text-lg text-[#efedfd]/70 max-w-xl mx-auto leading-[1.55]">
-            An adaptive Japanese kanji studio with living Bishoujo stories, reverse recall, and psychometric mastery tracking.
+            An adaptive Japanese kanji studio with AI.RI coaching, Living Japanese immersion, listening comprehension, and psychometric mastery tracking.
           </p>
 
           {/* Primary Quick-Launch Dual CTA Row */}
@@ -392,7 +392,7 @@ export function ReflectStageHub({
           </div>
 
           <p className="text-xs text-[#efedfd]/50">
-            {ALL_KANJI.length.toLocaleString()} Kanji · {LEXICON_TOTAL_COUNT.toLocaleString()} Lexicon Words · {ALL_STARTER_WORDS.length.toLocaleString()} Bishoujo Sentences · Offline Local Progress
+            {ALL_KANJI.length.toLocaleString()} Kanji · {LEXICON_TOTAL_COUNT.toLocaleString()} Lexicon Words · {ALL_STARTER_WORDS.length.toLocaleString()} Archived Sentences · Offline Local Progress
           </p>
         </section>
 
@@ -718,7 +718,7 @@ export function ReflectStageHub({
                           </span>
                         </div>
                         <p className="text-xs text-[#efedfd]/70 mt-1.5 leading-relaxed">
-                          12/18 randomized kanji, speed par, strict loss tracking &amp; Bishoujo scenes.
+                          12/18 archived kanji cards, speed par, and legacy Mode 2 scenes.
                         </p>
                       </div>
                       <button
@@ -744,7 +744,7 @@ export function ReflectStageHub({
                           </span>
                         </div>
                         <p className="text-xs text-[#efedfd]/70 mt-1.5 leading-relaxed">
-                          Match standalone kanji back into 4 or 6 earned Bishoujo sentences with rematches.
+                          Match standalone kanji back into 4 or 6 archived sentences with rematches.
                         </p>
                       </div>
                       <button

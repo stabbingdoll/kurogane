@@ -4590,10 +4590,10 @@ test('Phase 4 i+1 Real-World Immersion Feed calibrates to known kanji, tokenizes
   const channels = new Set(IMMERSION_SNIPPETS.map((s) => s.channel));
   assert.deepEqual([...channels].sort(), ['anime', 'line', 'news', 'x']);
 
-  // Fresh learner gets ranked feed across all 60 snippets with valid comprehension options
+  // Fresh learner gets ranked feed across all 122 encounters (60 base snippets + 42 reading + 20 listening)
   const fresh = createEmptySaveData();
   const initialFeed = getCalibratedImmersionFeed(fresh);
-  assert.equal(initialFeed.length, 60);
+  assert.equal(initialFeed.length, 122);
   for (const item of initialFeed) {
     assert.equal(item.snippet.question.options.length, 3);
     assert.ok(item.snippet.question.correctIndex >= 0 && item.snippet.question.correctIndex <= 2);

@@ -2034,6 +2034,7 @@ export function applySpecializedOutcome(
     typedInput?: boolean;
     audioFirst?: boolean;
     englishHidden?: boolean;
+    testsStandaloneMeaning?: boolean;
   }
 ): PlayerSaveData {
   const now = params.nowMs ?? Date.now();
@@ -2279,26 +2280,32 @@ export function applySpecializedOutcome(
           prevReadClock?.tested && now >= prevReadClock.tested
             ? (now - prevReadClock.tested) / 86_400_000
             : undefined;
-        const partEv = recordAura3RescueEvidence(getAura3Base(part.char, before, now), {
+        const partBaseEv = getAura3Base(part.char, before, now);
+        const partCtxId = params.sentenceId ?? (source ? source.id : undefined);
+        const partIsNovelContext = Boolean(partCtxId && !partBaseEv.context.contextIds.includes(partCtxId));
+        const partIsNovelWord = Boolean(surface && !partBaseEv.reading.vocabWordKeys.includes(surface));
+        const partEv = recordAura3RescueEvidence(partBaseEv, {
           timestamp: now,
           clean: isCleanIndependent,
           usedHint: isSameSessionAssisted,
           lost: isLost,
           wrongAttempts: params.wrongTaps,
-          contextId: params.sentenceId ?? (source ? source.id : undefined),
+          contextId: partCtxId,
           wordKey: surface,
           senseKey: params.meaningKey,
           readingTestedKeys: [part.reading],
           isHardReading: true,
           isConfuserTrap: Boolean(params.hasConfuserOnBoard),
-          isUnfamiliar: (params.difficultyLevel ?? 1) >= 3,
+          isUnfamiliar: partIsNovelWord || partIsNovelContext,
           isJpOnly: Boolean(params.englishHidden),
           paceRatio: params.isFastSolve ? 0.75 : isLost ? 1.85 : 1.05,
           elapsedDays: readElapsedDays,
           hadPriorStruggle:
-            (before.wrongCount ?? 0) > 0 ||
-            (before.mode1LossCount ?? 0) > 0 ||
-            (before.consecutiveFailures ?? 0) > 0,
+            (before.mode1LossCount ?? 0) >= 1 ||
+            (before.wrongCount ?? 0) >= 2 ||
+            (before.consecutiveFailures ?? 0) >= 2 ||
+            (before.historicalStrugglePeak ?? 0) >= 2 ||
+            (before.aura3?.eclipse.verifiedStruggleOrigin ?? false),
         });
         const nextPart: KanjiProgress = {
           ...before,
@@ -2324,17 +2331,26 @@ export function applySpecializedOutcome(
       prevCtxClock?.tested && now >= prevCtxClock.tested
         ? (now - prevCtxClock.tested) / 86_400_000
         : undefined;
-    const transferEv = recordAura3RescueEvidence(getAura3Base(params.char, prev, now), {
+    const transferBaseEv = getAura3Base(params.char, prev, now);
+    const transferCtxId = params.sentenceId ?? (source ? source.id : undefined);
+    const transferWordKey = params.vocabSurface ?? params.featuredWord;
+    const transferIsNovelContext = Boolean(
+      transferCtxId && !transferBaseEv.context.contextIds.includes(transferCtxId)
+    );
+    const transferIsNovelWord = Boolean(
+      transferWordKey && !transferBaseEv.context.wordKeys.includes(transferWordKey)
+    );
+    const transferEv = recordAura3RescueEvidence(transferBaseEv, {
       timestamp: now,
       clean: isCleanIndependent,
       usedHint: isSameSessionAssisted,
       lost: isLost,
       wrongAttempts: params.wrongTaps,
-      contextId: params.sentenceId ?? (source ? source.id : undefined),
-      wordKey: params.vocabSurface ?? params.featuredWord,
+      contextId: transferCtxId,
+      wordKey: transferWordKey,
       senseKey: params.meaningKey,
       isConfuserTrap: Boolean(params.hasConfuserOnBoard),
-      isUnfamiliar: true,
+      isUnfamiliar: transferIsNovelWord || transferIsNovelContext,
       isJpOnly: Boolean(params.englishHidden),
       typedTargetKey: params.typedInput ? (params.vocabSurface ?? params.char) : undefined,
       audioFirstLevel: params.audioFirst
@@ -2347,9 +2363,11 @@ export function applySpecializedOutcome(
       paceRatio: params.isFastSolve ? 0.75 : isLost ? 1.85 : 1.05,
       elapsedDays: ctxElapsedDays,
       hadPriorStruggle:
-        (prev.wrongCount ?? 0) > 0 ||
-        (prev.mode1LossCount ?? 0) > 0 ||
-        (prev.consecutiveFailures ?? 0) > 0,
+        (prev.mode1LossCount ?? 0) >= 1 ||
+        (prev.wrongCount ?? 0) >= 2 ||
+        (prev.consecutiveFailures ?? 0) >= 2 ||
+        (prev.historicalStrugglePeak ?? 0) >= 2 ||
+        (prev.aura3?.eclipse.verifiedStruggleOrigin ?? false),
     });
     const nextTransfer: KanjiProgress = {
       ...prev,
@@ -2366,15 +2384,17 @@ export function applySpecializedOutcome(
         ? (now - prevMeanClock.tested) / 86_400_000
         : undefined;
     const hasGenuinePriorStruggle =
-      (prev.wrongCount ?? 0) > 0 ||
-      (prev.mode1LossCount ?? 0) > 0 ||
-      (prev.consecutiveFailures ?? 0) > 0 ||
+      (prev.mode1LossCount ?? 0) >= 1 ||
+      (prev.wrongCount ?? 0) >= 2 ||
+      (prev.consecutiveFailures ?? 0) >= 2 ||
+      (prev.historicalStrugglePeak ?? 0) >= 2 ||
       (prev.aura3?.eclipse.verifiedStruggleOrigin ?? false);
     const nextHistoricalPeak =
       isLost || params.wrongTaps >= 2
         ? Math.max(prev.historicalStrugglePeak, prev.consecutiveFailures + Number(isLost), 2)
         : prev.historicalStrugglePeak;
-    const rescueEv = recordAura3RescueEvidence(getAura3Base(params.char, prev, now), {
+    const rescueBaseEv = getAura3Base(params.char, prev, now);
+    const rescueEv = recordAura3RescueEvidence(rescueBaseEv, {
       timestamp: now,
       clean: isCleanIndependent,
       usedHint: isSameSessionAssisted,
@@ -2383,9 +2403,10 @@ export function applySpecializedOutcome(
       contextId: params.sentenceId ?? (source ? source.id : undefined),
       wordKey: params.vocabSurface ?? params.featuredWord,
       senseKey: params.meaningKey,
-      meaningTestedKeys: params.meaningKey ? [params.meaningKey] : undefined,
+      meaningTestedKeys:
+        params.testsStandaloneMeaning && params.meaningKey ? [params.meaningKey] : undefined,
       isConfuserTrap: Boolean(params.hasConfuserOnBoard),
-      isUnfamiliar: (params.difficultyLevel ?? 1) >= 3,
+      isUnfamiliar: false,
       isJpOnly: Boolean(params.englishHidden),
       typedTargetKey: params.typedInput ? (params.vocabSurface ?? params.char) : undefined,
       audioFirstLevel: params.audioFirst

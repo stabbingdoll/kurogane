@@ -568,14 +568,14 @@ export const ViterbiAuraLabPanel: React.FC<ViterbiAuraLabPanelProps> = ({
         )}
       </div>
 
-      {/* Auto-Computed 5-Rank Aura 2.0 Breakdown */}
+      {/* Auto-Computed 5-Group Aura 3.0 Breakdown */}
       <div
         className={`rounded-[9px] border p-4 space-y-3 ${
           isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#0b0b0f] border-white/[0.09]'
         }`}
       >
         <div className="text-[10px] font-mono uppercase tracking-wider opacity-75">
-          Engine-Driven Aura 2.0 Class Outputs (Computed Automatically From Viterbi × FSRS)
+          Engine-Driven Aura 3.0 Class Outputs (Computed Automatically From Active Evidence × Viterbi × FSRS)
         </div>
         <div className="space-y-2.5">
           {PRESTIGE_RANK_GROUPS.map((group) => (

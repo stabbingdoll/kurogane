@@ -37,11 +37,15 @@ import {
 import { inspectJapaneseWord } from '../engine/lexiconInspector';
 import {
   getCalibratedImmersionFeed,
+  IMMERSION_LEARNING_BANDS,
   lookupImmersionWord,
   tokenizeImmersionLine,
   type ImmersionCalibration,
+  type ImmersionFocusFilter,
   type ImmersionSortMode,
 } from '../engine/livingImmersion';
+import type { ImmersionLearningBand } from '../types/livingImmersion';
+import { LivingImmersionReader } from './LivingImmersionReader';
 import {
   classifyHibikiListeningOutcome,
   recordHibikiListeningOutcome,
@@ -1203,17 +1207,24 @@ export function LivingImmersionFeed({
   initialSnippetId,
   onActivityChange,
   pauseMs,
+  onLaunchRoute,
+  onOpenGrammarTab,
 }: LivingProps & {
   openCodex: (ch: string) => void;
   initialSnippetId?: string;
   onActivityChange: (active: boolean) => void;
   pauseMs: Readonly<{ current: number }>;
+  onLaunchRoute?: (routeId: string) => void;
+  onOpenGrammarTab?: (tab?: string) => void;
 }) {
   const [channel, setChannel] = useState<ChannelFilter>('all');
+  const [bandFilter, setBandFilter] = useState<ImmersionLearningBand | 'all'>('all');
+  const [focusFilter, setFocusFilter] = useState<ImmersionFocusFilter>('all');
   const [levelFilter, setLevelFilter] = useState<ReadingLevelFilter>('all');
   const [sort, setSort] = useState<ImmersionSortMode>('i_plus_one');
   const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState<string>(() => initialSnippetId ?? '');
+  const [fullReaderOpen, setFullReaderOpen] = useState(false);
   const [showReading, setShowReading] = useState(false);
   const [showEnglish, setShowEnglish] = useState(false);
   const [inspected, setInspected] = useState<InspectState | null>(null);
@@ -1231,6 +1242,7 @@ export function LivingImmersionFeed({
   const [listenFirst, setListenFirst] = useState(false);
   const [speechSpeed, setSpeechSpeed] = useState<1 | 1.15>(1);
   const [hibikiHeardAudio, setHibikiHeardAudio] = useState(false);
+  const [hibikiPlaybackError, setHibikiPlaybackError] = useState<string | null>(null);
   const [hibikiReplayCount, setHibikiReplayCount] = useState(0);
   const [hibikiTextRevealed, setHibikiTextRevealed] = useState(false);
   const [hibikiClipSpeaking, setHibikiClipSpeaking] = useState(false);
@@ -1249,16 +1261,22 @@ export function LivingImmersionFeed({
   );
 
   const rawFeed = useMemo(() => {
-    const base = getCalibratedImmersionFeed(save, { channel, sort, query });
+    const base = getCalibratedImmersionFeed(save, {
+      channel,
+      band: bandFilter,
+      focus: focusFilter,
+      sort,
+      query,
+    });
     if (levelFilter === 'sweet_spot') return base.filter((c) => c.fitBand === 'sweet_spot');
     if (levelFilter === 'unread') return base.filter((c) => !c.completed);
     if (levelFilter === 'completed') return base.filter((c) => c.completed);
     return base;
-  }, [save, channel, sort, query, levelFilter]);
+  }, [save, channel, bandFilter, focusFilter, sort, query, levelFilter]);
 
   useEffect(() => {
     setFrozenOrder(null);
-  }, [channel, sort, query, levelFilter]);
+  }, [channel, bandFilter, focusFilter, sort, query, levelFilter]);
 
   const feed = useMemo(() => {
     if (!frozenOrder) return rawFeed;
@@ -1273,7 +1291,7 @@ export function LivingImmersionFeed({
   }, [rawFeed, frozenOrder]);
 
   const stats = useMemo(() => {
-    const total = IMMERSION_SNIPPETS.length;
+    const total = allCalibrated.length;
     const sweet = allCalibrated.filter((c) => c.fitBand === 'sweet_spot').length;
     const read = allCalibrated.filter((c) => c.completed).length;
     const unaided = allCalibrated.filter((c) => c.completed && c.independent).length;
@@ -1336,6 +1354,7 @@ export function LivingImmersionFeed({
     setSpeakingLineIdx(null);
     setLastHarvestedCount(0);
     setHibikiHeardAudio(false);
+    setHibikiPlaybackError(null);
     setHibikiReplayCount(0);
     setHibikiTextRevealed(false);
     setHibikiClipSpeaking(false);
@@ -1371,6 +1390,16 @@ export function LivingImmersionFeed({
             speechKind: 'sentence',
             rate: q.speed,
             prefsOverride: q.speed !== 1 ? { speedScale: q.speed } : undefined,
+            onPlaybackStart: () => {
+              setHibikiHeardAudio(true);
+              setHibikiPlaybackError(null);
+            },
+            onPlaybackFail: () => {
+              setHibikiPlaybackError('Audio playback could not start. You can retry playback or reveal the text to continue.');
+              seqQueueRef.current = null;
+              setHibikiClipSpeaking(false);
+              setSpeakingLineIdx(null);
+            },
           });
           if (!ok) {
             seqQueueRef.current = null;
@@ -1571,7 +1600,7 @@ export function LivingImmersionFeed({
       sawActive: false,
       speed: speechSpeed,
     };
-    setHibikiHeardAudio(true);
+    setHibikiPlaybackError(null);
     setHibikiReplayCount((c) => c + 1);
     setHibikiClipSpeaking(true);
     setSpeakingLineIdx(0);
@@ -1582,8 +1611,19 @@ export function LivingImmersionFeed({
       speechKind: 'sentence',
       rate: speechSpeed,
       prefsOverride: speechSpeed !== 1 ? { speedScale: speechSpeed } : undefined,
+      onPlaybackStart: () => {
+        setHibikiHeardAudio(true);
+        setHibikiPlaybackError(null);
+      },
+      onPlaybackFail: () => {
+        setHibikiPlaybackError('Audio playback could not start. You can retry playback or reveal the text to continue.');
+        seqQueueRef.current = null;
+        setHibikiClipSpeaking(false);
+        setSpeakingLineIdx(null);
+      },
     });
     if (!ok) {
+      setHibikiPlaybackError('Audio playback could not start. You can retry playback or reveal the text to continue.');
       seqQueueRef.current = null;
       setHibikiClipSpeaking(false);
       setSpeakingLineIdx(null);
@@ -1760,7 +1800,7 @@ export function LivingImmersionFeed({
             <span className="lj-kicker">Real-World Immersion · i+1 リーディング</span>
             <h1>Immersion Feed</h1>
             <span className="lj-muted">
-              60 real-world X, LINE, JP News, and Anime encounters calibrated live to your kanji inventory.
+              {stats.total} real-world X, LINE, JP News, and Anime encounters calibrated live to your kanji inventory.
             </span>
           </div>
 
@@ -1932,6 +1972,49 @@ export function LivingImmersionFeed({
           <span className="lj-muted" style={{ fontSize: 12 }}>
             Showing {feed.length} of {stats.total} encounters
           </span>
+        </div>
+
+        <div className="imms-controls-row" data-testid="immersion-academy-filters">
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <select
+              aria-label="Filter by learning band"
+              data-testid="immersion-band-filter"
+              className="imms-sort-select"
+              value={bandFilter}
+              onChange={(e) => setBandFilter(e.target.value as ImmersionLearningBand | 'all')}
+            >
+              <option value="all">All Bands (5)</option>
+              {IMMERSION_LEARNING_BANDS.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by modality or format"
+              data-testid="immersion-focus-filter"
+              className="imms-sort-select"
+              value={focusFilter}
+              onChange={(e) => setFocusFilter(e.target.value as ImmersionFocusFilter)}
+            >
+              <option value="all">All Formats</option>
+              <option value="reading">Reading</option>
+              <option value="listening">Listening</option>
+              <option value="long_form">Long-Form</option>
+              <option value="transfer">Transfer</option>
+            </select>
+          </div>
+          {activeItem?.encounter && (
+            <button
+              type="button"
+              className="imms-compact-btn"
+              data-testid="immersion-open-full-reader-btn"
+              onClick={() => setFullReaderOpen(true)}
+            >
+              <BookOpen size={13} />
+              <span>Full Reader Focus</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -2153,6 +2236,22 @@ export function LivingImmersionFeed({
                       onPlay={handlePlaySequentialClip}
                       replayCount={hibikiReplayCount}
                     />
+                    {hibikiPlaybackError && (
+                      <div
+                        role="alert"
+                        data-testid="immersion-hibiki-playback-error"
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          border: '1px solid rgba(251, 191, 36, 0.4)',
+                          background: 'rgba(245, 158, 11, 0.1)',
+                          color: '#fef3c7',
+                          fontSize: 12,
+                        }}
+                      >
+                        {hibikiPlaybackError}
+                      </div>
+                    )}
                     <div className="imms-hibiki-veil-foot">
                       <span className="imms-hibiki-veil-hint">
                         {hibikiHeardAudio
@@ -2867,6 +2966,26 @@ export function LivingImmersionFeed({
             </aside>
           </div>
         </div>
+      )}
+
+      {fullReaderOpen && activeItem?.encounter && (
+        <LivingImmersionReader
+          encounter={activeItem.encounter}
+          calibration={activeItem}
+          save={save}
+          update={update}
+          openCodex={openCodex}
+          onClose={() => setFullReaderOpen(false)}
+          onNextEncounter={
+            nextSnippet
+              ? () => {
+                  selectSnippet(nextSnippet.snippet, false);
+                }
+              : undefined
+          }
+          onLaunchRoute={onLaunchRoute}
+          onOpenGrammarTab={onOpenGrammarTab}
+        />
       )}
     </div>
   );

@@ -962,7 +962,7 @@ test('Scenario 11: Singularity uses real observed delayed gaps (not FSRS S alone
 });
 
 test('Scenario 12: legacy preservation, rusty readiness, tierHistory, tz study-day keys, >=300 kanji packed codec, 13->14 career migration, and 6-permutation merge convergence', async () => {
-  // 1. Legacy Mode 2 preservation (preserved snapshot, NO live Mode 2 growth)
+  // 1. P.S. #6: Non-grandfathering policy — legacy Mode 2 stats NEVER manufacture live OR earned Aura 3.0 tiers.
   const legacyProg = {
     ...createEmptyKanjiProgress('花'),
     seenCount: 2,
@@ -974,12 +974,12 @@ test('Scenario 12: legacy preservation, rusty readiness, tierHistory, tz study-d
     lastSeenAt: BASE_TS,
   };
   const boot = ensureBootstrappedAura3('花', legacyProg, BASE_TS);
-  assert.ok((boot.legacyPreservedTiers?.sakura ?? 0) >= 3, 'Legacy Mode 2 Sakura should be preserved');
   assert.equal(boot.context.cleanCount, 0, 'Legacy Mode 2 must NOT drive live context.cleanCount');
+  assert.equal(boot.peakTiers.sakura ?? 0, 0, 'Legacy Mode 2 must NOT populate peakTiers under P.S. #6');
   const legacyEval = evaluateLiveKanjiAura3('花', { ...legacyProg, aura3: boot }, BASE_TS);
   assert.equal(legacyEval.details.sakura.liveTier, 0);
-  assert.ok(legacyEval.details.sakura.earnedTier >= 3);
-  assert.equal(legacyEval.details.sakura.isHistoricalPreserved, true);
+  assert.equal(legacyEval.details.sakura.earnedTier, 0);
+  assert.equal(legacyEval.details.sakura.isHistoricalPreserved, false);
 
   // 2. Relapse / rusty readiness: permanent earned tier stays high while readinessState -> 'rusty'
   const { progress: rustyProg, endTs: earnedAt } = build365DayBalancedProgress('駅', BASE_TS, {
@@ -1294,4 +1294,291 @@ test('Scenario 14: cross-surface consistency across evaluator, lexicon inspector
     assert.ok(!spec.centralQuestion.includes('\u2014'), `${id} centralQuestion has em-dash`);
     assert.ok(!spec.plainIdentity.includes('\u2014'), `${id} plainIdentity has em-dash`);
   }
+});
+
+// =============================================================================
+// AURA 3.0 P.S. #1 - #6 TARGETED REGRESSION TESTS
+// =============================================================================
+
+test('P.S. #1: real speech playback confirmation contract & zero optimistic heardAudio flags', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const root = process.cwd();
+
+  const speechSrc = fs.readFileSync(path.join(root, 'src/utils/japaneseSpeech.ts'), 'utf8');
+  assert.ok(speechSrc.includes('onPlaybackStart'), 'japaneseSpeech.ts must expose onPlaybackStart');
+  assert.ok(speechSrc.includes('onPlaybackFail'), 'japaneseSpeech.ts must expose onPlaybackFail');
+  assert.ok(speechSrc.includes('playbackStatus'), 'japaneseSpeech.ts must track playbackStatus');
+  assert.ok(speechSrc.includes('utter.onstart'), 'browser fallback must confirm playback inside utter.onstart');
+
+  // Verify no optimistic heard-audio flip remains in any listening surface
+  const checkedFiles = [
+    'src/components/LivingIndex.tsx',
+    'src/components/SpecializedLessonArena.tsx',
+    'src/components/LivingImmersionFeed.tsx',
+    'src/components/LivingImmersionReader.tsx',
+    'src/components/LivingJapanese.tsx',
+  ];
+  for (const rel of checkedFiles) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    // Check that onPlaybackStart is wired wherever listening playback is tracked
+    assert.ok(
+      src.includes('onPlaybackStart'),
+      `${rel} must wire onPlaybackStart for confirmed audio-first credit`
+    );
+  }
+
+  // Engine gating: heardAudio: false strictly blocks Hibiki credit
+  let save = createEmptySaveData();
+  save.progress['駅'] = createEmptyKanjiProgress('駅');
+  save = recordHibikiListeningOutcome(save, {
+    chars: ['駅'],
+    level: 'rich_speech',
+    contextId: 'ps1_unconfirmed',
+    spokenText: '次は新宿駅です。',
+    correct: true,
+    heardAudio: false,
+    transcriptRevealedBeforeAnswer: false,
+    nowMs: BASE_TS,
+  });
+  assert.equal(evaluateLiveKanjiAura3('駅', save.progress['駅'], BASE_TS).tiers.hibiki, 0);
+  assert.equal(save.progress['駅'].aura3?.hibiki.cleanCount ?? 0, 0);
+});
+
+test('P.S. #2: repeated Format 1 clozes do not inflate Quasar unfamiliarTransferCount or Starlight meaning', async () => {
+  const { applySpecializedOutcome } = await import('./storage');
+  let save = createEmptySaveData();
+  save.progress['駅'] = createEmptyKanjiProgress('駅');
+
+  for (let i = 0; i < 5; i += 1) {
+    save = applySpecializedOutcome(save, {
+      char: '駅',
+      score: 100,
+      wrongTaps: 0,
+      isFastSolve: false,
+      timedOut: false,
+      difficultyLevel: 3,
+      sentenceId: 'cached_f1_same',
+      vocabSurface: '駅前',
+      meaningKey: 'station',
+      blitzFormat: 'format1_cloze',
+      nowMs: BASE_TS + i * DAY_MS,
+    });
+  }
+  const ev = normalizeAura3Evidence(save.progress['駅'].aura3);
+  assert.equal(ev.quasar.unfamiliarTransferCount, 0, 'Repeated Format 1 cloze must not inflate unfamiliarTransferCount');
+  assert.equal(ev.meaning.cleanCount, 0, 'Format 1 cloze must not inflate Starlight meaning.cleanCount');
+  assert.equal(ev.meaning.masteredKeys.length, 0, 'Format 1 cloze must not add masteredKeys without testsStandaloneMeaning');
+
+  // Single novel Format 2 transfer increments unfamiliarTransferCount ONCE, repeat adds 0
+  save = applySpecializedOutcome(save, {
+    char: '駅',
+    score: 100,
+    wrongTaps: 0,
+    isFastSolve: false,
+    timedOut: false,
+    blitzFormat: 'format2_transfer',
+    sentenceId: 'novel_f2_ctx',
+    vocabSurface: '東京駅',
+    nowMs: BASE_TS + 10 * DAY_MS,
+  });
+  const afterNovel = normalizeAura3Evidence(save.progress['駅'].aura3);
+  assert.equal(afterNovel.quasar.unfamiliarTransferCount, 1);
+
+  save = applySpecializedOutcome(save, {
+    char: '駅',
+    score: 100,
+    wrongTaps: 0,
+    isFastSolve: false,
+    timedOut: false,
+    blitzFormat: 'format2_transfer',
+    sentenceId: 'novel_f2_ctx',
+    vocabSurface: '東京駅',
+    nowMs: BASE_TS + 11 * DAY_MS,
+  });
+  const afterRepeat = normalizeAura3Evidence(save.progress['駅'].aura3);
+  assert.equal(afterRepeat.quasar.unfamiliarTransferCount, 1, 'Repeating the same Format 2 word/context must not double-count');
+});
+
+test('P.S. #3: single miss in Living/Listening/FieldArchive/Fude does not set Eclipse origin; 2+ misses or severe loss do', () => {
+  const singleMissCheck = (
+    label: string,
+    missFn: (ev: ReturnType<typeof createEmptyAura3Evidence>) => ReturnType<typeof createEmptyAura3Evidence>,
+    cleanFn: (ev: ReturnType<typeof createEmptyAura3Evidence>) => ReturnType<typeof createEmptyAura3Evidence>
+  ) => {
+    let ev = createEmptyAura3Evidence();
+    ev = missFn(ev);
+    assert.equal(ev.eclipse.verifiedStruggleOrigin, false, `${label}: single miss must NOT set verifiedStruggleOrigin`);
+    ev = cleanFn(ev);
+    assert.equal(ev.eclipse.verifiedStruggleOrigin, false, `${label}: recovery after single miss must NOT set origin`);
+    assert.equal(
+      evaluateLiveKanjiAura3(
+        '駅',
+        { ...createEmptyKanjiProgress('駅'), aura3: { ...ev, bootstrappedFromLegacy: true } },
+        BASE_TS + 2 * DAY_MS
+      ).tiers.eclipse,
+      0,
+      `${label}: single miss + clean must stay Eclipse T0`
+    );
+  };
+
+  singleMissCheck(
+    'Living',
+    (e) => recordAura3LivingEvidence(e, { timestamp: BASE_TS, clean: false, contextId: 'l1' }),
+    (e) => recordAura3LivingEvidence(e, { timestamp: BASE_TS + DAY_MS, clean: true, contextId: 'l2' })
+  );
+  singleMissCheck(
+    'Listening',
+    (e) => recordAura3ListeningEvidence(e, { timestamp: BASE_TS, level: 'isolated_vocab', clean: false, heardAudio: true, transcriptRevealedBeforeAnswer: false }),
+    (e) => recordAura3ListeningEvidence(e, { timestamp: BASE_TS + DAY_MS, level: 'isolated_vocab', clean: true, heardAudio: true, transcriptRevealedBeforeAnswer: false })
+  );
+  singleMissCheck(
+    'FieldArchive',
+    (e) => recordAura3FieldArchiveEvidence(e, { timestamp: BASE_TS, clean: false, contextId: 'fa1' }),
+    (e) => recordAura3FieldArchiveEvidence(e, { timestamp: BASE_TS + DAY_MS, clean: true, contextId: 'fa2' })
+  );
+  singleMissCheck(
+    'Fude',
+    (e) => recordAura3FudeEvidence(e, { timestamp: BASE_TS, isBlindExam: true, passed: false }),
+    (e) => recordAura3FudeEvidence(e, { timestamp: BASE_TS + DAY_MS, isBlindExam: true, passed: true })
+  );
+
+  // Two consecutive misses DO establish verifiedStruggleOrigin
+  let twoMiss = createEmptyAura3Evidence();
+  twoMiss = recordAura3LivingEvidence(twoMiss, { timestamp: BASE_TS, clean: false, contextId: 'm1' });
+  twoMiss = recordAura3LivingEvidence(twoMiss, { timestamp: BASE_TS + HOUR_MS, clean: false, contextId: 'm2' });
+  assert.equal(twoMiss.eclipse.verifiedStruggleOrigin, true, 'Two consecutive misses must establish Eclipse origin');
+
+  // Severe loss (Mode 1 lost: true) DOES establish verifiedStruggleOrigin
+  const severeLoss = recordAura3Mode1Evidence(createEmptyAura3Evidence(), {
+    timestamp: BASE_TS,
+    promptType: 'english',
+    clean: false,
+    lost: true,
+    wrongAttempts: 3,
+  });
+  assert.equal(severeLoss.eclipse.verifiedStruggleOrigin, true);
+});
+
+test('P.S. #4: multi-device merge combines disjoint Mode 1 meaning events to cleanCount=2, distinctDayCount=2, dedupes overlaps, and keeps T2 peakEarnedAt', async () => {
+  const makeDev = (events: LedgerEventV2[], aura3: ReturnType<typeof createEmptyAura3Evidence>) => {
+    const s = normalizePlayerSave(createEmptySaveData());
+    s.profileMeta!.profileId = 'prof_ps4';
+    s.profileMeta!.createdAt = BASE_TS;
+    const p = createEmptyKanjiProgress('駅');
+    p.seenCount = 1;
+    p.correctCount = 1;
+    p.aura3 = aura3;
+    s.progress['駅'] = p;
+    return { save: s, events };
+  };
+
+  const day1 = BASE_TS + DAY_MS;
+  const day2 = BASE_TS + 3 * DAY_MS;
+  const mkEv = (uid: string, ts: number, studyDay: string): LedgerEventV2 => ({
+    v: 2,
+    eventUid: uid,
+    hlc: `${String(ts).padStart(15, '0')}:0001:dev`,
+    deviceId: uid.startsWith('a') ? 'devA' : 'devB',
+    deviceSeq: 1,
+    sessionId: `sess_${uid}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: 1,
+    ts,
+    tzMin: 0,
+    studyDay,
+    arena: 'mode1_forge',
+    primaryUri: kanjiUri('駅'),
+    skillUris: [kanjiUri('駅')],
+    contentRevision: 1,
+    engineVersion: '3.0',
+    hypothesisVersion: 'hyp-hyperbolic-w1-bounded@1',
+    modality: 'mcq_k',
+    tier: 'E2_RECOGNITION',
+    outcome: 'clean',
+    wrongAttempts: 0,
+    aidsUsed: [],
+    facets: [{ facet: 'orthography', uri: kanjiUri('駅') }],
+    activeMs: 1800,
+    elapsedMs: 1800,
+    timingProvenance: 'measured_fg',
+  });
+
+  const sharedEv = mkEv('a_shared', day1, '2025-01-11');
+  const devAEv = mkEv('a_only', day1, '2025-01-11');
+  const devBEv = mkEv('b_only', day2, '2025-01-13');
+
+  const auraA = syncAura3PeakTiers(
+    recordAura3Mode1Evidence(undefined, { timestamp: day1, promptType: 'english', clean: true, testedKeys: ['station'] }),
+    { starlight: 1 },
+    day1
+  );
+  const auraB = syncAura3PeakTiers(
+    recordAura3Mode1Evidence(undefined, { timestamp: day2, promptType: 'english', clean: true, testedKeys: ['station'] }),
+    { starlight: 2 },
+    day2
+  );
+
+  // Direct merge keeps T2 peakEarnedAt when merging T1 (day1) + T2 (day2)
+  const mergedDirect = mergeAura3Evidence(auraA, auraB);
+  assert.equal(mergedDirect.peakTiers.starlight, 2);
+  assert.equal(mergedDirect.peakEarnedAt?.starlight, day2);
+  assert.equal(mergedDirect.meaning.distinctDayCount, 2);
+
+  // Full archive merge with overlapping shared event + 2 disjoint events
+  const dA = makeDev([sharedEv, devAEv], auraA);
+  const dB = makeDev([sharedEv, devBEv], auraB);
+  const makeVault = () =>
+    new LifelongVault({ useBrowserIdb: false, sharedMemory: createBackingMemoryState() });
+  const archA = await buildFullProfileArchive({ save: dA.save, vault: makeVault() });
+  const archB = await buildFullProfileArchive({ save: dB.save, vault: makeVault() });
+  archA.archives.ledgerEvents = dA.events;
+  archB.archives.ledgerEvents = dB.events;
+  const merged = mergeProfileArchives(archA, archB).mergedArchive;
+  assert.equal(merged.archives.ledgerEvents.length, 3, 'Overlapping eventUid must deduplicate to 3 events total');
+  const mergedA3 = normalizeAura3Evidence(merged.playerSave.progress['駅']?.aura3);
+  assert.ok(mergedA3.meaning.cleanCount >= 2, `Expected cleanCount >= 2, got ${mergedA3.meaning.cleanCount}`);
+  assert.equal(mergedA3.meaning.distinctDayCount, 2, `Expected distinctDayCount === 2, got ${mergedA3.meaning.distinctDayCount}`);
+  assert.equal(mergedA3.peakEarnedAt?.starlight, day2);
+});
+
+test('P.S. #5: stale 17 Auras / 10 Cosmic / active Aura 2.0 labels cleared across active UI files', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const root = process.cwd();
+  const files = [
+    'src/components/ui/TelemetryCommandModal.tsx',
+    'src/components/FieldArchiveStudio.tsx',
+    'src/components/ui/SessionHistoryModal.tsx',
+    'src/components/ui/ViterbiAuraLabPanel.tsx',
+    'src/components/ui/AuraEvolutionSandbox.tsx',
+    'src/components/StageHub.tsx',
+    'src/components/ReflectStageHub.tsx',
+  ];
+  for (const rel of files) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.ok(!/\b17\s+Auras\b/i.test(src), `${rel} still contains stale "17 Auras" copy`);
+    assert.ok(!/\b10\s+Cosmic\b/i.test(src), `${rel} still contains stale "10 Cosmic" copy`);
+  }
+});
+
+test('P.S. #6: grandfathered peakTiers without tierHistory are stripped; earned Aura 3.0 tiers with tierHistory persist across forgetting', () => {
+  // Grandfathered peak with NO tierHistory is stripped cleanly by normalizeAura3Evidence
+  const rawLegacy = {
+    ...createEmptyAura3Evidence(),
+    peakTiers: { sakura: 4 as const, starlight: 2 as const },
+    legacyPreservedTiers: { sakura: 4 as const },
+    tierHistory: { starlight: { 1: BASE_TS, 2: BASE_TS + DAY_MS } },
+  };
+  const normalized = normalizeAura3Evidence(rawLegacy);
+  assert.equal(normalized.peakTiers.sakura ?? 0, 0, 'Grandfathered sakura peak without tierHistory must be stripped');
+  assert.equal(normalized.peakTiers.starlight, 2, 'Genuine starlight peak backed by tierHistory must persist');
+
+  // Genuine Aura 3.0 tier with tierHistory stays earned even when recall readiness decays to rusty
+  const p = createEmptyKanjiProgress('駅');
+  p.aura3 = { ...normalized, bootstrappedFromLegacy: true };
+  p.retrievalV1 = makeFreshRetrievalClock(BASE_TS, 5);
+  const decayed = evaluateLiveKanjiAura3('駅', p, BASE_TS + 120 * DAY_MS);
+  assert.equal(decayed.tiers.starlight, 2, 'Earned tier with tierHistory must stay permanent across forgetting');
+  assert.equal(decayed.details.starlight.readinessState, 'rusty');
 });

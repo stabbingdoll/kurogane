@@ -258,6 +258,18 @@ export interface ObservatoryFullSnapshot {
     unaidedVsAssisted: { unaided: number; assisted: number; totalRead: number };
     f5Subskills: { unlocked: boolean; subskills: Array<{ name: string; wilson: WilsonInterval }>; note: string };
     f6Endurance: { unlocked: boolean; longPassagesCount: number; note: string };
+    academySummary?: {
+      jpFirstQuestionsAttempted: number;
+      jpFirstQuestionsClean: number;
+      jpOnlyClean: number;
+      hibikiConfirmedListeningClean: number;
+      transfersAttempted: number;
+      transfersClean: number;
+      conjugationFormsClean: number;
+      conjugationSentencesSolved: number;
+      conjugationSurgerySolved: number;
+      conjugationModulesCompleted: number;
+    };
   };
 
   // Studio G · Learning Habits, Automaticity & Cognitive Load (G1-G7)
@@ -1477,6 +1489,29 @@ export function buildObservatoryFullSnapshot(
         longPassagesCount,
         note: HONEST_MEASURABILITY_FLAGS[3].honestStatus,
       },
+      academySummary: (() => {
+        const immQ = Object.values(save.living?.immersionQuestions ?? {});
+        const immT = Object.values(save.living?.immersionTransfers ?? {});
+        const conj = save.living?.grammar?.conjugation;
+        const hibikiConfirmed = activeEvents.filter(
+          (ev) =>
+            ev.listeningDiagnostics?.heardAudio === true &&
+            ev.listeningDiagnostics?.transcriptRevealedBeforeAnswer === false &&
+            ev.outcome === 'clean'
+        ).length;
+        return {
+          jpFirstQuestionsAttempted: immQ.length,
+          jpFirstQuestionsClean: immQ.filter((q) => q.cleanPasses >= 1).length,
+          jpOnlyClean: immQ.filter((q) => q.jpOnly && q.cleanPasses >= 1).length,
+          hibikiConfirmedListeningClean: hibikiConfirmed,
+          transfersAttempted: immT.length,
+          transfersClean: immT.filter((t) => t.cleanPasses >= 1).length,
+          conjugationFormsClean: conj?.formCleanPasses ?? 0,
+          conjugationSentencesSolved: conj?.sentenceSolvedIds.length ?? 0,
+          conjugationSurgerySolved: conj?.surgerySolvedIds.length ?? 0,
+          conjugationModulesCompleted: conj?.completedModules.length ?? 0,
+        };
+      })(),
     },
     studioG: {
       activeTimeByDiscipline,

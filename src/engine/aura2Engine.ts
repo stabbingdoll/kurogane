@@ -1497,9 +1497,9 @@ export function evaluateKanjiAura3(params: {
   for (const id of CONDENSED_ESSENCE_ORDER) {
     const liveTier = liveTiers[id];
     const peakTier = ev.peakTiers[id] ?? 0;
-    const legacyTier = ev.legacyPreservedTiers?.[id] ?? 0;
-    const earnedTier = Math.max(liveTier, peakTier, legacyTier) as EvolutionTier;
-    const isHistoricalPreserved = earnedTier > liveTier && legacyTier >= earnedTier;
+    // P.S. #6: Never grandfather old inflated Aura 2.0 / Mode 2 tiers into earnedTier.
+    const earnedTier = Math.max(liveTier, peakTier) as EvolutionTier;
+    const isHistoricalPreserved = false;
 
     const readinessPct = resolveAuraReadinessPct(id, p, nowMs, fallbackR);
     const readinessState = readinessStateFor(earnedTier, readinessPct);
