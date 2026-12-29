@@ -1,14 +1,13 @@
 // =============================================================================
-// ISOLATED DEV PROTOTYPE v4 — KUROGANE AURA 2.0 VERTICAL PRESTIGE SYSTEM
-// 10 Distinct Cosmic & Physical-Material Auras arranged in 5 Vertical Ranks:
-//   RANK I   · Stellar Color      (Starlight, Sakura, Aurora)
-//   RANK II  · Energy Phenomena   (Solaris, Redshift)
-//   RANK III · Physical Materials (Mercury Metallic Chrome, Eclipse Black-Gold)
-//   RANK IV  · Cosmic Anomalies   (Quasar RGB Chromatic, Singularity Black Hole)
-//   RANK V   · Sovereign Endgame  (Celestial · 極 3D Holographic Rainbow Foil)
+// KUROGANE AURA 3.0 — VERTICAL PRESTIGE VISUAL SYSTEM
+// 14 Distinct Cosmic & Physical-Material Auras arranged in 5 Vertical Ranks:
+//   RANK I   · Foundations              (Starlight, Sakura, Aurora)
+//   RANK II  · Fluency & Precision      (Solaris, Redshift, Tsukiyomi, Hibiki)
+//   RANK III · Active Skills & Recovery (Mercury, Eclipse, Sumi)
+//   RANK IV  · Advanced Mastery         (Quasar, Singularity, Kotodama)
+//   RANK V   · The Pinnacle             (Celestial · 極)
 //
-// Zero color overlap (eliminated pale-yellow duplicates!).
-// Strictly sandbox-only — does NOT touch src/engine/auras.ts or player saves.
+// Zero color overlap. Strictly pure TS with zero CSS/DOM dependencies.
 // =============================================================================
 
 export type EssenceId =
@@ -18,6 +17,7 @@ export type EssenceId =
   | 'solaris'
   | 'redshift'
   | 'tsukiyomi'
+  | 'hibiki'
   | 'mercury'
   | 'eclipse'
   | 'sumi'
@@ -47,45 +47,45 @@ export const PRESTIGE_RANK_GROUPS: PrestigeRankGroup[] = [
   {
     rank: 1,
     roman: 'I',
-    title: 'Stellar Color Splash',
+    title: 'Foundations',
     layerChannel: 'BASE COLOR CANVAS',
-    subtitle: 'Foundational color blooms, living B-spline gradients & signature Kanji neon',
+    subtitle: 'Core meaning precision, living context vocabulary & effortless recall speed',
     accentHex: '#38bdf8',
     auraIds: ['starlight', 'sakura', 'aurora'],
   },
   {
     rank: 2,
     roman: 'II',
-    title: 'Energy & Flare Phenomena',
+    title: 'Fluency & Precision',
     layerChannel: 'LIGHT & FLARE LAYER',
-    subtitle: 'High-energy plasma waves, cinema lens flares & lunar Japanese reading resonance',
+    subtitle: 'Reliable accuracy, genuine challenges, lunar readings & cymatic listening resonance',
     accentHex: '#f43f5e',
-    auraIds: ['solaris', 'redshift', 'tsukiyomi'],
+    auraIds: ['solaris', 'redshift', 'tsukiyomi', 'hibiki'],
   },
   {
     rank: 3,
     roman: 'III',
-    title: 'Physical Real-Object Materials',
+    title: 'Active Skills & Recovery',
     layerChannel: 'PHYSICAL SUBSTRATE',
-    subtitle: 'Cursor-reactive brushed metallic chrome, black-ceramic gold leaf & sumi-e liquid ink with vermilion hanko seal',
+    subtitle: 'Typed production chrome, Kintsugi recovery gold leaf & blind sumi-e handwriting',
     accentHex: '#e2e8f0',
     auraIds: ['mercury', 'eclipse', 'sumi'],
   },
   {
     rank: 4,
     roman: 'IV',
-    title: 'Cosmic Optical Anomalies',
+    title: 'Advanced Mastery',
     layerChannel: 'OPTICAL DISTORTION',
-    subtitle: 'RGB chromatic dispersion, event-horizon lensing & zero-English-crutch pearl spirit light',
+    subtitle: 'Cross-skill transfer, observed spaced retention & Japanese-first immersion',
     accentHex: '#a855f7',
     auraIds: ['quasar', 'singularity', 'kotodama'],
   },
   {
     rank: 5,
     roman: 'V',
-    title: 'Sovereign Endgame',
+    title: 'The Pinnacle',
     layerChannel: 'SECRET-RARE HOLO FOIL',
-    subtitle: 'Pokémon-grade etched rainbow holo foil, prismatic outer border frame, crystal shards & ✦ glints',
+    subtitle: 'Full synthesis etched rainbow holo foil, prismatic frame, crystal shards & glints',
     accentHex: '#fbbf24',
     auraIds: ['celestial'],
   },
@@ -113,6 +113,7 @@ export const CONDENSED_ESSENCE_ORDER: EssenceId[] = [
   'solaris',
   'redshift',
   'tsukiyomi',
+  'hibiki',
   'mercury',
   'eclipse',
   'sumi',
@@ -130,6 +131,7 @@ export function createEmptyTierMap(): EssenceTierMap {
     solaris: 0,
     redshift: 0,
     tsukiyomi: 0,
+    hibiki: 0,
     mercury: 0,
     eclipse: 0,
     sumi: 0,
@@ -295,6 +297,17 @@ const KOTODAMA_MESH = [
   '#092426', '#164d4e', '#26948c', '#5eead4', '#fef9c3', '#ffffff',
 ];
 
+// 5C. Hibiki — Acoustic Obsidian-Teal -> Resonant Aqua-Cyan -> Champagne-Gold Overtones (42 distinct hex colors)
+const HIBIKI_MESH = [
+  '#021318', '#02181f', '#031d24', '#04222a', '#052730', '#062c36',
+  '#07323d', '#083a47', '#09414f', '#0a4a59', '#0b5263', '#0c5c6e',
+  '#0c6478', '#0b6e84', '#0a778f', '#09819b', '#088aa6', '#0891b2',
+  '#079bbd', '#07a4c6', '#06add0', '#06b6d4', '#0ec0dc', '#18c9e3',
+  '#22d3ee', '#31d8f0', '#44ddf2', '#5be2f4', '#72e7f6', '#8bebf7',
+  '#a5eff9', '#bef3fb', '#d6f7fc', '#e9f6ee', '#f2f2dc', '#f7ecc9',
+  '#fae8b5', '#fce7a2', '#fde68a', '#fdec9e', '#fef0b4', '#fef3c7',
+];
+
 // 10. Celestial · 極 — Full Spectral Liquid Rainbow Aurora
 const CELESTIAL_MESH = [
   '#0a194a', '#181459', '#381263', '#5c125e', '#4d1440', '#2b124d',
@@ -390,9 +403,23 @@ export const CONDENSED_ESSENCES: Record<EssenceId, EssenceDefinition> = {
     primaryHex: '#818cf8',
     secondaryHex: '#a5f3fc',
     glowHex: '#6366f1',
-    signatureFxName: 'Lunar Crescent Halo + Sound Ripples',
-    signatureFxDesc: 'Serene moonlit indigo crescent arc with radiating silver-cyan acoustic reading waves.',
+    signatureFxName: 'Lunar Crescent Halo + Silver Mist',
+    signatureFxDesc: 'Serene moonlit indigo crescent arc with drifting silver-cyan lunar mist.',
     studioMesh: TSUKIYOMI_MESH,
+  },
+  hibiki: {
+    id: 'hibiki',
+    rank: 2,
+    name: 'Hibiki',
+    jpName: '響',
+    colorTag: 'Acoustic Aqua-Gold',
+    earnConcept: 'Listening-first auditory recognition across isolated words, lines & rich speech',
+    primaryHex: '#06b6d4',
+    secondaryHex: '#fde68a',
+    glowHex: '#0891b2',
+    signatureFxName: 'Cymatic Soundwaves + Harmonic Resonance Arc',
+    signatureFxDesc: 'Living acoustic waveform ribbon, cymatic standing-wave nodal rings & warm brass harmonic overtones.',
+    studioMesh: HIBIKI_MESH,
   },
 
   // RANK III — PHYSICAL REAL-OBJECT MATERIALS
@@ -619,6 +646,7 @@ export const MULTI_AURA_PRESETS: MultiAuraPreset[] = [
   { id: 'aurora_jade', label: 'Rank I · Aurora Curtains (T5)', char: '線', tiers: { aurora: 5 } },
   { id: 'quasar_rgb', label: 'Rank IV · Quasar RGB Glitch (T5)', char: '周', tiers: { quasar: 5 } },
   { id: 'tsukiyomi_lunar', label: 'Rank II · Tsukiyomi Lunar かな (T5)', char: '月', tiers: { tsukiyomi: 5 } },
+  { id: 'hibiki_resonance', label: 'Rank II · Hibiki Acoustic Resonance 「響」 (T5)', char: '響', tiers: { hibiki: 5 } },
   { id: 'kotodama_pearl', label: 'Rank IV · Kotodama Immersion Pearl (T5)', char: '言', tiers: { kotodama: 5 } },
   {
     id: 'metal_crimson',

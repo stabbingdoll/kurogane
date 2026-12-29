@@ -94,9 +94,19 @@ export function restoreCareer(raw: Career | undefined, xp: number): Career {
     h && h.rank === validRank(h.rank) && h.rank <= c.rank && Number.isFinite(h.at) &&
     typeof h.line === 'string' && (!h.char || known(h.char)) &&
     (!h.aura || typeof h.aura === 'string')).map(h => {
-      if (!h.tiers || CONDENSED_ESSENCE_ORDER.every(key =>
-        Number.isInteger(h.tiers?.[key]) && h.tiers![key] >= 0 && h.tiers![key] <= 5)) return h;
-      return { ...h, tiers: undefined };
+      if (!h.tiers || typeof h.tiers !== 'object') return { ...h, tiers: undefined };
+      const normalized = {} as NonNullable<Milestone['tiers']>;
+      for (const key of CONDENSED_ESSENCE_ORDER) {
+        const val = (h.tiers as Partial<Record<string, unknown>>)[key];
+        if (val === undefined || val === null) {
+          normalized[key] = 0;
+        } else if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 5) {
+          normalized[key] = val as NonNullable<Milestone['tiers']>[typeof key];
+        } else {
+          return { ...h, tiers: undefined };
+        }
+      }
+      return { ...h, tiers: normalized };
     });
   return c;
 }

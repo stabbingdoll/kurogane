@@ -13,12 +13,13 @@ import { ALL_LEXICON_ENTRIES } from '../data/lexiconIndex';
 import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
 import { senses } from '../data/livingPlans';
 import { usage as curatedUsage } from '../data/livingWorlds';
-import { evaluateLiveKanjiAura2 } from './aura2Engine';
+import { evaluateLiveKanjiAura3 } from './aura2Engine';
 import {
   CONDENSED_ESSENCE_ORDER,
   CONDENSED_ESSENCES,
   type EssenceId,
 } from './auraEssencePrototype';
+import type { Aura3ReadinessState } from '../types/aura3';
 import { getPrimarySpokenJapaneseReading } from './airiVoiceDirector';
 import {
   classifyKumiToken,
@@ -38,6 +39,9 @@ export interface InspectedKanjiAuraBadge {
   tier: number;
   primaryHex: string;
   secondaryHex: string;
+  readinessState?: Aura3ReadinessState;
+  readinessPct?: number;
+  isHistoricalPreserved?: boolean;
 }
 
 export interface InspectedKanjiDetail {
@@ -53,6 +57,9 @@ export interface InspectedKanjiDetail {
   seenCount: number;
   livingRoutesCompleted: number;
   rankLabel: string;
+  overallReadinessPct?: number;
+  overallReadinessState?: Aura3ReadinessState;
+  rustyAuraCount?: number;
   topAuras: InspectedKanjiAuraBadge[];
   spokenJp: string;
 }
@@ -509,14 +516,20 @@ function inspectSingleKanji(ch: string, save?: PlayerSaveData): InspectedKanjiDe
     seenCount > 0 ? Math.round((correctCount / seenCount) * 100) : 0;
   const primaryReading = getPrimarySpokenJapaneseReading(k);
 
-  const auraEval = evaluateLiveKanjiAura2(ch, prog);
-  const topAuras: InspectedKanjiAuraBadge[] = CONDENSED_ESSENCE_ORDER.map((type: EssenceId) => ({
-    type,
-    name: CONDENSED_ESSENCES[type].name,
-    tier: auraEval.tiers[type] ?? 0,
-    primaryHex: CONDENSED_ESSENCES[type].primaryHex,
-    secondaryHex: CONDENSED_ESSENCES[type].secondaryHex,
-  }))
+  const auraEval = evaluateLiveKanjiAura3(ch, prog);
+  const topAuras: InspectedKanjiAuraBadge[] = CONDENSED_ESSENCE_ORDER.map((type: EssenceId) => {
+    const detail = auraEval.details[type];
+    return {
+      type,
+      name: CONDENSED_ESSENCES[type].name,
+      tier: auraEval.tiers[type] ?? 0,
+      primaryHex: CONDENSED_ESSENCES[type].primaryHex,
+      secondaryHex: CONDENSED_ESSENCES[type].secondaryHex,
+      readinessState: detail?.readinessState,
+      readinessPct: detail?.readinessPct,
+      isHistoricalPreserved: detail?.isHistoricalPreserved,
+    };
+  })
     .filter((a) => a.tier > 0)
     .sort((a, b) => b.tier - a.tier)
     .slice(0, 3);
@@ -538,6 +551,9 @@ function inspectSingleKanji(ch: string, save?: PlayerSaveData): InspectedKanjiDe
     seenCount,
     livingRoutesCompleted: prog?.livingRoutesCompleted ?? 0,
     rankLabel: topAuras[0] ? `${topAuras[0].name} T${topAuras[0].tier}` : 'Unawakened',
+    overallReadinessPct: auraEval.overallReadinessPct,
+    overallReadinessState: auraEval.overallReadinessState,
+    rustyAuraCount: auraEval.rustyAuraIds.length,
     topAuras,
     spokenJp,
   };

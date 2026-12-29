@@ -80,6 +80,61 @@ import { computeEngagedActiveMs } from './hlcClock';
 import { fsrsRetrievability } from './fsrs45';
 import { areVisualTwinKanji, kanjiUri, readingUri, wordUri } from './skillUriRegistry';
 import { classifyRescueAttempt } from './rescueAttempt';
+import {
+  ensureBootstrappedAura3,
+  normalizeAura3Evidence,
+  recordAura3ForgeEvidence,
+  recordAura3FudeEvidence,
+  recordAura3KiwamiEvidence,
+  recordAura3Mode1Evidence,
+  recordAura3RescueEvidence,
+  syncAura3PeakTiers,
+} from './aura3Evidence';
+import { evaluateLiveKanjiAura3 } from './aura2Engine';
+import type { KanjiAura3EvidenceV1 } from '../types/aura3';
+
+function getAura3Base(
+  char: string,
+  progress: KanjiProgress | undefined,
+  nowMs: number
+): KanjiAura3EvidenceV1 {
+  // Never re-run legacy backfill over an already-initialized live Aura 3.0 record!
+  if (progress?.aura3) {
+    return normalizeAura3Evidence(progress.aura3);
+  }
+  return ensureBootstrappedAura3(char, progress, nowMs);
+}
+
+function finalizeAura3(
+  char: string,
+  progress: KanjiProgress,
+  nextEvidence: KanjiAura3EvidenceV1,
+  nowMs: number
+): KanjiAura3EvidenceV1 {
+  const tempProg: KanjiProgress = { ...progress, aura3: nextEvidence };
+  const evaluated = evaluateLiveKanjiAura3(char, tempProg, nowMs);
+  return syncAura3PeakTiers(nextEvidence, evaluated.tiers, nowMs);
+}
+
+/** Losslessly strips default zero/empty/false/schema leaves from aura3 for compact localStorage packing. */
+function compactAura3(val: unknown): unknown {
+  if (val === null || val === undefined || val === 0 || val === '' || val === false) {
+    return undefined;
+  }
+  if (Array.isArray(val)) {
+    return val.length > 0 ? val : undefined;
+  }
+  if (typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (k === 'schema') continue;
+      const cv = compactAura3(v);
+      if (cv !== undefined) out[k] = cv;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+  return val;
+}
 
 export const STORAGE_KEY = 'kurogane_kanji_save_v1';
 const MAX_VITERBI_HISTORY = 32;
@@ -206,6 +261,7 @@ const KNOWN_KANJI_PROGRESS_KEYS = new Set<string>([
   'livingRoutesCompleted',
   'livingImmersionReads',
   'livingVocabIndependent',
+  'aura3',
   'lastExposedByFacet',
   'unknownExtensions',
 ]);
@@ -489,7 +545,7 @@ export function createEmptyKanjiProgress(char: string): KanjiProgress {
  */
 function sanitizeClocks(raw: Partial<KanjiProgress>): KanjiProgress['retrievalV1'] {
   const clocks: KanjiProgress['retrievalV1'] = {};
-  for (const key of ['meaning','reading','context','reverse'] as const) {
+  for (const key of ['meaning','reading','context','reverse','listening'] as const) {
     const c = raw.retrievalV1?.[key];
     if (c && Number.isFinite(c.tested) && Number.isFinite(c.seen) && c.seen >= c.tested &&
         c.tested >= 0 && Number.isFinite(c.stability) && c.stability > 0 && c.stability <= 1825) clocks[key] = c;
@@ -678,6 +734,9 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
       typeof raw.livingImmersionReads === 'number' ? Math.max(0, raw.livingImmersionReads) : 0,
     livingVocabIndependent:
       typeof raw.livingVocabIndependent === 'number' ? Math.max(0, raw.livingVocabIndependent) : 0,
+    ...(raw.aura3 && typeof raw.aura3 === 'object'
+      ? { aura3: normalizeAura3Evidence(raw.aura3) }
+      : {}),
     ...(raw.lastExposedByFacet && typeof raw.lastExposedByFacet === 'object'
       ? { lastExposedByFacet: { ...raw.lastExposedByFacet } }
       : {}),
@@ -918,6 +977,9 @@ interface PackedProgress {
   rows: Record<string, PackedRow>;
   // Absent in the original packed saves, which used field/value rows for every observation.
   patterns?: ObservationPattern[];
+  // Optional key table for lossless compact Aura 3.0 packing (keeps 2,227 kanji < 5 MB).
+  aura3Keys?: string[];
+  aura3Pools?: Record<string, unknown>[];
   words?: Record<string, PackedRow>;
 }
 
@@ -1048,6 +1110,56 @@ export function encodeLocalSave(data: PlayerSaveData): string {
   const rows: Record<string, PackedRow> = {};
   const patterns: ObservationPattern[] = [];
   const patternIds = new Map<string, number>();
+  const aura3Keys: string[] = [];
+  const aura3KeyIds = new Map<string, number>();
+  const aura3InternKey = (k: string): string => {
+    let idx = aura3KeyIds.get(k);
+    if (idx === undefined) {
+      idx = aura3Keys.push(k) - 1;
+      aura3KeyIds.set(k, idx);
+    }
+    return idx.toString(36);
+  };
+  const aura3SubIds = new Map<string, number>();
+  const aura3SubList: unknown[] = [];
+  const packAura3Value = (val: unknown, baseTs: number): unknown => {
+    if (typeof val === 'number') {
+      if (baseTs > 0 && val >= 1_500_000_000_000) {
+        return val - baseTs;
+      }
+      return val;
+    }
+    if (typeof val === 'string') {
+      // Short string keys (e.g. dates, common glosses) intern into aura3Keys via prefix marker '^'
+      if (val.length >= 4) {
+        return '^' + aura3InternKey(val);
+      }
+      return val;
+    }
+    if (Array.isArray(val)) {
+      return val.map((item) => packAura3Value(item, baseTs));
+    }
+    if (val && typeof val === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        out[aura3InternKey(k)] = packAura3Value(v, baseTs);
+      }
+      return out;
+    }
+    return val;
+  };
+  void aura3SubIds;
+  void aura3SubList;
+  const packAura3 = (raw: unknown): PackedRow | undefined => {
+    const compacted = compactAura3(raw) as Record<string, unknown> | undefined;
+    if (!compacted) return undefined;
+    const baseTs =
+      typeof compacted.firstVerifiedCleanAt === 'number' && compacted.firstVerifiedCleanAt > 0
+        ? compacted.firstVerifiedCleanAt
+        : 0;
+    const body = packAura3Value(compacted, baseTs);
+    return [baseTs, body];
+  };
   // Many cards share a mode, choice count and outcome. Keep all distinct timestamps,
   // pace, stability and posterior values verbatim and intern only the repeated fields.
   function packObservation({timestamp,paceRatio,stabilityDaysSnapshot,boundary,...pattern}:CognitiveObservation) {
@@ -1063,6 +1175,13 @@ export function encodeLocalSave(data: PlayerSaveData): string {
       const initial = (defaults as Record<string, unknown>)[key];
       if (value === undefined || value === initial ||
         (Array.isArray(value) && !value.length && Array.isArray(initial) && !initial.length)) continue;
+      if (key === 'aura3') {
+        const packedA3 = packAura3(value);
+        if (!packedA3) continue;
+        if (!ids.has(key)) ids.set(key, fields.push(key) - 1);
+        row.push(ids.get(key), packedA3);
+        continue;
+      }
       if (!ids.has(key)) ids.set(key, fields.push(key) - 1);
       row.push(ids.get(key), key === 'viterbiHistory' ? value.map(packObservation) : value);
     }
@@ -1074,7 +1193,18 @@ export function encodeLocalSave(data: PlayerSaveData): string {
   }
   const words = Object.create(null) as Record<string,PackedRow>;
   for (const [key, memory] of Object.entries(data.mode2WordMemory ?? {})) words[key] = pack(memory,{wordKey:key});
-  return JSON.stringify({ ...serializable, progress: undefined, mode2WordMemory: undefined, packedProgress: { fields, rows, patterns, words } });
+  return JSON.stringify({
+    ...serializable,
+    progress: undefined,
+    mode2WordMemory: undefined,
+    packedProgress: {
+      fields,
+      rows,
+      patterns,
+      ...(aura3Keys.length > 0 ? { aura3Keys } : {}),
+      words,
+    },
+  });
 }
 
 export class SaveVersionIncompatibleError extends Error {
@@ -1124,8 +1254,66 @@ export function decodeLocalSave(raw: string, requireProgress = false): PlayerSav
     }
   }
   if (parsed?.packedProgress) {
-    const { fields, rows, patterns, words } = parsed.packedProgress;
+    const { fields, rows, patterns, aura3Keys, words } = parsed.packedProgress;
     if (patterns !== undefined && !Array.isArray(patterns)) throw new Error('Invalid observation table');
+    if (aura3Keys !== undefined && !Array.isArray(aura3Keys)) throw new Error('Invalid aura3 key table');
+    const AURA3_TS_KEYS = new Set([
+      'firstVerifiedCleanAt',
+      'lastVerifiedCleanAt',
+      'firstCleanAt',
+      'lastCleanAt',
+      'firstPassAt',
+      'lastPassAt',
+      'firstDelayedAt',
+      'lastDelayedAt',
+      'lastTestedAt',
+      'firstFastAt',
+      'lastFastAt',
+      'struggleFirstAt',
+      'postStruggleFirstRecoveryAt',
+      'postStruggleLastRecoveryAt',
+    ]);
+    const unpackAura3Value = (val: unknown, baseTs: number, parentKey: string): unknown => {
+      if (typeof val === 'number') {
+        if (
+          baseTs > 0 &&
+          (AURA3_TS_KEYS.has(parentKey) ||
+            parentKey === 'peakEarnedAt' ||
+            parentKey === 'tierHistory' ||
+            /^[1-5]$/.test(parentKey))
+        ) {
+          return val < 1_500_000_000_000 ? baseTs + val : val;
+        }
+        return val;
+      }
+      if (typeof val === 'string' && val.startsWith('^') && aura3Keys) {
+        const idx = parseInt(val.slice(1), 36);
+        return Number.isSafeInteger(idx) && typeof aura3Keys[idx] === 'string'
+          ? aura3Keys[idx]
+          : val;
+      }
+      if (Array.isArray(val)) {
+        return val.map((item) => unpackAura3Value(item, baseTs, parentKey));
+      }
+      if (val && typeof val === 'object' && aura3Keys) {
+        const out: Record<string, unknown> = {};
+        for (const [k36, v] of Object.entries(val as Record<string, unknown>)) {
+          const idx = parseInt(k36, 36);
+          const realKey = Number.isSafeInteger(idx) && typeof aura3Keys[idx] === 'string' ? aura3Keys[idx] : k36;
+          const nextParent =
+            parentKey === 'peakEarnedAt' || parentKey === 'tierHistory' ? parentKey : realKey;
+          out[realKey] = unpackAura3Value(v, baseTs, nextParent);
+        }
+        return out;
+      }
+      return val;
+    };
+    const unpackAura3 = (raw: unknown): unknown => {
+      if (!aura3Keys || !Array.isArray(raw) || raw.length !== 2) return raw;
+      const [baseTs, body] = raw;
+      if (typeof baseTs !== 'number' || !Number.isFinite(baseTs)) return raw;
+      return unpackAura3Value(body, baseTs, '');
+    };
     function unpackObservation(row:PackedRow) {
       if (!patterns) return unpack(row);
       if (!Array.isArray(row) || (row.length !== 4 && row.length !== 5)) throw new Error('Incomplete observation');
@@ -1144,7 +1332,12 @@ export function decodeLocalSave(raw: string, requireProgress = false): PlayerSav
         const key = fields[row[i] as number];
         if (typeof key !== 'string') throw new Error('Unknown progress field');
         const value = row[i + 1];
-        item[key] = key === 'viterbiHistory' ? (value as PackedRow[]).map(unpackObservation) : value;
+        item[key] =
+          key === 'viterbiHistory'
+            ? (value as PackedRow[]).map(unpackObservation)
+            : key === 'aura3'
+              ? unpackAura3(value)
+              : value;
       }
       return { ...item };
     }
@@ -1219,6 +1412,7 @@ export function applyMode1Outcome(
     elapsedMs?: number;
     choiceCount?: number;
     isHardCrucible?: boolean;
+    hasConfuserOnBoard?: boolean;
     xpEarned?: number;
     testedMeanings?: string[];
     promptType?: 'english' | 'hiragana';
@@ -1371,6 +1565,33 @@ export function applyMode1Outcome(
     paceRatio: params.paceRatio ?? 1.0,
   });
 
+  const mode1PrevClock = prev.retrievalV1?.[facet];
+  const mode1ElapsedDays =
+    mode1PrevClock?.tested && now >= mode1PrevClock.tested
+      ? (now - mode1PrevClock.tested) / 86_400_000
+      : undefined;
+  const mode1BaseAura3 = getAura3Base(params.char, prev, now);
+  const mode1Ev = params.studied
+    ? prev.aura3
+    : recordAura3Mode1Evidence(mode1BaseAura3, {
+        timestamp: now,
+        promptType: isHiraganaPrompt ? 'hiragana' : 'english',
+        clean: isNoAidClean,
+        usedHint: params.hintsUsed > 0,
+        lost: isLost,
+        wrongAttempts: params.wrongAttempts,
+        choiceCount: params.choiceCount ?? 8,
+        isHardCrucible: Boolean(params.isHardCrucible),
+        isConfuserTrap: Boolean(params.hasConfuserOnBoard),
+        paceRatio: params.paceRatio,
+        testedKeys: canLock ? lockedList : undefined,
+        vocabWordKey:
+          isHiraganaPrompt && params.masteredHiraganaWordKeys?.length
+            ? params.masteredHiraganaWordKeys[0]
+            : undefined,
+        elapsedDays: mode1ElapsedDays,
+      });
+
   const updated: KanjiProgress = {
     ...prev,
     seenCount: prev.seenCount + 1,
@@ -1425,6 +1646,9 @@ export function applyMode1Outcome(
       stabilityDaysSnapshot: prev.retrievalV1?.[facet]?.stability ?? MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
     }),
   };
+  if (mode1Ev) {
+    updated.aura3 = finalizeAura3(params.char, updated, mode1Ev, now);
+  }
 
   const nextSave: PlayerSaveData = {
     ...save,
@@ -1599,6 +1823,15 @@ export function applyForgeEntryOutcome(
     now
   );
 
+  const forgeEv = recordAura3ForgeEvidence(getAura3Base(params.char, prev, now), {
+    timestamp: now,
+    clean: params.isPerfectScript,
+    targetKey: params.canonicalId,
+    readingKey: params.kind === 'reading' ? params.canonicalId : undefined,
+    wordKey: params.kind === 'word' ? params.canonicalId : undefined,
+    paceRatio: params.isPerfectScript ? 0.78 : 1.05,
+  });
+
   const updated: KanjiProgress = {
     ...prev,
     kanjiXp: prev.kanjiXp + xpDelta,
@@ -1621,6 +1854,7 @@ export function applyForgeEntryOutcome(
       stabilityDaysSnapshot: prev.mode1FsrsStabilityDays,
     }),
   };
+  updated.aura3 = finalizeAura3(params.char, updated, forgeEv, now);
 
   const nextSave: PlayerSaveData = {
     ...save,
@@ -1795,6 +2029,11 @@ export function applySpecializedOutcome(
     vocabSurface?: string;
     isKanaOnly?: boolean;
     constituentReadings?: ConstituentKanjiReading[];
+    difficultyLevel?: number;
+    hasConfuserOnBoard?: boolean;
+    typedInput?: boolean;
+    audioFirst?: boolean;
+    englishHidden?: boolean;
   }
 ): PlayerSaveData {
   const now = params.nowMs ?? Date.now();
@@ -2035,7 +2274,33 @@ export function applySpecializedOutcome(
         // A miss on the whole word cannot diagnose an individual constituent.
         if (!isCleanIndependent && part.char !== params.char) continue;
         const before = normalizeKanjiProgress(part.char, save.progress[part.char]);
-        nextProgressMap[part.char] = {
+        const prevReadClock = before.retrievalV1?.reading;
+        const readElapsedDays =
+          prevReadClock?.tested && now >= prevReadClock.tested
+            ? (now - prevReadClock.tested) / 86_400_000
+            : undefined;
+        const partEv = recordAura3RescueEvidence(getAura3Base(part.char, before, now), {
+          timestamp: now,
+          clean: isCleanIndependent,
+          usedHint: isSameSessionAssisted,
+          lost: isLost,
+          wrongAttempts: params.wrongTaps,
+          contextId: params.sentenceId ?? (source ? source.id : undefined),
+          wordKey: surface,
+          senseKey: params.meaningKey,
+          readingTestedKeys: [part.reading],
+          isHardReading: true,
+          isConfuserTrap: Boolean(params.hasConfuserOnBoard),
+          isUnfamiliar: (params.difficultyLevel ?? 1) >= 3,
+          isJpOnly: Boolean(params.englishHidden),
+          paceRatio: params.isFastSolve ? 0.75 : isLost ? 1.85 : 1.05,
+          elapsedDays: readElapsedDays,
+          hadPriorStruggle:
+            (before.wrongCount ?? 0) > 0 ||
+            (before.mode1LossCount ?? 0) > 0 ||
+            (before.consecutiveFailures ?? 0) > 0,
+        });
+        const nextPart: KanjiProgress = {
           ...before,
           readingSeenCount: (before.readingSeenCount ?? 0) + 1,
           readingCorrectCount: (before.readingCorrectCount ?? 0) + Number(isCleanIndependent),
@@ -2044,6 +2309,8 @@ export function applySpecializedOutcome(
             retrievalV1: recordClock(before, 'reading', now, before.retrievalV1?.reading?.stability ?? cfg.initialStabilityDays, true),
           } : {}),
         };
+        nextPart.aura3 = finalizeAura3(part.char, nextPart, partEv, now);
+        nextProgressMap[part.char] = nextPart;
       }
     }
     recordKanjiHistory = assessed.has(params.char);
@@ -2052,13 +2319,86 @@ export function applySpecializedOutcome(
     for (const uri of uris) ledgerFacets.push({ facet: 'reading', uri });
   } else if (isTransferFormat) {
     ledgerFacets.push({ facet: 'transfer', uri: primary });
-    if (isCleanIndependent) {
-      nextProgressMap[params.char] = {
-        ...prev,
+    const prevCtxClock = prev.retrievalV1?.context;
+    const ctxElapsedDays =
+      prevCtxClock?.tested && now >= prevCtxClock.tested
+        ? (now - prevCtxClock.tested) / 86_400_000
+        : undefined;
+    const transferEv = recordAura3RescueEvidence(getAura3Base(params.char, prev, now), {
+      timestamp: now,
+      clean: isCleanIndependent,
+      usedHint: isSameSessionAssisted,
+      lost: isLost,
+      wrongAttempts: params.wrongTaps,
+      contextId: params.sentenceId ?? (source ? source.id : undefined),
+      wordKey: params.vocabSurface ?? params.featuredWord,
+      senseKey: params.meaningKey,
+      isConfuserTrap: Boolean(params.hasConfuserOnBoard),
+      isUnfamiliar: true,
+      isJpOnly: Boolean(params.englishHidden),
+      typedTargetKey: params.typedInput ? (params.vocabSurface ?? params.char) : undefined,
+      audioFirstLevel: params.audioFirst
+        ? (params.difficultyLevel ?? 1) >= 3
+          ? 'rich_speech'
+          : 'unfamiliar_sentence'
+        : undefined,
+      audioFirstHeard: Boolean(params.audioFirst),
+      audioFirstTranscriptHidden: Boolean(params.audioFirst),
+      paceRatio: params.isFastSolve ? 0.75 : isLost ? 1.85 : 1.05,
+      elapsedDays: ctxElapsedDays,
+      hadPriorStruggle:
+        (prev.wrongCount ?? 0) > 0 ||
+        (prev.mode1LossCount ?? 0) > 0 ||
+        (prev.consecutiveFailures ?? 0) > 0,
+    });
+    const nextTransfer: KanjiProgress = {
+      ...prev,
+      ...(isCleanIndependent ? {
         retrievalV1: recordClock(prev, 'context', now, prev.retrievalV1?.context?.stability ?? cfg.initialStabilityDays, true),
-      };
-    }
+      } : {}),
+    };
+    nextTransfer.aura3 = finalizeAura3(params.char, nextTransfer, transferEv, now);
+    nextProgressMap[params.char] = nextTransfer;
   } else {
+    const prevMeanClock = prev.retrievalV1?.meaning;
+    const meanElapsedDays =
+      prevMeanClock?.tested && now >= prevMeanClock.tested
+        ? (now - prevMeanClock.tested) / 86_400_000
+        : undefined;
+    const hasGenuinePriorStruggle =
+      (prev.wrongCount ?? 0) > 0 ||
+      (prev.mode1LossCount ?? 0) > 0 ||
+      (prev.consecutiveFailures ?? 0) > 0 ||
+      (prev.aura3?.eclipse.verifiedStruggleOrigin ?? false);
+    const nextHistoricalPeak =
+      isLost || params.wrongTaps >= 2
+        ? Math.max(prev.historicalStrugglePeak, prev.consecutiveFailures + Number(isLost), 2)
+        : prev.historicalStrugglePeak;
+    const rescueEv = recordAura3RescueEvidence(getAura3Base(params.char, prev, now), {
+      timestamp: now,
+      clean: isCleanIndependent,
+      usedHint: isSameSessionAssisted,
+      lost: isLost,
+      wrongAttempts: params.wrongTaps,
+      contextId: params.sentenceId ?? (source ? source.id : undefined),
+      wordKey: params.vocabSurface ?? params.featuredWord,
+      senseKey: params.meaningKey,
+      meaningTestedKeys: params.meaningKey ? [params.meaningKey] : undefined,
+      isConfuserTrap: Boolean(params.hasConfuserOnBoard),
+      isUnfamiliar: (params.difficultyLevel ?? 1) >= 3,
+      isJpOnly: Boolean(params.englishHidden),
+      typedTargetKey: params.typedInput ? (params.vocabSurface ?? params.char) : undefined,
+      audioFirstLevel: params.audioFirst
+        ? (params.difficultyLevel ?? 1) >= 3
+          ? 'rich_speech'
+          : 'unfamiliar_sentence'
+        : undefined,
+      audioFirstHeard: Boolean(params.audioFirst),
+      audioFirstTranscriptHidden: Boolean(params.audioFirst),
+      paceRatio: params.isFastSolve ? 0.75 : isLost ? 1.85 : 1.05,
+      elapsedDays: meanElapsedDays,
+      hadPriorStruggle: hasGenuinePriorStruggle,
+    });
     const updated: KanjiProgress = {
       ...prev,
       seenCount: Math.max(1, prev.seenCount),
@@ -2066,7 +2406,7 @@ export function applySpecializedOutcome(
       recentScores: nextRecent,
       streak: cleanRescue ? Math.max(2, prev.streak + 1) : isLost ? 0 : prev.streak,
       consecutiveFailures: isCleanIndependent ? 0 : prev.consecutiveFailures + Number(isLost),
-      historicalStrugglePeak: Math.max(prev.historicalStrugglePeak, 2),
+      historicalStrugglePeak: nextHistoricalPeak,
       specializedCompletions: prev.specializedCompletions + Number(isCleanIndependent),
       fastSolveCount: prev.fastSolveCount + Number(isCleanIndependent && params.isFastSolve),
       lastStruggleClearedAt: isCleanIndependent ? now : prev.lastStruggleClearedAt,
@@ -2080,7 +2420,7 @@ export function applySpecializedOutcome(
       viterbiHistory: appendViterbiObs(prev, {
         timestamp: now,
         mode: 'rescue',
-        responseModality: 'mcq_k',
+        responseModality: params.typedInput ? 'typed_kanji_jp' : 'mcq_k',
         correct: redeemed,
         wrongAttempts: params.wrongTaps,
         lost: isLost,
@@ -2091,6 +2431,7 @@ export function applySpecializedOutcome(
         stabilityDaysSnapshot: prevM1S,
       }),
     };
+    updated.aura3 = finalizeAura3(params.char, updated, rescueEv, now);
     nextProgressMap[params.char] = updated;
     ledgerFacets.push({ facet: 'retention', uri: primary });
   }
@@ -2206,6 +2547,13 @@ export function applyMode3Outcome(
     'mode3'
   );
 
+  const kiwamiEv = recordAura3KiwamiEvidence(getAura3Base(params.char, prev, now), {
+    timestamp: now,
+    score: params.score,
+    passed: params.masteryEarned,
+    mastered: isMastered,
+  });
+
   const updated: KanjiProgress = {
     ...prev,
     mode3Attempts: prev.mode3Attempts + 1,
@@ -2232,6 +2580,7 @@ export function applyMode3Outcome(
       ),
     }),
   };
+  updated.aura3 = finalizeAura3(params.char, updated, kiwamiEv, now);
 
   const nextSave: PlayerSaveData = {
     ...save,
@@ -3274,6 +3623,15 @@ export function applyWritingDojoOutcome(
     ? 0
     : applyRankXpBonus(Math.max(0, Math.round(params.xpEarned)), save, 'fude');
 
+  const fudeEv = recordAura3FudeEvidence(getAura3Base(params.char, prev, now), {
+    timestamp: now,
+    isBlindExam: isBlindExam && params.strictness === 'blind',
+    passed: passedBlindExam,
+    flawless: isFlawlessBlindExam,
+    promptKind: params.examPromptType === 'hiragana' ? 'kana' : params.examPromptType === 'meaning' ? 'meaning' : undefined,
+    accuracyPct: cleanAccuracy,
+  });
+
   const updated: KanjiProgress = {
     ...prev,
     writingSeenCount: (prev.writingSeenCount ?? 0) + 1,
@@ -3313,6 +3671,9 @@ export function applyWritingDojoOutcome(
       stabilityDaysSnapshot: prev.mode1FsrsStabilityDays,
     }),
   };
+  if (isBlindExam && params.strictness === 'blind') {
+    updated.aura3 = finalizeAura3(params.char, updated, fudeEv, now);
+  }
 
   const nextSave: PlayerSaveData = {
     ...save,

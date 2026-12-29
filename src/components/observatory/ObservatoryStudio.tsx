@@ -9,10 +9,13 @@ import {
   Calendar,
   Database,
   Shield,
+  Sparkles,
   Volume2,
   X,
 } from 'lucide-react';
 import type { PlayerSaveData } from '../../types/kanji';
+import type { EssenceId } from '../../engine/auraEssencePrototype';
+import { CONDENSED_ESSENCES } from '../../engine/auraEssencePrototype';
 import type {
   ActiveLaunchTarget,
   AnalystFocusPacket,
@@ -35,6 +38,7 @@ import { SoundToggle } from '../ui/SoundToggle';
 import { ThemeModeToggle } from '../ui/ThemeModeToggle';
 import { VoiceCastToggle } from '../ui/VoiceCastToggle';
 import { AiriAnalystDock } from './AiriAnalystDock';
+import { ObservatoryAuraPanel } from './ObservatoryAuraPanel';
 import { ObservatoryStudiosAtoD } from './ObservatoryStudiosAtoD';
 import { ObservatoryStudiosEtoH } from './ObservatoryStudiosEtoH';
 import {
@@ -45,7 +49,7 @@ import {
 } from './RitualsAndPortfolioPanel';
 import './observatory.css';
 
-export type ObservatoryMainTab = 'pulse' | 'calendar' | 'studios' | 'portfolio' | 'heritage';
+export type ObservatoryMainTab = 'pulse' | 'calendar' | 'studios' | 'auras' | 'portfolio' | 'heritage';
 
 const STUDIO_META: ReadonlyArray<{ id: ObservatoryStudioId; label: string; jp: string; count: number }> = [
   { id: 'A', label: 'Longitudinal', jp: '経年', count: 7 },
@@ -67,6 +71,7 @@ interface ObservatoryStudioProps {
   onLaunchTarget: (target: ActiveLaunchTarget) => void;
   onOpenVault: () => void;
   onOpenFeedback?: () => void;
+  onOpenAuraGallery?: (char?: string, auraId?: EssenceId) => void;
   onBack: () => void;
   onClose: () => void;
 }
@@ -80,6 +85,7 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
   onLaunchTarget,
   onOpenVault,
   onOpenFeedback,
+  onOpenAuraGallery,
   onBack,
   onClose,
 }) => {
@@ -237,6 +243,14 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
               className={`obs-pill-tab ${mainTab === 'studios' ? 'is-active' : ''}`}
             >
               <BarChart3 className="w-3.5 h-3.5" /> 8 Studios (A–H)
+            </button>
+            <button
+              type="button"
+              data-testid="obs-tab-auras"
+              onClick={() => setMainTab('auras')}
+              className={`obs-pill-tab ${mainTab === 'auras' ? 'is-active' : ''}`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" /> Aura 3.0
             </button>
             <button
               type="button"
@@ -428,6 +442,16 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
             </>
           )}
 
+          {/* AURA 3.0 PORTFOLIO & CHRONOLOGICAL EVOLUTION HISTORY */}
+          {mainTab === 'auras' && (
+            <ObservatoryAuraPanel
+              save={save}
+              onOpenDossier={handleOpenDossier}
+              onOpenAuraGallery={onOpenAuraGallery}
+              onFocus={setFocusPacket}
+            />
+          )}
+
           {/* SEVEN-FACET PORTFOLIO & CAPABILITY WAYMARKS */}
           {mainTab === 'portfolio' && (
             <PortfolioAndWaymarksView
@@ -534,6 +558,59 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
                 <div className="text-lg font-bold">{dossierData.totalAttempts}</div>
               </div>
             </div>
+
+            {dossierData.aura3Summary && (
+              <div className="rounded-xl bg-[#090910] border border-[#c084fc]/30 p-3 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] font-mono uppercase text-[#d8b4fe]">
+                    Aura 3.0 Profile ({dossierData.aura3Summary.activeAuraCount}/14)
+                  </div>
+                  <div className="text-[10.5px] font-mono">
+                    <span
+                      className={
+                        dossierData.aura3Summary.overallReadinessState === 'sharp'
+                          ? 'text-emerald-300'
+                          : dossierData.aura3Summary.overallReadinessState === 'fading'
+                            ? 'text-amber-300'
+                            : dossierData.aura3Summary.overallReadinessState === 'rusty'
+                              ? 'text-rose-300'
+                              : 'obs-muted'
+                      }
+                    >
+                      Readiness: {dossierData.aura3Summary.overallReadinessPct}% ({dossierData.aura3Summary.overallReadinessState})
+                    </span>
+                  </div>
+                </div>
+                {Object.keys(dossierData.aura3Summary.earnedTiers).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(dossierData.aura3Summary.earnedTiers).map(([id, tier]) => {
+                      const def = CONDENSED_ESSENCES[id as EssenceId];
+                      const rState = dossierData.aura3Summary?.readinessStates[id as EssenceId];
+                      const rPct = dossierData.aura3Summary?.readinessPctByAura[id as EssenceId];
+                      return (
+                        <span
+                          key={id}
+                          className="px-2 py-0.5 rounded-full border text-[10px] font-mono"
+                          style={{
+                            borderColor: `${def?.primaryHex ?? '#a855f7'}66`,
+                            color: def?.secondaryHex ?? '#e9d5ff',
+                            backgroundColor: `${def?.primaryHex ?? '#a855f7'}18`,
+                          }}
+                        >
+                          {def?.name ?? id} T{tier}
+                          {rState && rState !== 'unearned' ? ` · ${rState} ${rPct ?? 0}%` : ''}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+                {dossierData.aura3Summary.nextMilestoneLabel && (
+                  <div className="text-[10.5px] obs-muted">
+                    Next: {dossierData.aura3Summary.nextMilestoneLabel}
+                  </div>
+                )}
+              </div>
+            )}
 
             {dossierData.strokeErrorTotals && (
               <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 text-xs font-mono space-y-1">

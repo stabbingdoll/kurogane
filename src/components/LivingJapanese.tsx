@@ -89,6 +89,7 @@ import type { InspectedWordLexicon } from '../engine/lexiconInspector';
 import type { PlayerSaveData } from '../types/kanji';
 import { playSound } from '../engine/soundEngine';
 import { speakAiriVoice, stopJapaneseSpeech } from '../utils/japaneseSpeech';
+import { HibikiWaveformBar } from './ui/HibikiWaveformBar';
 import './living.css';
 
 function FuriganaText({
@@ -794,6 +795,10 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
   const [pauseAtStart] = useState(() => pauseMs.current);
   const [draft,setDraft] = useState('');
   const [heard,setHeard] = useState(false);
+  const [listenSpeaking, setListenSpeaking] = useState(false);
+  const [listenSpeed, setListenSpeed] = useState(1.0);
+  const [listenReplayCount, setListenReplayCount] = useState(0);
+  const listenSpeakTimerRef = useRef<number | null>(null);
 
   const activeWeaknessKey = getTopGrammarWeaknesses(save, 3).map((w) => w.tag).join(',');
   // Rich Pre-Build Examples Briefing + AI.RI Guided Scenario Dossier + 5-Round Forge
@@ -840,9 +845,17 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
   }, [r.id, step, stepWordBank]);
   const [inspectedWord, setInspectedWord] = useState<InspectedWordLexicon | null>(null);
   const [replyRailIds, setReplyRailIds] = useState<string[]>([]);
+  const [typedReplyFlag, setTypedReplyFlag] = useState(false);
   useEffect(() => {
     setInspectedWord(null);
     setReplyRailIds([]);
+    setTypedReplyFlag(false);
+    setListenReplayCount(0);
+    setListenSpeaking(false);
+    if (listenSpeakTimerRef.current) {
+      window.clearTimeout(listenSpeakTimerRef.current);
+      listenSpeakTimerRef.current = null;
+    }
   }, [r.id, step]);
 
   // Context-aware 12-class Japanese grammatical tokens for Reply / Adapt / Transfer / Return
@@ -1187,6 +1200,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
       elapsedMs: now - started - (pauseMs.current - pauseAtStart),
       aids: studied ? [...aids, 'example'] : aids,
       studied,
+      typedInput: !build && !listen && typedReplyFlag,
       semanticOverride: !studied
         ? {
             verdict: evaluated.verdict,
@@ -2074,7 +2088,34 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
               <ArrowDown size={13} /> Listen first
             </span>
           )}
-          <Audio text={r.listen[0]} label={heard ? 'Play again' : 'Play message'} onPlay={()=>setHeard(true)}/>
+          <div style={{ flex: '1 1 280px', minWidth: 240 }}>
+            <HibikiWaveformBar
+              speaking={listenSpeaking}
+              label={heard ? 'Play again' : 'Play message'}
+              speed={listenSpeed}
+              replayCount={listenReplayCount}
+              onToggleSpeed={() => setListenSpeed((s) => (s >= 1.1 ? 1.0 : 1.15))}
+              onPlay={() => {
+                setHeard(true);
+                setListenReplayCount((c) => c + 1);
+                setListenSpeaking(true);
+                speakAiriVoice(r.listen[0], {
+                  emotion: 'normal',
+                  voisonaPresetId: 'default_deadpan',
+                  rate: listenSpeed,
+                  force: true,
+                });
+                if (listenSpeakTimerRef.current) {
+                  window.clearTimeout(listenSpeakTimerRef.current);
+                }
+                const estMs = Math.max(1600, Math.min(4800, Math.round((r.listen[0].length * 240) / listenSpeed)));
+                listenSpeakTimerRef.current = window.setTimeout(() => {
+                  setListenSpeaking(false);
+                  listenSpeakTimerRef.current = null;
+                }, estMs);
+              }}
+            />
+          </div>
           {!transcript && !feedback && <button onClick={()=>{assisted('transcript');speakAiriVoice('字幕を出しておいたよ。ゆっくり確認して。',{emotion:'normal',voisonaPresetId:'default_deadpan'});}}>Read transcript</button>}
         </div>
         {(transcript || finished) && (
@@ -2237,7 +2278,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
         />
 
         <input aria-label="Japanese reply" lang="ja" placeholder="日本語で入力… (any natural phrasing works)" autoComplete="off"
-          value={draft} maxLength={180} disabled={!!feedback || evaluating} onChange={e=>setDraft(e.target.value)}
+          value={draft} maxLength={180} disabled={!!feedback || evaluating} onChange={e=>{ setDraft(e.target.value); setTypedReplyFlag(true); }}
           onKeyDown={e=>{ if(e.key==='Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
             e.preventDefault(); void submit();
           } }}/>

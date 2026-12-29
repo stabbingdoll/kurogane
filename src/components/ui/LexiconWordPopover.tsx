@@ -432,19 +432,63 @@ export function LexiconHoverPortalCard({
                 {kanjiNote?.(kd.char)}
                 <div className="kurogane-lex-auras">
                   {kd.topAuras.length > 0 ? (
-                    kd.topAuras.map((a) => (
-                      <span
-                        key={a.type}
-                        className="kurogane-lex-aura-pill"
-                        style={{
-                          borderColor: `${a.primaryHex}88`,
-                          color: a.secondaryHex,
-                          background: `${a.primaryHex}1f`,
-                        }}
-                      >
-                        <Sparkles size={9} /> {a.name} T{a.tier}
-                      </span>
-                    ))
+                    kd.topAuras.map((a) => {
+                      const readinessColor =
+                        a.readinessState === 'sharp'
+                          ? '#34d399'
+                          : a.readinessState === 'fading'
+                            ? '#fbbf24'
+                            : a.readinessState === 'rusty'
+                              ? '#fb7185'
+                              : null;
+                      const readinessShort =
+                        a.readinessState && a.readinessState !== 'unearned'
+                          ? `${a.readinessState[0].toUpperCase()}${a.readinessState.slice(1)}${
+                              typeof a.readinessPct === 'number' ? ` ${a.readinessPct}%` : ''
+                            }`
+                          : null;
+                      return (
+                        <span
+                          key={a.type}
+                          className="kurogane-lex-aura-pill"
+                          title={
+                            readinessShort
+                              ? `${a.name} Earned T${a.tier} · Readiness ${readinessShort}${a.isHistoricalPreserved ? ' (Preserved Legacy)' : ''}`
+                              : `${a.name} T${a.tier}`
+                          }
+                          style={{
+                            borderColor: `${a.primaryHex}88`,
+                            color: a.secondaryHex,
+                            background: `${a.primaryHex}1f`,
+                          }}
+                        >
+                          <Sparkles size={9} /> {a.name} T{a.tier}
+                          {readinessColor && readinessShort && (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 3,
+                                marginLeft: 3,
+                                color: readinessColor,
+                                fontSize: 9,
+                              }}
+                            >
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  width: 5,
+                                  height: 5,
+                                  borderRadius: '999px',
+                                  backgroundColor: readinessColor,
+                                }}
+                              />
+                              {typeof a.readinessPct === 'number' ? `${a.readinessPct}%` : ''}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })
                   ) : (
                     <span className="kurogane-lex-aura-dim">
                       {!kanjiNote && kd.primaryReading ? `Reading: ${kd.primaryReading}` : 'No Aura yet'}

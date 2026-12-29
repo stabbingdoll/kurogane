@@ -13,6 +13,15 @@ import { attachLedgerDrafts } from './learningLedger';
 import { computeEngagedActiveMs } from './hlcClock';
 import { grammarUri, immersionUri, kanjiUri, routeUri, wordSenseUri, wordUri } from './skillUriRegistry';
 import type { EpistemicTier, LedgerReadingDiagnostics, ResponseModality } from '../types/lifelongProfile';
+import {
+  ensureBootstrappedAura3,
+  normalizeAura3Evidence,
+  recordAura3ListeningEvidence,
+  recordAura3LivingEvidence,
+  syncAura3PeakTiers,
+} from './aura3Evidence';
+import { evaluateLiveKanjiAura3 } from './aura2Engine';
+import { LIVING_SENSE_LEXICON } from '../data/livingSenseLexicon';
 
 export const steps = ['build','listen','change','reply','transfer','return'] as const;
 export type Step = typeof steps[number];
@@ -358,6 +367,28 @@ export function restoreLiving(raw?: LivingRecord): LivingRecord | undefined {
       }
     }
     if (Object.keys(cleanWords).length) restored.learnedWords = cleanWords;
+  }
+  if (raw.learnedSenses && typeof raw.learnedSenses === 'object') {
+    const cleanSenses: Record<string, LivingSenseProgressEntry> = {};
+    for (const [id, entry] of Object.entries(raw.learnedSenses)) {
+      const cleanId = id.trim();
+      if (
+        !cleanId ||
+        cleanId.length > 80 ||
+        !entry ||
+        typeof entry !== 'object' ||
+        !validCount(entry.attempts) ||
+        !validCount(entry.cleanPasses) ||
+        !validTime(entry.lastSeen)
+      ) continue;
+      cleanSenses[cleanId] = {
+        attempts: entry.attempts,
+        cleanPasses: Math.min(entry.attempts, entry.cleanPasses),
+        lastSeen: entry.lastSeen,
+        ...(validTime(entry.lastCleanAt as number) ? { lastCleanAt: entry.lastCleanAt } : {}),
+      };
+    }
+    if (Object.keys(cleanSenses).length) restored.learnedSenses = cleanSenses;
   }
   if (raw.grammar && typeof raw.grammar === 'object') {
     const quizzes: Record<string, number> = {};
@@ -800,6 +831,8 @@ export interface Submission {
   answer: string;
   aids: Aid[];
   studied?: boolean;
+  /** True when the learner typed Japanese manually rather than snapping tiles only */
+  typedInput?: boolean;
   now: number;
   elapsedMs: number;
   /** The ledger times just this drill. Existing skill scoring times the full Build step. */
@@ -863,6 +896,8 @@ export function recordImmersion(
     correct: boolean;
     usedTranslation?: boolean;
     usedFurigana?: boolean;
+    audioFirst?: boolean;
+    playbackSpeed?: number;
     elapsedMs: number;
     tapLookupCount?: number;
     readingDiagnostics?: Partial<LedgerReadingDiagnostics>;
@@ -926,7 +961,13 @@ export function recordImmersion(
     undefined,
     undefined,
     0,
-    { readingDiagnostics }
+    {
+      readingDiagnostics,
+      audioFirst: sub.audioFirst,
+      playbackSpeed: sub.playbackSpeed,
+      usedFurigana: sub.usedFurigana,
+      usedTranslation: sub.usedTranslation,
+    }
   );
 }
 
@@ -952,7 +993,7 @@ export function recordLiving(save: PlayerSaveData, sub: Submission): PlayerSaveD
     choice,
     route.id,
     state.lastPractice,
-    { route, note: sub.semanticOverride?.note ?? baseEval.note }
+    { route, note: sub.semanticOverride?.note ?? baseEval.note, typedInput: sub.typedInput }
   );
 }
 
@@ -981,12 +1022,22 @@ function syncLivingToExistingProgress(
     elapsedMs: number;
     correct: boolean;
     compoundReading?: string;
+    contextId?: string;
+    wordKey?: string;
+    isJpOnly?: boolean;
+    isSentence?: boolean;
+    isNuance?: boolean;
+    isAdvancedContext?: boolean;
+    isUnfamiliar?: boolean;
+    typedTargetKey?: string;
+    audioFirst?: boolean;
+    hibikiLevel?: 'short_line' | 'unfamiliar_sentence' | 'rich_speech';
   }
 ): Record<string, KanjiProgress> {
   const targets = opts.chars.filter((ch) => Object.hasOwn(save.progress, ch));
   if (!targets.length) return save.progress;
   const nextProgress = { ...save.progress };
-  const facet = opts.activity === 'vocab' ? 'reading' : 'context';
+  const facet = opts.activity === 'vocab' ? 'reading' : opts.activity === 'listen' ? 'listening' : 'context';
   const parMs = opts.activity === 'vocab' ? 5200 : opts.activity === 'immersion' ? 14000 : 9500;
   const rawPace = Number.isFinite(opts.elapsedMs) && opts.elapsedMs > 0 ? opts.elapsedMs / parMs : 1.0;
   const paceRatio = Number(Math.max(0.35, Math.min(3.0, rawPace)).toFixed(2));
@@ -994,13 +1045,14 @@ function syncLivingToExistingProgress(
   for (const ch of targets) {
     const prev = nextProgress[ch];
     if (!prev) continue;
-    const clock = skillClock(prev, facet);
+    const clock = skillClock(prev, facet === 'listening' ? 'context' : facet);
     const baseStability =
-      clock?.stability ??
+      (facet === 'listening' ? prev.retrievalV1?.listening?.stability : clock?.stability) ??
       (facet === 'context' ? prev.mode2FsrsStabilityDays : prev.mode1FsrsStabilityDays) ??
       1.0;
-    const elapsedDays = clock?.tested
-      ? Math.max(0, (opts.now - clock.tested) / DAY_MS)
+    const prevTested = facet === 'listening' ? prev.retrievalV1?.listening?.tested : clock?.tested;
+    const elapsedDays = prevTested
+      ? Math.max(0, (opts.now - prevTested) / DAY_MS)
       : prev.lastSeenAt
         ? Math.max(0, (opts.now - prev.lastSeenAt) / DAY_MS)
         : 0;
@@ -1019,13 +1071,15 @@ function syncLivingToExistingProgress(
           ? 'mcq_3'
           : opts.activity === 'vocab'
             ? 'typed_kana'
-            : 'kumi_tiles';
+            : opts.typedTargetKey
+              ? 'typed_kanji_jp'
+              : 'kumi_tiles';
     const choiceCount =
       opts.activity === 'listen' ? 2 : opts.activity === 'immersion' ? 3 : 0;
 
     const obs: CognitiveObservation = {
       timestamp: opts.now,
-      mode: 'living',
+      mode: opts.activity === 'listen' ? 'listening' : 'living',
       responseModality,
       correct: opts.correct,
       wrongAttempts: opts.correct ? 0 : 1,
@@ -1046,7 +1100,66 @@ function syncLivingToExistingProgress(
       nextMasteredWords.push(opts.compoundReading);
     }
 
-    nextProgress[ch] = {
+    // Aura 3.0 evidence update (strictly scoped to constituent kanji already in save.progress)
+    let nextAura3 = prev.aura3
+      ? normalizeAura3Evidence(prev.aura3)
+      : ensureBootstrappedAura3(ch, prev, opts.now);
+    if (opts.activity === 'listen' && opts.hibikiLevel) {
+      nextAura3 = recordAura3ListeningEvidence(nextAura3, {
+        timestamp: opts.now,
+        level: opts.hibikiLevel,
+        clean: opts.correct,
+        heardAudio: true,
+        transcriptRevealedBeforeAnswer: false,
+        contextId: opts.contextId,
+        isUnfamiliar: opts.isUnfamiliar,
+        paceRatio,
+        elapsedDays,
+      });
+      if (opts.correct && opts.isJpOnly) {
+        nextAura3 = recordAura3LivingEvidence(nextAura3, {
+          timestamp: opts.now,
+          clean: true,
+          contextId: opts.contextId,
+          isJpOnly: true,
+          isSentence: true,
+          paceRatio,
+          elapsedDays,
+        });
+      }
+    } else {
+      nextAura3 = recordAura3LivingEvidence(nextAura3, {
+        timestamp: opts.now,
+        clean: opts.correct,
+        contextId: opts.contextId,
+        wordKey: opts.wordKey,
+        readingKey: opts.activity === 'vocab' ? opts.compoundReading : undefined,
+        vocabWordKey: opts.activity === 'vocab' ? opts.wordKey : undefined,
+        isJpOnly: opts.isJpOnly,
+        isSentence: opts.isSentence,
+        isNuance: opts.isNuance,
+        isAdvancedContext: opts.isAdvancedContext,
+        isUnfamiliar: opts.isUnfamiliar,
+        typedTargetKey: opts.typedTargetKey,
+        paceRatio,
+        elapsedDays,
+      });
+      if (opts.correct && opts.activity === 'immersion' && opts.audioFirst && opts.hibikiLevel) {
+        nextAura3 = recordAura3ListeningEvidence(nextAura3, {
+          timestamp: opts.now,
+          level: opts.hibikiLevel,
+          clean: true,
+          heardAudio: true,
+          transcriptRevealedBeforeAnswer: false,
+          contextId: opts.contextId,
+          isUnfamiliar: true,
+          paceRatio,
+          elapsedDays,
+        });
+      }
+    }
+
+    const updatedProg: KanjiProgress = {
       ...prev,
       retrievalV1: nextClocks,
       ...(opts.correct && facet === 'context' && nextStability > (prev.mode2FsrsStabilityDays ?? 0)
@@ -1065,7 +1178,13 @@ function syncLivingToExistingProgress(
       ...(opts.correct && opts.activity === 'vocab' && opts.compoundReading
         ? { masteredHiraganaWords: nextMasteredWords }
         : {}),
+      ...(nextAura3 ? { aura3: nextAura3 } : {}),
     };
+    if (nextAura3) {
+      const evaluated = evaluateLiveKanjiAura3(ch, updatedProg, opts.now);
+      updatedProg.aura3 = syncAura3PeakTiers(nextAura3, evaluated.tiers, opts.now);
+    }
+    nextProgress[ch] = updatedProg;
   }
   return nextProgress;
 }
@@ -1073,7 +1192,7 @@ function syncLivingToExistingProgress(
 // Both activities use one serial, one award per stable ID and the same bounded journal.
 function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:EvidenceEvent['activity'],
   verdict:ReturnType<typeof evaluateLine>['verdict'],choice?:0|1,current?:string,lastPractice=0,
-  meta?:{ route?: Route; note?: string; readingDiagnostics?: LedgerReadingDiagnostics }):PlayerSaveData {
+  meta?:{ route?: Route; note?: string; readingDiagnostics?: LedgerReadingDiagnostics; typedInput?: boolean; audioFirst?: boolean; playbackSpeed?: number; usedFurigana?: boolean; usedTranslation?: boolean }):PlayerSaveData {
   const record=save.living??blank();
   const {id}=sub;
   const old=record.items[itemId];
@@ -1165,12 +1284,39 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
   let nextProgress = save.progress;
   if (outcome === 'independent') {
     if (meta?.route) {
+      const band = meta.route.band;
+      const routeTier =
+        band === 'Register' || band === 'Advanced nuance'
+          ? 4
+          : band === 'Social fluency' || band === 'Media'
+            ? 3
+            : band === 'Daily life'
+              ? 2
+              : 1;
+      const isJpOnly = !aids.includes('translation');
+      const isAdvancedContext = routeTier >= 3 || step === 'transfer';
+      const isUnfamiliar = step === 'transfer' || step === 'return';
+      const hibikiLevel: 'short_line' | 'unfamiliar_sentence' | 'rich_speech' | undefined =
+        step === 'listen' && !aids.includes('transcript')
+          ? routeTier >= 3
+            ? routeTier >= 4
+              ? 'rich_speech'
+              : 'unfamiliar_sentence'
+            : 'short_line'
+          : undefined;
       nextProgress = syncLivingToExistingProgress(save, {
         chars: getRouteKanjiList(meta.route),
         activity: step,
         now,
         elapsedMs: sub.elapsedMs,
         correct: true,
+        contextId: itemId,
+        isJpOnly,
+        isSentence: step === 'listen' || step === 'change' || step === 'reply' || step === 'transfer' || step === 'return',
+        isAdvancedContext,
+        isUnfamiliar,
+        typedTargetKey: meta.typedInput ? `${meta.route.id}/${step}` : undefined,
+        hibikiLevel,
       });
     } else if (step === 'vocab') {
       const w = wordBank.get(itemId);
@@ -1181,7 +1327,11 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
           now,
           elapsedMs: sub.elapsedMs,
           correct: true,
+          contextId: itemId,
+          wordKey: w.word,
           compoundReading: w.word.length >= 2 ? w.reading : undefined,
+          typedTargetKey: w.word,
+          isJpOnly: !aids.includes('translation'),
         });
       }
     } else if (step === 'immersion') {
@@ -1189,12 +1339,27 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
       const snippet = IMMERSION_SNIPPETS.find((s) => s.id === snId);
       if (snippet) {
         const chars = indexChars(snippet.lines.map((l) => l.jp).join(''));
+        const usedTrans = Boolean(meta?.usedTranslation);
+        const usedFuri = Boolean(meta?.usedFurigana);
+        const isRich = snippet.tier !== 'Foundation' || (meta?.playbackSpeed ?? 1) >= 1.1;
         nextProgress = syncLivingToExistingProgress(save, {
           chars,
           activity: 'immersion',
           now,
           elapsedMs: sub.elapsedMs,
           correct: true,
+          contextId: itemId,
+          isJpOnly: !usedTrans,
+          isSentence: true,
+          isNuance: !usedFuri,
+          isUnfamiliar: true,
+          audioFirst: Boolean(meta?.audioFirst && !usedFuri),
+          hibikiLevel:
+            meta?.audioFirst && !usedFuri
+              ? isRich
+                ? 'rich_speech'
+                : 'unfamiliar_sentence'
+              : undefined,
         });
       }
     }
@@ -1205,6 +1370,7 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
       now,
       elapsedMs: sub.elapsedMs,
       correct: false,
+      contextId: itemId,
     });
   }
 
@@ -1430,8 +1596,43 @@ export function recordSenseCheck(
   };
 
   const { dailyStreak, activeDate } = computeNextDailyStreak(save.lastActiveDate, save.dailyStreak, now);
+  // Sync clean sense checks ONLY to constituent kanji already in save.progress (never kana-only words!)
+  let nextProgress = save.progress;
+  if (isClean) {
+    const senseEntry = LIVING_SENSE_LEXICON.find((e) => e.senseId === senseId);
+    const senseKanji = senseEntry ? indexChars(senseEntry.lemma) : [];
+    const existingTargets = senseKanji.filter((ch) => Object.hasOwn(save.progress, ch));
+    if (existingTargets.length > 0) {
+      nextProgress = { ...save.progress };
+      for (const ch of existingTargets) {
+        const prevP = nextProgress[ch];
+        if (!prevP) continue;
+        const senseEv = recordAura3LivingEvidence(
+          prevP.aura3
+            ? normalizeAura3Evidence(prevP.aura3)
+            : ensureBootstrappedAura3(ch, prevP, now),
+          {
+          timestamp: now,
+          clean: true,
+          contextId: `sense:${senseId}`,
+          wordKey: senseEntry?.lemma,
+          senseKey: senseId,
+          isJpOnly: true,
+          isSentence: mode === 'context_register',
+          isNuance: mode === 'contrast_trap',
+          isAdvancedContext: mode === 'contrast_trap',
+        });
+        const updatedP: KanjiProgress = { ...prevP, aura3: senseEv };
+        const evaled = evaluateLiveKanjiAura3(ch, updatedP, now);
+        updatedP.aura3 = syncAura3PeakTiers(senseEv, evaled.tiers, now);
+        nextProgress[ch] = updatedP;
+      }
+    }
+  }
+
   const nextSave: PlayerSaveData = {
     ...save,
+    progress: nextProgress,
     ...(isClean ? { dailyStreak, lastActiveDate: activeDate } : {}),
     living: {
       ...record,

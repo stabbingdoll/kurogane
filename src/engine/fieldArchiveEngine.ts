@@ -32,6 +32,13 @@ import type { KanjiProgress, PlayerSaveData } from '../types/kanji';
 import { attachLedgerDrafts } from './learningLedger';
 import { computeEngagedActiveMs } from './hlcClock';
 import { fieldArchiveUri, kanjiUri } from './skillUriRegistry';
+import {
+  ensureBootstrappedAura3,
+  normalizeAura3Evidence,
+  recordAura3FieldArchiveEvidence,
+  syncAura3PeakTiers,
+} from './aura3Evidence';
+import { evaluateLiveKanjiAura3 } from './aura2Engine';
 
 export type FieldArchiveRegister =
   | 'news'
@@ -1291,7 +1298,22 @@ export function recordFieldArchiveReview(
       };
       const nextHistory = appendFieldViterbiObs(prevP, obs);
 
-      nextProgress[ch] = {
+      const faEv = recordAura3FieldArchiveEvidence(
+        prevP.aura3
+          ? normalizeAura3Evidence(prevP.aura3)
+          : ensureBootstrappedAura3(ch, prevP, now),
+        {
+        timestamp: now,
+        clean: isPass,
+        contextId: `fa:${target.id}`,
+        wordKey: target.surface,
+        senseKey: target.meaning,
+        readingKey: target.reading,
+        isSentence: Boolean(target.sourceSentence),
+        isUnfamiliar: target.srs.reps === 0,
+        elapsedDays,
+      });
+      const updatedP: KanjiProgress = {
         ...prevP,
         livingVocabIndependent: (prevP.livingVocabIndependent ?? 0) + (isPass ? 1 : 0),
         ...(isPass && nextCtxStability > (prevP.mode2FsrsStabilityDays ?? 0)
@@ -1299,7 +1321,11 @@ export function recordFieldArchiveReview(
           : {}),
         retrievalV1: updatedV1,
         viterbiHistory: nextHistory,
+        aura3: faEv,
       };
+      const evaled = evaluateLiveKanjiAura3(ch, updatedP, now);
+      updatedP.aura3 = syncAura3PeakTiers(faEv, evaled.tiers, now);
+      nextProgress[ch] = updatedP;
     }
   }
 

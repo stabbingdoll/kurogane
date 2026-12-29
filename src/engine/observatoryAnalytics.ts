@@ -24,6 +24,14 @@ import {
   type StabilityCohortCounts,
   type WilsonInterval,
 } from '../types/lifelongProfile';
+import { evaluateLiveKanjiAura3 } from './aura2Engine';
+import {
+  CONDENSED_ESSENCE_ORDER,
+  CONDENSED_ESSENCES,
+  PRESTIGE_RANK_GROUPS,
+  type EssenceId,
+  type EvolutionTier,
+} from './auraEssencePrototype';
 import { fsrsRetrievability } from './fsrs45';
 import { addStudyDays, clampRolloverHour, computeStudyDayKey, DEFAULT_ROLLOVER_HOUR, getLocalTzOffsetMin } from './hlcClock';
 import { isDeprecatedLegacyArena, resolveActiveKanjiStability } from './learningLedger';
@@ -1508,5 +1516,217 @@ export function buildObservatoryFullSnapshot(
       },
       searchableUris,
     },
+  };
+}
+
+// =============================================================================
+// AURA 3.0 PORTFOLIO & CHRONOLOGICAL EVOLUTION TIMELINE (ZERO FABRICATED HISTORY)
+// =============================================================================
+
+export interface Aura3TimelineEntry {
+  id: string;
+  char: string;
+  meaning: string;
+  auraId: EssenceId;
+  tier: EvolutionTier;
+  timestamp: number;
+  dateLabel: string;
+  isHistoricalPreserved: boolean;
+}
+
+export interface Aura3MatrixHolder {
+  char: string;
+  meaning: string;
+  earnedTier: EvolutionTier;
+  readinessState: 'unearned' | 'sharp' | 'fading' | 'rusty';
+  readinessPct: number;
+  isHistoricalPreserved: boolean;
+}
+
+export interface Aura3PortfolioMatrixRow {
+  auraId: EssenceId;
+  rank: 1 | 2 | 3 | 4 | 5;
+  name: string;
+  jpName: string;
+  primaryHex: string;
+  secondaryHex: string;
+  earnedCount: number;
+  highestTier: EvolutionTier;
+  sharpCount: number;
+  fadingCount: number;
+  rustyCount: number;
+  preservedCount: number;
+  topHolders: Aura3MatrixHolder[];
+}
+
+export interface ObservatoryAura3Portfolio {
+  totalCatalogKanji: number;
+  totalEvolvedKanji: number;
+  totalEarnedBadges: number;
+  uniqueAurasUnlocked: number;
+  totalPrestige: number;
+  rustyKanjiCount: number;
+  preservedKanjiCount: number;
+  hibikiEarnedCount: number;
+  eclipseEarnedCount: number;
+  matrix: Aura3PortfolioMatrixRow[];
+  timeline: Aura3TimelineEntry[];
+  strengths: Aura3PortfolioMatrixRow[];
+  gaps: Aura3PortfolioMatrixRow[];
+  hasTimestampedHistory: boolean;
+}
+
+export function buildObservatoryAura3Portfolio(
+  save: PlayerSaveData
+): ObservatoryAura3Portfolio {
+  const rowsById = {} as Record<EssenceId, Aura3PortfolioMatrixRow>;
+  for (const group of PRESTIGE_RANK_GROUPS) {
+    for (const id of group.auraIds) {
+      const def = CONDENSED_ESSENCES[id];
+      rowsById[id] = {
+        auraId: id,
+        rank: group.rank,
+        name: def.name,
+        jpName: def.jpName,
+        primaryHex: def.primaryHex,
+        secondaryHex: def.secondaryHex,
+        earnedCount: 0,
+        highestTier: 0,
+        sharpCount: 0,
+        fadingCount: 0,
+        rustyCount: 0,
+        preservedCount: 0,
+        topHolders: [],
+      };
+    }
+  }
+
+  let totalEvolvedKanji = 0;
+  let totalEarnedBadges = 0;
+  let totalPrestige = 0;
+  let rustyKanjiCount = 0;
+  let preservedKanjiCount = 0;
+  const timeline: Aura3TimelineEntry[] = [];
+  const seenTimelineKeys = new Set<string>();
+
+  for (const [char, prog] of Object.entries(save.progress)) {
+    if (!prog) continue;
+    const eval3 = evaluateLiveKanjiAura3(char, prog);
+    if (eval3.activeAuraCount <= 0) continue;
+
+    totalEvolvedKanji += 1;
+    totalPrestige += eval3.prestigeScore;
+    if (eval3.rustyAuraIds.length > 0) rustyKanjiCount += 1;
+
+    const entry = KANJI_BY_CHAR[char];
+    const meaning = entry?.meaning ?? '';
+    let hasPreserved = false;
+
+    for (const id of CONDENSED_ESSENCE_ORDER) {
+      const d = eval3.details[id];
+      if (d.earnedTier <= 0) continue;
+      const row = rowsById[id];
+      totalEarnedBadges += 1;
+      row.earnedCount += 1;
+      if (d.earnedTier > row.highestTier) row.highestTier = d.earnedTier;
+      if (d.readinessState === 'sharp') row.sharpCount += 1;
+      else if (d.readinessState === 'fading') row.fadingCount += 1;
+      else if (d.readinessState === 'rusty') row.rustyCount += 1;
+      if (d.isHistoricalPreserved) {
+        row.preservedCount += 1;
+        hasPreserved = true;
+      }
+      row.topHolders.push({
+        char,
+        meaning,
+        earnedTier: d.earnedTier,
+        readinessState: d.readinessState,
+        readinessPct: d.readinessPct,
+        isHistoricalPreserved: d.isHistoricalPreserved,
+      });
+
+      const hist = prog.aura3?.tierHistory?.[id];
+      let addedFromHist = false;
+      if (hist) {
+        for (const [tierStr, ts] of Object.entries(hist)) {
+          const tier = Number(tierStr) as EvolutionTier;
+          if (tier >= 1 && tier <= 5 && typeof ts === 'number' && ts > 0) {
+            const key = `${char}:${id}:${tier}`;
+            if (!seenTimelineKeys.has(key)) {
+              seenTimelineKeys.add(key);
+              addedFromHist = true;
+              timeline.push({
+                id: key,
+                char,
+                meaning,
+                auraId: id,
+                tier,
+                timestamp: ts,
+                dateLabel: new Date(ts).toISOString().slice(0, 10),
+                isHistoricalPreserved: d.isHistoricalPreserved,
+              });
+            }
+          }
+        }
+      }
+
+      if (!addedFromHist) {
+        const peakTs = prog.aura3?.peakEarnedAt?.[id] ?? 0;
+        if (peakTs > 0) {
+          const key = `${char}:${id}:${d.earnedTier}`;
+          if (!seenTimelineKeys.has(key)) {
+            seenTimelineKeys.add(key);
+            timeline.push({
+              id: key,
+              char,
+              meaning,
+              auraId: id,
+              tier: d.earnedTier,
+              timestamp: peakTs,
+              dateLabel: new Date(peakTs).toISOString().slice(0, 10),
+              isHistoricalPreserved: d.isHistoricalPreserved,
+            });
+          }
+        }
+      }
+    }
+
+    if (hasPreserved) preservedKanjiCount += 1;
+  }
+
+  const matrix = CONDENSED_ESSENCE_ORDER.map((id) => {
+    const row = rowsById[id];
+    row.topHolders.sort((a, b) => b.earnedTier - a.earnedTier || b.readinessPct - a.readinessPct);
+    row.topHolders = row.topHolders.slice(0, 12);
+    return row;
+  });
+
+  timeline.sort((a, b) => b.timestamp - a.timestamp || b.tier - a.tier);
+
+  const uniqueAurasUnlocked = matrix.filter((r) => r.earnedCount > 0).length;
+  const strengths = [...matrix]
+    .filter((r) => r.earnedCount > 0)
+    .sort((a, b) => b.earnedCount - a.earnedCount || b.highestTier - a.highestTier)
+    .slice(0, 3);
+  const gaps = [...matrix]
+    .filter((r) => r.earnedCount === 0 || r.rustyCount > 0)
+    .sort((a, b) => a.earnedCount - b.earnedCount || b.rustyCount - a.rustyCount)
+    .slice(0, 4);
+
+  return {
+    totalCatalogKanji: ALL_KANJI.length,
+    totalEvolvedKanji,
+    totalEarnedBadges,
+    uniqueAurasUnlocked,
+    totalPrestige,
+    rustyKanjiCount,
+    preservedKanjiCount,
+    hibikiEarnedCount: rowsById.hibiki.earnedCount,
+    eclipseEarnedCount: rowsById.eclipse.earnedCount,
+    matrix,
+    timeline: timeline.slice(0, 60),
+    strengths,
+    gaps,
+    hasTimestampedHistory: timeline.length > 0,
   };
 }

@@ -17,7 +17,7 @@ import {
 import { ALL_STARTER_WORDS } from '../data/characterWorlds/characterWorlds';
 import { ALL_KANJI, KANJI_BY_STAGE, STAGE_METADATA, STAGE_ORDER } from '../data/kanjiCatalog';
 import { LEXICON_TOTAL_COUNT } from '../data/lexiconIndex';
-import { evaluateLiveKanjiAura2 } from '../engine/aura2Engine';
+import { evaluateLiveKanjiAura3 } from '../engine/aura2Engine';
 import { CONDENSED_ESSENCE_ORDER } from '../engine/auraEssencePrototype';
 import { careerStatus } from '../engine/masteryCareer';
 import { getEligibleMode25Memories } from '../engine/mode2SmartEngine';
@@ -119,22 +119,24 @@ export function StageHub({
     let acquainted = 0;
     let evolved = 0;
     let mastered = 0;
+    let rustyKanji = 0;
     const unlockedAuraTypes = new Set<string>();
     for (const k of ALL_KANJI) {
       const p = save.progress[k.char];
       if (!p) continue;
       if (p.seenCount > 0) seen++;
       if (isKanjiAcquainted(p)) acquainted++;
-      const aura2 = evaluateLiveKanjiAura2(k.char, p);
-      if (aura2.activeAuraCount > 0) {
+      const aura3 = evaluateLiveKanjiAura3(k.char, p);
+      if (aura3.activeAuraCount > 0) {
         evolved++;
+        if (aura3.rustyAuraIds.length > 0) rustyKanji++;
         for (const id of CONDENSED_ESSENCE_ORDER) {
-          if (aura2.tiers[id] > 0) unlockedAuraTypes.add(id);
+          if (aura3.tiers[id] > 0) unlockedAuraTypes.add(id);
         }
       }
       if (p.mastered) mastered++;
     }
-    return { seen, acquainted, evolved, mastered, unlockedAuraTypes: unlockedAuraTypes.size };
+    return { seen, acquainted, evolved, mastered, rustyKanji, unlockedAuraTypes: unlockedAuraTypes.size };
   }, [save.progress]);
 
   const stageStats = useMemo(() => {
@@ -258,6 +260,14 @@ export function StageHub({
             <span className="font-mono text-xs text-[#d8b4fe] tabular-nums">
               {globalStats.unlockedAuraTypes}/{CONDENSED_ESSENCE_ORDER.length}
             </span>
+            {globalStats.rustyKanji > 0 && (
+              <span
+                className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/35 text-rose-200 tabular-nums"
+                title={`${globalStats.rustyKanji} earned kanji with rusty Aura readiness`}
+              >
+                {globalStats.rustyKanji} rusty
+              </span>
+            )}
           </button>
 
           <button

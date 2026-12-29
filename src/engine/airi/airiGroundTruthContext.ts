@@ -18,6 +18,9 @@ import {
   SessionRecord,
 } from '../../types/kanji';
 import { kanaToRomaji } from '../../utils/japanese';
+import { evaluateLiveKanjiAura3 } from '../aura2Engine';
+import { CONDENSED_ESSENCE_ORDER, CONDENSED_ESSENCES, type EssenceId } from '../auraEssencePrototype';
+import type { Aura3ReadinessState } from '../../types/aura3';
 import {
   evaluateKanjiFacetProfile,
   type KanjiFacetProfile,
@@ -53,6 +56,21 @@ export interface VerifiedTargetDescriptor {
   matchedWordLink: KanjiCompoundLink | null;
 }
 
+export interface AiriGroundTruthAura3Summary {
+  activeAuraCount: number;
+  prestigeScore: number;
+  overallReadinessPct: number;
+  overallReadinessState: Aura3ReadinessState;
+  earnedTiers: Partial<Record<EssenceId, number>>;
+  rustyAuraIds: EssenceId[];
+  hibikiTier: number;
+  hibikiCleanCount: number;
+  eclipseTier: number;
+  eclipseStory: string | null;
+  nextMilestoneLabel: string;
+  nextMilestoneAuraId: EssenceId | null;
+}
+
 export interface AiriGroundTruthContext {
   kanji: KanjiEntry;
   progress: KanjiProgress | undefined;
@@ -62,6 +80,8 @@ export interface AiriGroundTruthContext {
   hiraganaChoiceMeta?: Record<string, Mode1HiraganaTarget>;
   /** Granular Reading-vs-Meaning & Single-Version Blindspot profile */
   facetProfile: KanjiFacetProfile;
+  /** Live Aura 3.0 evidence, readiness, Hibiki & Eclipse summary (zero fabricated stats) */
+  aura3Summary?: AiriGroundTruthAura3Summary;
   choices: string[];
   /** Exact verified correct answers present on THIS board */
   activeTargets: string[];
@@ -371,12 +391,48 @@ export function buildAiriGroundTruthContext(
   const relationSource = remainingTargets.length >= 2 ? remainingTargets : activeTargets;
   const targetRelation = analyzeTargetRelationship(relationSource);
 
+  const auraEval = evaluateLiveKanjiAura3(params.kanji.char, params.progress);
+  const earnedTiers: Partial<Record<EssenceId, number>> = {};
+  for (const id of CONDENSED_ESSENCE_ORDER) {
+    if (auraEval.tiers[id] > 0) earnedTiers[id] = auraEval.tiers[id];
+  }
+  const ev = params.progress?.aura3;
+  const hibikiCleanCount = ev?.hibiki.cleanCount ?? 0;
+  const eclipseStory = ev?.eclipse.verifiedStruggleOrigin
+    ? `${ev.eclipse.postStruggleCleanCount} post-struggle clean recall${ev.eclipse.postStruggleCleanCount === 1 ? '' : 's'} (peak misses: ${ev.eclipse.struggleMissPeak}${ev.eclipse.struggleModeOrigin ? `, origin: ${ev.eclipse.struggleModeOrigin}` : ''})`
+    : null;
+  const preferredFocusId: EssenceId =
+    params.promptType === 'hiragana' ? 'tsukiyomi' : 'starlight';
+  const focusMetric =
+    auraEval.details[preferredFocusId]?.earnedTier < 5
+      ? auraEval.details[preferredFocusId]
+      : CONDENSED_ESSENCE_ORDER.map((id) => auraEval.details[id]).find((d) => d.earnedTier < 5) ??
+        auraEval.details[preferredFocusId];
+  const focusPlainNext =
+    (focusMetric as { plainNextMilestone?: string }).plainNextMilestone ??
+    focusMetric.nextRequirement;
+  const aura3Summary: AiriGroundTruthAura3Summary = {
+    activeAuraCount: auraEval.activeAuraCount,
+    prestigeScore: auraEval.prestigeScore,
+    overallReadinessPct: auraEval.overallReadinessPct,
+    overallReadinessState: auraEval.overallReadinessState,
+    earnedTiers,
+    rustyAuraIds: auraEval.rustyAuraIds,
+    hibikiTier: auraEval.tiers.hibiki,
+    hibikiCleanCount,
+    eclipseTier: auraEval.tiers.eclipse,
+    eclipseStory,
+    nextMilestoneLabel: `${CONDENSED_ESSENCES[focusMetric.id].name}: ${focusPlainNext}`.replace(/—/g, ', '),
+    nextMilestoneAuraId: focusMetric.id,
+  };
+
   return {
     kanji: params.kanji,
     progress: params.progress,
     promptType,
     hiraganaChoiceMeta: params.hiraganaChoiceMeta,
     facetProfile,
+    aura3Summary,
     choices: params.choices,
     activeTargets,
     lockedTargets,

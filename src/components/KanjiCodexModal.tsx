@@ -17,13 +17,14 @@ import { buildContextSentence, getUnifiedReadings } from '../data/sentenceEngine
 import { getAiriSpriteUrl } from '../engine/airiFormula';
 import { POS_TAG_META, summarizeTargetPosTags } from '../engine/airi/airiTacticalEconomy';
 import {
-  AURA2_CLASS_SPECS,
-  evaluateLiveKanjiAura2,
+  AURA3_CLASS_SPECS,
+  evaluateLiveKanjiAura3,
   loadAura2CardTuning,
 } from '../engine/aura2Engine';
 import {
   CONDENSED_ESSENCE_ORDER,
   CONDENSED_ESSENCES,
+  type EssenceId,
   getMaxTier,
   PRESTIGE_RANK_GROUPS,
 } from '../engine/auraEssencePrototype';
@@ -72,6 +73,7 @@ interface KanjiCodexModalProps {
   onRemoveSavedNote?: (noteId: string) => void;
   onPracticeInMode2?: (char: string) => void;
   onPracticeInLiving?: (target: { routeId?: string; snippetId?: string; focusChar?: string }) => void;
+  onOpenAuraGallery?: (char?: string, auraId?: EssenceId) => void;
   living?: LivingRecord;
   onPracticeWritingInDojo?: (kanji: KanjiEntry) => void;
   onRecordWritingOutcome?: (params: {
@@ -111,6 +113,7 @@ export function KanjiCodexModal({
   onRemoveSavedNote,
   onPracticeInMode2,
   onPracticeInLiving,
+  onOpenAuraGallery,
   living,
   onPracticeWritingInDojo,
   onRecordWritingOutcome,
@@ -160,7 +163,7 @@ export function KanjiCodexModal({
   const selectedKanji: KanjiEntry | null = selectedChar ? getKanjiByChar(selectedChar) ?? null : null;
 
   const selectedAura2 = useMemo(
-    () => (selectedKanji ? evaluateLiveKanjiAura2(selectedKanji.char, progressMap[selectedKanji.char]) : null),
+    () => (selectedKanji ? evaluateLiveKanjiAura3(selectedKanji.char, progressMap[selectedKanji.char]) : null),
     [selectedKanji, progressMap]
   );
 
@@ -229,7 +232,7 @@ export function KanjiCodexModal({
       ) {
         continue;
       }
-      if (evaluateLiveKanjiAura2(k.char, p).activeAuraCount > 0) {
+      if (evaluateLiveKanjiAura3(k.char, p).activeAuraCount > 0) {
         evolved.add(k.char);
       }
       if (evaluateKanjiFacetProfile(k, p).hasVersionGap) {
@@ -721,22 +724,37 @@ export function KanjiCodexModal({
                 );
               })()}
 
-              {/* Viterbi Cognitive Telemetry + Aura 2.0 5-Rank Progression */}
+              {/* Viterbi Cognitive Telemetry + Aura 3.0 14-Aura / 5-Group Profile */}
               {selectedAura2 && (
-                <div className="squircle-card p-5 space-y-3.5">
+                <div className="squircle-card p-5 space-y-3.5" data-testid="codex-aura3-section">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-sm font-semibold text-white">
                       <Sparkles className="w-4 h-4 text-[#38bdf8]" />
-                      <span>Viterbi HMM × Aura 2.0 Prestige Profile</span>
+                      <span>Viterbi HMM × Aura 3.0 Prestige Profile</span>
                     </div>
-                    <span className="text-xs font-mono text-[#9aa5ba]">
-                      {selectedAura2.activeAuraCount} / {CONDENSED_ESSENCE_ORDER.length} Auras · Peak T
-                      {getMaxTier(selectedAura2.tiers)} · Prestige {selectedAura2.prestigeScore}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-mono text-[#9aa5ba]">
+                        {selectedAura2.activeAuraCount} / {CONDENSED_ESSENCE_ORDER.length} Auras · Peak T
+                        {getMaxTier(selectedAura2.tiers)} · Prestige {selectedAura2.prestigeScore}
+                      </span>
+                      {onOpenAuraGallery && (
+                        <button
+                          type="button"
+                          data-testid="codex-open-aura-gallery-btn"
+                          onClick={() => {
+                            onClose();
+                            onOpenAuraGallery(selectedKanji.char, selectedAura2.dominantAuraId ?? undefined);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#c084fc]/15 hover:bg-[#c084fc]/25 border border-[#c084fc]/40 text-[10.5px] font-mono text-[#e9d5ff] cursor-pointer"
+                        >
+                          Open in Aura Gallery
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Viterbi State & FSRS Metrics */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+                  {/* Viterbi State & Readiness Telemetry */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] font-mono">
                     <div className="rounded-[10px] bg-[#0e1118] border border-white/[0.07] px-2.5 py-2">
                       <div className="text-[10px] text-[#7c869b]">Viterbi State</div>
                       <div
@@ -745,6 +763,24 @@ export function KanjiCodexModal({
                       >
                         {COGNITIVE_STATES[selectedAura2.viterbi.currentState].code} ·{' '}
                         {COGNITIVE_STATES[selectedAura2.viterbi.currentState].jpName}
+                      </div>
+                    </div>
+                    <div className="rounded-[10px] bg-[#0e1118] border border-white/[0.07] px-2.5 py-2">
+                      <div className="text-[10px] text-[#7c869b]">Readiness</div>
+                      <div
+                        className={`font-semibold mt-0.5 capitalize ${
+                          selectedAura2.overallReadinessState === 'sharp'
+                            ? 'text-[#34d399]'
+                            : selectedAura2.overallReadinessState === 'fading'
+                              ? 'text-[#fbbf24]'
+                              : selectedAura2.overallReadinessState === 'rusty'
+                                ? 'text-[#fb7185]'
+                                : 'text-[#8994a9]'
+                        }`}
+                      >
+                        {selectedAura2.overallReadinessState === 'unearned'
+                          ? 'Unearned'
+                          : `${selectedAura2.overallReadinessState} · ${selectedAura2.overallReadinessPct}%`}
                       </div>
                     </div>
                     <div className="rounded-[10px] bg-[#0e1118] border border-white/[0.07] px-2.5 py-2">
@@ -771,59 +807,116 @@ export function KanjiCodexModal({
                     {selectedAura2.recommendedAction}
                   </p>
 
-                  {/* Active & In-Progress 5-Rank Aura Cards */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {PRESTIGE_RANK_GROUPS.flatMap((group) =>
-                      group.auraIds.map((id) => {
-                        const def = CONDENSED_ESSENCES[id];
-                        const m = selectedAura2.details[id];
-                        const spec = AURA2_CLASS_SPECS[id];
-                        return (
-                          <div
-                            key={id}
-                            className={`rounded-[12px] border p-2.5 space-y-1 ${
-                              m.tier > 0
-                                ? 'bg-[#11151e] border-white/[0.12]'
-                                : 'bg-[#0b0d13] border-white/[0.05] opacity-70'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2 text-xs">
-                              <span className="font-semibold text-white flex items-center gap-1.5 truncate">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                                  style={{ background: def.primaryHex }}
-                                />
-                                {def.name}
-                                <span className="text-[9.5px] font-mono opacity-55">
-                                  R{group.roman}
-                                </span>
-                              </span>
-                              <span
-                                className="font-mono text-[10px] font-bold shrink-0"
-                                style={{ color: m.tier > 0 ? def.secondaryHex : '#7c869b' }}
-                              >
-                                {m.tier > 0 ? `T${m.tier}` : 'T0'}
-                              </span>
-                            </div>
-                            <p className="text-[10px] font-mono text-[#9aa5ba] truncate">
-                              {m.formulaSummary}
-                            </p>
-                            <div className="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                  {/* All 14 Auras Across 5 Groups: Permanent Earned Tier vs Present Readiness */}
+                  <div className="space-y-3">
+                    {PRESTIGE_RANK_GROUPS.map((group) => (
+                      <div key={group.rank} className="space-y-1.5">
+                        <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.14em]">
+                          <span style={{ color: group.accentHex }} className="font-bold">
+                            Group {group.roman}
+                          </span>
+                          <span className="text-white/75">{group.title}</span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {group.auraIds.map((id) => {
+                            const def = CONDENSED_ESSENCES[id];
+                            const m = selectedAura2.details[id];
+                            const spec = AURA3_CLASS_SPECS[id];
+                            const prog = progressMap[selectedKanji.char];
+                            const hist =
+                              (m as { tierHistory?: Partial<Record<1 | 2 | 3 | 4 | 5, number>> }).tierHistory ??
+                              prog?.aura3?.tierHistory?.[id];
+                            const histEntries = hist
+                              ? Object.entries(hist)
+                                  .filter(([, ts]) => typeof ts === 'number' && ts > 0)
+                                  .sort((a, b) => Number(a[0]) - Number(b[0]))
+                              : [];
+                            const plainNext =
+                              (m as { plainNextMilestone?: string }).plainNextMilestone ?? m.nextRequirement;
+                            const readinessColor =
+                              m.readinessState === 'sharp'
+                                ? '#34d399'
+                                : m.readinessState === 'fading'
+                                  ? '#fbbf24'
+                                  : m.readinessState === 'rusty'
+                                    ? '#fb7185'
+                                    : '#7c869b';
+
+                            return (
                               <div
-                                className="h-full rounded-full"
-                                style={{
-                                  width: `${m.tier === 5 ? 100 : Math.max(3, m.nextTierProgressPct)}%`,
-                                  background: `linear-gradient(90deg, ${def.primaryHex}, ${def.secondaryHex})`,
-                                }}
-                              />
-                            </div>
-                            <div className="text-[9.5px] text-[#7c869b] truncate">
-                              {m.tier < 5 ? `Next: ${m.nextRequirement}` : `+${spec.prestigeWeightPerTier * 5} Apex Prestige`}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
+                                key={id}
+                                className={`rounded-[12px] border p-2.5 space-y-1.5 ${
+                                  m.earnedTier > 0
+                                    ? 'bg-[#0b0d14] border-white/[0.12]'
+                                    : 'bg-[#07080d] border-white/[0.06] opacity-75'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="font-semibold text-white flex items-center gap-1.5 truncate">
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                                      style={{ background: def.primaryHex }}
+                                    />
+                                    {def.name}
+                                    <span className="font-[var(--font-jp)] text-[10px] font-normal opacity-65" lang="ja">
+                                      {def.jpName}
+                                    </span>
+                                  </span>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {m.isHistoricalPreserved && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-[8.5px] font-mono text-amber-200">
+                                        Preserved
+                                      </span>
+                                    )}
+                                    <span
+                                      className="font-mono text-[10px] font-bold"
+                                      style={{ color: m.earnedTier > 0 ? def.secondaryHex : '#7c869b' }}
+                                    >
+                                      Earned T{m.earnedTier}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 text-[9.5px] font-mono">
+                                  <span style={{ color: readinessColor }} className="capitalize">
+                                    {m.readinessState === 'unearned'
+                                      ? 'Not earned yet'
+                                      : `Present: ${m.readinessState} · ${m.readinessPct}%`}
+                                  </span>
+                                  {m.retentionSpanDays >= 1 && (
+                                    <span className="text-[#8d98ad]">{Math.round(m.retentionSpanDays)}d span</span>
+                                  )}
+                                </div>
+
+                                <div className="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full"
+                                    style={{
+                                      width: `${m.earnedTier === 5 ? 100 : Math.max(3, m.nextTierProgressPct)}%`,
+                                      background: `linear-gradient(90deg, ${def.primaryHex}, ${def.secondaryHex})`,
+                                    }}
+                                  />
+                                </div>
+
+                                <div className="text-[9.5px] text-[#9aa5ba] leading-snug">
+                                  {m.earnedTier < 5 ? `Next: ${plainNext}` : `Apex T5 (+${spec.prestigeWeightPerTier * 5} Prestige)`}
+                                </div>
+
+                                {histEntries.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 pt-0.5 text-[9px] font-mono text-[#7c869b]">
+                                    {histEntries.map(([tStr, ts]) => (
+                                      <span key={tStr} className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07]">
+                                        T{tStr} {new Date(ts as number).toISOString().slice(0, 10)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1737,7 +1830,7 @@ export function KanjiCodexModal({
                   <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-3 justify-items-center">
                     {filteredKanji.slice(0, visibleLimit).map((k) => {
                       const p = progressMap[k.char];
-                      const a2 = evaluateLiveKanjiAura2(k.char, p);
+                      const a2 = evaluateLiveKanjiAura3(k.char, p);
                       const evolved = a2.activeAuraCount > 0;
                       const isMastered = Boolean(p?.mastered);
                       const hasSavedNote = savedCharSet.has(k.char);
@@ -1748,7 +1841,7 @@ export function KanjiCodexModal({
                           type="button"
                           onClick={() => setSelectedChar(k.char)}
                           aria-label={`Inspect kanji ${k.char}, meaning ${k.meaning}${
-                            evolved ? `, Aura 2.0 Peak Tier ${getMaxTier(a2.tiers)}` : ''
+                            evolved ? `, Aura 3.0 Peak Tier ${getMaxTier(a2.tiers)}` : ''
                           }${hasGap ? ', Version Gap detected' : ''}`}
                           className="relative group flex flex-col items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.97]"
                         >

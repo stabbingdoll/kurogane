@@ -52,6 +52,7 @@ import { boundedStability, recordClock } from './retrieval';
 import { createEmptyKanjiProgress } from './storage';
 import { resolveCanonicalSkillUri } from './skillUriRegistry';
 import type { CognitiveObservation } from './viterbiCognitiveEngine';
+import { mergeAura3Evidence } from './aura3Evidence';
 
 export class CrossProfileMismatchError extends Error {
   readonly code = 'CROSS_PROFILE_MISMATCH' as const;
@@ -130,6 +131,7 @@ function replayKanjiFromCommonAnchor(
     const isPass = ev.outcome === 'clean' || ev.outcome === 'recovered';
     const isAssisted = ev.tier === 'E0_EXPOSURE' || ev.tier === 'E1_SCAFFOLDED';
     const isReadingFacet = ev.facets.some((f) => f.facet === 'reading');
+    const isListeningFacet = Boolean(ev.listeningDiagnostics);
     const isOrthographyFacet = ev.arena === 'mode4_fude' || ev.facets.every((f) => f.facet === 'orthography');
     const isContextFacet =
       ev.arena.startsWith('living_') ||
@@ -149,15 +151,29 @@ function replayKanjiFromCommonAnchor(
       }
 
       if (!isOrthographyFacet) {
-        const facetKey: 'meaning' | 'reading' | 'context' = isReadingFacet
-          ? 'reading'
-          : isContextFacet
-            ? 'context'
-            : 'meaning';
+        const facetKey: 'meaning' | 'reading' | 'context' | 'listening' = isListeningFacet
+          ? 'listening'
+          : isReadingFacet
+            ? 'reading'
+            : isContextFacet
+              ? 'context'
+              : 'meaning';
         const prevFacetS =
-          facetKey === 'reading' ? curReadingS : facetKey === 'context' ? curContextS : curMeaningS;
+          facetKey === 'listening'
+            ? retrievalV1?.listening?.stability ?? 1.0
+            : facetKey === 'reading'
+              ? curReadingS
+              : facetKey === 'context'
+                ? curContextS
+                : curMeaningS;
         const prevFacetAt =
-          facetKey === 'reading' ? lastReadingAt : facetKey === 'context' ? lastContextAt : lastMeaningAt;
+          facetKey === 'listening'
+            ? retrievalV1?.listening?.tested ?? 0
+            : facetKey === 'reading'
+              ? lastReadingAt
+              : facetKey === 'context'
+                ? lastContextAt
+                : lastMeaningAt;
         const elapsedDays = prevFacetAt > 0 ? Math.max(0, (ev.ts - prevFacetAt) / 86_400_000) : 0;
 
         let nextFacetS = prevFacetS;
@@ -174,7 +190,7 @@ function replayKanjiFromCommonAnchor(
         } else if (facetKey === 'context') {
           curContextS = nextFacetS;
           lastContextAt = Math.max(lastContextAt, ev.ts);
-        } else {
+        } else if (facetKey === 'meaning') {
           curMeaningS = nextFacetS;
           lastMeaningAt = Math.max(lastMeaningAt, ev.ts);
         }
@@ -203,9 +219,11 @@ function replayKanjiFromCommonAnchor(
               ? 'typebar'
               : ev.arena === 'specialized_rescue'
                 ? 'rescue'
-                : ev.arena.startsWith('living_') || ev.arena === 'field_archive' || ev.arena === 'new_sekai'
-                  ? 'living'
-                  : 'mode1',
+                : isListeningFacet
+                  ? 'listening'
+                  : ev.arena.startsWith('living_') || ev.arena === 'field_archive' || ev.arena === 'new_sekai'
+                    ? 'living'
+                    : 'mode1',
       responseModality: ev.modality,
       correct: isPass,
       wrongAttempts: ev.wrongAttempts,
@@ -303,6 +321,9 @@ function replayKanjiFromCommonAnchor(
     mode2FsrsStabilityDays: legacyMode2S,
     mode2FsrsDifficulty: legacyMode2D,
     retrievalV1,
+    ...(localState?.aura3 || remoteState?.aura3
+      ? { aura3: mergeAura3Evidence(localState?.aura3, remoteState?.aura3) }
+      : {}),
     viterbiHistory: replayedViterbi.slice(-32),
     ...(extMerged ? { unknownExtensions: extMerged } : {}),
   };
@@ -532,7 +553,7 @@ export function mergeProfileArchives(
     } else if (!pA && pB) {
       mergedProgress[ch] = pB;
     } else if (pA && pB) {
-      mergedProgress[ch] =
+      const winner =
         pA.lastSeenAt !== pB.lastSeenAt
           ? pA.lastSeenAt > pB.lastSeenAt
             ? pA
@@ -540,6 +561,26 @@ export function mergeProfileArchives(
           : pA.seenCount >= pB.seenCount
             ? pA
             : pB;
+      const mergedAura3 =
+        pA.aura3 || pB.aura3 ? mergeAura3Evidence(pA.aura3, pB.aura3) : undefined;
+      const mergedListeningClock =
+        pA.retrievalV1?.listening || pB.retrievalV1?.listening
+          ? (pA.retrievalV1?.listening?.tested ?? 0) >= (pB.retrievalV1?.listening?.tested ?? 0)
+            ? pA.retrievalV1?.listening
+            : pB.retrievalV1?.listening
+          : undefined;
+      mergedProgress[ch] = {
+        ...winner,
+        ...(mergedAura3 ? { aura3: mergedAura3 } : {}),
+        ...(mergedListeningClock
+          ? {
+              retrievalV1: {
+                ...(winner.retrievalV1 ?? {}),
+                listening: mergedListeningClock,
+              },
+            }
+          : {}),
+      };
     }
   }
 

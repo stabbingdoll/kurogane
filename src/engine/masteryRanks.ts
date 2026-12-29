@@ -614,6 +614,7 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
     solaris: '☀',
     redshift: '✧',
     tsukiyomi: '☽',
+    hibiki: '響',
     mercury: '⬡',
     eclipse: '◉',
     sumi: '墨',
@@ -633,7 +634,7 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
       symbol: AURA2_SYMBOLS[id],
       accentHex: def.primaryHex,
       secondaryHex: def.secondaryHex,
-      mode2Exclusive: id === 'sakura' || id === 'singularity',
+      mode2Exclusive: false,
       count: chars.length,
       topChars: chars.slice(0, 8),
     };

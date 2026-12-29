@@ -15,6 +15,7 @@
  */
 
 import type { PlayerSaveData } from '../types/kanji';
+import type { Aura3ReadinessState } from '../types/aura3';
 import {
   CURRENT_HYPOTHESIS_VERSION,
   PORTFOLIO_FACET_IDS,
@@ -29,6 +30,8 @@ import {
   type StabilityCohortCounts,
   type WilsonInterval,
 } from '../types/lifelongProfile';
+import { evaluateLiveKanjiAura3 } from './aura2Engine';
+import { CONDENSED_ESSENCE_ORDER, CONDENSED_ESSENCES, type EssenceId } from './auraEssencePrototype';
 import {
   fsrs45CandidateRetrievabilityW05,
   fsrsHalfLife50Days,
@@ -617,12 +620,32 @@ export function computeSevenFacetRadar(
   });
 }
 
+export interface DossierAura3Summary {
+  activeAuraCount: number;
+  prestigeScore: number;
+  overallReadinessPct: number;
+  overallReadinessState: Aura3ReadinessState;
+  earnedTiers: Partial<Record<EssenceId, number>>;
+  readinessStates: Partial<Record<EssenceId, Aura3ReadinessState>>;
+  readinessPctByAura: Partial<Record<EssenceId, number>>;
+  rustyAuraIds: EssenceId[];
+  preservedAuraIds: EssenceId[];
+  latestEarnedAt: number | null;
+  hibikiCleanCount: number;
+  eclipseStory: string | null;
+  nextMilestoneLabel: string | null;
+}
+
+export interface ObservatoryItemForensicDossier extends ItemForensicDossierV1 {
+  aura3Summary?: DossierAura3Summary;
+}
+
 export function buildItemForensicDossier(
   rawUri: string,
   save: PlayerSaveData,
   allEvents: readonly LedgerEventV2[],
   nowMs: number = Date.now()
-): ItemForensicDossierV1 {
+): ObservatoryItemForensicDossier {
   const canonicalUri = resolveCanonicalSkillUri(rawUri);
   const events = allEvents
     .filter(
@@ -720,6 +743,60 @@ export function buildItemForensicDossier(
   const elapsed =
     lastReviewedAt !== null ? Math.max(0, (nowMs - lastReviewedAt) / DAY_MS) : 0;
 
+  let aura3Summary: DossierAura3Summary | undefined;
+  if (canonicalUri.startsWith('kanji:')) {
+    const ch = canonicalUri.slice(6);
+    const p = save.progress[ch];
+    const eval3 = evaluateLiveKanjiAura3(ch, p);
+    const earnedTiers: Partial<Record<EssenceId, number>> = {};
+    const readinessStates: Partial<Record<EssenceId, Aura3ReadinessState>> = {};
+    const readinessPctByAura: Partial<Record<EssenceId, number>> = {};
+    const preservedAuraIds: EssenceId[] = [];
+    let latestEarnedAt: number | null = null;
+    for (const id of CONDENSED_ESSENCE_ORDER) {
+      const d = eval3.details[id];
+      readinessStates[id] = d.readinessState;
+      readinessPctByAura[id] = d.readinessPct;
+      if (d.earnedTier > 0) earnedTiers[id] = d.earnedTier;
+      if (d.isHistoricalPreserved) preservedAuraIds.push(id);
+      const ts = p?.aura3?.peakEarnedAt?.[id] ?? 0;
+      if (ts > 0 && (latestEarnedAt === null || ts > latestEarnedAt)) {
+        latestEarnedAt = ts;
+      }
+      const hist = p?.aura3?.tierHistory?.[id];
+      if (hist) {
+        for (const tVal of Object.values(hist)) {
+          if (typeof tVal === 'number' && tVal > 0 && (latestEarnedAt === null || tVal > latestEarnedAt)) {
+            latestEarnedAt = tVal;
+          }
+        }
+      }
+    }
+    const nextCandidate = CONDENSED_ESSENCE_ORDER.map((id) => eval3.details[id]).find((d) => d.earnedTier < 5);
+    const nextPlain = nextCandidate
+      ? ((nextCandidate as { plainNextMilestone?: string }).plainNextMilestone ?? nextCandidate.nextRequirement)
+      : null;
+    aura3Summary = {
+      activeAuraCount: eval3.activeAuraCount,
+      prestigeScore: eval3.prestigeScore,
+      overallReadinessPct: eval3.overallReadinessPct,
+      overallReadinessState: eval3.overallReadinessState,
+      earnedTiers,
+      readinessStates,
+      readinessPctByAura,
+      rustyAuraIds: eval3.rustyAuraIds,
+      preservedAuraIds,
+      latestEarnedAt,
+      hibikiCleanCount: p?.aura3?.hibiki.cleanCount ?? 0,
+      eclipseStory: p?.aura3?.eclipse.verifiedStruggleOrigin
+        ? `${p.aura3.eclipse.postStruggleCleanCount} post-struggle clean recall${p.aura3.eclipse.postStruggleCleanCount === 1 ? '' : 's'} (peak misses: ${p.aura3.eclipse.struggleMissPeak})`
+        : null,
+      nextMilestoneLabel: nextCandidate && nextPlain
+        ? `${CONDENSED_ESSENCES[nextCandidate.id].name} T${nextCandidate.earnedTier + 1}: ${nextPlain}`.replace(/—/g, ', ')
+        : null,
+    };
+  }
+
   return {
     canonicalUri,
     events,
@@ -738,6 +815,7 @@ export function buildItemForensicDossier(
       ? { strokeErrorTotals: { backwards, wrongOrder, wrongShape, blindPasses } }
       : {}),
     ...(legacyArchiveSummary ? { legacyArchiveSummary } : {}),
+    ...(aura3Summary ? { aura3Summary } : {}),
     lastReviewedAt,
   };
 }

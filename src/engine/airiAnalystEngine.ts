@@ -18,6 +18,9 @@ import type {
   LedgerEventV2,
 } from '../types/lifelongProfile';
 import type { PlayerSaveData } from '../types/kanji';
+import type { DossierAura3Summary } from './observatoryQueries';
+import { CONDENSED_ESSENCES, type EssenceId } from './auraEssencePrototype';
+import { evaluateLiveKanjiAura3 } from './aura2Engine';
 import { addStudyDays, clampRolloverHour, computeStudyDayKey, DEFAULT_ROLLOVER_HOUR, getLocalTzOffsetMin } from './hlcClock';
 import { isDeprecatedLegacyArena } from './learningLedger';
 import type { ObservatoryFullSnapshot } from './observatoryAnalytics';
@@ -118,6 +121,24 @@ export function buildAiriPeriodBriefing(
     uncertaintyParts.push(`${snapshot.legacyEventCount} deprecated legacy Mode 2 events remain archived separately from active proficiency.`);
   }
 
+  // Real Aura 3.0 portfolio summary (zero fabricated stats)
+  let evolvedKanjiCount = 0;
+  let rustyKanjiCount = 0;
+  let hibikiCount = 0;
+  let eclipseCount = 0;
+  for (const [ch, prog] of Object.entries(save.progress)) {
+    if (!prog) continue;
+    const ev3 = evaluateLiveKanjiAura3(ch, prog);
+    if (ev3.activeAuraCount > 0) evolvedKanjiCount += 1;
+    if (ev3.rustyAuraIds.length > 0) rustyKanjiCount += 1;
+    if (ev3.tiers.hibiki > 0) hibikiCount += 1;
+    if (ev3.tiers.eclipse > 0) eclipseCount += 1;
+  }
+  const auraSummaryClause =
+    evolvedKanjiCount > 0
+      ? ` Aura 3.0: ${evolvedKanjiCount} kanji evolved, Hibiki listening on ${hibikiCount}, Eclipse recovery on ${eclipseCount}${rustyKanjiCount > 0 ? `, ${rustyKanjiCount} with rusty readiness` : ''}.`
+      : '';
+
   const mood: AiriAnalystBriefing['mood'] =
     prompts === 0
       ? 'idle_deadpan'
@@ -139,13 +160,14 @@ export function buildAiriPeriodBriefing(
     mood,
     voisonaPresetId,
     jpLead,
-    enMeaning: stripEmDashes(enMeaning),
+    enMeaning: stripEmDashes(enMeaning + auraSummaryClause),
     enUncertainty: stripEmDashes(uncertaintyParts.join(' ')),
     evidenceChips: [
       `${activeDays} active d`,
       duration,
       promptCount,
       delayedTotal ? `Delayed ${delayedPass}/${delayedTotal}` : 'Delayed recall pending',
+      ...(evolvedKanjiCount > 0 ? [`${evolvedKanjiCount} Aura kanji`, `Hibiki ${hibikiCount}`] : []),
     ],
     recommendedAction: topGap
       ? {
@@ -244,7 +266,7 @@ export function synthesizeAiriAnalystBriefing(
  * kanji, Field Archive word, or Living route briefs AI.RI immediately.
  */
 export function buildFocusPacketFromDossier(
-  dossier: ItemForensicDossierV1,
+  dossier: ItemForensicDossierV1 & { aura3Summary?: DossierAura3Summary },
   label: string
 ): AnalystFocusPacket {
   const isKanji = dossier.canonicalUri.startsWith('kanji:');
@@ -280,8 +302,27 @@ export function buildFocusPacketFromDossier(
   if (dossier.currentRetrievability !== null) {
     summaryMetrics.EstRecall = `${Math.round(dossier.currentRetrievability * 100)}%`;
   }
+  if (dossier.aura3Summary) {
+    summaryMetrics.Auras = `${dossier.aura3Summary.activeAuraCount}/14`;
+    summaryMetrics.Readiness = `${dossier.aura3Summary.overallReadinessPct}% (${dossier.aura3Summary.overallReadinessState})`;
+    if (dossier.aura3Summary.hibikiCleanCount > 0) {
+      summaryMetrics.Hibiki = `${dossier.aura3Summary.hibikiCleanCount} listen cleans`;
+    }
+    if (dossier.aura3Summary.rustyAuraIds.length > 0) {
+      summaryMetrics.Rusty = dossier.aura3Summary.rustyAuraIds
+        .map((id) => CONDENSED_ESSENCES[id as EssenceId]?.name ?? id)
+        .slice(0, 3)
+        .join(', ');
+    }
+  }
 
   const caveats: string[] = [];
+  if (dossier.aura3Summary?.eclipseStory) {
+    caveats.push(`Eclipse recovery: ${dossier.aura3Summary.eclipseStory}.`);
+  }
+  if (dossier.aura3Summary?.nextMilestoneLabel) {
+    caveats.push(`Next milestone: ${dossier.aura3Summary.nextMilestoneLabel}.`);
+  }
   if (dossier.hasKnownSequenceGaps) {
     caveats.push('Device sync sequence gaps exist, so older pre-gap events may be missing.');
   }

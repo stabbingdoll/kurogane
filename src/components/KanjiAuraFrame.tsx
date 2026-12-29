@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { AURA_META, evaluateKanjiAuras, getKanjiGlyphFxSpec } from '../engine/auras';
+import { evaluateLiveKanjiAura3 } from '../engine/aura2Engine';
 import { ActiveAura, KanjiAuraProfile, KanjiProgress } from '../types/kanji';
 
 interface KanjiAuraFrameProps {
+  char?: string;
   progress?: KanjiProgress;
   profile?: KanjiAuraProfile;
   size?: 'sm' | 'md' | 'lg';
@@ -15,10 +17,11 @@ interface KanjiAuraFrameProps {
 
 /**
  * Reusable Living Kanji Evolution Aura wrapper.
- * Renders up to 17 overlapping story-driven visual aura layers (9 Core + 8 Mode-2 Exclusive, Tiers I..V),
- * fusion resonance accents, and an optional interactive "Why It's Evolving" badge & popover.
+ * Supports optional `char` prop to evaluate live Aura 3.0 tier & readiness state
+ * while staying 100% backward-compatible with legacy `progress`/`profile` callers.
  */
 export function KanjiAuraFrame({
+  char,
   progress,
   profile: explicitProfile,
   size = 'lg',
@@ -30,6 +33,10 @@ export function KanjiAuraFrame({
   const profile = useMemo(
     () => explicitProfile ?? evaluateKanjiAuras(progress),
     [explicitProfile, progress]
+  );
+  const aura3 = useMemo(
+    () => (char ? evaluateLiveKanjiAura3(char, progress) : null),
+    [char, progress]
   );
   const [popoverOpen, setPopoverOpen] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -107,8 +114,10 @@ export function KanjiAuraFrame({
   return (
     <div
       ref={frameRef}
-      data-aura-evolved={profile.isEvolved ? 'true' : 'false'}
-      data-aura-tier={profile.highestTier}
+      data-aura-evolved={aura3 ? (aura3.activeAuraCount > 0 ? 'true' : 'false') : profile.isEvolved ? 'true' : 'false'}
+      data-aura-tier={aura3 ? Math.max(...Object.values(aura3.tiers)) : profile.highestTier}
+      data-aura3-readiness={aura3?.overallReadinessState}
+      data-aura3-readiness-pct={aura3?.overallReadinessPct}
       style={frameStyle}
       className={`relative ${className}`}
     >

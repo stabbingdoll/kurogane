@@ -74,8 +74,10 @@ import { SprintCountdownBar } from './SprintCountdownBar';
 import { AiriCompanion } from './ui/AiriCompanion';
 import { AiriPostCardAsk } from './ui/AiriPostCardAsk';
 import { DisplayTweakerToggle } from './ui/DisplayTweakerToggle';
+import { HibikiWaveformBar } from './ui/HibikiWaveformBar';
 import { SoundToggle } from './ui/SoundToggle';
 import { VoiceCastToggle } from './ui/VoiceCastToggle';
+import { areVisualTwinKanji } from '../engine/skillUriRegistry';
 
 export interface SpecializedSprintOutcomeParams {
   char: string;
@@ -99,6 +101,11 @@ export interface SpecializedSprintOutcomeParams {
   vocabSurface?: string;
   isKanaOnly?: boolean;
   constituentReadings?: ConstituentKanjiReading[];
+  difficultyLevel?: number;
+  hasConfuserOnBoard?: boolean;
+  typedInput?: boolean;
+  audioFirst?: boolean;
+  englishHidden?: boolean;
 }
 
 interface SpecializedLessonArenaProps {
@@ -215,6 +222,11 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
   const [wrongTaps, setWrongTaps] = useState(0);
   const [wrongChars, setWrongChars] = useState<string[]>([]);
   const [resolved, setResolved] = useState<ResolvedRoundState | null>(null);
+  const [audioFirstVeil, setAudioFirstVeil] = useState(false);
+  const [audioFirstHeard, setAudioFirstHeard] = useState(false);
+  const [typedBlitzMode, setTypedBlitzMode] = useState(false);
+  const [typedBlitzValue, setTypedBlitzValue] = useState('');
+  const [typedUsedThisRound, setTypedUsedThisRound] = useState(false);
   const { leavePending: leave, leaveDialog, requestLeave: confirmLeave } = useLeaveExercise(
     phase === 'practice' || (phase === 'sprint' && (!resolved || roundIdx + 1 < (frozenSession?.rounds.length ?? 0)))
   );
@@ -456,6 +468,17 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
         );
       }
 
+      const hasConfuserOnBoard = Boolean(
+        activeRound.targetKanji &&
+          activeRound.tiles.some(
+            (t) =>
+              !t.isCorrect &&
+              t.kanjiChar &&
+              t.kanjiChar !== activeRound.targetKanji &&
+              areVisualTwinKanji(activeRound.targetKanji!, t.kanjiChar)
+          )
+      );
+
       // Persist asynchronously in a React transition so tap frame renders smoothly < 16ms!
       const recordPayload: SpecializedSprintOutcomeParams = {
         char: activeRound.targetKanji ?? activeRound.vocabSurface,
@@ -476,13 +499,17 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
         meaningKey: activeRound.sentence.meaningKey,
         featuredWord: activeRound.vocabSurface,
         sentenceIdsSeen: [activeRound.sentence.id],
+        difficultyLevel: activeRound.sentence.difficulty,
+        hasConfuserOnBoard,
+        typedInput: typedUsedThisRound,
+        audioFirst: audioFirstVeil && audioFirstHeard,
       };
 
       startTransition(() => {
         onRecordSprintOutcome(recordPayload);
       });
     },
-    [frozenSession, activeRound, resolved, dailyStreak, roundIdx, sayAiri, onRecordSprintOutcome]
+    [frozenSession, activeRound, resolved, dailyStreak, roundIdx, sayAiri, onRecordSprintOutcome, typedUsedThisRound, audioFirstVeil, audioFirstHeard]
   );
 
   const handleSelectTile = useCallback(
@@ -548,6 +575,9 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
       return;
     }
     setRoundIdx((i) => i + 1);
+    setAudioFirstHeard(false);
+    setTypedBlitzValue('');
+    setTypedUsedThisRound(false);
     setTileStates({});
     setWrongTaps(0);
     setWrongChars([]);
@@ -791,6 +821,40 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                   </span>
                 </div>
 
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="sprint-audio-first-toggle"
+                    onClick={() => {
+                      playSound('uiClick');
+                      setAudioFirstVeil((v) => !v);
+                      setAudioFirstHeard(false);
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono border cursor-pointer transition-colors ${
+                      audioFirstVeil
+                        ? 'bg-[#06b6d4]/18 border-[#22d3ee]/55 text-[#a5f3fc]'
+                        : 'bg-black border-white/[0.1] text-[#94a3b8] hover:text-white'
+                    }`}
+                  >
+                    Audio-First · 響 {audioFirstVeil ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="sprint-typed-blitz-toggle"
+                    onClick={() => {
+                      playSound('uiClick');
+                      setTypedBlitzMode((v) => !v);
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono border cursor-pointer transition-colors ${
+                      typedBlitzMode
+                        ? 'bg-[#e2e8f0]/18 border-[#cbd5e1]/55 text-white'
+                        : 'bg-black border-white/[0.1] text-[#94a3b8] hover:text-white'
+                    }`}
+                  >
+                    Typed Blitz · 水銀鏡 {typedBlitzMode ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
                 <SprintCountdownBar
                   durationSec={frozenSession.durationSec}
                   cardKey={`${activeRound.id}-${roundIdx}`}
@@ -810,31 +874,89 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                       : 'Select the missing target'}
                 </div>
 
-                <div
-                  className="text-2xl sm:text-3xl font-[var(--font-jp)] font-semibold text-white leading-relaxed"
-                  lang="ja"
-                >
-                  <span>{activeRound.promptPrefix}</span>
-                  {frozenSession.format === 'reading_challenge' ? (
-                    <span className="inline-block mx-1 px-3 py-0.5 rounded-[9px] bg-[#a78bfa]/18 border border-[#a78bfa]/65 text-[#ede9fe] font-bold">
-                      {activeRound.isKanaOnly ? (resolved ? activeRound.correctAnswer : '＿＿')
-                        : resolved ? `${activeRound.promptTarget} (${activeRound.correctAnswer})` : activeRound.promptTarget}
-                    </span>
-                  ) : (
-                    <span
-                      className={`inline-flex items-center justify-center mx-1 px-3 min-w-[2.2em] rounded-[9px] border font-bold ${
-                        resolved?.isCorrect
-                          ? 'bg-[#34d399]/18 border-[#34d399]/70 text-[#a7f3d0]'
-                          : resolved
-                            ? 'bg-[#fb7185]/18 border-[#fb7185]/70 text-[#fecdd3]'
-                            : 'bg-[#38bdf8]/12 border-[#38bdf8]/65 text-[#38bdf8]'
-                      }`}
+                {audioFirstVeil && !resolved ? (
+                  <div className="max-w-md mx-auto">
+                    <HibikiWaveformBar
+                      speaking={activeSpokenKey === `af-${activeRound.id}`}
+                      label={audioFirstHeard ? 'Replay spoken line' : 'Play spoken line'}
+                      replayCount={audioFirstHeard ? 1 : 0}
+                      onPlay={() => {
+                        setAudioFirstHeard(true);
+                        speakManual(
+                          activeRound.sentence.sentenceJp,
+                          activeRound.sentence.fullHiragana,
+                          `af-${activeRound.id}`
+                        );
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    className="text-2xl sm:text-3xl font-[var(--font-jp)] font-semibold text-white leading-relaxed"
+                    lang="ja"
+                  >
+                    <span>{activeRound.promptPrefix}</span>
+                    {frozenSession.format === 'reading_challenge' ? (
+                      <span className="inline-block mx-1 px-3 py-0.5 rounded-[9px] bg-[#a78bfa]/18 border border-[#a78bfa]/65 text-[#ede9fe] font-bold">
+                        {activeRound.isKanaOnly ? (resolved ? activeRound.correctAnswer : '＿＿')
+                          : resolved ? `${activeRound.promptTarget} (${activeRound.correctAnswer})` : activeRound.promptTarget}
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center justify-center mx-1 px-3 min-w-[2.2em] rounded-[9px] border font-bold ${
+                          resolved?.isCorrect
+                            ? 'bg-[#34d399]/18 border-[#34d399]/70 text-[#a7f3d0]'
+                            : resolved
+                              ? 'bg-[#fb7185]/18 border-[#fb7185]/70 text-[#fecdd3]'
+                              : 'bg-[#38bdf8]/12 border-[#38bdf8]/65 text-[#38bdf8]'
+                        }`}
+                      >
+                        {resolved ? activeRound.correctAnswer : activeRound.isKanaOnly ? '＿＿' : '□'}
+                      </span>
+                    )}
+                    <span>{activeRound.promptSuffix}</span>
+                  </div>
+                )}
+
+                {typedBlitzMode && !resolved && (
+                  <form
+                    className="max-w-sm mx-auto flex items-center gap-2 pt-1"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = typedBlitzValue.trim();
+                      if (!clean) return;
+                      if (clean === activeRound.correctAnswer.trim()) {
+                        setTypedUsedThisRound(true);
+                        playSound('perfect');
+                        finalizeRound({
+                          isCorrect: true,
+                          timedOut: false,
+                          selectedLabel: clean,
+                          nextWrongTaps: wrongTaps,
+                          nextWrongChars: wrongChars,
+                        });
+                      } else {
+                        playSound('wrong');
+                        setWrongTaps((w) => w + 1);
+                      }
+                    }}
+                  >
+                    <input
+                      type="text"
+                      lang="ja"
+                      value={typedBlitzValue}
+                      onChange={(e) => setTypedBlitzValue(e.target.value)}
+                      placeholder="Type exact answer (水銀鏡)..."
+                      className="flex-1 px-3 py-1.5 rounded-[8px] bg-black border border-white/[0.14] text-sm text-white placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8]/60"
+                    />
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 rounded-[8px] bg-[#38bdf8] text-[#050507] text-xs font-bold cursor-pointer"
                     >
-                      {resolved ? activeRound.correctAnswer : activeRound.isKanaOnly ? '＿＿' : '□'}
-                    </span>
-                  )}
-                  <span>{activeRound.promptSuffix}</span>
-                </div>
+                      Check
+                    </button>
+                  </form>
+                )}
 
                 <div className="text-sm text-[#cbd5e1]">{activeRound.sentence.english}</div>
 
@@ -907,6 +1029,33 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                         <span className="text-[11px] font-mono text-[#94a3b8]">
                           {(resolved.elapsedMs / 1000).toFixed(2)}s
                         </span>
+                        {resolved.isCleanPass && (
+                          <span className="inline-flex flex-wrap items-center gap-1" data-testid="sprint-aura-contribution">
+                            <span className="px-1.5 py-0.5 rounded bg-[#f472b6]/12 border border-[#f472b6]/35 text-[9.5px] font-mono text-[#fbcfe8]">
+                              Sakura · Context
+                            </span>
+                            {frozenSession.format === 'reading_challenge' && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#a78bfa]/12 border border-[#a78bfa]/35 text-[9.5px] font-mono text-[#ddd6fe]">
+                                Tsukiyomi · Reading
+                              </span>
+                            )}
+                            {frozenSession.format === 'format2_transfer' && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#c084fc]/12 border border-[#c084fc]/35 text-[9.5px] font-mono text-[#e9d5ff]">
+                                Quasar · Transfer
+                              </span>
+                            )}
+                            {typedUsedThisRound && (
+                              <span className="px-1.5 py-0.5 rounded bg-white/[0.08] border border-white/[0.22] text-[9.5px] font-mono text-white">
+                                Mercury · Typed
+                              </span>
+                            )}
+                            {audioFirstVeil && audioFirstHeard && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#06b6d4]/14 border border-[#22d3ee]/40 text-[9.5px] font-mono text-[#a5f3fc]">
+                                Hibiki · Audio
+                              </span>
+                            )}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2 flex-wrap">

@@ -337,7 +337,7 @@ export interface MainframeAuraConfig {
 
 export interface KanjiProgress {
   /** Versioned skill clocks. General lastSeenAt records exposure only. */
-  retrievalV1?: Partial<Record<'meaning' | 'reading' | 'context' | 'reverse', {
+  retrievalV1?: Partial<Record<'meaning' | 'reading' | 'context' | 'reverse' | 'listening', {
     seen: number; tested: number; stability: number;
   }>>;
   mode2CleanReps?: number;
@@ -464,6 +464,8 @@ export interface KanjiProgress {
   livingRoutesCompleted?: number;
   livingImmersionReads?: number;
   livingVocabIndependent?: number;
+  /** Aura 3.0 bounded per-kanji evidence, legacy snapshots, and monotonic peak tiers */
+  aura3?: import('./aura3').KanjiAura3EvidenceV1;
   /** Phase 0 v2.2: Per-facet last exposure timestamp & forward-compatible unknown fields */
   lastExposedByFacet?: Record<string, number>;
   unknownExtensions?: Record<string, unknown>;

@@ -2979,10 +2979,11 @@ test('Mode 1 Hiragana Track & Single-Version Blindspot Tracker: collision-free k
   assert.equal(soraAura.tiers.tsukiyomi, 0, 'English-only kanji must have Tsukiyomi T0');
   assert.equal(soraAura.tiers.kotodama, 0, 'English-only kanji must have Kotodama T0');
 
-  // Fully balanced 水 (all meanings + all Kun/On readings みず & すい) MUST awaken Tsukiyomi T3 & Kotodama T1+!
+  // Under Aura 3.0, bare Mode 1 kana readings awaken Tsukiyomi T1+ (higher tiers require vocab + unfamiliar transfer + span),
+  // and NEVER awaken Kotodama (which strictly requires JP-only clue/sentence/nuance comprehension).
   const mizuAura = evaluateLiveKanjiAura2('水', save.progress['水']);
-  assert.ok(mizuAura.tiers.tsukiyomi >= 3, `Expected 水 Tsukiyomi >= T3, got T${mizuAura.tiers.tsukiyomi}`);
-  assert.ok(mizuAura.tiers.kotodama >= 1, `Expected 水 Kotodama >= T1, got T${mizuAura.tiers.kotodama}`);
+  assert.ok(mizuAura.tiers.tsukiyomi >= 1, `Expected 水 Tsukiyomi >= T1, got T${mizuAura.tiers.tsukiyomi}`);
+  assert.equal(mizuAura.tiers.kotodama, 0, `Expected 水 Kotodama T0 without JP-only comprehension, got T${mizuAura.tiers.kotodama}`);
 
   // 8. Phase 4 Hiragana Words Graduation: once 水 has all Kun/On readings mastered, Hiragana boards graduate to real words!
   const mizuPhase4Q = buildMode1HiraganaQuestion({
@@ -3186,7 +3187,7 @@ test('KanjiVG Stroke Verification, Progressive Fude Dojo Scaffolding, and Rank I
   // Mixed prompt mode automatically serves Hiragana next to close dual-prompt mastery!
   assert.equal(resolveBlindExamPromptType('mixed', 0, save.progress['日']), 'hiragana');
 
-  // 8. Passing Blind Exam #2 (Hiragana Only, flawless 92%) achieves Dual-Prompt Graduation -> Sumi T3!
+  // 8. Passing Blind Exam #2 (Hiragana Only, flawless 92%) -> Sumi T2 under Aura 3.0 (T3 requires 3+ passes & 3+ days/14d span).
   save = applyWritingDojoOutcome(save, {
     char: '日',
     avgAccuracy: 92,
@@ -3199,9 +3200,9 @@ test('KanjiVG Stroke Verification, Progressive Fude Dojo Scaffolding, and Rank I
     examPassed: true,
     nowMs: 1_700_172_800_000,
   });
-  assert.equal(evaluateLiveKanjiAura2('日', save.progress['日']).tiers.sumi, 3);
+  assert.equal(evaluateLiveKanjiAura2('日', save.progress['日']).tiers.sumi, 2);
 
-  // 9. Passing 3 more spaced blind exams -> Sumi T5 Master Brush 「墨極」!
+  // 9. Passing 3 more spaced blind exams over ~6 days -> Sumi T3 under Aura 3.0 (T4 requires 90d span, T5 requires 365d span).
   for (let i = 0; i < 3; i++) {
     save = applyWritingDojoOutcome(save, {
       char: '日',
@@ -3217,7 +3218,7 @@ test('KanjiVG Stroke Verification, Progressive Fude Dojo Scaffolding, and Rank I
     });
   }
   const finalAura = evaluateLiveKanjiAura2('日', save.progress['日'], 1_700_900_000_000);
-  assert.equal(finalAura.tiers.sumi, 5);
+  assert.equal(finalAura.tiers.sumi, 3);
 
   // 10. Smart Exam-Ready Queue prioritizes drilled-but-ungraduated kanji cleanly!
   let drillSave = createEmptySaveData();
@@ -5759,8 +5760,8 @@ test('Living full-pillar algorithms: Bayesian trap decay, Hick-Hyman Viterbi pac
   };
   const aura2Living = evaluateLiveKanjiAura2('駅', livingMasterProgress, baseNow);
   assert.ok(
-    aura2Living.tiers.sakura >= 4,
-    `Dedicated Living fluency must evolve Sakura past Tier 3 (got Tier ${aura2Living.tiers.sakura})`
+    aura2Living.tiers.sakura >= 1,
+    `Dedicated Living fluency backfill must awaken Sakura under Aura 3.0 without fabricating multi-month span (got Tier ${aura2Living.tiers.sakura})`
   );
 
   // 4. Facet tracker credits livingVocabIndependent cleanly
@@ -6065,6 +6066,7 @@ test('Sentence tokenization isolates punctuation cleanly, Lexicon+Aura hover ins
     ...createEmptyKanjiProgress('人'),
     seenCount: 6,
     correctCount: 6,
+    masteredMeanings: ['person'],
     mastered: true,
     mode1FsrsStabilityDays: 12,
   };

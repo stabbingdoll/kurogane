@@ -11,6 +11,7 @@ import {
   ChevronUp,
   FolderKanban,
   Grid2x2,
+  Headphones,
   HelpCircle,
   Layers,
   PenTool,
@@ -47,6 +48,13 @@ import {
   wordMatches,
   type Word,
 } from '../engine/livingIndex';
+import {
+  buildHibikiIsolatedVocabDrill,
+  classifyHibikiListeningOutcome,
+  recordHibikiListeningOutcome,
+  type HibikiIsolatedVocabQuestion,
+  type HibikiOutcomeClassification,
+} from '../engine/hibikiListeningEngine';
 import { inspectJapaneseWord } from '../engine/lexiconInspector';
 import { getSensesForSurface } from '../engine/livingSenseEngine';
 import { LIVING_SENSE_LEXICON } from '../data/livingSenseLexicon';
@@ -61,10 +69,11 @@ import {
   kanaToRomaji,
   katakanaToHiragana,
 } from '../utils/japanese';
-import { speakAiriVoice, speakJapanese } from '../utils/japaneseSpeech';
+import { speakAiriVoice, speakJapanese, stopJapaneseSpeech, subscribeJapaneseSpeechState } from '../utils/japaneseSpeech';
 import { HiraganaKeyboard } from './HiraganaKeyboard';
 import { Audio, Coach, formatPartnerRole, speakLivingOutcome, type LivingProps } from './LivingCompanion';
 import { GlassFolderCard, type ArtPreset, type FolderFile } from './ui/GlassFolderCard';
+import { HibikiWaveformBar } from './ui/HibikiWaveformBar';
 import { InteractiveLexiconToken } from './ui/LexiconWordPopover';
 import {
   OdometerCounter,
@@ -337,6 +346,98 @@ const LIVING_INDEX_STYLES = `
   background: var(--lj-surface-3, #17171b);
   border-color: var(--mint);
   color: var(--mint);
+}
+
+.lj-screen button.lj-kidx-hibiki-toggle {
+  min-height: 36px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--lj-surface-2, #111114);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  color: #a5f3fc;
+}
+
+.lj-screen button.lj-kidx-hibiki-toggle[aria-pressed="true"] {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.28), rgba(253, 230, 138, 0.14));
+  border-color: #22d3ee;
+  color: #ecfeff;
+  box-shadow: 0 0 18px rgba(6, 182, 212, 0.24);
+}
+
+.lj-kidx-hibiki-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+@media (max-width: 680px) {
+  .lj-kidx-hibiki-choices {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lj-screen button.lj-kidx-hibiki-choice {
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 52px;
+  padding: 11px 14px;
+  border-radius: 13px;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.lj-screen button.lj-kidx-hibiki-choice:not(:disabled):hover {
+  border-color: #22d3ee;
+  background: rgba(6, 182, 212, 0.1);
+}
+
+.lj-screen button.lj-kidx-hibiki-choice[data-state="correct"] {
+  border-color: #22d3ee;
+  background: rgba(6, 182, 212, 0.2);
+  color: #ecfeff;
+}
+
+.lj-screen button.lj-kidx-hibiki-choice[data-state="wrong"] {
+  border-color: #fb7185;
+  background: rgba(251, 113, 133, 0.18);
+  color: #ffe4e6;
+}
+
+.lj-screen button.lj-kidx-hibiki-choice[data-state="dim"] {
+  opacity: 0.48;
+}
+
+.lj-kidx-hibiki-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-bottom: 8px;
+  border: 1px solid rgba(34, 211, 238, 0.4);
+  background: rgba(6, 182, 212, 0.14);
+  color: #a5f3fc;
+}
+
+.lj-kidx-hibiki-chip[data-state="assisted"] {
+  border-color: rgba(253, 230, 138, 0.42);
+  background: rgba(253, 230, 138, 0.12);
+  color: #fde68a;
+}
+
+.lj-kidx-hibiki-chip[data-state="failed"] {
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(251, 113, 133, 0.14);
+  color: #fda4af;
 }
 
 .lj-screen button.lj-kidx-pill-btn {
@@ -1334,6 +1435,9 @@ export function LivingIndex({
   const [showFolders, setShowFolders] = useState(true);
   const [openFolderStage, setOpenFolderStage] = useState<StageNumber | null>(null);
   const [showAllRoutes, setShowAllRoutes] = useState(false);
+  const [listenFirstMode, setListenFirstMode] = useState(false);
+  const [hibikiDeck, setHibikiDeck] = useState<HibikiIsolatedVocabQuestion[] | null>(null);
+  const [hibikiSpeed, setHibikiSpeed] = useState<1 | 1.15>(1);
 
   const focus = save.living?.focus ?? [];
   const [ch, setCh] = useState(initial ?? focus.at(-1) ?? '駅');
@@ -1544,7 +1648,21 @@ export function LivingIndex({
     setPage(0);
   }
 
-  const batch = () => start(makeDeck(focus, save, Date.now(), size, interval), false);
+  const batch = () => {
+    if (listenFirstMode) {
+      const built = buildHibikiIsolatedVocabDrill({
+        chars: focus,
+        progressMap: save.progress,
+        count: Math.min(size, 20),
+        choiceCount: 4,
+      });
+      if (built.length > 0) {
+        setHibikiDeck(built);
+        return;
+      }
+    }
+    start(makeDeck(focus, save, Date.now(), size, interval), false);
+  };
   const flip = (n: number) => {
     setPage(n);
     scroll.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -1703,6 +1821,25 @@ export function LivingIndex({
   const deckReadinessPct = Math.min(100, Math.round((focus.length / Math.max(1, size)) * 100));
   const visibleRoutes = showAllRoutes ? choices : choices.slice(0, 5);
   const activeSelected = focus.includes(active);
+
+  if (hibikiDeck) {
+    return (
+      <div className="lj-kidx-shell" data-testid="living-index-hibiki-drill-wrap">
+        <style>{LIVING_INDEX_STYLES}</style>
+        <HibikiVocabDrill
+          save={save}
+          update={update}
+          questions={hibikiDeck}
+          speed={hibikiSpeed}
+          onToggleSpeed={() => setHibikiSpeed((prev) => (prev === 1 ? 1.15 : 1))}
+          exit={() => {
+            stopJapaneseSpeech();
+            setHibikiDeck(null);
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="lj-kidx-shell" data-testid="living-index-hub">
@@ -1998,12 +2135,21 @@ export function LivingIndex({
             </select>
             <button
               type="button"
+              className="lj-kidx-hibiki-toggle"
+              aria-pressed={listenFirstMode}
+              data-testid="living-index-hibiki-toggle"
+              onClick={() => setListenFirstMode((v) => !v)}
+            >
+              <Headphones size={14} /> Listen First · 響
+            </button>
+            <button
+              type="button"
               className="lj-primary"
               data-testid="living-index-start-recall"
               disabled={!focus.length}
               onClick={batch}
             >
-              Reverse recall <ArrowRight size={15} />
+              {listenFirstMode ? 'Start Listen First · 響' : 'Reverse recall'} <ArrowRight size={15} />
             </button>
           </div>
         </div>
@@ -2808,8 +2954,35 @@ function WordPrompt({
     () => preview || started - (save.living?.pending?.[w.id]?.at ?? 0) < interval
   );
   const [result, setResult] = useState<'match' | 'study' | 'review'>();
+  const [listenFirst, setListenFirst] = useState(false);
+  const [listenSpeed, setListenSpeed] = useState<1 | 1.15>(1);
+  const [heardAudio, setHeardAudio] = useState(false);
+  const [replayCount, setReplayCount] = useState(0);
+  const [textRevealed, setTextRevealed] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [hibikiChip, setHibikiChip] = useState<HibikiOutcomeClassification | null>(null);
   const log = save.living?.history.at(-1);
   const finish = result === 'match' || result === 'study';
+
+  useEffect(() => {
+    const unsub = subscribeJapaneseSpeechState((st) => {
+      setSpeaking(st.active);
+    });
+    return () => unsub();
+  }, []);
+
+  const playWordAudio = () => {
+    setHeardAudio(true);
+    setReplayCount((c) => c + 1);
+    speakJapanese(w.word, {
+      owner: 'kanji',
+      voisonaPresetId: 'dictionary_crisp',
+      speechKind: 'isolated_vocab',
+      fallbackText: w.reading,
+      rate: listenSpeed,
+      prefsOverride: listenSpeed !== 1 ? { speedScale: listenSpeed } : undefined,
+    });
+  };
   const maskedFrame = useMemo(() => {
     if (!w.usage?.frame) return '';
     return w.usage.frame.includes(w.word) ? w.usage.frame.replaceAll(w.word, '[ ? ]') : '';
@@ -2820,11 +2993,42 @@ function WordPrompt({
     const now = Date.now();
     const id = (save.living?.serial ?? 0) + 1;
     const aids: Array<'example' | 'coach'> = [];
-    if (supported || studied) aids.push('example');
+    if (supported || studied || (listenFirst && textRevealed)) aids.push('example');
     if (hintShown) aids.push('coach');
     const matched = !studied && wordMatches(w, draft);
     const elapsedMs = now - started - (pauseMs.current - pauseAtStart);
-    update((s) => recordWord(s, w.id, { now, id, answer: draft, aids, studied, elapsedMs }));
+    if (listenFirst && !studied) {
+      setHibikiChip(
+        classifyHibikiListeningOutcome({
+          correct: matched,
+          heardAudio,
+          transcriptRevealedBeforeAnswer: textRevealed,
+          level: 'isolated_vocab',
+        })
+      );
+      setTextRevealed(true);
+    }
+    update((s) => {
+      let next = recordWord(s, w.id, { now, id, answer: draft, aids, studied, elapsedMs });
+      if (listenFirst && !studied) {
+        next = recordHibikiListeningOutcome(next, {
+          chars: w.kanji,
+          level: 'isolated_vocab',
+          contextId: w.id,
+          spokenText: w.reading,
+          wordKey: w.id,
+          correct: matched,
+          heardAudio,
+          transcriptRevealedBeforeAnswer: textRevealed,
+          playbackSpeed: listenSpeed,
+          elapsedMs,
+          choiceCount: 4,
+          allowCreateProgress: true,
+          nowMs: now,
+        });
+      }
+      return next;
+    });
     if (studied) {
       playSound('learned');
     } else if (matched) {
@@ -2854,18 +3058,65 @@ function WordPrompt({
         radius={18}
         className="lj-spot-panel"
       >
-        <div className="lj-kicker">
-          {supported || hintShown
-            ? 'Assisted practice'
-            : w.usage
-              ? 'Dialogue vocabulary'
-              : w.domain + ' · Lexicon'}
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+          <div className="lj-kicker">
+            {listenFirst
+              ? 'Hibiki · Listen First (Isolated Word)'
+              : supported || hintShown
+                ? 'Assisted practice'
+                : w.usage
+                  ? 'Dialogue vocabulary'
+                  : w.domain + ' · Lexicon'}
+          </div>
+          {!finish && (
+            <button
+              type="button"
+              className="lj-kidx-hibiki-toggle"
+              aria-pressed={listenFirst}
+              data-testid="word-prompt-hibiki-toggle"
+              onClick={() => {
+                const next = !listenFirst;
+                setListenFirst(next);
+                setHibikiChip(null);
+                if (next) playWordAudio();
+              }}
+            >
+              <Headphones size={13} /> Listen First · 響
+            </button>
+          )}
         </div>
-        <h2>{w.meaning.replace(/ · [^·]*[ぁ-ヿ一-龯].*$/u, '')}</h2>
-        <p className="lj-muted">
-          Write in Japanese · {part} · {w.usage ? w.usage.register + ' · ' : ''}
-          {requiresKana ? 'This spelling has multiple readings. Use kana.' : 'Kana or kanji.'}
-        </p>
+        {listenFirst && !finish && !textRevealed ? (
+          <div style={{ marginBottom: 12, display: 'grid', gap: 8 }}>
+            <HibikiWaveformBar
+              speaking={speaking}
+              label="Listen and type the Japanese word you hear"
+              speed={listenSpeed}
+              onToggleSpeed={() => setListenSpeed((prev) => (prev === 1 ? 1.15 : 1))}
+              onPlay={playWordAudio}
+              replayCount={replayCount}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="lj-muted" style={{ fontSize: 12.5 }}>
+                Meaning and text are veiled for independent Hibiki 響 T1 credit.
+              </span>
+              <button
+                type="button"
+                className="lj-kidx-pill-btn"
+                onClick={() => setTextRevealed(true)}
+              >
+                Reveal meaning (assisted)
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <h2>{w.meaning.replace(/ · [^·]*[ぁ-ヿ一-龯].*$/u, '')}</h2>
+            <p className="lj-muted">
+              Write in Japanese · {part} · {w.usage ? w.usage.register + ' · ' : ''}
+              {requiresKana ? 'This spelling has multiple readings. Use kana.' : 'Kana or kanji.'}
+            </p>
+          </>
+        )}
         {hintShown && !finish && (
           <div className="lj-clue" role="note" data-testid="living-word-clue">
             <span>
@@ -2930,6 +3181,22 @@ function WordPrompt({
         )}
         {result && (
           <div role="status" className="lj-result">
+            {hibikiChip && (
+              <div
+                className="lj-kidx-hibiki-chip"
+                data-testid="word-prompt-hibiki-chip"
+                data-state={
+                  hibikiChip.credited
+                    ? 'credited'
+                    : hibikiChip.assisted
+                      ? 'assisted'
+                      : 'failed'
+                }
+              >
+                <Headphones size={12} />
+                <span>{hibikiChip.badgeLabel}</span>
+              </div>
+            )}
             <strong>
               {finish
                 ? result === 'match'
@@ -2992,6 +3259,332 @@ function WordPrompt({
               ? 'That wording may be possible. I can only check the indexed word here. Try another form or compare the entry.'
               : 'Recall the whole expression from its meaning. I will keep this word separate from sentence work and kanji mastery.'}
       </Coach>
+    </div>
+  );
+}
+
+function HibikiVocabDrill({
+  save,
+  update,
+  questions,
+  speed,
+  onToggleSpeed,
+  exit,
+}: LivingProps & {
+  questions: HibikiIsolatedVocabQuestion[];
+  speed: 1 | 1.15;
+  onToggleSpeed: () => void;
+  exit: () => void;
+}) {
+  const [index, setIndex] = useState(0);
+  const [pickedIndex, setPickedIndex] = useState<number | null>(null);
+  const [heardAudio, setHeardAudio] = useState(false);
+  const [replayCount, setReplayCount] = useState(0);
+  const [textRevealed, setTextRevealed] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [startedAt, setStartedAt] = useState(Date.now);
+  const [outcome, setOutcome] = useState<HibikiOutcomeClassification | null>(null);
+  const [creditedCount, setCreditedCount] = useState(0);
+  const [assistedCount, setAssistedCount] = useState(0);
+  const [correctCount, setCorrectCount] = useState(0);
+
+  const q = questions[index];
+
+  useEffect(() => {
+    const unsub = subscribeJapaneseSpeechState((st) => {
+      setSpeaking(st.active);
+    });
+    return () => unsub();
+  }, []);
+
+  const playQuestionAudio = (question: HibikiIsolatedVocabQuestion | undefined, pace: number) => {
+    if (!question) return;
+    setHeardAudio(true);
+    setReplayCount((c) => c + 1);
+    speakJapanese(question.spokenText, {
+      owner: 'kanji',
+      voisonaPresetId: 'dictionary_crisp',
+      speechKind: 'isolated_vocab',
+      fallbackText: question.fallbackText,
+      rate: pace,
+      prefsOverride: pace !== 1 ? { speedScale: pace } : undefined,
+    });
+  };
+
+  // Auto-play the first clip right after the user clicks Start Listen First
+  const didAutoStartRef = useRef(false);
+  useEffect(() => {
+    if (!didAutoStartRef.current && questions[0]) {
+      didAutoStartRef.current = true;
+      playQuestionAudio(questions[0], speed);
+    }
+  }, [questions, speed]);
+
+  if (!q) {
+    const total = questions.length;
+    const pct = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+    return (
+      <SpotlightGlowCard
+        glowColor="blue"
+        intensity="subtle"
+        padding="lg"
+        radius={18}
+        className="lj-summary"
+        data-testid="hibiki-vocab-drill-summary"
+      >
+        <div className="lj-kicker">Hibiki 響 · Level 1 Isolated Vocabulary</div>
+        <h1>
+          {creditedCount} of {total} audio-first credited
+        </h1>
+        <ProgressiveFluxBar
+          progress={pct}
+          label="Listening accuracy"
+          sublabel={`${correctCount}/${total} correct · ${assistedCount} assisted`}
+          tone={creditedCount === total ? 'emerald' : 'flux'}
+          size="sm"
+        />
+        <p style={{ marginTop: 14 }}>
+          Clean audio-first answers credit Hibiki T1 isolated vocabulary evidence on each constituent kanji.
+          Text-assisted answers remain practice without independent listening credit.
+        </p>
+        <button type="button" className="lj-primary" onClick={exit}>
+          Back to Kanji Index
+        </button>
+      </SpotlightGlowCard>
+    );
+  }
+
+  const isAnswered = pickedIndex !== null;
+  const isCorrect = isAnswered && pickedIndex === q.correctIndex;
+  const progressPct = Math.round((index / Math.max(1, questions.length)) * 100);
+
+  const handlePick = (choiceIdx: number) => {
+    if (isAnswered) return;
+    const right = choiceIdx === q.correctIndex;
+    const now = Date.now();
+    const elapsedMs = Math.max(0, now - startedAt);
+    const classification = classifyHibikiListeningOutcome({
+      correct: right,
+      heardAudio,
+      transcriptRevealedBeforeAnswer: textRevealed,
+      level: 'isolated_vocab',
+    });
+
+    setPickedIndex(choiceIdx);
+    setOutcome(classification);
+    setTextRevealed(true);
+    if (right) setCorrectCount((c) => c + 1);
+    if (classification.credited) setCreditedCount((c) => c + 1);
+    if (classification.assisted) setAssistedCount((c) => c + 1);
+
+    update((prev) =>
+      recordHibikiListeningOutcome(prev, {
+        chars: q.kanjiChars,
+        level: 'isolated_vocab',
+        contextId: q.id,
+        spokenText: q.spokenText,
+        wordKey: q.wordKey,
+        correct: right,
+        heardAudio,
+        transcriptRevealedBeforeAnswer: textRevealed,
+        playbackSpeed: speed,
+        elapsedMs,
+        choiceCount: q.choiceCount,
+        allowCreateProgress: true,
+        nowMs: now,
+      })
+    );
+
+    if (right) {
+      playSound(classification.credited ? 'perfect' : 'correct');
+    } else {
+      playSound('wrong');
+    }
+  };
+
+  const handleNext = () => {
+    const nextIdx = index + 1;
+    setIndex(nextIdx);
+    setPickedIndex(null);
+    setOutcome(null);
+    setTextRevealed(false);
+    setHeardAudio(false);
+    setReplayCount(0);
+    setStartedAt(Date.now());
+    const nextQ = questions[nextIdx];
+    if (nextQ) {
+      playQuestionAudio(nextQ, speed);
+    } else {
+      stopJapaneseSpeech();
+    }
+  };
+
+  return (
+    <div style={{ display: 'grid', gap: 14 }} data-testid="hibiki-vocab-drill">
+      <div className="lj-heading">
+        <div>
+          <div className="lj-kicker">
+            Hibiki 響 · Level 1 Isolated Word · {index + 1} / {questions.length}
+          </div>
+          <h1>Listen First</h1>
+        </div>
+        <button type="button" onClick={exit}>
+          <ArrowLeft size={15} /> Back
+        </button>
+      </div>
+
+      <ProgressiveFluxBar
+        progress={progressPct}
+        label="Hibiki listening session"
+        sublabel={`${index + 1} / ${questions.length} · Target ${q.targetKanji}`}
+        size="xs"
+        tone="flux"
+      />
+
+      <div className="lj-stage">
+        <SpotlightGlowCard
+          glowColor={isAnswered ? (isCorrect ? 'emerald' : 'rose') : 'blue'}
+          intensity="subtle"
+          padding="lg"
+          radius={18}
+          className="lj-spot-panel"
+        >
+          <div className="lj-kicker">
+            {isAnswered || textRevealed
+              ? 'Transcript Revealed'
+              : 'Audio Veiled · Choose the meaning you hear'}
+          </div>
+
+          <div style={{ margin: '10px 0 12px' }}>
+            <HibikiWaveformBar
+              speaking={speaking}
+              label="VoiSona Ui spoken word"
+              speed={speed}
+              onToggleSpeed={onToggleSpeed}
+              onPlay={() => playQuestionAudio(q, speed)}
+              replayCount={replayCount}
+            />
+          </div>
+
+          {!isAnswered && !textRevealed && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+              <span className="lj-muted" style={{ fontSize: 12.5 }}>
+                {heardAudio
+                  ? 'Select the matching meaning while text stays veiled to earn T1 Hibiki credit.'
+                  : 'Tap Play to hear the spoken Japanese word.'}
+              </span>
+              <button
+                type="button"
+                className="lj-kidx-pill-btn"
+                data-testid="hibiki-drill-reveal-btn"
+                onClick={() => setTextRevealed(true)}
+              >
+                Reveal text (assisted)
+              </button>
+            </div>
+          )}
+
+          {(isAnswered || textRevealed) && (
+            <div
+              data-testid="hibiki-drill-revealed-word"
+              style={{
+                padding: '12px 14px',
+                borderRadius: 13,
+                background: '#050506',
+                border: '1px solid rgba(34, 211, 238, 0.25)',
+                marginBottom: 10,
+              }}
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 10 }}>
+                <strong lang="ja" style={{ fontSize: 28, color: '#ecfeff' }}>
+                  {q.word}
+                </strong>
+                <span lang="ja" style={{ fontSize: 16, color: '#67e8f9' }}>
+                  {q.reading}
+                </span>
+              </div>
+              <p className="lj-muted" style={{ margin: '4px 0 0', fontSize: 13.5 }}>
+                {q.meaning}
+              </p>
+            </div>
+          )}
+
+          <div className="lj-kidx-hibiki-choices" role="group" aria-label="Listening choices">
+            {q.choices.map((choice, cIdx) => {
+              const stateAttr = !isAnswered
+                ? undefined
+                : cIdx === q.correctIndex
+                  ? 'correct'
+                  : cIdx === pickedIndex
+                    ? 'wrong'
+                    : 'dim';
+              return (
+                <button
+                  key={choice.id}
+                  type="button"
+                  className="lj-kidx-hibiki-choice"
+                  data-testid={`hibiki-choice-${cIdx}`}
+                  data-state={stateAttr}
+                  disabled={isAnswered}
+                  onClick={() => handlePick(cIdx)}
+                >
+                  <span>{choice.meaning}</span>
+                  {isAnswered && (
+                    <span lang="ja" style={{ display: 'block', fontSize: 12.5, opacity: 0.8, marginTop: 2 }}>
+                      {choice.word} ({choice.reading})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {isAnswered && outcome && (
+            <div role="status" className="lj-result" data-testid="hibiki-drill-result" style={{ marginTop: 14 }}>
+              <div
+                className="lj-kidx-hibiki-chip"
+                data-state={
+                  outcome.credited
+                    ? 'credited'
+                    : outcome.assisted
+                      ? 'assisted'
+                      : 'failed'
+                }
+              >
+                <Headphones size={12} />
+                <span>{outcome.badgeLabel}</span>
+              </div>
+              <strong>{isCorrect ? 'Recognized by ear' : 'Compare sound and meaning'}</strong>
+              <p className="lj-muted" style={{ marginTop: 4 }}>
+                {outcome.detailText}
+              </p>
+              <button
+                type="button"
+                className="lj-primary"
+                data-testid="hibiki-drill-next-btn"
+                style={{ marginTop: 10 }}
+                onClick={handleNext}
+              >
+                {index + 1 >= questions.length ? 'View Summary' : 'Next word'} <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
+        </SpotlightGlowCard>
+
+        <Coach
+          {...{ save, update }}
+          badge="Hibiki 響"
+          state={isAnswered ? (isCorrect ? 'match' : 'review') : 'guide'}
+          seed={q.targetKanji.charCodeAt(0)}
+          repeatSpeechJp={isAnswered ? q.spokenText : undefined}
+        >
+          {isAnswered
+            ? `「${q.word}」 is read 「${q.reading}」 (${q.meaning}). Notice how the spoken syllables connect before matching the kanji in your head.`
+            : textRevealed
+              ? 'Text is revealed, so this item counts as assisted listening practice. Next word, try picking purely from sound first.'
+              : 'Train your ear to recognize the whole spoken word before picturing the kanji. Replay as many times as you need.'}
+        </Coach>
+      </div>
     </div>
   );
 }

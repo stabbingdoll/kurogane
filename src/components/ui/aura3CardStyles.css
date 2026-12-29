@@ -1,0 +1,224 @@
+/* =============================================================================
+ * KUROGANE AURA 3.0 — LUXURY ARTIFACT & GALLERY STYLES
+ * Pitch-black #050506 obsidian surfaces, dignified readiness patina cues,
+ * ceremonial crest accents, and prefers-reduced-motion compliance.
+ * ============================================================================= */
+
+.aura3-card-shell {
+  position: relative;
+  display: inline-block;
+  user-select: none;
+  -webkit-user-select: none;
+  isolation: isolate;
+}
+
+.aura3-card-shell[data-detail="inspect"] {
+  touch-action: none;
+}
+
+.aura3-card-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Restrained, dignified readiness corner cues.
+ * Earned achievement artwork is NEVER erased or dimmed out. */
+.aura3-readiness-pip {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 9999px;
+  font-family: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.aura3-readiness-pip--dot {
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border-radius: 9999px;
+}
+
+.aura3-readiness-pip--label {
+  padding: 2px 7px;
+  font-size: 9px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.aura3-readiness-sharp {
+  background: rgba(6, 78, 59, 0.62);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  color: #a7f3d0;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.25);
+}
+
+.aura3-readiness-fading {
+  background: rgba(69, 26, 3, 0.68);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.16);
+}
+
+.aura3-readiness-rusty {
+  background: rgba(38, 22, 16, 0.78);
+  border: 1px solid rgba(180, 120, 82, 0.55);
+  color: #e7c6a8;
+  box-shadow: inset 0 0 6px rgba(180, 120, 82, 0.2);
+}
+
+/* Subtle antique verdigris/bronze corner patina glaze strictly on the far corner
+ * when readiness is rusty, leaving the central kanji and signature art untouched. */
+.aura3-patina-corner {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.aura3-patina-corner--fading {
+  background: radial-gradient(
+    circle at 96% 4%,
+    rgba(245, 158, 11, 0.08) 0%,
+    rgba(0, 0, 0, 0) 34%
+  );
+}
+
+.aura3-patina-corner--rusty {
+  background:
+    radial-gradient(
+      circle at 96% 4%,
+      rgba(166, 112, 74, 0.18) 0%,
+      rgba(0, 0, 0, 0) 38%
+    ),
+    radial-gradient(
+      circle at 4% 96%,
+      rgba(104, 126, 118, 0.14) 0%,
+      rgba(0, 0, 0, 0) 34%
+    );
+}
+
+/* Subtle T5 Sovereign glint sweep (no heavy neon pulse). */
+@keyframes aura3CrestSheen {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.92; }
+}
+
+.aura3-crest-sheen {
+  animation: aura3CrestSheen 4.4s ease-in-out infinite;
+}
+
+/* Gallery Obsidian Surface */
+.aura3-gallery-backdrop {
+  background:
+    radial-gradient(ellipse 80% 48% at 50% 0%, rgba(56, 189, 248, 0.055), transparent 62%),
+    radial-gradient(ellipse 50% 42% at 88% 92%, rgba(168, 85, 247, 0.05), transparent 65%),
+    rgba(3, 3, 5, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.aura3-gallery-shell {
+  background-color: #050506;
+  background-image:
+    radial-gradient(circle at 18% 0%, rgba(255, 255, 255, 0.025), transparent 45%),
+    linear-gradient(180deg, rgba(14, 15, 20, 0.94) 0%, rgba(5, 5, 6, 0.99) 28%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 32px 96px -24px rgba(0, 0, 0, 0.96);
+}
+
+.aura3-obsidian-card {
+  background: linear-gradient(160deg, rgba(16, 17, 22, 0.92) 0%, rgba(7, 7, 10, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.aura3-obsidian-card:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  transform: translateY(-1px);
+}
+
+.aura3-obsidian-card--selected {
+  border-color: rgba(255, 255, 255, 0.32);
+  background: linear-gradient(160deg, rgba(22, 24, 32, 0.96) 0%, rgba(9, 10, 14, 0.99) 100%);
+}
+
+/* Custom sleek dark scrollbar */
+.aura3-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.aura3-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.aura3-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.aura3-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+.aura3-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.aura3-progress-track {
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.aura3-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes aura3AudioDot {
+  0%, 100% { transform: scaleY(0.45); opacity: 0.65; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+.aura3-audio-bar {
+  display: inline-block;
+  width: 2px;
+  height: 10px;
+  border-radius: 9999px;
+  transform-origin: center bottom;
+  animation: aura3AudioDot 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura3-card-shell,
+  .aura3-obsidian-card,
+  .aura3-progress-fill {
+    transition: none !important;
+    transform: none !important;
+  }
+
+  .aura3-crest-sheen,
+  .aura3-audio-bar {
+    animation: none !important;
+  }
+}

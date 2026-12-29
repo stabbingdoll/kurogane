@@ -748,6 +748,21 @@ export const LivingSenseStudio: React.FC<LivingSenseStudioProps> = ({
                         : 'Missed. '}
                     </span>
                     {checkQuestion.explanation}
+                    {pickedOption?.isCorrect && !showCheckHint && /[\u4e00-\u9faf]/.test(active.lemma) && (
+                      <div className="mt-1.5 inline-flex flex-wrap items-center gap-1 text-[10px] font-mono">
+                        <span className="px-1.5 py-0.5 rounded bg-[#f472b6]/12 border border-[#f472b6]/35 text-[#fbcfe8]">
+                          Sakura · Sense
+                        </span>
+                        {checkMode === 'contrast_trap' && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#fb7185]/12 border border-[#fb7185]/35 text-[#fecdd3]">
+                            Redshift · Contrast
+                          </span>
+                        )}
+                        <span className="px-1.5 py-0.5 rounded bg-[#34d399]/12 border border-[#34d399]/35 text-[#a7f3d0]">
+                          Kotodama · JP Context
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
                 {pickedOptionId && (

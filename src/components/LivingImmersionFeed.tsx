@@ -11,6 +11,7 @@ import {
   EyeOff,
   Feather,
   FolderOpen,
+  Headphones,
   Languages,
   Layers,
   MessageCircle,
@@ -41,12 +42,23 @@ import {
   type ImmersionCalibration,
   type ImmersionSortMode,
 } from '../engine/livingImmersion';
+import {
+  classifyHibikiListeningOutcome,
+  recordHibikiListeningOutcome,
+  type HibikiOutcomeClassification,
+} from '../engine/hibikiListeningEngine';
 import { focusKanji, recordImmersion } from '../engine/livingJapanese';
 import { indexChars, type Word } from '../engine/livingIndex';
 import { playSound } from '../engine/soundEngine';
 import { toggleSavedAiriNote } from '../engine/storage';
+import type { HibikiListeningLevel } from '../types/aura3';
 import type { PlayerSaveData } from '../types/kanji';
-import { speakAiriVoice } from '../utils/japaneseSpeech';
+import {
+  speakAiriVoice,
+  speakJapanese,
+  stopJapaneseSpeech,
+  subscribeJapaneseSpeechState,
+} from '../utils/japaneseSpeech';
 import { Audio, Coach, sanitizeLivingCopy, speakLivingOutcome, type LivingProps } from './LivingCompanion';
 import { FocusRow } from './LivingIndex';
 import {
@@ -54,6 +66,7 @@ import {
   type ArtPreset,
   type FolderFile,
 } from './ui/GlassFolderCard';
+import { HibikiWaveformBar } from './ui/HibikiWaveformBar';
 import { LexiconHoverPortalCard } from './ui/LexiconWordPopover';
 import {
   OdometerCounter,
@@ -815,6 +828,108 @@ const IMMERSION_STUDIO_CSS = `
   color: #050506;
 }
 
+/* Hibiki Listen First Controls & Veil */
+.lj-immersion .imms-hibiki-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 13px;
+  background: rgba(5, 5, 6, 0.92);
+  border: 1px solid rgba(34, 211, 238, 0.16);
+}
+
+.lj-immersion .imms-hibiki-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.lj-screen .lj-immersion button.imms-hibiki-toggle {
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--lj-surface-2, #111114);
+  border: 1px solid rgba(34, 211, 238, 0.25);
+  color: #a5f3fc;
+}
+
+.lj-screen .lj-immersion button.imms-hibiki-toggle[aria-pressed="true"] {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.26), rgba(253, 230, 138, 0.12));
+  border-color: #22d3ee;
+  color: #ecfeff;
+  box-shadow: 0 0 16px rgba(6, 182, 212, 0.22);
+}
+
+.lj-screen .lj-immersion button.imms-hibiki-speed {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font: 700 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--lj-surface-2, #111114);
+  border: 1px solid rgba(253, 230, 138, 0.26);
+  color: #fde68a;
+}
+
+.lj-screen .lj-immersion button.imms-hibiki-speed[aria-pressed="true"] {
+  background: rgba(253, 230, 138, 0.16);
+  border-color: #fde68a;
+}
+
+.lj-immersion .imms-hibiki-veil {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 15px;
+  background: #050506;
+  border: 1px solid rgba(34, 211, 238, 0.22);
+}
+
+.lj-immersion .imms-hibiki-veil-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lj-immersion .imms-hibiki-veil-hint {
+  font-size: 12.5px;
+  color: var(--sub);
+}
+
+.lj-immersion .imms-hibiki-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-bottom: 6px;
+  border: 1px solid rgba(34, 211, 238, 0.4);
+  background: rgba(6, 182, 212, 0.14);
+  color: #a5f3fc;
+}
+
+.lj-immersion .imms-hibiki-chip[data-state="assisted"] {
+  border-color: rgba(253, 230, 138, 0.4);
+  background: rgba(253, 230, 138, 0.12);
+  color: #fde68a;
+}
+
+.lj-immersion .imms-hibiki-chip[data-state="failed"] {
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(251, 113, 133, 0.14);
+  color: #fda4af;
+}
+
 /* Inline Micro-Gloss Inspector */
 .lj-immersion .imms-inspector {
   padding: 13px 15px;
@@ -1112,6 +1227,16 @@ export function LivingImmersionFeed({
   const [gaugeMode, setGaugeMode] = useState<'snippet' | 'feed'>('snippet');
   const [speakingLineIdx, setSpeakingLineIdx] = useState<number | null>(null);
   const [lastHarvestedCount, setLastHarvestedCount] = useState(0);
+  // Hibiki Listen First mode state
+  const [listenFirst, setListenFirst] = useState(false);
+  const [speechSpeed, setSpeechSpeed] = useState<1 | 1.15>(1);
+  const [hibikiHeardAudio, setHibikiHeardAudio] = useState(false);
+  const [hibikiReplayCount, setHibikiReplayCount] = useState(0);
+  const [hibikiTextRevealed, setHibikiTextRevealed] = useState(false);
+  const [hibikiClipSpeaking, setHibikiClipSpeaking] = useState(false);
+  const [hibikiOutcome, setHibikiOutcome] = useState<HibikiOutcomeClassification | null>(null);
+  const seqRunIdRef = useRef(0);
+  const seqQueueRef = useRef<{ lines: string[]; idx: number; runId: number; sawActive: boolean; speed: number } | null>(null);
   // Freeze feed order whenever user answers a question so the active card never jumps mid-read
   const [frozenOrder, setFrozenOrder] = useState<string[] | null>(null);
 
@@ -1210,10 +1335,61 @@ export function LivingImmersionFeed({
     setPickedOption(null);
     setSpeakingLineIdx(null);
     setLastHarvestedCount(0);
+    setHibikiHeardAudio(false);
+    setHibikiReplayCount(0);
+    setHibikiTextRevealed(false);
+    setHibikiClipSpeaking(false);
+    setHibikiOutcome(null);
+    seqRunIdRef.current += 1;
+    seqQueueRef.current = null;
+    stopJapaneseSpeech();
     setStartedAt(Date.now());
     pauseAtStart.current = pauseMs.current;
     tapLookupCountRef.current = 0;
   }, [activeSnippetId, pauseMs]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeJapaneseSpeechState((st) => {
+      const q = seqQueueRef.current;
+      if (!q || q.runId !== seqRunIdRef.current) return;
+      if (st.active) {
+        q.sawActive = true;
+        setHibikiClipSpeaking(true);
+        setSpeakingLineIdx(q.idx);
+        return;
+      }
+      if (q.sawActive && !st.active) {
+        const nextIdx = q.idx + 1;
+        if (nextIdx < q.lines.length) {
+          q.idx = nextIdx;
+          q.sawActive = false;
+          setSpeakingLineIdx(nextIdx);
+          const ok = speakJapanese(q.lines[nextIdx], {
+            owner: 'airi',
+            emotion: 'normal',
+            voisonaPresetId: 'dictionary_crisp',
+            speechKind: 'sentence',
+            rate: q.speed,
+            prefsOverride: q.speed !== 1 ? { speedScale: q.speed } : undefined,
+          });
+          if (!ok) {
+            seqQueueRef.current = null;
+            setHibikiClipSpeaking(false);
+            setSpeakingLineIdx(null);
+          }
+        } else {
+          seqQueueRef.current = null;
+          setHibikiClipSpeaking(false);
+          setSpeakingLineIdx(null);
+        }
+      }
+    });
+    return () => {
+      unsubscribe();
+      seqRunIdRef.current += 1;
+      seqQueueRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const reading = Boolean(activeId || showReading || showEnglish || inspected);
@@ -1262,13 +1438,35 @@ export function LivingImmersionFeed({
         ? Number((activeItem.knownKanji.length / activeItem.allKanji.length).toFixed(4))
         : undefined;
     const tapLookupCount = tapLookupCountRef.current;
-    update((prev) =>
-      recordImmersion(prev, activeItem.snippet.id, {
+    const isListenAttempt = listenFirst;
+    const hibikiLevel: HibikiListeningLevel =
+      activeItem.snippet.tier !== 'Foundation' ||
+      activeItem.fitBand === 'stretch' ||
+      activeItem.snippet.lines.length >= 3 ||
+      speechSpeed >= 1.15
+        ? 'rich_speech'
+        : 'unfamiliar_sentence';
+    const transcriptRevealedBeforeAnswer = hibikiTextRevealed || showReading || showEnglish;
+    const classification = isListenAttempt
+      ? classifyHibikiListeningOutcome({
+          correct,
+          heardAudio: hibikiHeardAudio,
+          transcriptRevealedBeforeAnswer,
+          level: hibikiLevel,
+        })
+      : null;
+    if (classification) setHibikiOutcome(classification);
+    if (isListenAttempt) {
+      setHibikiTextRevealed(true);
+    }
+
+    update((prev) => {
+      let next = recordImmersion(prev, activeItem.snippet.id, {
         id,
         now,
         correct,
         usedTranslation: showEnglish,
-        usedFurigana: showReading,
+        usedFurigana: showReading || (isListenAttempt && transcriptRevealedBeforeAnswer),
         elapsedMs,
         tapLookupCount,
         readingDiagnostics: {
@@ -1279,10 +1477,26 @@ export function LivingImmersionFeed({
           ...(typeof knownKanjiRatioAtRead === 'number' ? { knownKanjiRatioAtRead } : {}),
           tapLookupCount,
         },
-      })
-    );
+      });
+      if (isListenAttempt) {
+        next = recordHibikiListeningOutcome(next, {
+          chars: activeItem.allKanji,
+          level: hibikiLevel,
+          contextId: activeItem.snippet.id,
+          spokenText: fullAudioText,
+          correct,
+          heardAudio: hibikiHeardAudio,
+          transcriptRevealedBeforeAnswer,
+          playbackSpeed: speechSpeed,
+          elapsedMs,
+          choiceCount: activeItem.snippet.question.options.length,
+          nowMs: now,
+        });
+      }
+      return next;
+    });
     if (correct) {
-      playSound(!showEnglish && !showReading ? 'perfect' : 'correct');
+      playSound(!showEnglish && !showReading && (!isListenAttempt || (hibikiHeardAudio && !transcriptRevealedBeforeAnswer)) ? 'perfect' : 'correct');
       speakLivingOutcome('match', id);
     } else {
       playSound('wrong');
@@ -1328,12 +1542,59 @@ export function LivingImmersionFeed({
   };
 
   const handleSpeakLine = (jp: string, lineIdx: number) => {
+    seqRunIdRef.current += 1;
+    seqQueueRef.current = null;
+    setHibikiClipSpeaking(false);
     setSpeakingLineIdx(lineIdx);
-    speakWordOrChar(jp, true);
+    speakAiriVoice(jp, {
+      force: true,
+      emotion: 'normal',
+      voisonaPresetId: 'dictionary_crisp',
+      speechKind: 'sentence',
+      rate: speechSpeed,
+    });
     window.setTimeout(() => {
       setSpeakingLineIdx((cur) => (cur === lineIdx ? null : cur));
     }, 2400);
   };
+
+  const handlePlaySequentialClip = () => {
+    if (!activeItem) return;
+    const lines = activeItem.snippet.lines.map((l) => l.jp.trim()).filter(Boolean);
+    if (lines.length === 0) return;
+    const runId = seqRunIdRef.current + 1;
+    seqRunIdRef.current = runId;
+    seqQueueRef.current = {
+      lines,
+      idx: 0,
+      runId,
+      sawActive: false,
+      speed: speechSpeed,
+    };
+    setHibikiHeardAudio(true);
+    setHibikiReplayCount((c) => c + 1);
+    setHibikiClipSpeaking(true);
+    setSpeakingLineIdx(0);
+    const ok = speakJapanese(lines[0], {
+      owner: 'airi',
+      emotion: 'normal',
+      voisonaPresetId: 'dictionary_crisp',
+      speechKind: 'sentence',
+      rate: speechSpeed,
+      prefsOverride: speechSpeed !== 1 ? { speedScale: speechSpeed } : undefined,
+    });
+    if (!ok) {
+      seqQueueRef.current = null;
+      setHibikiClipSpeaking(false);
+      setSpeakingLineIdx(null);
+    }
+  };
+
+  const handleToggleSpeechSpeed = () => {
+    setSpeechSpeed((prev) => (prev === 1 ? 1.15 : 1));
+  };
+
+  const isAudioVeiled = listenFirst && pickedOption === null && !hibikiTextRevealed;
 
   const newTargetSet = useMemo(
     () => new Set(activeItem?.newTargetKanji ?? []),
@@ -1824,11 +2085,95 @@ export function LivingImmersionFeed({
                 />
               </div>
 
+              {/* Hibiki Listen First Mode & Speed Selector */}
+              <div className="imms-hibiki-bar" data-testid="immersion-hibiki-bar">
+                <div className="imms-hibiki-group">
+                  <button
+                    type="button"
+                    className="imms-hibiki-toggle"
+                    aria-pressed={listenFirst}
+                    data-testid="immersion-listen-first-toggle"
+                    onClick={() => {
+                      const next = !listenFirst;
+                      setListenFirst(next);
+                      setHibikiTextRevealed(false);
+                      setHibikiOutcome(null);
+                      if (next && pickedOption === null) {
+                        setShowReading(false);
+                        setShowEnglish(false);
+                      } else {
+                        seqRunIdRef.current += 1;
+                        seqQueueRef.current = null;
+                        setHibikiClipSpeaking(false);
+                      }
+                    }}
+                  >
+                    <Headphones size={14} />
+                    <span>Listen First · 響</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="imms-hibiki-speed"
+                    aria-pressed={speechSpeed === 1}
+                    data-testid="immersion-speed-1x"
+                    onClick={() => setSpeechSpeed(1)}
+                  >
+                    1.0×
+                  </button>
+                  <button
+                    type="button"
+                    className="imms-hibiki-speed"
+                    aria-pressed={speechSpeed === 1.15}
+                    data-testid="immersion-speed-115x"
+                    onClick={() => setSpeechSpeed(1.15)}
+                  >
+                    1.15×
+                  </button>
+                </div>
+                <span className="lj-muted" style={{ fontSize: 11.5 }}>
+                  {listenFirst
+                    ? isAudioVeiled
+                      ? 'Audio veiled for Hibiki credit'
+                      : 'Transcript visible'
+                    : 'Audio-first listening optional'}
+                </span>
+              </div>
+
               {/* Platform-Authentic Body with Per-Line Audio & Hover LexiconWordPopover */}
               <div
                 className={`lj-imm-body ${activeItem.snippet.channel === 'line' ? 'lj-imm-line-thread' : ''}`}
               >
-                {activeItem.snippet.lines.map((line, li) => {
+                {isAudioVeiled ? (
+                  <div className="imms-hibiki-veil" data-testid="immersion-hibiki-veil">
+                    <HibikiWaveformBar
+                      speaking={hibikiClipSpeaking}
+                      label={`Play spoken clip (${activeItem.snippet.lines.length} ${activeItem.snippet.lines.length === 1 ? 'line' : 'lines'})`}
+                      speed={speechSpeed}
+                      onToggleSpeed={handleToggleSpeechSpeed}
+                      onPlay={handlePlaySequentialClip}
+                      replayCount={hibikiReplayCount}
+                    />
+                    <div className="imms-hibiki-veil-foot">
+                      <span className="imms-hibiki-veil-hint">
+                        {hibikiHeardAudio
+                          ? 'Answer the comprehension check below while veiled to earn independent Hibiki 響 credit.'
+                          : 'Press Play to hear the Japanese clip before answering.'}
+                      </span>
+                      <button
+                        type="button"
+                        className="imms-compact-btn"
+                        data-testid="immersion-hibiki-reveal-btn"
+                        onClick={() => {
+                          setHibikiTextRevealed(true);
+                        }}
+                      >
+                        <Eye size={13} />
+                        <span>Reveal text (assisted)</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                activeItem.snippet.lines.map((line, li) => {
                   const tokens = tokenizeImmersionLine(
                     line.jp,
                     activeItem.snippet.highlights,
@@ -1935,9 +2280,10 @@ export function LivingImmersionFeed({
                       </button>
                     </div>
                   );
-                })}
+                })
+                )}
 
-                {activeItem.snippet.hashtags && activeItem.snippet.hashtags.length > 0 && (
+                {!isAudioVeiled && activeItem.snippet.hashtags && activeItem.snippet.hashtags.length > 0 && (
                   <div className="lj-imm-hashtags" lang="ja">
                     {activeItem.snippet.hashtags.map((h) => (
                       <span key={h}>{h}</span>
@@ -2176,17 +2522,44 @@ export function LivingImmersionFeed({
                 </div>
                 {pickedOption !== null && (
                   <div className="lj-result" role="status" data-testid="immersion-quiz-result">
+                    {hibikiOutcome && (
+                      <div
+                        className="imms-hibiki-chip"
+                        data-testid="immersion-hibiki-outcome-chip"
+                        data-state={
+                          hibikiOutcome.credited
+                            ? 'credited'
+                            : hibikiOutcome.assisted
+                              ? 'assisted'
+                              : 'failed'
+                        }
+                      >
+                        <Headphones size={12} />
+                        <span>{hibikiOutcome.badgeLabel}</span>
+                      </div>
+                    )}
                     <strong>
                       {activeCorrect
-                        ? showEnglish || showReading
+                        ? showEnglish || showReading || (listenFirst && hibikiOutcome?.assisted)
                           ? 'Understood · Assisted'
                           : 'Understood · Unaided'
                         : 'Check the Japanese line again'}
                     </strong>
                     <p>{sanitizeLivingCopy(activeItem.snippet.question.explanation)}</p>
+                    {hibikiOutcome && (
+                      <p className="lj-muted" style={{ fontSize: 12, marginTop: 4 }}>
+                        {hibikiOutcome.detailText}
+                      </p>
+                    )}
                     <div className="lj-inline" style={{ margin: '10px 0 0' }}>
                       {!activeCorrect && (
-                        <button type="button" onClick={() => setPickedOption(null)}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPickedOption(null);
+                            setHibikiOutcome(null);
+                          }}
+                        >
                           Try again
                         </button>
                       )}

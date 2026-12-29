@@ -61,6 +61,14 @@ import type {
   ObservatoryStudioId,
   ProfileProtectionReason,
 } from './types/lifelongProfile';
+import {
+  type Aura3MilestoneEvent,
+  detectRareAura3Milestones,
+  loadAnnouncedAura3Milestones,
+  saveAnnouncedAura3Milestones,
+  snapshotEarnedAura3Tiers,
+} from './components/ui/AuraMilestoneCelebrationOverlay';
+import type { EssenceId, EvolutionTier } from './engine/auraEssencePrototype';
 import { ProfileVaultModal } from './components/ui/ProfileVaultModal';
 import { FeedbackStudioModal } from './components/ui/FeedbackStudioModal';
 import { QuickNoteOverlay } from './components/ui/QuickNoteOverlay';
@@ -132,6 +140,11 @@ const SessionHistoryModal = lazy(() =>
 );
 const RankUpCelebrationOverlay = lazy(() =>
   import('./components/ui/RankUpCelebrationOverlay').then((m) => ({ default: m.RankUpCelebrationOverlay }))
+);
+const AuraMilestoneCelebrationOverlay = lazy(() =>
+  import('./components/ui/AuraMilestoneCelebrationOverlay').then((m) => ({
+    default: m.AuraMilestoneCelebrationOverlay,
+  }))
 );
 const GlobalEffectsEditor = lazy(() =>
   import('./components/ui/GlobalEffectsEditor').then((m) => ({ default: m.GlobalEffectsEditor }))
@@ -263,6 +276,11 @@ export default function App() {
   const [codexTab, setCodexTab] = useState<'kanji' | 'lexicon'>('kanji');
   const [codexStageFilter, setCodexStageFilter] = useState<StageNumber | 0>(0);
   const [auraShowcaseOpen, setAuraShowcaseOpen] = useState(false);
+  const [auraShowcaseInitialChar, setAuraShowcaseInitialChar] = useState<string | undefined>(undefined);
+  const [auraShowcaseInitialAuraId, setAuraShowcaseInitialAuraId] = useState<EssenceId | undefined>(undefined);
+  const [aura3MilestoneQueue, setAura3MilestoneQueue] = useState<Aura3MilestoneEvent[]>([]);
+  const prevAura3TiersRef = useRef<Record<string, Partial<Record<EssenceId, EvolutionTier>>> | null>(null);
+  const announcedAura3Ref = useRef<Set<string> | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [rankUpBanner, setRankUpBanner] = useState<{
     fromProfile: MasteryRankProfile;
@@ -541,6 +559,115 @@ export default function App() {
       });
     },
     [setScreen]
+  );
+
+  const openAuraGallery = useCallback((char?: string, auraId?: EssenceId) => {
+    setAuraShowcaseInitialChar(char);
+    setAuraShowcaseInitialAuraId(auraId);
+    setAuraShowcaseOpen(true);
+  }, []);
+
+  // Detect newly unlocked RARE Aura 3.0 milestones after save updates (deduplicated per char/aura/tier)
+  useEffect(() => {
+    if (!announcedAura3Ref.current) {
+      announcedAura3Ref.current = loadAnnouncedAura3Milestones();
+    }
+    if (!prevAura3TiersRef.current) {
+      prevAura3TiersRef.current = snapshotEarnedAura3Tiers(save.progress);
+      return;
+    }
+    const newlyEarned = detectRareAura3Milestones(
+      prevAura3TiersRef.current,
+      save.progress,
+      announcedAura3Ref.current
+    );
+    prevAura3TiersRef.current = snapshotEarnedAura3Tiers(save.progress);
+    if (newlyEarned.length > 0) {
+      for (const m of newlyEarned) announcedAura3Ref.current.add(m.key);
+      saveAnnouncedAura3Milestones(announcedAura3Ref.current);
+      setAura3MilestoneQueue((q) => [...q, ...newlyEarned]);
+    }
+  }, [save.progress]);
+
+  type LocalAuraPracticeShortcutTarget =
+    | { kind: 'mode1'; char: string; track?: 'english' | 'hiragana' | 'dual'; hardCrucible?: boolean }
+    | { kind: 'rescue'; char: string }
+    | { kind: 'living'; char: string; mode?: 'routes' | 'listen' | 'immersion' | 'senses' | 'index_listen' }
+    | { kind: 'fude'; char: string }
+    | { kind: 'kiwami'; char: string }
+    | { kind: 'field_archive'; char: string }
+    | { kind: 'observatory'; studio?: ObservatoryStudioId };
+
+  const handleAuraPracticeShortcut = useCallback(
+    (target: LocalAuraPracticeShortcutTarget) => {
+      setAuraShowcaseOpen(false);
+      if (target.kind === 'observatory') {
+        openObservatory(target.studio ? 'studios' : 'auras', target.studio);
+        return;
+      }
+      if (target.kind === 'rescue') {
+        startSpecializedLesson([target.char]);
+        return;
+      }
+      if (target.kind === 'field_archive') {
+        setScreen({ view: 'field_archive', initialTab: 'study', launchNonce: Date.now() });
+        return;
+      }
+      if (target.kind === 'living') {
+        const viewMap: Record<NonNullable<typeof target.mode>, 'stories' | 'grammar' | 'immersion' | 'index'> = {
+          routes: 'stories',
+          listen: 'stories',
+          immersion: 'immersion',
+          senses: 'index',
+          index_listen: 'index',
+        };
+        setScreen({
+          view: 'living',
+          initialView: target.mode ? viewMap[target.mode] : 'stories',
+          launchNonce: Date.now(),
+        });
+        return;
+      }
+      const entry = ALL_KANJI.find((k) => k.char === target.char) ?? null;
+      const st = entry?.stage ?? selectedStage;
+      if (target.kind === 'fude') {
+        setSelectedStage(st);
+        setScreen({ view: 'fude_dojo', stage: st, focusKanji: entry, launchNonce: Date.now() });
+        return;
+      }
+      if (target.kind === 'kiwami') {
+        setSelectedStage(st);
+        startMode(st, 'mode3', 3);
+        return;
+      }
+      // Mode 1 Kanji Forge (supports optional hardCrucible / focus char)
+      const stageKanji = KANJI_BY_STAGE[st];
+      const baseQueue = selectMode1RoundQueue(
+        stageKanji,
+        save.progress,
+        STAGE_METADATA[st].defaultRounds,
+        Date.now(),
+        Math.random,
+        [target.char, ...combinedFocusChars]
+      );
+      const queue = entry
+        ? [entry, ...baseQueue.filter((k) => k.char !== entry.char)].slice(
+            0,
+            STAGE_METADATA[st].defaultRounds
+          )
+        : baseQueue;
+      setSelectedStage(st);
+      setScreen({
+        view: 'mode1',
+        stage: st,
+        queue,
+        roundCount: queue.length,
+        initialPhase: 'setup',
+        initialSurvivalMode: Boolean(target.hardCrucible),
+        launchNonce: Date.now(),
+      });
+    },
+    [openObservatory, startSpecializedLesson, setScreen, selectedStage, startMode, save.progress, combinedFocusChars]
   );
 
   const handleLaunchActiveTarget = useCallback(
@@ -1303,6 +1430,7 @@ export default function App() {
             onLaunchTarget={handleLaunchActiveTarget}
             onOpenVault={() => setVaultOpen(true)}
             onOpenFeedback={() => setFeedbackOpen(true)}
+            onOpenAuraGallery={openAuraGallery}
             onBack={back}
             onClose={exitToHub}
           />
@@ -1620,6 +1748,10 @@ export default function App() {
               launchNonce: Date.now(),
             });
           }}
+          onOpenAuraGallery={(char, auraId) => {
+            setCodexOpen(false);
+            openAuraGallery(char, auraId);
+          }}
           onPracticeWritingInDojo={(kanji) => {
             setCodexOpen(false);
             setSelectedStage(kanji.stage);
@@ -1638,13 +1770,34 @@ export default function App() {
       {auraShowcaseOpen && (
         <AuraShowcaseModal
           progressMap={save.progress}
-          onClose={() => setAuraShowcaseOpen(false)}
+          onClose={() => {
+            setAuraShowcaseOpen(false);
+            setAuraShowcaseInitialChar(undefined);
+            setAuraShowcaseInitialAuraId(undefined);
+          }}
           onInspectKanji={(char) => {
             setAuraShowcaseOpen(false);
             setCodexChar(char);
             setCodexTab('kanji');
             setCodexOpen(true);
           }}
+          {...({
+            save,
+            initialChar: auraShowcaseInitialChar,
+            initialAuraId: auraShowcaseInitialAuraId,
+            airiOutfit: save.airiMemory?.preferredOutfit ?? 'tactical_operator',
+            onLaunchPractice: handleAuraPracticeShortcut,
+          } as Record<string, unknown>)}
+        />
+      )}
+
+      {!rankUpBanner && aura3MilestoneQueue.length > 0 && (
+        <AuraMilestoneCelebrationOverlay
+          milestone={aura3MilestoneQueue[0]}
+          queuedCount={aura3MilestoneQueue.length - 1}
+          airiOutfit={save.airiMemory?.preferredOutfit ?? 'tactical_operator'}
+          onInspectInGallery={(char, auraId) => openAuraGallery(char, auraId)}
+          onDismiss={() => setAura3MilestoneQueue((q) => q.slice(1))}
         />
       )}
 

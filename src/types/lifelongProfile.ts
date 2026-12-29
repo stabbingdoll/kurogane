@@ -260,6 +260,15 @@ export interface LedgerReadingDiagnostics {
     | 'argument_structure';
 }
 
+export interface LedgerListeningDiagnostics {
+  level: import('./aura3').HibikiListeningLevel;
+  heardAudio: boolean;
+  transcriptRevealedBeforeAnswer: boolean;
+  playbackSpeed?: number;
+  contextId?: string;
+  isUnfamiliar?: boolean;
+}
+
 export interface LedgerRescueDiagnostics {
   /** Optional link to the exact personal recipe, including same-spelling senses. */
   sentenceId?: string;
@@ -309,6 +318,7 @@ export interface LedgerEventV2 {
   grammarDiagnostics?: LedgerGrammarDiagnostics;
   readingDiagnostics?: LedgerReadingDiagnostics;
   rescueDiagnostics?: LedgerRescueDiagnostics;
+  listeningDiagnostics?: LedgerListeningDiagnostics;
 }
 
 export type LedgerEventDraft = Omit<

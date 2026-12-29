@@ -140,7 +140,8 @@ export type CognitiveEventMode =
   | 'typebar'
   | 'kiwami'
   | 'writing'
-  | 'living';
+  | 'living'
+  | 'listening';
 
 /** Forward and Viterbi boundary messages for the compacted observation prefix. */
 interface Checkpoint {
@@ -425,7 +426,9 @@ export function buildTransitionMatrix(params: {
           : mode === 'rescue'
             ? 1.22
             : mode === 'living'
-              ? 1.18
+            ? 1.18
+            : mode === 'listening'
+              ? 1.16
               : mode === 'mode2' || mode === 'mode25'
                 ? 1.12
                 : 1.0;
@@ -565,7 +568,7 @@ export function resolveObservationGuessingModel(obs: CognitiveObservation): {
 
   // Backward-compatible fallback when responseModality is omitted:
   // If Living observation explicitly carries choiceCount 2 (listen) or 3 (immersion), honor MCQ!
-  if (obs.mode === 'living' && (obs.choiceCount === 2 || obs.choiceCount === 3)) {
+  if ((obs.mode === 'living' || obs.mode === 'listening') && (obs.choiceCount === 2 || obs.choiceCount === 3)) {
     return {
       isOpenProduction: false,
       safeK: obs.choiceCount,
@@ -577,7 +580,8 @@ export function resolveObservationGuessingModel(obs: CognitiveObservation): {
     obs.mode === 'typebar' ||
     obs.mode === 'kiwami' ||
     obs.mode === 'writing' ||
-    obs.mode === 'living';
+    obs.mode === 'living' ||
+    obs.mode === 'listening';
   const safeK = isOpenProduction ? 64 : Math.max(2, Math.min(32, obs.choiceCount || 6));
   const guessFloor = isOpenProduction ? 0.015 : Math.min(0.5, 1 / safeK);
   return { isOpenProduction, safeK, guessFloor };
@@ -707,7 +711,7 @@ function stepCoupledFsrs(
           ? 1.22
           : obs.mode === 'typebar'
             ? 1.18
-            : obs.mode === 'living'
+            : obs.mode === 'living' || obs.mode === 'listening'
               ? 1.12
               : 1.0;
     const baseGrowth = fast ? 2.0 + 0.45 * (1 - prevD / 12) : 1.58 + 0.25 * (1 - prevD / 12);

@@ -187,6 +187,7 @@ import GlowingEffect from './ui/GlowingEffect';
 import { LumenIcon } from './ui/LumenIcon';
 import { StrokePracticePad } from './StrokePracticePad';
 import { computeLumenTraceTarget } from '../engine/kanjiStrokeEngine';
+import { areVisualTwinKanji } from '../engine/skillUriRegistry';
 
 interface Mode1ArenaProps {
   stage: StageNumber;
@@ -245,6 +246,7 @@ interface Mode1ArenaProps {
     elapsedMs: number;
     choiceCount?: number;
     isHardCrucible?: boolean;
+    hasConfuserOnBoard?: boolean;
     xpEarned: number;
     testedMeanings: string[];
     promptType?: 'english' | 'hiragana';
@@ -2435,6 +2437,18 @@ export function Mode1Arena({
         ? lockedTargetsFinal.filter((t) => question.hiraganaChoiceMeta?.[t]?.kind === 'word')
         : [];
 
+    const hasConfuserOnBoard =
+      cardPromptType === 'english' &&
+      question.choices.some((choice) => {
+        if (question.targetMeanings.includes(choice)) return false;
+        return ALL_KANJI.some(
+          (cand) =>
+            cand.char !== currentKanji.char &&
+            cand.allMeanings.some((m) => m.toLowerCase() === choice.toLowerCase()) &&
+            areVisualTwinKanji(currentKanji.char, cand.char)
+        );
+      });
+
     onRecordAnswer({
       char: currentKanji.char,
       score: evaluation.totalScore,
@@ -2447,6 +2461,7 @@ export function Mode1Arena({
       elapsedMs,
       choiceCount: effectiveChoiceCount,
       isHardCrucible: config.difficulty === 'hard',
+      hasConfuserOnBoard,
       xpEarned: xpBreakdown.totalXp,
       testedMeanings: testedForXp,
       promptType: cardPromptType,
@@ -4337,6 +4352,30 @@ export function Mode1Arena({
                   {resolved.xpBreakdown.notes.length > 0 && (
                     <div className="text-[11px] text-[#98a4ba] mt-0.5 leading-snug break-words">
                       {resolved.xpBreakdown.notes.join(' · ')}
+                    </div>
+                  )}
+
+                  {!resolved.evaluation.lost && !studiedInSessionChars.includes(currentKanji.char) && (
+                    <div className="flex flex-wrap items-center gap-1 mt-1" data-testid="mode1-aura-contribution">
+                      {question?.promptType === 'hiragana' ? (
+                        <span className="px-1.5 py-0.5 rounded bg-[#a78bfa]/14 border border-[#a78bfa]/35 text-[9.5px] font-mono text-[#ddd6fe]">
+                          Tsukiyomi · Reading
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-[#38bdf8]/14 border border-[#38bdf8]/35 text-[9.5px] font-mono text-[#bae6fd]">
+                          Starlight · Meaning
+                        </span>
+                      )}
+                      {(config.difficulty === 'hard' || effectiveChoiceCount >= 12) && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#fb7185]/14 border border-[#fb7185]/35 text-[9.5px] font-mono text-[#fecdd3]">
+                          Redshift · {config.difficulty === 'hard' ? 'Crucible' : 'Confuser'}
+                        </span>
+                      )}
+                      {resolved.evaluation.paceRatio !== undefined && resolved.evaluation.paceRatio <= 1.0 && wrongChoices.length === 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#34d399]/14 border border-[#34d399]/35 text-[9.5px] font-mono text-[#a7f3d0]">
+                          Aurora · Pace
+                        </span>
+                      )}
                     </div>
                   )}
 

@@ -1,18 +1,32 @@
 // =============================================================================
-// KUROGANE KANJI — AURA 2.0 VERTICAL PRESTIGE ENGINE (VITERBI × FSRS BACKBONE)
+// KUROGANE KANJI — AURA 3.0 EVOLUTION ENGINE (14 AURAS · 5 RANKS · READINESS)
 // =============================================================================
 //
-// Maps real cognitive telemetry (Viterbi HMM latent state q_T*, posterior E[S],
-// Shannon entropy H(S), FSRS stability S & retrievability R, Beta-Binomial recall,
-// Hick-Hyman speed par, Shannon choice bits, Active Production, and Kintsugi
-// comeback trajectories) into all 10 Cosmic Auras across 5 Vertical Prestige Ranks.
+// Evaluates all 14 Auras across 5 Vertical Ranks using active Aura 3.0 evidence,
+// Viterbi HMM latent state decoding, and FSRS per-facet recall readiness.
 //
-// Strictly additive & non-destructive: does NOT alter src/engine/auras.ts or
-// src/engine/storage.ts until explicit production cutover is approved.
+// Key Aura 3.0 guarantees:
+//   1. Zero legacy Mode 2 stats drive live progression (historical earned tiers
+//      are preserved losslessly in `legacyPreservedTiers` / `peakTiers`).
+//   2. Redshift strictly requires genuine challenge kinds (zero legacy proxy).
+//   3. Eclipse strictly requires `verifiedStruggleOrigin === true` before recovery.
+//   4. Singularity strictly measures observed delayed recall gaps (18h..365d).
+//      All other Auras track elapsed year-long span + distributed study days
+//      without punishing frequent review with forced 60-day inactivity gaps.
+//   5. Catalog-aware attainable targets adapt cleanly to narrow-reading or
+//      single-word kanji using `getKanjiByChar` and `getLexiconForKanji`.
+//   6. Permanent earned tiers stay visible while live recall readiness tracks
+//      freshness (`sharp` / `fading` / `rusty`).
+//   7. Hibiki 「響」 joins Rank II as the listening-first auditory Aura.
+//
+// Backward-compatible `Aura2*` exports remain aliased to Aura 3.0 implementations.
+// Pure TypeScript: zero CSS/DOM imports.
 // =============================================================================
 
 import { getKanjiByChar } from '../data/kanjiCatalog';
-import { KanjiProgress } from '../types/kanji';
+import { getLexiconForKanji } from '../data/lexiconIndex';
+import type { Aura3ReadinessState, KanjiAura3EvidenceV1 } from '../types/aura3';
+import type { KanjiProgress } from '../types/kanji';
 import { cleanReading, katakanaToHiragana, readingStem } from '../utils/japanese';
 import {
   type AuraPrestigeRank,
@@ -27,6 +41,11 @@ import {
   resolveDominantStackColors,
 } from './auraEssencePrototype';
 import {
+  ensureBootstrappedAura3,
+  hasPreAura3Activity,
+  normalizeAura3Evidence,
+} from './aura3Evidence';
+import {
   BAKED_AURA2_CARD_TUNING,
   UI_STYLE_DEFAULTS_REVISION,
 } from '../config/uiStyleDefaults';
@@ -38,30 +57,50 @@ import {
   type ViterbiDecodeResult,
 } from './viterbiCognitiveEngine';
 
-export interface Aura2ClassSpec {
+const DAY_MS = 86_400_000;
+
+export interface Aura3PracticeSource {
+  label: string;
+  kind: 'mode1' | 'rescue' | 'living' | 'fude' | 'kiwami' | 'field_archive';
+  modeHint?: string;
+  detail: string;
+}
+
+export interface Aura3ClassSpec {
   id: EssenceId;
   rank: AuraPrestigeRank;
   layerChannel: string;
+  centralQuestion: string;
+  plainIdentity: string;
+  practiceSources: Aura3PracticeSource[];
   mathematicalDriver: string;
   antiCheatGuard: string;
   tierMilestones: [string, string, string, string, string];
   prestigeWeightPerTier: number;
 }
 
-export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
-  // RANK I — BASE COLOR CANVAS
+export type Aura2ClassSpec = Aura3ClassSpec;
+
+export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
+  // RANK I - FOUNDATIONS
   starlight: {
     id: 'starlight',
     rank: 1,
     layerChannel: 'BASE COLOR CANVAS',
-    mathematicalDriver: 'Viterbi State q* × Mode 1 Beta–Binomial Recall × FSRS Stability S',
-    antiCheatGuard: 'Single lucky guesses cannot reach S2+; T5 requires low state entropy H <= 1.15 bits.',
+    centralQuestion: 'Do I know what this kanji means on its own?',
+    plainIdentity: 'Character-level meaning mastery independent of pronunciation or sentence clues.',
+    practiceSources: [
+      { label: 'Mode 1 · English Track', kind: 'mode1', modeHint: 'english', detail: 'Clean meaning recognition builds core semantic coverage.' },
+      { label: 'Rescue · Meaning Check', kind: 'rescue', detail: 'Contextual meaning verification strengthens core senses.' },
+    ],
+    mathematicalDriver: 'Common Meaning Coverage x Distinct Days x Elapsed Span x Recall Readiness',
+    antiCheatGuard: 'Requires real clean meaning solves and attainable common meaning coverage; T5 needs 365d span, distributed days, 90% recall and Viterbi S4+.',
     tierMilestones: [
-      'First verified recognition (E[S] >= 0.85)',
-      'Viterbi S2 · Recall >= 58% · FSRS S >= 1.2d',
-      'Viterbi S3 · Recall >= 72% · FSRS S >= 3.0d',
-      'Viterbi S4 · Recall >= 84% · FSRS S >= 7.5d',
-      'Viterbi S5 · Recall >= 90% · FSRS S >= 18d · H <= 1.15b',
+      'Recognize the main meaning cleanly at least once',
+      '3+ clean recalls across 2+ days, 50%+ common meanings, recall >= 65%',
+      'All common meanings covered, 5+ cleans, 3+ days, span >= 14d or 4+ days, recall >= 78%',
+      'All common meanings, 8+ cleans, 5+ days, span >= 90d, recall >= 85%',
+      'All common meanings, 12+ cleans, 8+ days, span >= 365d, recall >= 90%, Viterbi S4+',
     ],
     prestigeWeightPerTier: 10,
   },
@@ -69,14 +108,21 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     id: 'sakura',
     rank: 1,
     layerChannel: 'BASE COLOR CANVAS',
-    mathematicalDriver: 'Mode 2.0 / 2.5 Context Fluency Index × Contextual Beta–Binomial Posterior',
-    antiCheatGuard: 'Requires real sentence/word solves across Mode 2.0 & 2.5 gated by posterior accuracy.',
+    centralQuestion: 'Do I understand the real words and senses built with this kanji?',
+    plainIdentity: 'Contextual vocabulary comprehension across distinct real words, senses, and sentences.',
+    practiceSources: [
+      { label: 'Rescue Practice & Blitz', kind: 'rescue', detail: 'Cloze and Format 2 transfer prove real sentence understanding.' },
+      { label: 'Living Japanese Routes', kind: 'living', modeHint: 'routes', detail: 'Dialogue steps and sense checks build authentic word usage.' },
+      { label: 'Field Archive Reviews', kind: 'field_archive', detail: 'Reviewed collected words count once recall is independent.' },
+    ],
+    mathematicalDriver: 'Active Contextual Vocabulary Breadth (Contexts x Attainable Words x Senses x Span)',
+    antiCheatGuard: 'Driven strictly by active modes (Rescue, Living, Field Archive). Legacy Mode 2 stats never drive new progression.',
     tierMilestones: [
-      'First contextual sentence or word solve (CFI >= 1.0)',
-      'CFI >= 3.5 · Mode 2 Recall >= 55%',
-      'CFI >= 7.5 · Mode 2 Recall >= 68%',
-      'CFI >= 13.0 · Mode 2 Recall >= 80%',
-      'CFI >= 20.0 · Mode 2 Recall >= 88% · Viterbi >= S4',
+      'Understand this kanji in 1 active Japanese context',
+      '3+ contexts with distinct words or senses',
+      'Attainable core words across 5+ contexts (span >= 14d or 3+ days)',
+      'Expanded vocabulary across 8+ contexts and 5+ days over 90d+',
+      'Sustained contextual fluency across 12+ contexts and 8+ days over 365d+',
     ],
     prestigeWeightPerTier: 10,
   },
@@ -84,31 +130,43 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     id: 'aurora',
     rank: 1,
     layerChannel: 'BASE COLOR CANVAS',
-    mathematicalDriver: 'Hick–Hyman Speed Par Ratio (rtMs / parMs) × Fast Clean Count',
-    antiCheatGuard: 'Fast wrong guesses are excluded; T3–T5 require Viterbi >= S3–S5 confirmation.',
+    centralQuestion: 'Does the answer come to me naturally and effortlessly?',
+    plainIdentity: 'Automatic recall fluency measured by your typical speed inside comparable tasks.',
+    practiceSources: [
+      { label: 'Mode 1 Timed Recall', kind: 'mode1', detail: 'Accurate fast answers compare against matching task par times.' },
+      { label: 'Rescue Blitz & Listening', kind: 'rescue', detail: 'Comparable cloze and listening tasks track real fluency.' },
+    ],
+    mathematicalDriver: 'Clean-Count-Weighted Typical EWMA Pace Ratio Across Comparable Categories',
+    antiCheatGuard: 'Uses weighted typical pace rather than outlier lucky clicks; fast wrong taps never count.',
     tierMilestones: [
-      '1 clean solve at/under Hick–Hyman par (pace <= 1.00×)',
-      '3 fast clean solves · EWMA pace <= 1.05×',
-      '6 fast clean solves · EWMA pace <= 0.90× · Viterbi >= S3',
-      '10 fast clean solves · EWMA pace <= 0.76× · Viterbi >= S4',
-      '16 fast clean solves · EWMA pace <= 0.64× · Viterbi S5',
+      '2+ fast clean solves at or under task par (<= 1.00x)',
+      '5+ fast cleans across 2+ days with typical pace <= 0.95x',
+      '9+ fast cleans across 4+ days, typical pace <= 0.85x, span >= 14d',
+      '14+ fast cleans across 6+ days, typical pace <= 0.75x, span >= 90d',
+      '20+ fast cleans across 10+ days, typical pace <= 0.68x, span >= 365d',
     ],
     prestigeWeightPerTier: 10,
   },
 
-  // RANK II — LIGHT & FLARE LAYER
+  // RANK II - FLUENCY & PRECISION
   solaris: {
     id: 'solaris',
     rank: 2,
     layerChannel: 'LIGHT & FLARE LAYER',
-    mathematicalDriver: 'Consecutive Error-Free Streak × Viterbi Persistence (Low EWMA Misses)',
-    antiCheatGuard: 'Lapses break momentum; careless S5 single slips do not erase historical competence.',
+    centralQuestion: 'Can I recall this kanji reliably across days, even when taking my time?',
+    plainIdentity: 'Consistent independent accuracy regardless of answer speed.',
+    practiceSources: [
+      { label: 'Any Active Independent Practice', kind: 'mode1', detail: 'Slow, accurate first-try solves build Solaris just as well as fast ones.' },
+      { label: 'Rescue & Living Checks', kind: 'rescue', detail: 'Clean independent answers across separate days raise consistency.' },
+    ],
+    mathematicalDriver: 'Independent Multi-Day Accuracy & Reliability (Speed Irrelevant)',
+    antiCheatGuard: 'Same-day repeats cannot advance tiers; requires independent clean ratio across distinct study days.',
     tierMilestones: [
-      '2 consecutive clean solves',
-      '4 consecutive clean solves',
-      '7 consecutive clean solves · Viterbi >= S3',
-      '11 consecutive clean solves · Viterbi >= S4',
-      '16 consecutive clean solves · Viterbi S5 · EWMA misses <= 0.15',
+      '3+ independent cleans across 2+ days with >= 75% accuracy',
+      '6+ cleans across 4+ days, >= 82% accuracy, span >= 7d',
+      '10+ cleans across 7+ days, >= 86% accuracy, span >= 21d',
+      '16+ cleans across 12+ days, >= 90% accuracy, span >= 90d',
+      '24+ cleans across 18+ days, >= 92% accuracy, span >= 365d',
     ],
     prestigeWeightPerTier: 18,
   },
@@ -116,14 +174,21 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     id: 'redshift',
     rank: 2,
     layerChannel: 'LIGHT & FLARE LAYER',
-    mathematicalDriver: 'Shannon High-Entropy Solves (K >= 12, log2(K) >= 3.58b) × Hard Crucible Multiplier',
-    antiCheatGuard: 'Only hintless clean solves under dense choice grids (12/16+) or Hard Crucible count.',
+    centralQuestion: 'Do I still get it right when the task is genuinely difficult?',
+    plainIdentity: 'Mastery under real challenge such as look-alike confusers, dense grids, hard readings, or Crucible runs.',
+    practiceSources: [
+      { label: 'Mode 1 · Confuser / Dense Grid', kind: 'mode1', modeHint: 'hardCrucible', detail: 'Visual twins, 12+ choice grids, and Hard Crucible earn Redshift.' },
+      { label: 'Rescue · Hard Reading & Traps', kind: 'rescue', detail: 'Confuser traps and tough contextual readings count cleanly.' },
+      { label: 'Mode 3 Kiwami & Blind Flawless', kind: 'kiwami', detail: 'High-pressure synthesis and flawless blind runs earn top score.' },
+    ],
+    mathematicalDriver: 'Genuine High-Difficulty Challenge Clears (Confuser, Crucible, Dense Grid, Kiwami, Blind Flawless)',
+    antiCheatGuard: 'Zero legacy proxy. Ordinary easy recognition never awards Redshift.',
     tierMilestones: [
-      '1 clean high-entropy (12+ choices) or Hard Crucible solve',
-      'High-Entropy Index HE >= 3.8',
-      'HE >= 7.5 · Viterbi >= S3',
-      'HE >= 13.0 · Viterbi >= S4',
-      'HE >= 20.0 · Viterbi S5',
+      'Clear 1+ genuine challenge (score >= 1.2)',
+      '3+ challenge clears (score >= 4.2) across 2+ days',
+      '6+ clears (score >= 9.0), 2+ challenge kinds, span >= 14d',
+      '10+ clears (score >= 15.5), 5+ days, span >= 90d, acc >= 80%',
+      '16+ clears (score >= 25.0), 8+ days, span >= 365d, acc >= 85%',
     ],
     prestigeWeightPerTier: 18,
   },
@@ -131,31 +196,67 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     id: 'tsukiyomi',
     rank: 2,
     layerChannel: 'LIGHT & FLARE LAYER',
-    mathematicalDriver: 'Japanese Hiragana Reading Coverage (Kun & On Mastery Ratio) × Pure かな Solves',
-    antiCheatGuard: 'English-only recognition can never awaken Tsukiyomi; requires verified Japanese hiragana readings.',
+    centralQuestion: 'Can I read how this kanji is pronounced in real Japanese words?',
+    plainIdentity: 'Pronunciation mastery covering common on/kun readings and real vocabulary transfer.',
+    practiceSources: [
+      { label: 'Mode 1 · Hiragana Track', kind: 'mode1', modeHint: 'hiragana', detail: 'Pure kana reading recall builds core kun/on coverage.' },
+      { label: 'Rescue Reading Challenge', kind: 'rescue', detail: 'Verifies target kanji pronunciation inside natural words.' },
+      { label: 'Living Vocab & Field Archive', kind: 'living', modeHint: 'senses', detail: 'Unfamiliar word readings transfer Tsukiyomi to higher tiers.' },
+    ],
+    mathematicalDriver: 'Common Reading Coverage x Attainable Vocab Words x Unfamiliar Reading Transfer',
+    antiCheatGuard: 'English-only recognition never awakens Tsukiyomi; T3+ requires unfamiliar reading transfer.',
     tierMilestones: [
-      'First Japanese hiragana reading proved cleanly (かな Track or Forge)',
-      '>= 50% of canonical Kun/On readings proved (or 2+ かな solves)',
-      '100% of canonical Kun & On readings proved (Zero Reading Blindspots)',
-      'All readings + >= 1 Hiragana word mastered · Viterbi >= S3',
-      'All readings + >= 2 Hiragana words mastered · Viterbi >= S4 (Lunar Apex)',
+      'Prove 1+ common reading or real vocab reading',
+      '50%+ common readings (or 2+) plus attainable vocab word proof',
+      'All common readings, core vocab words, 1+ unfamiliar pass (span >= 14d or 3+ days)',
+      'All common readings, deeper vocab, 3+ unfamiliar passes, span >= 90d',
+      'All common readings, full vocab breadth, 5+ unfamiliar passes, span >= 365d',
+    ],
+    prestigeWeightPerTier: 20,
+  },
+  hibiki: {
+    id: 'hibiki',
+    rank: 2,
+    layerChannel: 'LIGHT & FLARE LAYER',
+    centralQuestion: 'Can I recognize and understand this kanji when I hear it spoken?',
+    plainIdentity: 'Audio-first listening comprehension without relying on visible Japanese text.',
+    practiceSources: [
+      { label: 'Living Index · Listen First', kind: 'living', modeHint: 'index_listen', detail: 'Level 1 isolated spoken vocabulary builds Hibiki T1.' },
+      { label: 'Living Routes · Listen Step', kind: 'living', modeHint: 'listen', detail: 'Short spoken lines with transcript veiled grow Hibiki T2.' },
+      { label: 'Living Immersion · Audio First', kind: 'living', modeHint: 'immersion', detail: 'Unfamiliar and multi-line speech at natural pace unlocks T3 to T5.' },
+    ],
+    mathematicalDriver: 'Listening-First Auditory Recognition (Isolated -> Short Line -> Unfamiliar -> Rich Speech)',
+    antiCheatGuard: 'Requires real audio playback with transcript hidden before answering.',
+    tierMilestones: [
+      '1+ clean audio-first solve on isolated spoken vocabulary or higher',
+      '2+ short spoken lines across 2+ distinct contexts',
+      '2+ unfamiliar spoken sentences, 4+ contexts (span >= 14d or 3+ days)',
+      '3+ rich speech clears across 6+ contexts and 5+ days over 90d+',
+      '5+ rich speech clears across 8+ contexts and 8+ days over 365d+',
     ],
     prestigeWeightPerTier: 20,
   },
 
-  // RANK III — PHYSICAL SUBSTRATE
+  // RANK III - ACTIVE SKILLS & RECOVERY
   mercury: {
     id: 'mercury',
     rank: 3,
     layerChannel: 'PHYSICAL SUBSTRATE',
-    mathematicalDriver: 'Active Recall Production Index (Golden Forge + Type-Bar Trials, g ~= 0.015)',
-    antiCheatGuard: 'Multiple-choice recognition alone can never unlock Mercury; requires typed production.',
+    centralQuestion: 'Can I type the right Japanese word or reading from memory?',
+    plainIdentity: 'Active digital written production without selecting from visible answer choices.',
+    practiceSources: [
+      { label: 'Golden Typing Forge', kind: 'mode1', detail: 'Typing readings and compounds directly develops Mercury.' },
+      { label: 'Rescue Typed Blitz', kind: 'rescue', detail: 'Context-driven typed recall pushes higher Mercury tiers.' },
+      { label: 'Living Typed Replies', kind: 'living', modeHint: 'routes', detail: 'Independent Japanese typed responses build active output.' },
+    ],
+    mathematicalDriver: 'Digital Written Production (Typed Kana/Word Output, Zero MCQ)',
+    antiCheatGuard: 'Multiple-choice recognition alone never unlocks Mercury; requires typed production.',
     tierMilestones: [
-      'First clean Golden Forge / Type-Bar active production (PI >= 1.5)',
-      'PI >= 4.5 (multiple readings/words forged)',
-      'PI >= 9.0 · Viterbi >= S3',
-      'PI >= 15.0 · Viterbi >= S4',
-      'PI >= 24.0 · Viterbi S5 (Mirror-Chrome Forged Mastery)',
+      'Type 1+ target word or reading cleanly from memory',
+      '3+ typed cleans with distinct targets (or 2+ days)',
+      '6+ typed cleans across attainable targets (span >= 14d or 3+ days)',
+      '10+ typed cleans across core targets and 5+ days over 90d+',
+      '15+ typed cleans across full target range and 8+ days over 365d+',
     ],
     prestigeWeightPerTier: 30,
   },
@@ -163,14 +264,20 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     id: 'eclipse',
     rank: 3,
     layerChannel: 'PHYSICAL SUBSTRATE',
-    mathematicalDriver: 'Viterbi-Decoded Comeback Trajectory (Struggle/Lapse -> Specialized Rescue -> Climb)',
-    antiCheatGuard: 'Strictly requires genuine historical struggle/lapse; honors Kanji repaired in gold.',
+    centralQuestion: 'Have I turned a real personal struggle into lasting strength?',
+    plainIdentity: 'Kintsugi recovery celebrating genuine mistakes repaired into durable mastery.',
+    practiceSources: [
+      { label: 'Specialized Rescue Sprint', kind: 'rescue', detail: 'Only unlocks after a real recorded mistake or lapse on this kanji.' },
+      { label: 'Spaced Follow-Up Reviews', kind: 'mode1', detail: 'Clean follow-up recall proves the old weakness stayed mended.' },
+    ],
+    mathematicalDriver: 'Verified Struggle Origin -> Sustained Post-Struggle Kintsugi Recovery',
+    antiCheatGuard: 'Clean Rescue without prior verified struggle NEVER awards Eclipse.',
     tierMilestones: [
-      'Genuine struggle + 1 Specialized Rescue or Mode 2 Redemption',
-      'Redemption Index RI >= 4.2 · Viterbi >= S2',
-      'RI >= 7.5 · Viterbi >= S3 (Comeback Verified)',
-      'RI >= 11.5 · Viterbi >= S4 · Zero active failure streak',
-      'RI >= 16.5 · Viterbi S5 · 24K Kintsugi Sovereign Triumph',
+      'Recover cleanly once after a real recorded struggle (fail streak 0)',
+      '3+ post-struggle clean recalls across 2+ days (fail streak 0)',
+      '5+ post-struggle cleans across 4+ days (span >= 14d, fail streak 0)',
+      '8+ post-struggle cleans across 5+ days (span >= 90d, fail streak 0)',
+      '12+ post-struggle cleans across 8+ days (span >= 365d, fail streak 0)',
     ],
     prestigeWeightPerTier: 30,
   },
@@ -178,31 +285,42 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     id: 'sumi',
     rank: 3,
     layerChannel: 'PHYSICAL SUBSTRATE',
-    mathematicalDriver: 'Blind Kanken Exam Graduation 「墨流検定」 (Meaning-Only & Hiragana-Only Memory Recall)',
-    antiCheatGuard: 'Practice drills with guides NEVER awaken Sumi Aura; strictly requires passing totally blind exams with 3-strike limit.',
+    centralQuestion: 'Can I physically write this kanji from memory without tracing?',
+    plainIdentity: 'Blind handwriting reconstruction from meaning and reading prompts.',
+    practiceSources: [
+      { label: 'Fude Dojo · Blind Kanken Exam', kind: 'fude', detail: 'Guided stroke drills prepare you; blind exams earn Sumi.' },
+    ],
+    mathematicalDriver: 'Blind Kanken Handwriting Exam Graduation (Meaning & Hiragana Prompts)',
+    antiCheatGuard: 'Guided practice drills never awaken Sumi; strictly requires passing blind exams.',
     tierMilestones: [
-      'Graduate 1 Blind Kanken Exam (Meaning-only or Hiragana-only, zero guides)',
-      '2 Blind Exam passes (>= 80% acc) or 1 Flawless (0-miss, >= 86%) Blind pass',
-      'Dual-Prompt Graduation (both Meaning & Hiragana blind) or 3 Blind passes (>= 84%)',
-      '3+ Blind passes · >= 1 Flawless · >= 88% blind acc · Viterbi >= S3',
-      '5+ Blind passes · Meaning & Hiragana · 2+ Flawless · >= 92% acc · Viterbi >= S4',
+      'Pass 1+ blind handwriting exam with zero guides',
+      '2+ passes (>= 80% best) or 1+ flawless blind pass (>= 86%)',
+      'Both meaning and kana blind prompts, 3+ passes (>= 84%, span >= 14d or 3+ days)',
+      'Dual-prompt, 5+ passes, 2+ flawless (>= 88%), span >= 90d',
+      'Dual-prompt, 7+ passes, 3+ flawless (>= 92%), span >= 365d',
     ],
     prestigeWeightPerTier: 32,
   },
 
-  // RANK IV — OPTICAL DISTORTION
+  // RANK IV - ADVANCED MASTERY
   quasar: {
     id: 'quasar',
     rank: 4,
     layerChannel: 'OPTICAL DISTORTION',
-    mathematicalDriver: 'Cross-Modal Zero-Aid Purity (Mode 1 ∩ Mode 2/2.5) × Low Viterbi State Entropy',
-    antiCheatGuard: 'T3+ requires verified clean mastery across BOTH Mode 1 AND Mode 2/2.5 with zero hints.',
+    centralQuestion: 'Can I transfer this kanji across different skills and new situations?',
+    plainIdentity: 'Cross-skill transfer connecting meaning, reading, context, listening, typing, writing, and Japanese-only tasks.',
+    practiceSources: [
+      { label: 'Rescue Format 2 Transfer', kind: 'rescue', detail: 'Applies known kanji inside unfamiliar target words.' },
+      { label: 'Cross-Mode Practice', kind: 'living', modeHint: 'routes', detail: 'Mix Mode 1, Listening, Typing, Writing, and Living Japanese.' },
+    ],
+    mathematicalDriver: 'Cross-Skill Channel Convergence x Unfamiliar Transfer x Low Entropy',
+    antiCheatGuard: 'Requires distinct real skill channels and unfamiliar transfer proof; T4+ bounds entropy H.',
     tierMilestones: [
-      '2 zero-aid hintless clean solves (or clean across both modes)',
-      'Cross-Modal Purity CMP >= 5.0 · Viterbi >= S2',
-      'CMP >= 10.0 · Both Mode 1 & Mode 2 mastered · Viterbi >= S3',
-      'CMP >= 17.0 · Viterbi >= S4 · State Entropy H <= 1.35b',
-      'CMP >= 26.0 · Viterbi S5 · State Entropy H <= 1.05b',
+      'Prove 2+ distinct skill channels cleanly',
+      '3+ skill channels and 1+ unfamiliar transfer',
+      '4+ skill channels and 3+ unfamiliar transfers (span >= 14d or 3+ days)',
+      '5+ skill channels, 6+ unfamiliar transfers, span >= 90d, H <= 1.35b',
+      '6+ channels (or 5+ with Kiwami), 10+ unfamiliar, span >= 365d, H <= 1.15b',
     ],
     prestigeWeightPerTier: 46,
   },
@@ -210,14 +328,20 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     id: 'singularity',
     rank: 4,
     layerChannel: 'OPTICAL DISTORTION',
-    mathematicalDriver: 'Long-Horizon FSRS Spaced Retention (Multi-Day Decay Defeated) × Bishoujo World Depth',
-    antiCheatGuard: 'Massed same-day cramming cannot unlock T3–T5; real multi-day spacing is required.',
+    centralQuestion: 'Do I still remember this kanji after real time has passed without review?',
+    plainIdentity: 'Observed long-interval retention proved by actual delayed recalls, never predicted estimates.',
+    practiceSources: [
+      { label: 'Spaced Reviews Over Time', kind: 'mode1', detail: 'Return cleanly after 18h, 7d, 30d, 90d, 180d, and 365d gaps.' },
+      { label: 'Field Archive & Rescue Reviews', kind: 'field_archive', detail: 'Any clean independent recall after a real gap counts.' },
+    ],
+    mathematicalDriver: 'Observed Multi-Horizon Delayed Recall (18h -> 7d -> 30d -> 90d -> 180d -> 365d)',
+    antiCheatGuard: 'FSRS stability alone never triggers Singularity; strictly requires real delayed recalls.',
     tierMilestones: [
-      'FSRS Stability >= 3d or 1 verified spaced review (dt >= 0.75d)',
-      'FSRS Stability >= 7d or dt >= 3d · Viterbi >= S3',
-      'FSRS Stability >= 15d & spaced gap >= 5d · Viterbi >= S3',
-      'FSRS Stability >= 35d & spaced gap >= 10d · Viterbi >= S4',
-      'FSRS Stability >= 75d & spaced gap >= 21d · Viterbi S5',
+      '1+ delayed clean recall after >= 18 hours',
+      '1+ recall after >= 7 days (2+ total delayed recalls)',
+      '1+ recall after >= 30 days (3+ total delayed recalls)',
+      '1+ recall after >= 90 days (5+ total delayed recalls)',
+      'Span >= 365d with 365d recall (or 180d + two 90d+ recalls) and no active lapse',
     ],
     prestigeWeightPerTier: 46,
   },
@@ -225,62 +349,103 @@ export const AURA2_CLASS_SPECS: Record<EssenceId, Aura2ClassSpec> = {
     id: 'kotodama',
     rank: 4,
     layerChannel: 'OPTICAL DISTORTION',
-    mathematicalDriver: 'Zero-English-Crutch Immersion: Full Meaning Spectrum ∩ All Kun/On Readings ∩ Real Japanese Words',
-    antiCheatGuard: 'Impossible via English alone; requires balanced meanings, 100% Hiragana readings, and real Japanese vocabulary fluency.',
+    centralQuestion: 'Can I understand this kanji directly through Japanese without English?',
+    plainIdentity: 'Japanese-first comprehension using Japanese clues, sentences, and nuance with English hidden.',
+    practiceSources: [
+      { label: 'Living Routes · No Translation', kind: 'living', modeHint: 'routes', detail: 'Complete dialogue steps with English hidden to grow Kotodama.' },
+      { label: 'Living Immersion · Raw JP', kind: 'living', modeHint: 'immersion', detail: 'Read and answer comprehension checks with furigana/English off.' },
+      { label: 'Rescue Japanese-Only Clue', kind: 'rescue', detail: 'Clean Japanese-only clue solves count toward Kotodama.' },
+    ],
+    mathematicalDriver: 'Japanese-First Comprehension Without English Crutches',
+    antiCheatGuard: 'Bare kana reading alone never unlocks Kotodama; requires genuine JP-only clue/sentence/nuance comprehension.',
     tierMilestones: [
-      'All meanings & all Kun/On readings proved (Balanced Coverage)',
-      'Balanced + >= 1 Japanese word mastered (かな or Mode 2) + 2+ かな clears',
-      'Balanced + >= 2 Japanese words + zero unrecovered reading misses · Viterbi >= S3',
-      'Balanced + >= 3 Japanese words · Viterbi >= S4',
-      'Native Immersion Sovereign: Viterbi S5 + >= 4 Japanese words + Mode 2 context',
+      '1+ clean Japanese-only clue or sentence comprehension check',
+      '2+ JP-only checks (sentence or 2+ clues) across 2+ contexts',
+      '2+ JP-only sentences across 3+ contexts with common readings proved (span >= 14d or 3+ days)',
+      '2+ nuance checks across 5+ JP-only contexts and 5+ days over 90d+',
+      '4+ nuance checks across 8+ JP-only contexts and 8+ days over 365d+',
     ],
     prestigeWeightPerTier: 48,
   },
 
-  // RANK V — SECRET-RARE HOLO FOIL
+  // RANK V - THE PINNACLE
   celestial: {
     id: 'celestial',
     rank: 5,
     layerChannel: 'SECRET-RARE HOLO FOIL',
-    mathematicalDriver: 'Mode 3 Kiwami Mastery Seal 「極」 × Viterbi Sovereign S5 × Multi-Rank Synthesis',
-    antiCheatGuard: 'Endgame synthesis: T5 Pokémon Secret-Rare Holo requires Kiwami + S5 + Ranks I–IV all >= T3.',
+    centralQuestion: 'Have I built balanced, enduring mastery across all pillars of Japanese?',
+    plainIdentity: 'Whole-kanji pinnacle uniting meaning, reading, context, production, comprehension, transfer, retention, and Kiwami.',
+    practiceSources: [
+      { label: 'Mode 3 · Kiwami Trial', kind: 'kiwami', detail: 'Integrated mastery exam combining recognition, reading, and recall.' },
+      { label: 'Balanced 6-Pillar Portfolio', kind: 'living', modeHint: 'routes', detail: 'Grow all six pillars steadily; Eclipse failure history is never required.' },
+    ],
+    mathematicalDriver: '6-Pillar Synthesis + Kiwami Trial + Year-Long Span (Eclipse NEVER Mandatory)',
+    antiCheatGuard: 'Pillars: meaning, reading, context, production (Mercury/Sumi), comprehension (Kotodama/Hibiki), transfer/retention.',
     tierMilestones: [
-      'Clear Mode 3 Kiwami Trial (score >= 75) · Viterbi >= S3',
-      'Master Kiwami (>= 85) · Viterbi >= S4 · >= 2 other Ranks active',
-      'Master Kiwami (>= 90) · Viterbi >= S4 · >= 3 other Ranks >= T2',
-      'Master Kiwami (>= 95) · Viterbi S5 · >= 3 other Ranks >= T3',
-      'Master Kiwami (>= 96) · Viterbi S5 · H <= 1.05b · All 4 lower Ranks >= T3',
+      'Kiwami >= 75 (or mastered) and 3+ of 6 pillars at T1+',
+      'Kiwami >= 84, meaning/reading/context T2+, 4+ pillars T2+, transfer T2+',
+      'Kiwami >= 88, 5+ pillars T2+, 3+ pillars T3+, retention T2+',
+      'Kiwami >= 92, all 6 pillars T3+, retention T3+, span >= 90d, Viterbi S4+',
+      'Kiwami >= 95, all 6 pillars T4+ (3+ at T5), retention T4+, span >= 365d, Viterbi S5, H <= 1.20b',
     ],
     prestigeWeightPerTier: 75,
   },
 };
 
-export interface Aura2MetricEvaluation {
+export const AURA2_CLASS_SPECS = AURA3_CLASS_SPECS;
+
+export interface Aura3MetricEvaluation {
   id: EssenceId;
   rank: AuraPrestigeRank;
+  /** Permanent high-water mark displayed for the badge (equals earnedTier). */
   tier: EvolutionTier;
-  /** Normalized progress score 0..100 across the Aura's full 5-tier ladder */
+  /** Permanent high-water mark: max(liveTier, peakTiers[id], legacyPreservedTiers[id]). */
+  earnedTier: EvolutionTier;
+  /** Current tier derived strictly from live Aura 3.0 evidence. */
+  liveTier: EvolutionTier;
+  /** Effective readiness-adjusted tier for present-day recall display. */
+  liveReadinessTier: EvolutionTier;
+  readinessState: Aura3ReadinessState;
+  readinessPct: number;
+  isHistoricalPreserved: boolean;
+  retentionSpanDays: number;
+  /** Normalized progress score 0..100 across the Aura's full 5-tier ladder. */
   overallPct: number;
-  /** Progress percentage 0..100 toward the NEXT tier (100 if already T5) */
+  /** Progress percentage 0..100 toward the NEXT tier (100 if already T5). */
   nextTierProgressPct: number;
-  /** Concise mathematical diagnostic summary */
+  /** Concise mathematical diagnostic summary. */
   formulaSummary: string;
-  /** Exact requirement for the next tier (or Sovereign status at T5) */
+  /** Exact requirement for the next tier (or Sovereign status at T5). */
   nextRequirement: string;
+  /** Player-friendly explanation of what to do next for this Aura. */
+  plainNextMilestone: string;
+  /** Concise human-readable bullets describing real recorded evidence. */
+  evidenceBullets: string[];
+  /** Timestamp when the current peak tier was earned, if known. */
+  tierEarnedAt?: number;
+  /** Per-tier first-achieved timestamps (T1..T5). */
+  tierHistory?: Partial<Record<1 | 2 | 3 | 4 | 5, number>>;
 }
 
-export interface Aura2KanjiEvaluation {
+export type Aura2MetricEvaluation = Aura3MetricEvaluation;
+
+export interface Aura3KanjiEvaluation {
   char: string;
   tiers: EssenceTierMap;
-  details: Record<EssenceId, Aura2MetricEvaluation>;
+  details: Record<EssenceId, Aura3MetricEvaluation>;
   viterbi: ViterbiDecodeResult;
   prestigeScore: number;
   highestRank: AuraPrestigeRank | 0;
   activeAuraCount: number;
   activeRankCount: number;
   dominantAuraId: EssenceId | null;
+  overallReadinessPct: number;
+  overallReadinessState: Aura3ReadinessState;
+  rustyAuraIds: EssenceId[];
   recommendedAction: string;
 }
+
+export type Aura2KanjiEvaluation = Aura3KanjiEvaluation;
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -291,17 +456,87 @@ function ratioPct(value: number, floor: number, ceil: number): number {
   return Math.round(clamp01((value - floor) / (ceil - floor)) * 100);
 }
 
+function spanDaysBetween(firstAt: number, lastAt: number, maxGapDays = 0): number {
+  const raw = firstAt > 0 && lastAt > firstAt ? (lastAt - firstAt) / DAY_MS : 0;
+  return Math.max(raw, maxGapDays);
+}
+
+function shortDate(ts: number): string {
+  if (!ts || !Number.isFinite(ts) || ts <= 0) return '';
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
 function nextMilestoneText(id: EssenceId, tier: EvolutionTier, apexText: string): string {
   if (tier >= 5) return apexText;
-  const milestones: readonly string[] = AURA2_CLASS_SPECS[id].tierMilestones;
+  const milestones: readonly string[] = AURA3_CLASS_SPECS[id].tierMilestones;
   return milestones[tier] ?? apexText;
 }
 
+function readinessStateFor(earnedTier: EvolutionTier, readinessPct: number): Aura3ReadinessState {
+  if (earnedTier === 0) return 'unearned';
+  if (readinessPct >= 80) return 'sharp';
+  if (readinessPct >= 55) return 'fading';
+  return 'rusty';
+}
+
+function liveReadinessTierFor(earnedTier: EvolutionTier, readinessPct: number): EvolutionTier {
+  if (earnedTier === 0) return 0;
+  if (readinessPct >= 80) return earnedTier;
+  if (readinessPct >= 55) return Math.max(1, earnedTier - 1) as EvolutionTier;
+  return Math.max(1, earnedTier - 2) as EvolutionTier;
+}
+
+function facetRetrievabilityFromClock(
+  p: KanjiProgress | undefined,
+  facet: 'meaning' | 'reading' | 'context' | 'listening',
+  nowMs: number
+): number | null {
+  const clock = p?.retrievalV1?.[facet];
+  if (!clock || !clock.tested || !clock.stability || clock.stability <= 0) return null;
+  const dtDays = Math.max(0, (nowMs - clock.tested) / DAY_MS);
+  return clamp01(1 / (1 + dtDays / (9 * clock.stability)));
+}
+
+function resolveAuraReadinessPct(
+  id: EssenceId,
+  p: KanjiProgress | undefined,
+  nowMs: number,
+  fallbackR: number
+): number {
+  const pick = (facets: readonly ('meaning' | 'reading' | 'context' | 'listening')[]): number => {
+    let best: number | null = null;
+    for (const f of facets) {
+      const r = facetRetrievabilityFromClock(p, f, nowMs);
+      if (r !== null && (best === null || r > best)) best = r;
+    }
+    if (best !== null) return Math.round(best * 100);
+    return Math.round(clamp01(fallbackR) * 100);
+  };
+
+  switch (id) {
+    case 'starlight':
+      return pick(['meaning']);
+    case 'sakura':
+      return pick(['context']);
+    case 'tsukiyomi':
+      return pick(['reading']);
+    case 'hibiki':
+      return pick(['listening']);
+    case 'mercury':
+    case 'sumi':
+      return pick(['reading', 'meaning']);
+    case 'kotodama':
+      return pick(['reading', 'context']);
+    default:
+      return pick(['meaning', 'reading', 'context', 'listening']);
+  }
+}
+
 /**
- * Legacy Migration Bridge:
- * Synthesizes an unbiased chronological `CognitiveObservation[]` stream from a legacy
- * `KanjiProgress` record (`kurogane_kanji_save_v1`) that predates per-event Viterbi logs.
- * Ensures zero player progress loss when cutting over from legacy `auras.ts`.
+ * Legacy Migration Bridge (Aura 3.0):
+ * Synthesizes an unbiased chronological `CognitiveObservation[]` stream from active
+ * non-Mode-2 fields in a `KanjiProgress` record. Strictly EXCLUDES all legacy Mode 2 / 2.5
+ * telemetry (`mode2*`, `mode25*`, `mode2RecentHistory`, etc.).
  */
 export function synthesizeObservationsFromLegacyProgress(
   p: KanjiProgress,
@@ -311,41 +546,34 @@ export function synthesizeObservationsFromLegacyProgress(
   const totalSeen = Math.max(
     0,
     (p.seenCount || 0) +
-      (p.mode2Attempts || 0) +
-      (p.mode25Attempts || 0) +
       (p.mode3Attempts || 0) +
-      (p.writingSeenCount || 0)
+      (p.writingSeenCount || 0) +
+      (p.livingRoutesCompleted || 0) +
+      (p.livingImmersionReads || 0) +
+      (p.livingVocabIndependent || 0)
   );
   if (totalSeen === 0) return obs;
 
   const endTs = p.lastSeenAt && p.lastSeenAt > 0 ? Math.min(nowMs, p.lastSeenAt) : nowMs;
-  const maxStab = Math.max(
-    p.mode1FsrsStabilityDays || MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
-    p.mode2FsrsStabilityDays || MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays
-  );
+  const m1Stab = p.mode1FsrsStabilityDays || MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays;
 
-  // Build representative synthetic events capped at 24 points so decoding is instant & smooth
   const m1Total = Math.min(10, Math.max(0, p.seenCount || 0));
   const m1Wrong = Math.min(m1Total, Math.max(0, p.mode1LossCount || Math.floor((p.wrongCount || 0) / 2)));
   const m1Clean = Math.max(0, m1Total - m1Wrong);
   const m1Pace = p.mode1EwmaPaceRatio && p.mode1EwmaPaceRatio > 0 ? p.mode1EwmaPaceRatio : 1.0;
 
-  const m2Hist = Array.isArray(p.mode2RecentHistory) ? p.mode2RecentHistory : [];
-  const m2ExtraClean = Math.min(6, Math.max(0, (p.mode2Correct || 0) - m2Hist.filter((h) => h.clean).length));
+  const livingEvents = Math.min(
+    4,
+    (p.livingRoutesCompleted || 0) + (p.livingImmersionReads || 0) + (p.livingVocabIndependent || 0)
+  );
+  const forgeEvents = Math.min(3, p.forgePerfectEntries || 0);
+  const writingEvents = Math.min(3, p.writingBlindExamPasses || 0);
+  const rescueCount = Math.min(2, p.specializedCompletions || 0);
+  const kiwamiEvent = p.mastered || (p.mode3BestScore || 0) >= 75 ? 1 : 0;
 
-  const totalEvents =
-    m1Wrong +
-    (p.specializedCompletions > 0 ? Math.min(2, p.specializedCompletions) : 0) +
-    m1Clean +
-    m2ExtraClean +
-    m2Hist.length +
-    Math.min(3, (p.forgePerfectEntries || 0) + (p.mode2PromotionTestsPassed || 0)) +
-    Math.min(3, p.writingCleanSolves || 0) +
-    (p.mastered || (p.mode3BestScore || 0) >= 75 ? 1 : 0);
-
-  // Spread events across a realistic span proportional to FSRS stability
-  const spanDays = Math.min(60, Math.max(0.2, maxStab * 0.85));
-  const startTs = endTs - spanDays * 86_400_000;
+  const totalEvents = m1Wrong + rescueCount + m1Clean + livingEvents + forgeEvents + writingEvents + kiwamiEvent;
+  const spanDays = Math.min(60, Math.max(0.2, m1Stab * 0.85));
+  const startTs = endTs - spanDays * DAY_MS;
   let cursor = 0;
   const nextTs = () => {
     const frac = totalEvents <= 1 ? 1 : cursor / Math.max(1, totalEvents - 1);
@@ -353,8 +581,7 @@ export function synthesizeObservationsFromLegacyProgress(
     return Math.round(startTs + frac * (endTs - startTs));
   };
 
-  // 1. Early struggles (if historical struggle existed) -> preserves authentic Eclipse comeback!
-  for (let i = 0; i < m1Wrong; i++) {
+  for (let i = 0; i < m1Wrong; i += 1) {
     obs.push({
       timestamp: nextTs(),
       mode: 'mode1',
@@ -367,9 +594,7 @@ export function synthesizeObservationsFromLegacyProgress(
     });
   }
 
-  // 2. Specialized Rescue repairs
-  const rescueCount = Math.min(2, p.specializedCompletions || 0);
-  for (let i = 0; i < rescueCount; i++) {
+  for (let i = 0; i < rescueCount; i += 1) {
     obs.push({
       timestamp: nextTs(),
       mode: 'rescue',
@@ -382,8 +607,7 @@ export function synthesizeObservationsFromLegacyProgress(
     });
   }
 
-  // 3. Mode 1 clean solves
-  for (let i = 0; i < m1Clean; i++) {
+  for (let i = 0; i < m1Clean; i += 1) {
     obs.push({
       timestamp: nextTs(),
       mode: 'mode1',
@@ -396,37 +620,20 @@ export function synthesizeObservationsFromLegacyProgress(
     });
   }
 
-  // 4. Mode 2 earlier solves + exact recent Mode 2 snapshots
-  const m2Pace = p.mode2EwmaPaceRatio && p.mode2EwmaPaceRatio > 0 ? p.mode2EwmaPaceRatio : 1.0;
-  for (let i = 0; i < m2ExtraClean; i++) {
+  for (let i = 0; i < livingEvents; i += 1) {
     obs.push({
       timestamp: nextTs(),
-      mode: 'mode2',
+      mode: 'living',
       correct: true,
       wrongAttempts: 0,
       lost: false,
       usedHint: false,
-      paceRatio: m2Pace,
+      paceRatio: 0.92,
       choiceCount: 12,
     });
   }
-  for (const snap of m2Hist) {
-    obs.push({
-      timestamp: snap.timestamp || nextTs(),
-      mode: snap.mode === 'mode2_5' ? 'mode25' : 'mode2',
-      correct: !snap.lost && !snap.gaveUp,
-      wrongAttempts: snap.wrongCount || 0,
-      lost: Boolean(snap.lost),
-      gaveUp: Boolean(snap.gaveUp),
-      usedHint: Boolean(snap.usedHint),
-      paceRatio: snap.paceRatio || m2Pace,
-      choiceCount: snap.optionCount || (snap.mode === 'mode2_5' ? 4 : 12),
-    });
-  }
 
-  // 5. Active Recall Production (Forge / Promotion Type-Bar)
-  const forgeEvents = Math.min(3, (p.forgePerfectEntries || 0) + (p.mode2PromotionTestsPassed || 0));
-  for (let i = 0; i < forgeEvents; i++) {
+  for (let i = 0; i < forgeEvents; i += 1) {
     obs.push({
       timestamp: nextTs(),
       mode: 'typebar',
@@ -439,24 +646,21 @@ export function synthesizeObservationsFromLegacyProgress(
     });
   }
 
-  // 5B. Verified KanjiVG Calligraphy Writing
-  const writingEvents = Math.min(3, p.writingCleanSolves || 0);
-  for (let i = 0; i < writingEvents; i++) {
+  for (let i = 0; i < writingEvents; i += 1) {
     obs.push({
       timestamp: p.writingLastAt || nextTs(),
       mode: 'writing',
       correct: true,
       wrongAttempts: 0,
       lost: false,
-      usedHint: i === 0 && (p.writingBlindSolves || 0) === 0,
-      paceRatio: (p.writingBlindSolves || 0) > 0 ? 0.8 : 0.94,
+      usedHint: false,
+      paceRatio: 0.82,
       choiceCount: 64,
-      isHardCrucible: (p.writingBlindSolves || 0) > 0,
+      isHardCrucible: (p.writingBlindFlawlessPasses || 0) > 0,
     });
   }
 
-  // 6. Mode 3 Kiwami Mastery Seal
-  if (p.mastered || (p.mode3BestScore || 0) >= 75) {
+  if (kiwamiEvent) {
     obs.push({
       timestamp: p.masteredAt || nextTs(),
       mode: 'kiwami',
@@ -474,379 +678,74 @@ export function synthesizeObservationsFromLegacyProgress(
 }
 
 /**
- * Computes the complete Aura 2.0 5-Rank / 10-Aura mathematical evaluation for a Kanji.
- * Accepts either a real `KanjiProgress` record, a live `observations` stream, or both!
+ * Resolves the effective read-only Aura 3.0 evidence for evaluation.
+ * Automatically runs honest active-mode backfill when `progress` predates Aura 3.0.
  */
-export function evaluateKanjiAura2(params: {
+export function resolveEffectiveAura3Evidence(
+  char: string,
+  progress: KanjiProgress | undefined,
+  nowMs: number = Date.now()
+): KanjiAura3EvidenceV1 {
+  if (!progress) return normalizeAura3Evidence(undefined);
+  if (!progress.aura3?.bootstrappedFromLegacy && hasPreAura3Activity(progress)) {
+    return ensureBootstrappedAura3(char, progress, nowMs);
+  }
+  return normalizeAura3Evidence(progress.aura3);
+}
+
+/**
+ * Primary Aura 3.0 evaluation engine across all 14 Auras and 5 Vertical Ranks.
+ * Side-effect free and pure.
+ */
+export function evaluateKanjiAura3(params: {
   char: string;
   progress?: KanjiProgress;
   observations?: readonly CognitiveObservation[];
   nowMs?: number;
   includeTrace?: boolean;
-}): Aura2KanjiEvaluation {
+}): Aura3KanjiEvaluation {
   const nowMs = params.nowMs ?? Date.now();
   const p = params.progress;
+  const ev: KanjiAura3EvidenceV1 = resolveEffectiveAura3Evidence(params.char, p, nowMs);
 
-  // Build canonical observation history: explicit stream if given, else bootstrap from legacy progress
-  const obsList: readonly CognitiveObservation[] =
+  // Exclude legacy Mode 2 / 2.5 observations when deriving active Aura 3.0 Viterbi state.
+  const rawObs: readonly CognitiveObservation[] =
     params.observations && params.observations.length > 0
       ? params.observations
       : p
         ? synthesizeObservationsFromLegacyProgress(p, nowMs)
         : [];
+  const obsList = rawObs.filter((o) => o.mode !== 'mode2' && o.mode !== 'mode25');
 
   const viterbi = decodeKanjiViterbi(obsList, {
     nowMs,
-    // Live replay must start with the same prior used by the rolling checkpoint.
-    // Only the simulated legacy stream needs an estimate from aggregated progress.
-    initialStabilityDays: p && !params.observations?.length
-      ? Math.max(
-          MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
-          Math.min(p.mode1FsrsStabilityDays || 1, p.mode2FsrsStabilityDays || 1)
-        )
-      : MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
+    initialStabilityDays:
+      p && !params.observations?.length
+        ? Math.max(
+            MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
+            p.mode1FsrsStabilityDays || MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays
+          )
+        : MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays,
     includeTrace: params.includeTrace,
   });
 
-  // Aggregate behavioral evidence from BOTH live observations and legacy progress counts
-  let obsMode1Clean = 0;
-  let obsMode1Attempts = 0;
-  let obsMode2Clean = 0;
-  let obsMode2Attempts = 0;
-  let obsMode25Clean = 0;
-  let obsLivingClean = 0;
-  let obsLivingAttempts = 0;
-  let obsFastClean = 0;
-  let obsPaceSum = 0;
-  let obsPaceCount = 0;
-  let obsHighEntropyScore = 0;
-  let obsTypebarClean = 0;
-  let obsWritingClean = 0;
-  let obsRescueClean = 0;
-  let obsNoAidClean = 0;
-  let obsKiwamiClean = 0;
-  let obsLosses = 0;
-  let obsConsecutiveClean = 0;
-  let obsBestCleanStreak = 0;
-  let obsTrailingFailures = 0;
-
-  for (const o of obsList) {
-    const isClean = !o.usedHint && o.correct && !o.lost && !o.gaveUp && o.wrongAttempts === 0;
-    const isHit = isClean;
-
-    if (o.mode === 'mode1') {
-      obsMode1Attempts++;
-      if (isHit) obsMode1Clean++;
-    } else if (o.mode === 'mode2') {
-      obsMode2Attempts++;
-      if (isHit) obsMode2Clean++;
-    } else if (o.mode === 'mode25') {
-      obsMode2Attempts++;
-      if (isClean) obsMode25Clean++;
-    } else if (o.mode === 'typebar' && isClean) {
-      obsTypebarClean++;
-    } else if (o.mode === 'writing' && isClean) {
-      obsWritingClean++;
-    } else if (o.mode === 'rescue' && isHit) {
-      obsRescueClean++;
-    } else if (o.mode === 'kiwami' && isHit) {
-      obsKiwamiClean++;
-    } else if (o.mode === 'living') {
-      obsLivingAttempts++;
-      if (isClean) obsLivingClean++;
-    }
-
-    if (o.lost || o.gaveUp || !o.correct) {
-      obsLosses++;
-      obsConsecutiveClean = 0;
-      obsTrailingFailures++;
-    } else {
-      obsTrailingFailures = 0;
-      if (isClean) {
-        obsConsecutiveClean++;
-        if (obsConsecutiveClean > obsBestCleanStreak) obsBestCleanStreak = obsConsecutiveClean;
-      } else {
-        obsConsecutiveClean = 0;
-      }
-    }
-
-    if (isClean && !o.usedHint) {
-      obsNoAidClean++;
-      const pace = Number.isFinite(o.paceRatio) && o.paceRatio > 0 ? o.paceRatio : 1.0;
-      obsPaceSum += pace;
-      obsPaceCount++;
-      if (pace <= 1.02) obsFastClean++;
-
-      // High-entropy Shannon / Hard Crucible evidence
-      const isDense = o.choiceCount >= 12 || Boolean(o.isHardCrucible);
-      if (isDense && o.mode !== 'typebar') {
-        const k = Math.max(6, Math.min(24, o.choiceCount || 12));
-        const shannonMult = Math.log2(k) / Math.log2(6);
-        const crucibleMult = o.isHardCrucible ? 1.55 : 1.0;
-        obsHighEntropyScore += shannonMult * crucibleMult;
-      } else if (o.isHardCrucible) {
-        obsHighEntropyScore += 1.65;
-      }
-    }
-  }
-
-  // Unified psychometric metrics (seamless blend of live Viterbi observations + saved counters)
   const qStar: CognitiveStateId = viterbi.currentState;
-  const eMastery = viterbi.expectedMastery;
   const entropyH = viterbi.stateEntropyBits;
 
-  const betaAlpha1 =
-    p && typeof p.mode1BetaAlpha === 'number'
-      ? p.mode1BetaAlpha
-      : MODE2_PSYCHOMETRIC_CONFIG.priorAlpha +
-        obsMode1Clean +
-        (obsTypebarClean + obsKiwamiClean) * 0.65;
-  const betaBeta1 =
-    p && typeof p.mode1BetaBeta === 'number'
-      ? p.mode1BetaBeta
-      : MODE2_PSYCHOMETRIC_CONFIG.priorBeta + Math.max(0, obsMode1Attempts - obsMode1Clean) * 1.25;
-  const pHat1 = betaAlpha1 / Math.max(1e-6, betaAlpha1 + betaBeta1);
-
-  const betaAlpha2 =
-    p && typeof p.mode2BetaAlpha === 'number'
-      ? p.mode2BetaAlpha
-      : MODE2_PSYCHOMETRIC_CONFIG.priorAlpha + obsMode2Clean + obsMode25Clean;
-  const betaBeta2 =
-    p && typeof p.mode2BetaBeta === 'number'
-      ? p.mode2BetaBeta
-      : MODE2_PSYCHOMETRIC_CONFIG.priorBeta +
-        Math.max(0, obsMode2Attempts - (obsMode2Clean + obsMode25Clean)) * 1.25;
-  const pHat2 = betaAlpha2 / Math.max(1e-6, betaAlpha2 + betaBeta2);
-
-  const stability1 = Math.max(
-    viterbi.coupledFsrsStabilityDays,
-    p?.mode1FsrsStabilityDays ?? MODE2_PSYCHOMETRIC_CONFIG.initialStabilityDays
-  );
-  const stabilityMax = Math.max(
-    viterbi.coupledFsrsStabilityDays,
-    p?.mode1FsrsStabilityDays ?? 1,
-    p?.mode2FsrsStabilityDays ?? 1
-  );
-
-  const m1EwmaMisses = p?.mode1EwmaMisses ?? 0;
-  const m2EwmaMisses = p?.mode2EwmaMisses ?? m1EwmaMisses;
-  const ewmaMisses = p
-    ? Math.min(m1EwmaMisses, (p.mode2Attempts ?? 0) > 0 ? m2EwmaMisses : m1EwmaMisses)
-    : obsList.length > 0
-      ? obsLosses / obsList.length
-      : 0;
-
-  const avgObsPace = obsPaceCount > 0 ? obsPaceSum / obsPaceCount : 1.25;
-  const ewmaPace = p
-    ? Math.min(
-        p.mode1EwmaPaceRatio || 1.25,
-        (p.mode2TimedSolves ?? 0) > 0 ? p.mode2EwmaPaceRatio || 1.25 : 99
-      )
-    : avgObsPace;
-
-  const tiers = createEmptyTierMap();
-  const details = {} as Record<EssenceId, Aura2MetricEvaluation>;
-
-  // Hard anti-bug guard: total genuine correct solves across all modes.
-  // A Kanji with 0 real correct solves (only losses / give-ups / misses) MUST remain
-  // Tier 0 Hollow Vessel with ZERO Auras!
-  const totalRealCorrect = Math.max(
-    (p?.correctCount ?? 0) +
-      (p?.mode2Correct ?? 0) +
-      (p?.specializedCompletions ?? 0) +
-      (p?.forgePerfectEntries ?? 0) +
-      (p?.mode2PromotionTestsPassed ?? 0) +
-      (p?.writingCleanSolves ?? 0) +
-      (p?.livingRoutesCompleted ?? 0) +
-      (p?.livingImmersionReads ?? 0) +
-      (p?.livingVocabIndependent ?? 0),
-    obsMode1Clean +
-      obsMode2Clean +
-      obsMode25Clean +
-      obsLivingClean +
-      obsTypebarClean +
-      obsWritingClean +
-      obsRescueClean +
-      obsKiwamiClean
-  );
-
-  // =========================================================================
-  // 1. RANK I · STARLIGHT (Viterbi Core State × Mode 1 Recall × FSRS Stability)
-  // =========================================================================
-  {
-    const m1Hits = Math.max(
-      p?.correctCount ?? 0,
-      obsMode1Clean + obsTypebarClean + obsKiwamiClean
-    );
-    let t: EvolutionTier = 0;
-    if (totalRealCorrect >= 1 && m1Hits >= 1 && (eMastery >= 0.85 || qStar >= 1)) t = 1;
-    if (t >= 1 && qStar >= 2 && pHat1 >= 0.56 && stability1 >= 1.2) t = 2;
-    if (t >= 2 && qStar >= 3 && pHat1 >= 0.7 && stability1 >= 3.0) t = 3;
-    if (t >= 3 && qStar >= 4 && pHat1 >= 0.82 && stability1 >= 7.5) t = 4;
-    if (t >= 4 && qStar >= 5 && pHat1 >= 0.88 && stability1 >= 18.0 && entropyH <= 1.25) t = 5;
-
-    const nextPct =
-      t === 5
-        ? 100
-        : t === 0
-          ? ratioPct(eMastery, 0, 0.85)
-          : t === 1
-            ? Math.round((ratioPct(eMastery, 0.85, 2.0) + ratioPct(stability1, 0.5, 1.2)) / 2)
-            : t === 2
-              ? Math.round((ratioPct(eMastery, 2.0, 3.0) + ratioPct(stability1, 1.2, 3.0)) / 2)
-              : t === 3
-                ? Math.round((ratioPct(eMastery, 3.0, 4.0) + ratioPct(stability1, 3.0, 7.5)) / 2)
-                : Math.round((ratioPct(eMastery, 4.0, 4.75) + ratioPct(stability1, 7.5, 18.0)) / 2);
-
-    tiers.starlight = t;
-    details.starlight = {
-      id: 'starlight',
-      rank: 1,
-      tier: t,
-      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
-      nextTierProgressPct: nextPct,
-      formulaSummary: `Viterbi S${qStar} (E=${eMastery.toFixed(2)}) · Recall ${Math.round(pHat1 * 100)}% · FSRS S=${stability1.toFixed(1)}d`,
-      nextRequirement: nextMilestoneText('starlight', t, 'Sovereign Starlight Apex Reached'),
-    };
+  // Fallback global retrievability if no specific facet clock is recorded (never uses mode2FsrsStabilityDays).
+  let fallbackR = viterbi.currentRetrievability;
+  if (obsList.length === 0 && p?.lastSeenAt && (p.mode1FsrsStabilityDays ?? 0) > 0) {
+    const dtDays = Math.max(0, (nowMs - p.lastSeenAt) / DAY_MS);
+    fallbackR = clamp01(1 / (1 + dtDays / (9 * (p.mode1FsrsStabilityDays ?? 1))));
   }
 
-  // =========================================================================
-  // 2. RANK I · SAKURA (Mode 2.0 + 2.5 + Living Production Context Fluency Index)
-  // =========================================================================
-  {
-    const acquainted = Math.max(p?.mode2AcquaintedWords?.length ?? 0, obsMode2Clean);
-    const masteredWords = p?.mode2MasteredWords?.length ?? 0;
-    const m25Clean = Math.max(p?.mode25CleanSolves ?? 0, obsMode25Clean);
-    const sentences = p?.solvedSentenceIds?.length ?? 0;
-    const livingRoutes = p?.livingRoutesCompleted ?? 0;
-    const livingImmersion = p?.livingImmersionReads ?? 0;
-    const livingVocab = p?.livingVocabIndependent ?? 0;
-    const activeTypedWords = (p?.typedWordIds?.length ?? 0) + (p?.masteredHiraganaWords?.length ?? 0);
-    const livingCleanTotal = Math.max(livingRoutes + livingImmersion + livingVocab, obsLivingClean);
-    const livingMisses = Math.max(0, obsLivingAttempts - obsLivingClean);
-    const livingCfi = livingRoutes * 1.35 + livingImmersion * 0.9 + livingVocab * 1.4 + activeTypedWords * 0.85;
-    const cfi = acquainted * 1.1 + masteredWords * 2.2 + m25Clean * 1.5 + sentences * 0.8 + livingCfi;
-
-    // Unified contextual posterior blending Mode 2 Beta-Binomial with independent Living production
-    const contextAlpha = betaAlpha2 + livingCleanTotal * 1.25;
-    const contextBeta = betaBeta2 + livingMisses * 1.15;
-    const pHatContext = Math.max(pHat2, contextAlpha / Math.max(1e-6, contextAlpha + contextBeta));
-
-    let t: EvolutionTier = 0;
-    if (cfi >= 1.0) t = 1;
-    if (t >= 1 && cfi >= 3.5 && (pHatContext >= 0.55 || livingRoutes >= 2 || livingImmersion >= 2)) t = 2;
-    if (t >= 2 && cfi >= 7.5 && (pHatContext >= 0.68 || livingRoutes >= 4)) t = 3;
-    if (t >= 3 && cfi >= 13.0 && pHatContext >= 0.78) t = 4;
-    if (t >= 4 && cfi >= 20.0 && pHatContext >= 0.86 && qStar >= 4) t = 5;
-
-    const targets = [1.0, 3.5, 7.5, 13.0, 20.0];
-    const nextPct =
-      t === 5 ? 100 : ratioPct(cfi, t === 0 ? 0 : targets[t - 1], targets[t]);
-
-    tiers.sakura = t;
-    details.sakura = {
-      id: 'sakura',
-      rank: 1,
-      tier: t,
-      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
-      nextTierProgressPct: nextPct,
-      formulaSummary: `CFI=${cfi.toFixed(1)} · Context Recall ${Math.round(pHatContext * 100)}% · 2.5 Clean=${m25Clean}${livingRoutes + livingImmersion > 0 ? ` · Living=${livingRoutes}r/${livingImmersion}i` : ''}`,
-      nextRequirement: nextMilestoneText('sakura', t, 'Sovereign Sakura Apex Reached'),
-    };
-  }
-
-  // =========================================================================
-  // 3. RANK I · AURORA (Hick–Hyman Speed Reflex gated by Viterbi State)
-  // =========================================================================
-  {
-    const fastSolves = Math.max((p?.fastSolveCount ?? 0) + (p?.mode2FastFlowSolves ?? 0), obsFastClean);
-    let t: EvolutionTier = 0;
-    if (fastSolves >= 1 && qStar >= 1) t = 1;
-    if (t >= 1 && fastSolves >= 3 && ewmaPace <= 1.05 && qStar >= 2) t = 2;
-    if (t >= 2 && fastSolves >= 6 && ewmaPace <= 0.92 && qStar >= 3) t = 3;
-    if (t >= 3 && fastSolves >= 10 && ewmaPace <= 0.78 && qStar >= 4) t = 4;
-    if (t >= 4 && fastSolves >= 16 && ewmaPace <= 0.66 && qStar >= 5) t = 5;
-
-    const counts = [1, 3, 6, 10, 16];
-    const nextPct = t === 5 ? 100 : ratioPct(fastSolves, t === 0 ? 0 : counts[t - 1], counts[t]);
-
-    tiers.aurora = t;
-    details.aurora = {
-      id: 'aurora',
-      rank: 1,
-      tier: t,
-      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
-      nextTierProgressPct: nextPct,
-      formulaSummary: `Fast Solves=${fastSolves} · Pace=${ewmaPace.toFixed(2)}× par · Viterbi S${qStar}`,
-      nextRequirement: nextMilestoneText('aurora', t, 'Sovereign Aurora Apex Reached'),
-    };
-  }
-
-  // =========================================================================
-  // 4. RANK II · SOLARIS (Sustained Clean Streak & Momentum)
-  // =========================================================================
-  {
-    const streak = Math.max(
-      params.observations?.length ? 0 : p?.streak ?? 0,
-      params.observations?.length ? 0 : p?.mode2ConsecutiveClean ?? 0,
-      viterbi.trailingCleanRun,
-      obsBestCleanStreak
-    );
-    let t: EvolutionTier = 0;
-    if (streak >= 2) t = 1;
-    if (t >= 1 && streak >= 4 && qStar >= 2) t = 2;
-    if (t >= 2 && streak >= 7 && qStar >= 3) t = 3;
-    if (t >= 3 && streak >= 11 && qStar >= 4) t = 4;
-    if (t >= 4 && streak >= 16 && qStar >= 5 && ewmaMisses <= 0.18) t = 5;
-
-    const targets = [2, 4, 7, 11, 16];
-    const nextPct = t === 5 ? 100 : ratioPct(streak, t === 0 ? 0 : targets[t - 1], targets[t]);
-
-    tiers.solaris = t;
-    details.solaris = {
-      id: 'solaris',
-      rank: 2,
-      tier: t,
-      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
-      nextTierProgressPct: nextPct,
-      formulaSummary: `Clean Streak=${streak} · Trailing=${viterbi.trailingCleanRun} · Miss EWMA=${ewmaMisses.toFixed(2)}`,
-      nextRequirement: nextMilestoneText('solaris', t, 'Sovereign Solaris Apex Reached'),
-    };
-  }
-
-  // =========================================================================
-  // 5. RANK II · REDSHIFT (Shannon High-Entropy & Hard Crucible Mastery)
-  // =========================================================================
-  {
-    const legacyHeProxy = p ? (p.mode1FirstTryCorrect || 0) * 0.35 + (p.mode2FirstTryCorrect || 0) * 0.45 : 0;
-    const heScore = Math.max(obsHighEntropyScore, legacyHeProxy);
-
-    let t: EvolutionTier = 0;
-    if (heScore >= 1.3) t = 1;
-    if (t >= 1 && heScore >= 3.8 && qStar >= 2) t = 2;
-    if (t >= 2 && heScore >= 7.5 && qStar >= 3) t = 3;
-    if (t >= 3 && heScore >= 13.0 && qStar >= 4) t = 4;
-    if (t >= 4 && heScore >= 20.0 && qStar >= 5) t = 5;
-
-    const targets = [1.3, 3.8, 7.5, 13.0, 20.0];
-    const nextPct = t === 5 ? 100 : ratioPct(heScore, t === 0 ? 0 : targets[t - 1], targets[t]);
-
-    tiers.redshift = t;
-    details.redshift = {
-      id: 'redshift',
-      rank: 2,
-      tier: t,
-      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
-      nextTierProgressPct: nextPct,
-      formulaSummary: `High-Entropy Score=${heScore.toFixed(1)} · Viterbi S${qStar}`,
-      nextRequirement: nextMilestoneText('redshift', t, 'Sovereign Redshift Apex Reached'),
-    };
-  }
-
-  // =========================================================================
-  // 5B. RANK II · TSUKIYOMI 「月読」 (Pure Japanese Hiragana Reading Mastery)
-  // =========================================================================
+  // Catalog-aware attainable targets
   const catalogEntry = getKanjiByChar(params.char);
+  const availableLexiconWords = Math.max(1, getLexiconForKanji(params.char).length);
+  const totalMeanings = Math.max(1, catalogEntry?.allMeanings.length ?? 1);
+  const commonMeaningTarget =
+    totalMeanings <= 3 ? totalMeanings : Math.max(3, Math.ceil(totalMeanings * 0.7));
+
   const canonicalKanaSet = new Set<string>();
   const canonicalKanaStems = new Map<string, string>();
   if (catalogEntry) {
@@ -863,36 +762,294 @@ export function evaluateKanjiAura2(params: {
       if (full) canonicalKanaSet.add(full);
     }
   }
+  const canonicalTotal = Math.max(1, canonicalKanaSet.size);
+  const commonReadingTarget =
+    canonicalTotal <= 3 ? canonicalTotal : Math.max(3, Math.ceil(canonicalTotal * 0.75));
+
   const knownKanaSet = new Set<string>();
-  for (const r of [...(p?.masteredReadings ?? []), ...(p?.typedReadings ?? [])]) {
+  for (const r of [
+    ...ev.reading.canonicalKeys,
+    ...(p?.masteredReadings ?? []),
+    ...(p?.typedReadings ?? []),
+  ]) {
     const clean = katakanaToHiragana(cleanReading(r)).replace(/[\s・.,/()（）「」]/g, '').trim();
     if (clean) knownKanaSet.add(clean);
   }
-  const canonicalTotal = Math.max(1, canonicalKanaSet.size);
   let canonicalProved = 0;
   for (const r of canonicalKanaSet) {
     const stem = canonicalKanaStems.get(r);
     if (knownKanaSet.has(r) || (stem && knownKanaSet.has(stem))) {
-      canonicalProved++;
+      canonicalProved += 1;
     }
   }
-  const readingCoverageRatio = canonicalProved / canonicalTotal;
-  const readingSolves = p?.readingCorrectCount ?? 0;
-  const masteredKanaWords = p?.masteredHiraganaWords?.length ?? 0;
-  const totalJapaneseWords =
-    masteredKanaWords +
-    (p?.typedWordIds?.length ?? 0) +
-    (p?.mode2MasteredWords?.length ?? 0) +
-    (p?.mode2AcquaintedWords?.length ?? 0);
+  const readingCoverageRatio = canonicalProved / Math.max(1, commonReadingTarget);
 
+  const knownMeaningsSet = new Set<string>([
+    ...ev.meaning.masteredKeys,
+    ...(p?.masteredMeanings ?? []),
+  ]);
+  const meaningCoverageRatio = knownMeaningsSet.size / Math.max(1, commonMeaningTarget);
+
+  const liveTiers = createEmptyTierMap();
+  const rawMeta = {} as Record<
+    EssenceId,
+    {
+      overallPct: number;
+      nextTierProgressPct: number;
+      formulaSummary: string;
+      retentionSpanDays: number;
+      evidenceBullets: string[];
+    }
+  >;
+
+  // =========================================================================
+  // 1. RANK I · STARLIGHT (Meaning, catalog-aware common target, no forced gap)
+  // =========================================================================
   {
-    const allReadingsProved = canonicalProved >= canonicalTotal && knownKanaSet.size > 0;
+    const cleans = ev.meaning.cleanCount;
+    const days = ev.meaning.distinctDayCount;
+    const span = spanDaysBetween(ev.meaning.firstCleanAt, ev.meaning.lastCleanAt, ev.meaning.maxGapDays);
+    const rPct = resolveAuraReadinessPct('starlight', p, nowMs, fallbackR);
+    const coreCov = knownMeaningsSet.size >= commonMeaningTarget && knownMeaningsSet.size > 0;
+
     let t: EvolutionTier = 0;
-    if (canonicalProved >= 1 || readingSolves >= 1) t = 1;
-    if (t >= 1 && (readingCoverageRatio >= 0.5 || readingSolves >= 2) && canonicalProved >= 1) t = 2;
-    if (t >= 2 && allReadingsProved) t = 3;
-    if (t >= 3 && allReadingsProved && masteredKanaWords + (p?.typedWordIds?.length ?? 0) >= 1 && qStar >= 3) t = 4;
-    if (t >= 4 && allReadingsProved && masteredKanaWords + (p?.typedWordIds?.length ?? 0) >= 2 && qStar >= 4) t = 5;
+    if (cleans >= 1 && knownMeaningsSet.size >= 1) t = 1;
+    if (t >= 1 && cleans >= 3 && days >= 2 && meaningCoverageRatio >= 0.5 && rPct >= 65) t = 2;
+    if (t >= 2 && coreCov && cleans >= 5 && days >= 3 && (span >= 14 || days >= 4) && rPct >= 78) t = 3;
+    if (t >= 3 && coreCov && cleans >= 8 && days >= 5 && span >= 90 && rPct >= 85) t = 4;
+    if (t >= 4 && coreCov && cleans >= 12 && days >= 8 && span >= 365 && rPct >= 90 && qStar >= 4) t = 5;
+
+    const cleanGoals = [1, 3, 5, 8, 12];
+    const nextPct =
+      t === 5 ? 100 : ratioPct(cleans, t === 0 ? 0 : cleanGoals[t - 1], cleanGoals[t]);
+
+    liveTiers.starlight = t;
+    rawMeta.starlight = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary: `Meanings ${knownMeaningsSet.size}/${commonMeaningTarget} core (${totalMeanings} total) · Cleans=${cleans} (${days}d) · Span=${span.toFixed(1)}d · Recall=${rPct}%`,
+      evidenceBullets: [
+        `Meanings recalled: ${knownMeaningsSet.size} of ${commonMeaningTarget} core target`,
+        `Clean meaning solves: ${cleans} across ${days} active day(s)`,
+        `Elapsed span: ${Math.round(span)} day(s) · Recall readiness: ${rPct}%`,
+      ],
+    };
+  }
+
+  // =========================================================================
+  // 2. RANK I · SAKURA (Contextual Vocab, active modes ONLY, catalog-aware)
+  // =========================================================================
+  {
+    const contexts = ev.context.contextIds.length;
+    const words = ev.context.wordKeys.length;
+    const senses = ev.context.senseKeys.length;
+    const days = ev.context.distinctDayCount;
+    const span = spanDaysBetween(ev.context.firstCleanAt, ev.context.lastCleanAt, ev.context.maxGapDays);
+
+    const wT2 = Math.min(2, availableLexiconWords);
+    const wT3 = Math.min(3, availableLexiconWords);
+    const wT4 = Math.min(4, availableLexiconWords);
+    const wT5 = Math.min(5, availableLexiconWords);
+
+    let t: EvolutionTier = 0;
+    if (contexts >= 1) t = 1;
+    if (t >= 1 && contexts >= 3 && (words >= wT2 || senses >= 2)) t = 2;
+    if (t >= 2 && words >= wT3 && contexts >= 5 && (span >= 14 || days >= 3)) t = 3;
+    if (t >= 3 && words >= wT4 && contexts >= 8 && days >= 5 && span >= 90) t = 4;
+    if (t >= 4 && words >= wT5 && contexts >= 12 && days >= 8 && span >= 365) t = 5;
+
+    const ctxGoals = [1, 3, 5, 8, 12];
+    const nextPct =
+      t === 5 ? 100 : ratioPct(contexts, t === 0 ? 0 : ctxGoals[t - 1], ctxGoals[t]);
+
+    liveTiers.sakura = t;
+    rawMeta.sakura = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary: `Active Contexts=${contexts} · Words=${words}/${availableLexiconWords} · Senses=${senses} · Days=${days} · Span=${span.toFixed(1)}d`,
+      evidenceBullets: [
+        `Active contexts solved: ${contexts} (Rescue, Living, Field Archive)`,
+        `Distinct words: ${words} · Distinct senses: ${senses}`,
+        `Observed span: ${Math.round(span)} day(s) across ${days} day(s)`,
+      ],
+    };
+  }
+
+  // =========================================================================
+  // 3. RANK I · AURORA (Typical weighted pace across comparable categories)
+  // =========================================================================
+  {
+    const bucketList = Object.values(ev.pace.buckets).filter((b): b is NonNullable<typeof b> => Boolean(b));
+    let fastCleans = 0;
+    let firstFastAt = 0;
+    let lastFastAt = 0;
+    let maxFastGap = 0;
+
+    let weightedSumMature = 0;
+    let weightTotalMature = 0;
+    let weightedSumAll = 0;
+    let weightTotalAll = 0;
+
+    for (const b of bucketList) {
+      fastCleans += b.fastCount;
+      if (b.firstFastAt > 0 && (firstFastAt === 0 || b.firstFastAt < firstFastAt)) {
+        firstFastAt = b.firstFastAt;
+      }
+      if (b.lastFastAt > lastFastAt) lastFastAt = b.lastFastAt;
+      if (b.maxFastGapDays > maxFastGap) maxFastGap = b.maxFastGapDays;
+
+      const w = Math.max(0, b.cleanCount);
+      if (w >= 2) {
+        weightedSumMature += b.ewmaPaceRatio * w;
+        weightTotalMature += w;
+      }
+      if (w >= 1) {
+        weightedSumAll += b.ewmaPaceRatio * w;
+        weightTotalAll += w;
+      }
+    }
+
+    const typicalPace =
+      weightTotalMature > 0
+        ? weightedSumMature / weightTotalMature
+        : weightTotalAll > 0
+          ? weightedSumAll / weightTotalAll
+          : 99;
+    const fastDays = ev.pace.fastDistinctDayCount;
+    const span = spanDaysBetween(firstFastAt, lastFastAt, maxFastGap);
+
+    let t: EvolutionTier = 0;
+    if (fastCleans >= 2 && typicalPace <= 1.0) t = 1;
+    if (t >= 1 && fastCleans >= 5 && typicalPace <= 0.95 && fastDays >= 2) t = 2;
+    if (t >= 2 && fastCleans >= 9 && typicalPace <= 0.85 && fastDays >= 4 && span >= 14) t = 3;
+    if (t >= 3 && fastCleans >= 14 && typicalPace <= 0.75 && fastDays >= 6 && span >= 90) t = 4;
+    if (t >= 4 && fastCleans >= 20 && typicalPace <= 0.68 && fastDays >= 10 && span >= 365) t = 5;
+
+    const fastGoals = [2, 5, 9, 14, 20];
+    const nextPct =
+      t === 5 ? 100 : ratioPct(fastCleans, t === 0 ? 0 : fastGoals[t - 1], fastGoals[t]);
+
+    liveTiers.aurora = t;
+    rawMeta.aurora = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary:
+        typicalPace < 99
+          ? `Fast Cleans=${fastCleans} (${fastDays}d) · Typical Pace=${typicalPace.toFixed(2)}x · Span=${span.toFixed(1)}d`
+          : 'No fast clean solves logged yet (<= 1.00x category par)',
+      evidenceBullets:
+        typicalPace < 99
+          ? [
+              `Fast accurate solves: ${fastCleans} across ${fastDays} day(s)`,
+              `Weighted typical pace: ${typicalPace.toFixed(2)}x category par`,
+              `Elapsed fluency span: ${Math.round(span)} day(s)`,
+            ]
+          : ['Answer accurately at or under task par time to awaken Aurora'],
+    };
+  }
+
+  // =========================================================================
+  // 4. RANK II · SOLARIS (Reliable Accuracy, speed irrelevant, no forced gap)
+  // =========================================================================
+  {
+    const cleans = ev.solaris.independentCleanCount;
+    const attempts = ev.solaris.independentAttemptCount;
+    const acc = attempts > 0 ? cleans / attempts : 0;
+    const days = ev.solaris.distinctDayCount;
+    const span = spanDaysBetween(ev.solaris.firstCleanAt, ev.solaris.lastCleanAt, ev.solaris.maxGapDays);
+
+    let t: EvolutionTier = 0;
+    if (cleans >= 3 && days >= 2 && acc >= 0.75) t = 1;
+    if (t >= 1 && cleans >= 6 && days >= 4 && acc >= 0.82 && span >= 7) t = 2;
+    if (t >= 2 && cleans >= 10 && days >= 7 && acc >= 0.86 && span >= 21) t = 3;
+    if (t >= 3 && cleans >= 16 && days >= 12 && acc >= 0.9 && span >= 90) t = 4;
+    if (t >= 4 && cleans >= 24 && days >= 18 && acc >= 0.92 && span >= 365) t = 5;
+
+    const goals = [3, 6, 10, 16, 24];
+    const nextPct = t === 5 ? 100 : ratioPct(cleans, t === 0 ? 0 : goals[t - 1], goals[t]);
+
+    liveTiers.solaris = t;
+    rawMeta.solaris = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary: `Independent=${cleans}/${attempts} (${Math.round(acc * 100)}%) · Days=${days} · Span=${span.toFixed(1)}d`,
+      evidenceBullets: [
+        `Independent accuracy: ${Math.round(acc * 100)}% (${cleans} of ${attempts})`,
+        `Consistent across ${days} distinct study day(s)`,
+        `Elapsed reliability span: ${Math.round(span)} day(s)`,
+      ],
+    };
+  }
+
+  // =========================================================================
+  // 5. RANK II · REDSHIFT (Genuine Challenge ONLY - ZERO legacy proxy)
+  // =========================================================================
+  {
+    const clears = ev.challenge.clearCount;
+    const score = ev.challenge.scoreSum;
+    const attempts = ev.challenge.attemptCount;
+    const acc = attempts > 0 ? clears / attempts : 0;
+    const kinds = ev.challenge.kinds.length;
+    const days = ev.challenge.distinctDayCount;
+    const span = spanDaysBetween(ev.challenge.firstCleanAt, ev.challenge.lastCleanAt, ev.challenge.maxGapDays);
+
+    let t: EvolutionTier = 0;
+    if (clears >= 1 && score >= 1.2) t = 1;
+    if (t >= 1 && clears >= 3 && score >= 4.2 && days >= 2) t = 2;
+    if (t >= 2 && clears >= 6 && score >= 9.0 && kinds >= 2 && (span >= 14 || days >= 3)) t = 3;
+    if (t >= 3 && clears >= 10 && score >= 15.5 && days >= 5 && span >= 90 && acc >= 0.8) t = 4;
+    if (t >= 4 && clears >= 16 && score >= 25.0 && days >= 8 && span >= 365 && acc >= 0.85) t = 5;
+
+    const scoreGoals = [1.2, 4.2, 9.0, 15.5, 25.0];
+    const nextPct =
+      t === 5 ? 100 : ratioPct(score, t === 0 ? 0 : scoreGoals[t - 1], scoreGoals[t]);
+
+    liveTiers.redshift = t;
+    rawMeta.redshift = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary: `Challenge Clears=${clears} · Score=${score.toFixed(1)} · Kinds=${kinds} · Acc=${Math.round(acc * 100)}% · Span=${span.toFixed(1)}d`,
+      evidenceBullets:
+        clears > 0
+          ? [
+              `Challenge clears: ${clears} (${Math.round(acc * 100)}% accuracy)`,
+              `Challenge types conquered: ${ev.challenge.kinds.join(', ')}`,
+              `Challenge span: ${Math.round(span)} day(s) across ${days} day(s)`,
+            ]
+          : ['Only confuser traps, dense grids, Crucible, hard readings, Kiwami, or flawless blind runs count'],
+    };
+  }
+
+  // =========================================================================
+  // 6. RANK II · TSUKIYOMI (Reading Mastery, catalog-aware common targets)
+  // =========================================================================
+  {
+    const vocabWords = new Set<string>([
+      ...ev.reading.vocabWordKeys,
+      ...(p?.masteredHiraganaWords ?? []),
+      ...(p?.typedWordIds ?? []),
+    ]).size;
+    const unfamiliar = ev.reading.unfamiliarCleanCount;
+    const days = ev.reading.distinctDayCount;
+    const span = spanDaysBetween(ev.reading.firstCleanAt, ev.reading.lastCleanAt, ev.reading.maxGapDays);
+    const coreReadingsProved = canonicalProved >= commonReadingTarget && knownKanaSet.size > 0;
+
+    const vT2 = Math.min(1, availableLexiconWords);
+    const vT3 = Math.min(2, availableLexiconWords);
+    const vT4 = Math.min(3, availableLexiconWords);
+    const vT5 = Math.min(4, availableLexiconWords);
+
+    let t: EvolutionTier = 0;
+    if (canonicalProved >= 1 || vocabWords >= 1) t = 1;
+    if (t >= 1 && (readingCoverageRatio >= 0.5 || canonicalProved >= 2) && vocabWords >= vT2) t = 2;
+    if (t >= 2 && coreReadingsProved && vocabWords >= vT3 && unfamiliar >= 1 && (span >= 14 || days >= 3)) t = 3;
+    if (t >= 3 && coreReadingsProved && vocabWords >= vT4 && unfamiliar >= 3 && days >= 5 && span >= 90) t = 4;
+    if (t >= 4 && coreReadingsProved && vocabWords >= vT5 && unfamiliar >= 5 && days >= 8 && span >= 365) t = 5;
 
     const nextPct =
       t === 5
@@ -900,131 +1057,405 @@ export function evaluateKanjiAura2(params: {
         : t === 0
           ? 0
           : t === 1
-            ? Math.round(Math.min(1, readingCoverageRatio / 0.5) * 100)
+            ? Math.round(Math.min(1, readingCoverageRatio / 0.5) * 60 + Math.min(1, vocabWords / Math.max(1, vT2)) * 40)
             : t === 2
-              ? Math.round(readingCoverageRatio * 100)
+              ? Math.round(Math.min(1, readingCoverageRatio) * 55 + Math.min(1, unfamiliar) * 45)
               : t === 3
-                ? Math.min(95, Math.round((masteredKanaWords > 0 ? 60 : 20) + ratioPct(eMastery, 0, 3) * 0.4))
-                : Math.min(95, Math.round(((masteredKanaWords + (p?.typedWordIds?.length ?? 0)) / 2) * 60 + ratioPct(eMastery, 3, 4) * 0.4));
+                ? Math.round(Math.min(1, vocabWords / Math.max(1, vT4)) * 50 + Math.min(1, unfamiliar / 3) * 50)
+                : Math.round(Math.min(1, vocabWords / Math.max(1, vT5)) * 50 + Math.min(1, unfamiliar / 5) * 50);
 
-    tiers.tsukiyomi = t;
-    details.tsukiyomi = {
-      id: 'tsukiyomi',
-      rank: 2,
-      tier: t,
+    liveTiers.tsukiyomi = t;
+    rawMeta.tsukiyomi = {
       overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
       nextTierProgressPct: nextPct,
-      formulaSummary: `かな Readings ${canonicalProved}/${canonicalTotal} · かな Words=${masteredKanaWords} · Solves=${readingSolves}`,
-      nextRequirement: nextMilestoneText('tsukiyomi', t, 'Sovereign Tsukiyomi 「月読」 Reading Apex Reached'),
+      retentionSpanDays: span,
+      formulaSummary: `Readings ${canonicalProved}/${commonReadingTarget} core (${canonicalTotal} total) · Vocab=${vocabWords}/${availableLexiconWords} · Unfamiliar=${unfamiliar} · Span=${span.toFixed(1)}d`,
+      evidenceBullets: [
+        `Common readings proved: ${canonicalProved} of ${commonReadingTarget} core target`,
+        `Word readings proved: ${vocabWords} · Unfamiliar transfers: ${unfamiliar}`,
+        `Elapsed reading span: ${Math.round(span)} day(s) across ${days} day(s)`,
+      ],
     };
   }
 
   // =========================================================================
-  // 6. RANK III · MERCURY (Active Production: Golden Forge & Type-Bar)
+  // 7. RANK II · HIBIKI 「響」 (Listening-First, no forced gap)
   // =========================================================================
   {
-    const prodIndex =
-      (p?.forgePerfectEntries ?? 0) * 1.5 +
-      // Mode 1 can lock masteredReadings by recognition alone. Preserve
-      // the original combined 1.2 + 0.9 weight only for a produced reading.
-      new Set(p?.typedReadings ?? []).size * 2.1 +
-      (p?.typedWordIds.length ?? 0) * 1.6 +
-      obsTypebarClean * 2.2;
+    const hb = ev.hibiki;
+    const isolatedPlus = hb.isolatedCleanCount + hb.shortLineCleanCount + hb.unfamiliarSentenceCleanCount + hb.richSpeechCleanCount;
+    const shortLinePlus = hb.shortLineCleanCount + hb.unfamiliarSentenceCleanCount + hb.richSpeechCleanCount;
+    const unfamiliarPlus = hb.unfamiliarSentenceCleanCount + hb.richSpeechCleanCount;
+    const richSpeech = hb.richSpeechCleanCount;
+    const contexts = hb.contextIds.length;
+    const days = hb.distinctDayCount;
+    const span = spanDaysBetween(hb.firstCleanAt, hb.lastCleanAt, hb.maxGapDays);
 
     let t: EvolutionTier = 0;
-    if (prodIndex >= 1.5) t = 1;
-    if (t >= 1 && prodIndex >= 4.5 && qStar >= 2) t = 2;
-    if (t >= 2 && prodIndex >= 9.0 && qStar >= 3) t = 3;
-    if (t >= 3 && prodIndex >= 15.0 && qStar >= 4) t = 4;
-    if (t >= 4 && prodIndex >= 24.0 && qStar >= 5) t = 5;
+    if (isolatedPlus >= 1) t = 1;
+    if (t >= 1 && shortLinePlus >= 2 && contexts >= 2) t = 2;
+    if (t >= 2 && unfamiliarPlus >= 2 && contexts >= 4 && (span >= 14 || days >= 3)) t = 3;
+    if (t >= 3 && richSpeech >= 3 && contexts >= 6 && days >= 5 && span >= 90) t = 4;
+    if (t >= 4 && richSpeech >= 5 && contexts >= 8 && days >= 8 && span >= 365) t = 5;
 
-    const targets = [1.5, 4.5, 9.0, 15.0, 24.0];
-    const nextPct = t === 5 ? 100 : ratioPct(prodIndex, t === 0 ? 0 : targets[t - 1], targets[t]);
+    const ctxGoals = [1, 2, 4, 6, 8];
+    const nextPct =
+      t === 5 ? 100 : ratioPct(contexts, t === 0 ? 0 : ctxGoals[t - 1], ctxGoals[t]);
 
-    tiers.mercury = t;
-    details.mercury = {
-      id: 'mercury',
-      rank: 3,
-      tier: t,
+    liveTiers.hibiki = t;
+    rawMeta.hibiki = {
       overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
       nextTierProgressPct: nextPct,
-      formulaSummary: `Production Index=${prodIndex.toFixed(1)} · Type-Bar Clears=${obsTypebarClean + (p?.forgePerfectEntries ?? 0)}`,
-      nextRequirement: nextMilestoneText('mercury', t, 'Sovereign Mercury Liquid Chrome Reached'),
+      retentionSpanDays: span,
+      formulaSummary: `Listening=${isolatedPlus} (short+=${shortLinePlus}, unfamiliar+=${unfamiliarPlus}, rich=${richSpeech}) · Contexts=${contexts} · Days=${days} · Span=${span.toFixed(1)}d`,
+      evidenceBullets:
+        isolatedPlus > 0
+          ? [
+              `Audio-first clears: ${isolatedPlus} (short+: ${shortLinePlus}, unfamiliar+: ${unfamiliarPlus}, rich: ${richSpeech})`,
+              `Distinct spoken contexts: ${contexts}`,
+              `Listening span: ${Math.round(span)} day(s) across ${days} day(s)`,
+            ]
+          : ['Listen with text hidden and answer cleanly to awaken Hibiki'],
     };
   }
 
   // =========================================================================
-  // 7. RANK III · ECLIPSE (Viterbi-Decoded Kintsugi Comeback & Rescue)
+  // 8. RANK III · MERCURY (Digital Typed Production, catalog-aware, no forced gap)
   // =========================================================================
   {
-    const hadRealStruggle =
-      viterbi.hadGenuineStruggle ||
-      (p?.historicalStrugglePeak ?? 0) >= 1 ||
-      (p?.specializedCompletions ?? 0) >= 1 ||
-      (p?.mode2RedemptionSolves ?? 0) >= 1;
+    const typed = ev.mercury.cleanCount;
+    const targets = ev.mercury.targetKeys.length;
+    const days = ev.mercury.distinctDayCount;
+    const span = spanDaysBetween(ev.mercury.firstCleanAt, ev.mercury.lastCleanAt, ev.mercury.maxGapDays);
 
-    const rescues = Math.max(p?.specializedCompletions ?? 0, obsRescueClean);
-    const redemptions = p?.mode2RedemptionSolves ?? 0;
-    const activeFailStreak = Math.max(p?.consecutiveFailures ?? 0, obsTrailingFailures);
-    const ri =
-      rescues * 2.5 +
-      redemptions * 2.0 +
-      viterbi.comebackMagnitude * 2.2 +
-      (viterbi.comebackDetected ? 1.5 : 0);
+    const tgtT2 = Math.min(2, availableLexiconWords);
+    const tgtT3 = Math.min(3, availableLexiconWords);
+    const tgtT4 = Math.min(4, availableLexiconWords);
+    const tgtT5 = Math.min(5, availableLexiconWords);
 
     let t: EvolutionTier = 0;
-    if (hadRealStruggle && ri >= 1.8) t = 1;
-    if (t >= 1 && ri >= 4.2 && qStar >= 2) t = 2;
-    if (t >= 2 && ri >= 7.5 && qStar >= 3) t = 3;
-    if (t >= 3 && ri >= 11.5 && qStar >= 4 && activeFailStreak === 0) t = 4;
-    if (t >= 4 && ri >= 16.5 && qStar >= 5 && activeFailStreak === 0) t = 5;
+    if (typed >= 1) t = 1;
+    if (t >= 1 && typed >= 3 && (targets >= tgtT2 || days >= 2)) t = 2;
+    if (t >= 2 && typed >= 6 && targets >= tgtT3 && (span >= 14 || days >= 3)) t = 3;
+    if (t >= 3 && typed >= 10 && targets >= tgtT4 && days >= 5 && span >= 90) t = 4;
+    if (t >= 4 && typed >= 15 && targets >= tgtT5 && days >= 8 && span >= 365) t = 5;
 
-    const targets = [1.8, 4.2, 7.5, 11.5, 16.5];
-    const nextPct = !hadRealStruggle
+    const goals = [1, 3, 6, 10, 15];
+    const nextPct = t === 5 ? 100 : ratioPct(typed, t === 0 ? 0 : goals[t - 1], goals[t]);
+
+    liveTiers.mercury = t;
+    rawMeta.mercury = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary: `Typed=${typed} · Targets=${targets}/${availableLexiconWords} · Days=${days} · Span=${span.toFixed(1)}d`,
+      evidenceBullets:
+        typed > 0
+          ? [
+              `Independent typed outputs: ${typed}`,
+              `Distinct targets typed: ${targets}`,
+              `Production span: ${Math.round(span)} day(s) across ${days} day(s)`,
+            ]
+          : ['Type words or readings directly from memory (choices never count)'],
+    };
+  }
+
+  // =========================================================================
+  // 9. RANK III · ECLIPSE (Kintsugi Recovery, STRICT verifiedStruggleOrigin)
+  // =========================================================================
+  {
+    const ec = ev.eclipse;
+    const verified = ec.verifiedStruggleOrigin === true;
+    const cleans = ec.postStruggleCleanCount;
+    const days = ec.postStruggleDistinctDayCount;
+    const failStreak = ec.activeFailStreak;
+    const span = spanDaysBetween(
+      ec.postStruggleFirstRecoveryAt,
+      ec.postStruggleLastRecoveryAt,
+      ec.postStruggleMaxGapDays
+    );
+    const gap = ec.postStruggleMaxGapDays;
+
+    let t: EvolutionTier = 0;
+    if (verified && cleans >= 1 && failStreak === 0) t = 1;
+    if (t >= 1 && cleans >= 3 && days >= 2 && failStreak === 0) t = 2;
+    if (t >= 2 && cleans >= 5 && days >= 4 && (span >= 14 || gap >= 14) && failStreak === 0) t = 3;
+    if (t >= 3 && cleans >= 8 && days >= 5 && span >= 90 && failStreak === 0) t = 4;
+    if (t >= 4 && cleans >= 12 && days >= 8 && span >= 365 && failStreak === 0) t = 5;
+
+    const goals = [1, 3, 5, 8, 12];
+    const nextPct = !verified
       ? 0
       : t === 5
         ? 100
-        : ratioPct(ri, t === 0 ? 0 : targets[t - 1], targets[t]);
+        : ratioPct(cleans, t === 0 ? 0 : goals[t - 1], goals[t]);
 
-    tiers.eclipse = t;
-    details.eclipse = {
-      id: 'eclipse',
-      rank: 3,
-      tier: t,
+    const originLabel = ec.struggleModeOrigin || 'unknown';
+    const struggleDate = shortDate(ec.struggleFirstAt);
+    const firstRecDate = shortDate(ec.postStruggleFirstRecoveryAt);
+    const kintsugiStory = verified
+      ? `Kintsugi origin: ${originLabel} (peak ${ec.struggleMissPeak} misses${struggleDate ? `, ${struggleDate}` : ''}) · Recovery=${cleans} cleans (${days}d, span ${span.toFixed(1)}d${firstRecDate ? `, first ${firstRecDate}` : ''}) · Relapses=${ec.relapseCount} · FailStreak=${failStreak}`
+      : 'No verified crack to gild yet: unlocks strictly after real struggle followed by clean recovery.';
+
+    liveTiers.eclipse = t;
+    rawMeta.eclipse = {
       overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
       nextTierProgressPct: nextPct,
-      formulaSummary: hadRealStruggle
-        ? `Redemption RI=${ri.toFixed(1)} · Rescues=${rescues} · Viterbi Comeback=+${viterbi.comebackMagnitude}`
-        : 'No crack to gild yet — unlocks when you rescue & conquer a struggling Kanji',
-      nextRequirement: nextMilestoneText('eclipse', t, 'Sovereign 24K Eclipse Kintsugi Reached'),
+      retentionSpanDays: span,
+      formulaSummary: kintsugiStory,
+      evidenceBullets: verified
+        ? [
+            `Recorded origin: ${originLabel} (peak ${ec.struggleMissPeak} miss${ec.struggleMissPeak === 1 ? '' : 'es'})`,
+            `Post-struggle clean recalls: ${cleans} across ${days} day(s)`,
+            `Active fail streak: ${failStreak} · Relapses: ${ec.relapseCount}`,
+          ]
+        : ['Not triggered by clean Rescue alone; requires a real prior mistake or lapse'],
     };
   }
 
   // =========================================================================
-  // 7B. RANK III · SUMI 「墨流」 (Strictly Blind Kanken Exam Graduation Only!)
-  // Practice drills with guides NEVER awaken Sumi; only memorized blind passes!
+  // 10. RANK III · SUMI 「墨流」 (Blind Handwriting Exam ONLY, no forced gap)
   // =========================================================================
   {
-    const drillReps = p?.writingDrillReps ?? 0;
-    const examPasses = p?.writingBlindExamPasses ?? 0;
-    const flawlessPasses = p?.writingBlindFlawlessPasses ?? 0;
-    const meaningPasses = p?.writingBlindMeaningPasses ?? 0;
-    const kanaPasses = p?.writingBlindKanaPasses ?? 0;
-    const dualPromptMastered = meaningPasses >= 1 && kanaPasses >= 1;
-    const blindBestAcc = p?.writingBlindBestAccuracy ?? 0;
+    const sm = ev.sumi;
+    const passes = sm.blindPassCount;
+    const flawless = sm.flawlessPassCount;
+    const dualPrompt = sm.meaningPassCount >= 1 && sm.kanaPassCount >= 1;
+    const bestAcc = sm.bestAccuracy;
+    const days = sm.distinctDayCount;
+    const span = spanDaysBetween(sm.firstPassAt, sm.lastPassAt, sm.maxGapDays);
 
     let t: EvolutionTier = 0;
-    if (examPasses >= 1) t = 1;
-    if (t >= 1 && ((examPasses >= 2 && blindBestAcc >= 80) || (flawlessPasses >= 1 && blindBestAcc >= 86))) t = 2;
-    if (t >= 2 && (dualPromptMastered || (examPasses >= 3 && blindBestAcc >= 84))) t = 3;
-    if (t >= 3 && examPasses >= 3 && flawlessPasses >= 1 && blindBestAcc >= 88 && qStar >= 3) t = 4;
+    if (passes >= 1) t = 1;
+    if (t >= 1 && ((passes >= 2 && bestAcc >= 80) || (flawless >= 1 && bestAcc >= 86))) t = 2;
+    if (t >= 2 && dualPrompt && passes >= 3 && bestAcc >= 84 && (span >= 14 || days >= 3)) t = 3;
+    if (t >= 3 && dualPrompt && passes >= 5 && flawless >= 2 && bestAcc >= 88 && days >= 5 && span >= 90) t = 4;
+    if (t >= 4 && dualPrompt && passes >= 7 && flawless >= 3 && bestAcc >= 92 && days >= 8 && span >= 365) t = 5;
+
+    const goals = [1, 2, 3, 5, 7];
+    const nextPct = t === 5 ? 100 : ratioPct(passes, t === 0 ? 0 : goals[t - 1], goals[t]);
+
+    liveTiers.sumi = t;
+    rawMeta.sumi = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary:
+        passes > 0
+          ? `Blind Passes=${passes} (M:${sm.meaningPassCount} K:${sm.kanaPassCount}) · Flawless=${flawless} · Best=${Math.round(bestAcc)}% · Span=${span.toFixed(1)}d`
+          : 'Practice drills never awaken Sumi: pass Blind Kanken Exam to earn.',
+      evidenceBullets:
+        passes > 0
+          ? [
+              `Blind exam passes: ${passes} (Meaning: ${sm.meaningPassCount}, Kana: ${sm.kanaPassCount})`,
+              `Flawless passes: ${flawless} · Best accuracy: ${Math.round(bestAcc)}%`,
+              `Handwriting span: ${Math.round(span)} day(s) across ${days} day(s)`,
+            ]
+          : ['Pass Fude Dojo Blind Exam with zero stroke guides to awaken Sumi'],
+    };
+  }
+
+  // =========================================================================
+  // 11. RANK IV · QUASAR (Cross-Skill Transfer, no forced gap)
+  // =========================================================================
+  {
+    const q = ev.quasar;
+    const skills = q.channels.length;
+    const unfamiliar = q.unfamiliarTransferCount;
+    const days = q.distinctDayCount;
+    const span = spanDaysBetween(q.firstCleanAt, q.lastCleanAt, q.maxGapDays);
+    const kiwamiCleared = q.kiwamiCleared || ev.kiwami.passCount >= 1;
+
+    let t: EvolutionTier = 0;
+    if (skills >= 2) t = 1;
+    if (t >= 1 && skills >= 3 && unfamiliar >= 1) t = 2;
+    if (t >= 2 && skills >= 4 && unfamiliar >= 3 && (span >= 14 || days >= 3)) t = 3;
+    if (t >= 3 && skills >= 5 && unfamiliar >= 6 && days >= 5 && span >= 90 && entropyH <= 1.35) t = 4;
     if (
       t >= 4 &&
-      examPasses >= 5 &&
-      dualPromptMastered &&
-      flawlessPasses >= 2 &&
-      blindBestAcc >= 92 &&
+      (skills >= 6 || (skills >= 5 && kiwamiCleared)) &&
+      unfamiliar >= 10 &&
+      days >= 8 &&
+      span >= 365 &&
+      entropyH <= 1.15
+    ) {
+      t = 5;
+    }
+
+    const skillGoals = [2, 3, 4, 5, 6];
+    const nextPct =
+      t === 5 ? 100 : ratioPct(skills, t === 0 ? 0 : skillGoals[t - 1], skillGoals[t]);
+
+    liveTiers.quasar = t;
+    rawMeta.quasar = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary: `Skills=${skills}/7 · Unfamiliar Transfers=${unfamiliar} · H=${entropyH.toFixed(2)}b · Span=${span.toFixed(1)}d`,
+      evidenceBullets: [
+        `Active skill channels: ${skills}/7 (${q.channels.length > 0 ? q.channels.join(', ') : 'none yet'})`,
+        `Unfamiliar transfer clears: ${unfamiliar}`,
+        `Transfer span: ${Math.round(span)} day(s) across ${days} day(s)`,
+      ],
+    };
+  }
+
+  // =========================================================================
+  // 12. RANK IV · SINGULARITY (Observed Spaced Retention Gaps ONLY)
+  // =========================================================================
+  {
+    const sg = ev.singularity;
+    const totalDelayed = sg.d1Count + sg.d7Count + sg.d30Count + sg.d90Count + sg.d180Count + sg.d365Count;
+    const d7Reached = sg.d7Count + sg.d30Count + sg.d90Count + sg.d180Count + sg.d365Count;
+    const d30Reached = sg.d30Count + sg.d90Count + sg.d180Count + sg.d365Count;
+    const d90Reached = sg.d90Count + sg.d180Count + sg.d365Count;
+    const d180Reached = sg.d180Count + sg.d365Count;
+    const span = spanDaysBetween(sg.firstDelayedAt, sg.lastDelayedAt, sg.maxObservedGapDays);
+
+    let t: EvolutionTier = 0;
+    if (totalDelayed >= 1) t = 1;
+    if (t >= 1 && d7Reached >= 1 && totalDelayed >= 2) t = 2;
+    if (t >= 2 && d30Reached >= 1 && totalDelayed >= 3) t = 3;
+    if (t >= 3 && d90Reached >= 1 && totalDelayed >= 5) t = 4;
+    if (
+      t >= 4 &&
+      span >= 365 &&
+      (sg.d365Count >= 1 || (d180Reached >= 1 && d90Reached >= 2)) &&
+      !viterbi.lapseDetected
+    ) {
+      t = 5;
+    }
+
+    const totalGoals = [1, 2, 3, 5, 6];
+    const nextPct =
+      t === 5 ? 100 : ratioPct(totalDelayed, t === 0 ? 0 : totalGoals[t - 1], totalGoals[t]);
+
+    liveTiers.singularity = t;
+    rawMeta.singularity = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary: `Delayed=${totalDelayed} (7d+:${d7Reached} 30d+:${d30Reached} 90d+:${d90Reached} 180d+:${d180Reached} 365d:${sg.d365Count}) · MaxGap=${sg.maxObservedGapDays.toFixed(1)}d`,
+      evidenceBullets:
+        totalDelayed > 0
+          ? [
+              `Observed delayed recalls: ${totalDelayed} total`,
+              `Longest verified gap: ${sg.maxObservedGapDays.toFixed(1)} day(s)`,
+              `7d+: ${d7Reached} · 30d+: ${d30Reached} · 90d+: ${d90Reached} · 180d+: ${d180Reached}`,
+            ]
+          : ['Requires an actual clean recall at least 18 hours after a prior test'],
+    };
+  }
+
+  // =========================================================================
+  // 13. RANK IV · KOTODAMA 「言霊」 (Genuine JP-Only Comprehension ONLY)
+  // =========================================================================
+  {
+    const kt = ev.kotodama;
+    const clueCleans = kt.clueCleanCount;
+    const sentenceCleans = kt.sentenceCleanCount;
+    const nuanceCleans = kt.nuanceCleanCount;
+    const contexts = kt.contextIds.length;
+    const days = kt.distinctDayCount;
+    const allReadingsProved =
+      kt.canonicalReadingsProved || (canonicalProved >= commonReadingTarget && knownKanaSet.size > 0);
+    const span = spanDaysBetween(kt.firstCleanAt, kt.lastCleanAt, kt.maxGapDays);
+
+    let t: EvolutionTier = 0;
+    if (clueCleans >= 1 || sentenceCleans >= 1) t = 1;
+    if (t >= 1 && (sentenceCleans >= 1 || clueCleans >= 2) && contexts >= 2) t = 2;
+    if (t >= 2 && sentenceCleans >= 2 && contexts >= 3 && allReadingsProved && (span >= 14 || days >= 3)) t = 3;
+    if (t >= 3 && nuanceCleans >= 2 && contexts >= 5 && days >= 5 && span >= 90) t = 4;
+    if (t >= 4 && nuanceCleans >= 4 && contexts >= 8 && days >= 8 && span >= 365) t = 5;
+
+    const goals = [1, 2, 3, 5, 8];
+    const nextPct =
+      t === 5 ? 100 : ratioPct(contexts, t === 0 ? 0 : goals[t - 1], goals[t]);
+
+    liveTiers.kotodama = t;
+    rawMeta.kotodama = {
+      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
+      nextTierProgressPct: nextPct,
+      retentionSpanDays: span,
+      formulaSummary: `Clues=${clueCleans} · Sentences=${sentenceCleans} · Nuance=${nuanceCleans} · Contexts=${contexts} · ReadingsProved=${allReadingsProved ? 'YES' : 'NO'} · Span=${span.toFixed(1)}d`,
+      evidenceBullets:
+        clueCleans + sentenceCleans > 0
+          ? [
+              `Japanese-only solves: ${clueCleans} clue(s), ${sentenceCleans} sentence(s), ${nuanceCleans} nuance check(s)`,
+              `Distinct JP-only contexts: ${contexts}`,
+              `Common readings proved: ${allReadingsProved ? 'Yes' : 'Not yet'}`,
+            ]
+          : ['Bare kana reading alone does not count; answer Japanese-only clues or sentences'],
+    };
+  }
+
+  // =========================================================================
+  // 14. RANK V · CELESTIAL · 極 (6-Pillar Synthesis; Eclipse NEVER mandatory)
+  // =========================================================================
+  {
+    const meaning = liveTiers.starlight;
+    const reading = liveTiers.tsukiyomi;
+    const context = liveTiers.sakura;
+    const production = Math.max(liveTiers.mercury, liveTiers.sumi);
+    const comprehension = Math.max(liveTiers.kotodama, liveTiers.hibiki);
+    const transfer = liveTiers.quasar;
+    const retention = liveTiers.singularity;
+    const overallSpan = spanDaysBetween(ev.firstVerifiedCleanAt, ev.lastVerifiedCleanAt);
+
+    const areasT1 = [meaning, reading, context, production, comprehension, Math.max(transfer, retention)];
+    const areasT4 = [meaning, reading, context, production, comprehension, Math.min(transfer, retention)];
+
+    const kiwamiScore = Math.max(
+      ev.kiwami.bestScore,
+      p?.mode3BestScore ?? 0,
+      ev.kiwami.mastered || p?.mastered ? 85 : 0
+    );
+    const kiwamiCleared75 = kiwamiScore >= 75 || ev.kiwami.mastered || Boolean(p?.mastered);
+
+    const countAtLeast = (arr: number[], min: number) => arr.filter((v) => v >= min).length;
+    const allAtLeast = (arr: number[], min: number) => arr.every((v) => v >= min);
+
+    let t: EvolutionTier = 0;
+    if (kiwamiCleared75 && countAtLeast(areasT1, 1) >= 3) t = 1;
+    if (
+      t >= 1 &&
+      kiwamiScore >= 84 &&
+      meaning >= 2 &&
+      reading >= 2 &&
+      context >= 2 &&
+      countAtLeast(areasT1, 2) >= 4 &&
+      transfer >= 2
+    ) {
+      t = 2;
+    }
+    if (
+      t >= 2 &&
+      kiwamiScore >= 88 &&
+      countAtLeast(areasT1, 2) >= 5 &&
+      countAtLeast(areasT1, 3) >= 3 &&
+      retention >= 2
+    ) {
+      t = 3;
+    }
+    if (
+      t >= 3 &&
+      kiwamiScore >= 92 &&
+      allAtLeast(areasT4, 3) &&
+      retention >= 3 &&
+      overallSpan >= 90 &&
       qStar >= 4
+    ) {
+      t = 4;
+    }
+    if (
+      t >= 4 &&
+      kiwamiScore >= 95 &&
+      allAtLeast(areasT4, 4) &&
+      countAtLeast(areasT4, 5) >= 3 &&
+      retention >= 4 &&
+      overallSpan >= 365 &&
+      qStar >= 5 &&
+      entropyH <= 1.2
     ) {
       t = 5;
     }
@@ -1033,209 +1464,99 @@ export function evaluateKanjiAura2(params: {
       t === 5
         ? 100
         : t === 0
-          ? Math.min(85, Math.round((Math.min(3, drillReps) / 3) * 85))
+          ? Math.round((countAtLeast(areasT1, 1) / 3) * 60 + (kiwamiCleared75 ? 40 : 0))
           : t === 1
-            ? Math.round(ratioPct(examPasses, 1, 2) * 0.6 + ratioPct(blindBestAcc, 70, 80) * 0.4)
+            ? Math.round((countAtLeast(areasT1, 2) / 4) * 70 + ratioPct(kiwamiScore, 75, 84) * 0.3)
             : t === 2
-              ? Math.round((dualPromptMastered ? 100 : (meaningPasses > 0 || kanaPasses > 0 ? 50 : 0)) * 0.55 + ratioPct(examPasses, 1, 3) * 0.45)
+              ? Math.round((countAtLeast(areasT1, 3) / 3) * 70 + ratioPct(kiwamiScore, 84, 88) * 0.3)
               : t === 3
-                ? Math.round(ratioPct(flawlessPasses, 0, 1) * 0.5 + ratioPct(blindBestAcc, 80, 88) * 0.5)
-                : Math.round(ratioPct(examPasses, 3, 5) * 0.55 + ratioPct(flawlessPasses, 1, 2) * 0.45);
+                ? Math.round((countAtLeast(areasT4, 3) / 6) * 70 + ratioPct(kiwamiScore, 88, 92) * 0.3)
+                : Math.round((countAtLeast(areasT4, 5) / 3) * 70 + ratioPct(kiwamiScore, 92, 95) * 0.3);
 
-    tiers.sumi = t;
-    details.sumi = {
-      id: 'sumi',
-      rank: 3,
-      tier: t,
+    liveTiers.celestial = t;
+    rawMeta.celestial = {
       overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
       nextTierProgressPct: nextPct,
-      formulaSummary:
-        examPasses > 0
-          ? `Blind Graduations=${examPasses} (Meaning ${meaningPasses} · かな ${kanaPasses}) · Flawless=${flawlessPasses} · Best=${blindBestAcc}%`
-          : drillReps >= 3
-            ? `Exam Ready (${drillReps} drill reps) — pass Blind Kanken Exam 「墨流検定」 to awaken Sumi!`
-            : `Drilled ${drillReps}/3 reps — practice in Fude Drill, then graduate in Blind Exam`,
-      nextRequirement: nextMilestoneText('sumi', t, 'Sovereign Sumi 「墨流」 Master Brush Reached'),
+      retentionSpanDays: overallSpan,
+      formulaSummary: `Kiwami=${Math.round(kiwamiScore)} · Span=${overallSpan.toFixed(1)}d · Pillars M:${meaning} R:${reading} C:${context} P:${production} Comp:${comprehension} T:${transfer} Ret:${retention}`,
+      evidenceBullets: [
+        `Kiwami best score: ${Math.round(kiwamiScore)}%`,
+        `Pillars: Meaning T${meaning}, Reading T${reading}, Context T${context}, Production T${production}, Comprehension T${comprehension}`,
+        `Transfer T${transfer} · Retention T${retention} · Overall span ${Math.round(overallSpan)}d (Eclipse not required)`,
+      ],
     };
   }
 
-  // =========================================================================
-  // 8. RANK IV · QUASAR (Zero-Aid Cross-Modal Convergence × Low Entropy)
-  // =========================================================================
-  {
-    const m1Pure = Math.max(p?.mode1FirstTryCorrect ?? 0, obsMode1Clean);
-    const activeCrossModalPure =
-      (p?.livingRoutesCompleted ?? 0) +
-      (p?.livingImmersionReads ?? 0) +
-      (p?.livingVocabIndependent ?? 0) +
-      (p?.writingBlindExamPasses ?? 0) +
-      (p?.forgePerfectEntries ?? 0);
-    const m2Pure = Math.max(
-      p?.mode2FirstTryCorrect ?? 0,
-      obsMode2Clean + obsMode25Clean,
-      activeCrossModalPure
+  // Merge liveTier with monotonic peakTiers & legacyPreservedTiers, compute readiness.
+  const tiers = createEmptyTierMap();
+  const details = {} as Record<EssenceId, Aura3MetricEvaluation>;
+  const rustyAuraIds: EssenceId[] = [];
+  let readinessSum = 0;
+  let earnedCount = 0;
+
+  for (const id of CONDENSED_ESSENCE_ORDER) {
+    const liveTier = liveTiers[id];
+    const peakTier = ev.peakTiers[id] ?? 0;
+    const legacyTier = ev.legacyPreservedTiers?.[id] ?? 0;
+    const earnedTier = Math.max(liveTier, peakTier, legacyTier) as EvolutionTier;
+    const isHistoricalPreserved = earnedTier > liveTier && legacyTier >= earnedTier;
+
+    const readinessPct = resolveAuraReadinessPct(id, p, nowMs, fallbackR);
+    const readinessState = readinessStateFor(earnedTier, readinessPct);
+    const liveReadinessTier = liveReadinessTierFor(earnedTier, readinessPct);
+
+    tiers[id] = earnedTier;
+    if (earnedTier > 0) {
+      earnedCount += 1;
+      readinessSum += readinessPct;
+      if (readinessState === 'rusty') rustyAuraIds.push(id);
+    }
+
+    const meta = rawMeta[id];
+    const nextReq = nextMilestoneText(
+      id,
+      earnedTier,
+      `Sovereign ${CONDENSED_ESSENCES[id].name} Apex Reached`
     );
-    const noAid = Math.max(p?.noAidCleanCount ?? 0, obsNoAidClean);
-    const hintlessFirst = (p?.mode2HintlessFirstSolves ?? 0) + activeCrossModalPure;
-    const registers = p?.mode2RegistersSolved?.length ?? 0;
-    const bothModes = m1Pure >= 1 && m2Pure >= 1;
-    const cmp = Math.min(m1Pure, m2Pure) * 2.2 + noAid * 0.75 + hintlessFirst * 1.3 + registers * 1.5;
+    const tierEarnedAt = ev.peakEarnedAt?.[id] || undefined;
+    const tierHistory = ev.tierHistory?.[id];
 
-    let t: EvolutionTier = 0;
-    if (noAid >= 2 || bothModes) t = 1;
-    if (t >= 1 && cmp >= 5.0 && qStar >= 2) t = 2;
-    if (t >= 2 && cmp >= 10.0 && bothModes && qStar >= 3) t = 3;
-    if (t >= 3 && cmp >= 17.0 && bothModes && qStar >= 4 && entropyH <= 1.35) t = 4;
-    if (t >= 4 && cmp >= 26.0 && bothModes && qStar >= 5 && entropyH <= 1.05) t = 5;
-
-    const targets = [2.0, 5.0, 10.0, 17.0, 26.0];
-    const nextPct = t === 5 ? 100 : ratioPct(cmp, t === 0 ? 0 : targets[t - 1], targets[t]);
-
-    tiers.quasar = t;
-    details.quasar = {
-      id: 'quasar',
-      rank: 4,
-      tier: t,
-      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
-      nextTierProgressPct: nextPct,
-      formulaSummary: `CMP=${cmp.toFixed(1)} · M1∩M2=${bothModes ? 'YES' : 'NO'} · Entropy H=${entropyH.toFixed(2)}b`,
-      nextRequirement: nextMilestoneText('quasar', t, 'Sovereign Quasar RGB Convergence Reached'),
+    details[id] = {
+      id,
+      rank: CONDENSED_ESSENCES[id].rank,
+      tier: earnedTier,
+      earnedTier,
+      liveTier,
+      liveReadinessTier,
+      readinessState,
+      readinessPct,
+      isHistoricalPreserved,
+      retentionSpanDays: Number(meta.retentionSpanDays.toFixed(1)),
+      overallPct: Math.max(meta.overallPct, earnedTier * 20),
+      nextTierProgressPct: earnedTier >= 5 ? 100 : meta.nextTierProgressPct,
+      formulaSummary: meta.formulaSummary,
+      nextRequirement: nextReq,
+      plainNextMilestone:
+        earnedTier >= 5
+          ? `One-year pinnacle reached for ${CONDENSED_ESSENCES[id].name}. Periodic reviews keep recall sharp.`
+          : `To reach T${earnedTier + 1}: ${nextReq}.`,
+      evidenceBullets: meta.evidenceBullets,
+      tierEarnedAt,
+      tierHistory,
     };
   }
 
-  // =========================================================================
-  // 9. RANK IV · SINGULARITY (Long-Horizon Spaced FSRS Retention Resilience)
-  // =========================================================================
-  {
-    const maxGap = viterbi.maxCleanSpacedGapDays;
-    const heroinesImproved = p?.mode2HeroinesImproved?.length ?? 0;
-    const spacedBonus = maxGap + heroinesImproved * 2.0;
+  const overallReadinessPct = earnedCount > 0 ? Math.round(readinessSum / earnedCount) : 0;
+  const overallReadinessState: Aura3ReadinessState =
+    earnedCount === 0
+      ? 'unearned'
+      : overallReadinessPct >= 80
+        ? 'sharp'
+        : overallReadinessPct >= 55
+          ? 'fading'
+          : 'rusty';
 
-    let t: EvolutionTier = 0;
-    if (totalRealCorrect >= 1 && viterbi.cleanSpacedReviewCount >= 1) t = 1;
-    if (t >= 1 && (stabilityMax >= 7.0 || maxGap >= 3.0) && qStar >= 3) t = 2;
-    if (t >= 2 && stabilityMax >= 15.0 && spacedBonus >= 5.0 && qStar >= 3) t = 3;
-    if (t >= 3 && stabilityMax >= 35.0 && spacedBonus >= 10.0 && qStar >= 4) t = 4;
-    if (t >= 4 && stabilityMax >= 75.0 && spacedBonus >= 21.0 && qStar >= 5 && !viterbi.lapseDetected) t = 5;
-
-    const stabTargets = [3.0, 7.0, 15.0, 35.0, 75.0];
-    const nextPct =
-      t === 5 ? 100 : ratioPct(stabilityMax, t === 0 ? 0 : stabTargets[t - 1], stabTargets[t]);
-
-    tiers.singularity = t;
-    details.singularity = {
-      id: 'singularity',
-      rank: 4,
-      tier: t,
-      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
-      nextTierProgressPct: nextPct,
-      formulaSummary: `FSRS S=${stabilityMax.toFixed(1)}d · Max Spaced Gap=${maxGap.toFixed(1)}d · R=${Math.round(viterbi.currentRetrievability * 100)}%`,
-      nextRequirement: nextMilestoneText('singularity', t, 'Sovereign Event-Horizon Singularity Reached'),
-    };
-  }
-
-  // =========================================================================
-  // 9B. RANK IV · KOTODAMA 「言霊」 (Zero-English-Crutch Native Immersion!)
-  // =========================================================================
-  {
-    const totalMeanings = Math.max(1, catalogEntry?.allMeanings.length ?? 1);
-    const knownMeaningsCount = p?.masteredMeanings?.length ?? 0;
-    const allMeaningsProved = knownMeaningsCount >= totalMeanings;
-    const allReadingsProved = canonicalProved >= canonicalTotal && knownKanaSet.size > 0;
-    const hasUnresolvedReadingMiss = (p?.missedReadings?.length ?? 0) > 0;
-    const livingContextSolves = (p?.livingRoutesCompleted ?? 0) + (p?.livingImmersionReads ?? 0);
-    const hasMode2Context =
-      (p?.mode2Correct ?? 0) >= 1 ||
-      (p?.mode2AcquaintedWords?.length ?? 0) >= 1 ||
-      livingContextSolves >= 1;
-    const balancedCore = allMeaningsProved && allReadingsProved;
-    const livingWordBonus = p?.livingVocabIndependent ?? 0;
-    const totalWordsWithLiving = totalJapaneseWords + livingWordBonus;
-
-    let t: EvolutionTier = 0;
-    if (balancedCore && (readingSolves >= 1 || (p?.typedReadings?.length ?? 0) >= 1 || livingContextSolves >= 1)) t = 1;
-    if (t >= 1 && totalWordsWithLiving >= 1 && (readingSolves >= 2 || masteredKanaWords >= 1 || livingContextSolves >= 1)) t = 2;
-    if (t >= 2 && totalWordsWithLiving >= 2 && !hasUnresolvedReadingMiss && qStar >= 3) t = 3;
-    if (t >= 3 && totalWordsWithLiving >= 3 && !hasUnresolvedReadingMiss && qStar >= 4) t = 4;
-    if (t >= 4 && totalWordsWithLiving >= 4 && hasMode2Context && !hasUnresolvedReadingMiss && qStar >= 5) t = 5;
-
-    const coverageBlend =
-      (Math.min(1, knownMeaningsCount / totalMeanings) * 0.45 +
-        Math.min(1, readingCoverageRatio) * 0.55) *
-      100;
-    const nextPct =
-      t === 5
-        ? 100
-        : t === 0
-          ? Math.round(coverageBlend * 0.92)
-          : Math.min(95, Math.round((totalWordsWithLiving / (t + 1)) * 70 + ratioPct(eMastery, t, t + 1) * 0.3));
-
-    tiers.kotodama = t;
-    details.kotodama = {
-      id: 'kotodama',
-      rank: 4,
-      tier: t,
-      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
-      nextTierProgressPct: nextPct,
-      formulaSummary: `Balanced=${balancedCore ? 'YES' : 'NO'} · かな ${canonicalProved}/${canonicalTotal} · JP Words=${totalWordsWithLiving}${livingContextSolves > 0 ? ` · Living=${livingContextSolves}` : ''}`,
-      nextRequirement: nextMilestoneText('kotodama', t, 'Sovereign Kotodama 「言霊」 Native Immersion Reached'),
-    };
-  }
-
-  // =========================================================================
-  // 10. RANK V · CELESTIAL · 極 (Mode 3 Kiwami + Multi-Rank Synthesis!)
-  // =========================================================================
-  {
-    const rankMax = {
-      1: Math.max(tiers.starlight, tiers.sakura, tiers.aurora),
-      2: Math.max(tiers.solaris, tiers.redshift, tiers.tsukiyomi),
-      3: Math.max(tiers.mercury, tiers.eclipse, tiers.sumi),
-      4: Math.max(tiers.quasar, tiers.singularity, tiers.kotodama),
-    };
-    const lowerRanksActive = [rankMax[1], rankMax[2], rankMax[3], rankMax[4]].filter((v) => v >= 1).length;
-    const lowerRanksT2 = [rankMax[1], rankMax[2], rankMax[3], rankMax[4]].filter((v) => v >= 2).length;
-    const lowerRanksT3 = [rankMax[1], rankMax[2], rankMax[3], rankMax[4]].filter((v) => v >= 3).length;
-
-    const kiwamiScore = Math.max(
-      p?.mode3BestScore ?? 0,
-      p?.mastered ? 90 : 0,
-      obsKiwamiClean >= 3 ? 98 : obsKiwamiClean === 2 ? 93 : obsKiwamiClean === 1 ? 86 : 0
-    );
-    const hasKiwamiClear = kiwamiScore >= 75 || obsKiwamiClean >= 1 || Boolean(p?.mastered);
-
-    let t: EvolutionTier = 0;
-    if (hasKiwamiClear && qStar >= 3) t = 1;
-    if (t >= 1 && kiwamiScore >= 85 && qStar >= 4 && lowerRanksActive >= 2) t = 2;
-    if (t >= 2 && kiwamiScore >= 90 && qStar >= 4 && lowerRanksT2 >= 3) t = 3;
-    if (t >= 3 && kiwamiScore >= 95 && qStar >= 5 && lowerRanksT3 >= 3) t = 4;
-    if (t >= 4 && kiwamiScore >= 96 && qStar >= 5 && entropyH <= 1.15 && lowerRanksT3 >= 4) t = 5;
-
-    const nextPct =
-      t === 5
-        ? 100
-        : !hasKiwamiClear
-          ? Math.round((lowerRanksT2 / 4) * 50)
-          : t === 1
-            ? Math.round((Math.min(1, lowerRanksActive / 2) * 50 + ratioPct(eMastery, 3, 4) * 0.5))
-            : t === 2
-              ? Math.round((Math.min(1, lowerRanksT2 / 3) * 60 + ratioPct(kiwamiScore, 85, 90) * 0.4))
-              : t === 3
-                ? Math.round((Math.min(1, lowerRanksT3 / 3) * 60 + ratioPct(eMastery, 4, 4.8) * 0.4))
-                : Math.round((Math.min(1, lowerRanksT3 / 4) * 70 + ratioPct(kiwamiScore, 95, 96) * 0.3));
-
-    tiers.celestial = t;
-    details.celestial = {
-      id: 'celestial',
-      rank: 5,
-      tier: t,
-      overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
-      nextTierProgressPct: nextPct,
-      formulaSummary: `Kiwami=${kiwamiScore} · Viterbi S${qStar} · Ranks >= T3: ${lowerRanksT3}/4`,
-      nextRequirement: nextMilestoneText('celestial', t, 'Sovereign Celestial Pokémon Secret-Rare 「極」 Complete'),
-    };
-  }
-
-  // Compute vertical prestige score, rank coverage, dominant aura & smart guidance
+  // Compute prestige score, rank coverage, dominant aura & coaching action.
   let prestigeScore = 0;
   let highestRank: AuraPrestigeRank | 0 = 0;
   let activeAuraCount = 0;
@@ -1244,46 +1565,43 @@ export function evaluateKanjiAura2(params: {
   for (const id of CONDENSED_ESSENCE_ORDER) {
     const lvl = tiers[id];
     if (lvl > 0) {
-      activeAuraCount++;
+      activeAuraCount += 1;
       const r = CONDENSED_ESSENCES[id].rank;
       activeRankSet.add(r);
       if (r > highestRank) highestRank = r;
-      prestigeScore += lvl * AURA2_CLASS_SPECS[id].prestigeWeightPerTier;
+      prestigeScore += lvl * AURA3_CLASS_SPECS[id].prestigeWeightPerTier;
     }
   }
 
   const dom = resolveDominantStackColors(tiers);
 
   let recommendedAction = 'Begin with Mode 1 Meaning Challenge to ignite Rank I Starlight.';
-  if (viterbi.lapseDetected) {
+  if (rustyAuraIds.length > 0) {
+    const first = CONDENSED_ESSENCES[rustyAuraIds[0]].name;
+    recommendedAction = `${first} recall readiness has grown rusty (${overallReadinessPct}% overall). One clean spaced review restores sharpness.`;
+  } else if (viterbi.lapseDetected) {
     recommendedAction =
-      'Viterbi detected a genuine memory lapse — run Specialized Situational Rescue to repair it and forge Rank III Eclipse (24K Kintsugi)!';
-  } else if (viterbi.slipDetected) {
+      'Viterbi detected a memory lapse. Run Specialized Rescue to repair it and advance Rank III Eclipse.';
+  } else if (ev.eclipse.verifiedStruggleOrigin && ev.eclipse.activeFailStreak > 0) {
     recommendedAction =
-      'Single careless slip detected — Viterbi preserved your mastery; 1 clean review restores peak confidence.';
-  } else if (qStar === 0) {
-    recommendedAction = 'Empty Vessel (S0) — complete your first Mode 1 or Mode 2 encounter to spark Tier 1.';
-  } else if (tiers.tsukiyomi === 0 && (p?.masteredMeanings?.length ?? 0) >= 1) {
+      'Active fail streak detected on a struggling kanji. Clear a clean review to restart Kintsugi recovery.';
+  } else if (qStar === 0 && activeAuraCount === 0) {
+    recommendedAction = 'Empty Vessel (S0). Complete your first clean Mode 1, Listening, or Rescue encounter.';
+  } else if (tiers.hibiki === 0 && tiers.tsukiyomi >= 1) {
     recommendedAction =
-      'English meaning proved, 0 Japanese readings verified — switch to Hiragana / Adaptive Immersion to awaken Rank II Tsukiyomi 「月読」!';
-  } else if (tiers.tsukiyomi >= 1 && tiers.tsukiyomi < 3) {
+      'Readings are underway. Complete a listening-first Hibiki session with audio on to awaken Rank II Hibiki.';
+  } else if (tiers.tsukiyomi === 0 && tiers.starlight >= 1) {
     recommendedAction =
-      'Close the remaining Kun/On reading blindspot in Hiragana Track to reach Tsukiyomi T3 and unlock Rank IV Kotodama 「言霊」!';
-  } else if (tiers.mercury === 0 && qStar >= 2) {
+      'English meaning proved. Switch to Hiragana Track to awaken Rank II Tsukiyomi.';
+  } else if (tiers.mercury === 0 && tiers.starlight >= 2) {
     recommendedAction =
-      'Solid recognition! Enter the Golden Active Recall Forge / Type-Bar to unlock Rank III Mercury Liquid Chrome.';
-  } else if (tiers.celestial === 0 && qStar >= 4) {
+      'Solid recognition. Enter the Golden Active Recall Forge to unlock Rank III Mercury.';
+  } else if (tiers.celestial === 0 && tiers.singularity >= 2 && tiers.quasar >= 2) {
     recommendedAction =
-      'Deep mastery confirmed! Challenge Mode 3 Kiwami 「極」 to unlock Rank V Celestial Pokémon Secret-Rare Holo.';
-  } else if (viterbi.currentRetrievability > 0 && viterbi.currentRetrievability < 0.85) {
+      'Cross-skill retention confirmed. Challenge Mode 3 Kiwami to unlock Rank V Celestial.';
+  } else if (tiers.celestial >= 5) {
     recommendedAction =
-      'Optimal FSRS spaced-review window open — passing now boosts stability & Rank IV Singularity!';
-  } else if (tiers.celestial > 0 && tiers.celestial < 5) {
-    recommendedAction =
-      'Elevate Ranks I–IV to T3+ while maintaining Viterbi S5 to reach Celestial T5 Secret-Rare Apex.';
-  } else if (tiers.celestial === 5) {
-    recommendedAction =
-      'Sovereign Celestial 「極」 Apex achieved — periodic spaced reviews keep FSRS retrievability locked near 100%.';
+      'Celestial Apex achieved. Periodic spaced reviews keep all 14 Auras sharp.';
   }
 
   return {
@@ -1296,9 +1614,14 @@ export function evaluateKanjiAura2(params: {
     activeAuraCount,
     activeRankCount: activeRankSet.size,
     dominantAuraId: dom.dominantId,
+    overallReadinessPct,
+    overallReadinessState,
+    rustyAuraIds,
     recommendedAction,
   };
 }
+
+export const evaluateKanjiAura2 = evaluateKanjiAura3;
 
 export interface Aura2UpgradeEvent {
   headline: string;
@@ -1310,10 +1633,12 @@ export interface Aura2UpgradeEvent {
   isRare: boolean;
 }
 
+export type Aura3UpgradeEvent = Aura2UpgradeEvent;
+
 const AURA2_TUNING_KEY = 'kurogane_aura_prototype_v4';
 const AURA2_TUNING_REV_KEY = 'kurogane_aura_prototype_rev_v1';
 
-/** Loads the user's persisted Aura 2.0 visual tuning (auto-adopting newly baked default revisions). */
+/** Loads persisted Aura visual tuning (auto-adopting newly baked default revisions). */
 export function loadAura2CardTuning(): PrototypeCardTuning {
   const base: PrototypeCardTuning = {
     ...DEFAULT_PROTOTYPE_TUNING,
@@ -1347,18 +1672,14 @@ export function syncAura2TuningRevisionAfterBake(revision: number): void {
   }
 }
 
-/**
- * Primary Live App Entrypoint:
- * Evaluates a Kanji using its persisted `viterbiHistory` (if recorded) or seamlessly
- * synthesizes legacy priors from `KanjiProgress` so existing players keep 100% of progress.
- */
-export function evaluateLiveKanjiAura2(
+/** Primary Live App Entrypoint (Aura 3.0). */
+export function evaluateLiveKanjiAura3(
   char: string,
   progress?: KanjiProgress,
   nowMs: number = Date.now()
-): Aura2KanjiEvaluation {
+): Aura3KanjiEvaluation {
   const hasRealLog = Boolean(progress?.viterbiHistory && progress.viterbiHistory.length > 0);
-  return evaluateKanjiAura2({
+  return evaluateKanjiAura3({
     char,
     progress,
     observations: hasRealLog ? progress!.viterbiHistory : undefined,
@@ -1366,10 +1687,12 @@ export function evaluateLiveKanjiAura2(
   });
 }
 
-/** Detects newly unlocked Auras, tier-ups, or Viterbi cognitive state promotions between rounds. */
+export const evaluateLiveKanjiAura2 = evaluateLiveKanjiAura3;
+
+/** Detects newly unlocked Auras, tier-ups, or Viterbi state promotions between rounds. */
 export function detectAura2Upgrade(
-  prev: Aura2KanjiEvaluation,
-  next: Aura2KanjiEvaluation
+  prev: Aura3KanjiEvaluation,
+  next: Aura3KanjiEvaluation
 ): Aura2UpgradeEvent | null {
   let bestAura: EssenceId | null = null;
   let bestRank = 0;
@@ -1394,7 +1717,7 @@ export function detectAura2Upgrade(
     return {
       headline: wasNew
         ? `${def.name} Awakened · T${bestTier}`
-        : `${def.name} Evolved → T${bestTier}`,
+        : `${def.name} Evolved to T${bestTier}`,
       detail: `${def.signatureFxName} · Viterbi S${next.viterbi.currentState} · Prestige ${next.prestigeScore}`,
       accentHex: def.primaryHex,
       secondaryHex: def.secondaryHex,
@@ -1404,7 +1727,6 @@ export function detectAura2Upgrade(
     };
   }
 
-  // Only celebrate genuine upward cognitive mastery ascensions (S2+ with real recall, never S0->S1 loss!)
   if (
     next.viterbi.currentState > prev.viterbi.currentState &&
     next.viterbi.currentState >= 2 &&
@@ -1413,7 +1735,7 @@ export function detectAura2Upgrade(
   ) {
     const s = next.viterbi.currentState;
     return {
-      headline: `Viterbi Cognitive Ascension → S${s}`,
+      headline: `Viterbi Cognitive Ascension to S${s}`,
       detail: `Posterior E[S]=${next.viterbi.expectedMastery.toFixed(2)} · FSRS Stability ${next.viterbi.coupledFsrsStabilityDays.toFixed(1)}d`,
       accentHex: s >= 5 ? '#fbbf24' : s >= 4 ? '#a855f7' : '#38bdf8',
       secondaryHex: '#ffffff',
@@ -1424,6 +1746,8 @@ export function detectAura2Upgrade(
   return null;
 }
 
+export const detectAura3Upgrade = detectAura2Upgrade;
+
 export interface BatchAura2BenchmarkSummary {
   totalKanjiEvaluated: number;
   elapsedMs: number;
@@ -1433,12 +1757,9 @@ export interface BatchAura2BenchmarkSummary {
   celestialCount: number;
   mercuryCount: number;
   eclipseCount: number;
+  hibikiCount: number;
 }
 
-/**
- * Evaluates an entire Codex progress map in one pass and reports exact runtime telemetry
- * (verifies smooth 1,410-Kanji scalability before production cutover).
- */
 export function computeBatchAura2Summary(
   progressMap: Record<string, KanjiProgress>,
   nowMs: number = Date.now()
@@ -1449,16 +1770,18 @@ export function computeBatchAura2Summary(
   let celestialCount = 0;
   let mercuryCount = 0;
   let eclipseCount = 0;
+  let hibikiCount = 0;
 
   const keys = Object.keys(progressMap);
-  for (let i = 0; i < keys.length; i++) {
+  for (let i = 0; i < keys.length; i += 1) {
     const ch = keys[i];
-    const evalRes = evaluateKanjiAura2({ char: ch, progress: progressMap[ch], nowMs });
+    const evalRes = evaluateKanjiAura3({ char: ch, progress: progressMap[ch], nowMs });
     dist[evalRes.viterbi.currentState] += 1;
     totalPrestigeScore += evalRes.prestigeScore;
-    if (evalRes.tiers.celestial > 0) celestialCount++;
-    if (evalRes.tiers.mercury > 0) mercuryCount++;
-    if (evalRes.tiers.eclipse > 0) eclipseCount++;
+    if (evalRes.tiers.celestial > 0) celestialCount += 1;
+    if (evalRes.tiers.mercury > 0) mercuryCount += 1;
+    if (evalRes.tiers.eclipse > 0) eclipseCount += 1;
+    if (evalRes.tiers.hibiki > 0) hibikiCount += 1;
   }
 
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -1475,5 +1798,6 @@ export function computeBatchAura2Summary(
     celestialCount,
     mercuryCount,
     eclipseCount,
+    hibikiCount,
   };
 }

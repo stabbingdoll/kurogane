@@ -34,8 +34,8 @@ import {
   CRUCIBLE_BADGES,
   type CrucibleBadgeId,
 } from '../engine/airi/airiTacticalEconomy';
-import { evaluateLiveKanjiAura2, loadAura2CardTuning } from '../engine/aura2Engine';
-import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
+import { evaluateLiveKanjiAura3, loadAura2CardTuning } from '../engine/aura2Engine';
+import { CONDENSED_ESSENCE_ORDER, CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
 import { computeMasteryPortfolio } from '../engine/portfolioEngine';
 import { evaluateDailyRituals } from '../engine/ritualEngine';
 import type { PlayerSaveData } from '../types/kanji';
@@ -146,6 +146,29 @@ export function RoundSummary({
 
   const dailyRituals = useMemo(() => evaluateDailyRituals(save, ledgerEvents), [save, ledgerEvents]);
   const portfolio = useMemo(() => computeMasteryPortfolio(save, ledgerEvents), [save, ledgerEvents]);
+  const auraSkillsSummary = useMemo(() => {
+    const labels = new Set<string>();
+    if (mode === 'mode1') {
+      labels.add('Starlight (Meaning)');
+      if (results.some((r) => !('kanaWord' in r) && r.promptType === 'hiragana')) {
+        labels.add('Tsukiyomi (Reading)');
+      }
+      if (forgeEntriesTotal > 0) labels.add('Mercury (Typed Forge)');
+      labels.add('Solaris (Consistency)');
+    } else if (mode === 'specialized') {
+      labels.add('Sakura (Context)');
+      if (recoveredCount > 0) labels.add('Eclipse (Recovery)');
+    } else if (mode === 'fude_dojo') {
+      labels.add('Sumi (Handwriting)');
+    } else if (mode === 'mode3') {
+      labels.add('Celestial (Kiwami)');
+      labels.add('Redshift (Challenge)');
+    }
+    const hibikiSeen = results.some((r) => !('kanaWord' in r) && (progressMap[r.kanji.char]?.aura3?.hibiki.cleanCount ?? 0) > 0);
+    if (hibikiSeen) labels.add('Hibiki (Listening)');
+    return Array.from(labels);
+  }, [mode, results, forgeEntriesTotal, recoveredCount, progressMap]);
+
   const gradeReport = computeMode1SessionGrade(results);
   const cardTuning = useMemo(() => loadAura2CardTuning(), []);
   const [liveSpeech, setLiveSpeech] = useState(() => getJapaneseSpeechLiveState());
@@ -733,11 +756,21 @@ export function RoundSummary({
           </div>
         )}
 
-        {/* Per-Kanji Breakdown with Live Aura 2.0 Evolving Cards & Viterbi State */}
-        <div>
-          <h2 className="font-[var(--font-display)] text-base font-medium text-[#dce3f0] mb-3">
-            Round Breakdown (click any kanji to inspect Aura 2.0 stack, Viterbi telemetry &amp; lexicon)
-          </h2>
+        {/* Per-Kanji Breakdown with Live Aura 3.0 Evolving Cards & Viterbi State */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-[var(--font-display)] text-base font-medium text-[#dce3f0]">
+              Round Breakdown (click any kanji to inspect Aura 3.0 stack, readiness &amp; lexicon)
+            </h2>
+            {auraSkillsSummary.length > 0 && (
+              <span
+                data-testid="round-summary-aura3-skills"
+                className="text-[11px] font-mono text-[#a5b4fc]"
+              >
+                Skills developed: {auraSkillsSummary.join(' · ')}
+              </span>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {results.map((item, idx) => {
@@ -749,7 +782,7 @@ export function RoundSummary({
                 </div>
               );
               const p = progressMap[item.kanji.char];
-              const aura2 = evaluateLiveKanjiAura2(item.kanji.char, p);
+              const aura2 = evaluateLiveKanjiAura3(item.kanji.char, p);
               const vState = COGNITIVE_STATES[aura2.viterbi.currentState];
               const dominantEssence = aura2.dominantAuraId
                 ? CONDENSED_ESSENCES[aura2.dominantAuraId]
@@ -757,6 +790,15 @@ export function RoundSummary({
               const peakTier = getMaxTier(aura2.tiers);
               const isMastered = p?.mastered;
               const cardMax = item.maxScore ?? maxPerCard;
+              const hibikiTier = aura2.tiers.hibiki;
+              const nextEvoTarget =
+                CONDENSED_ESSENCE_ORDER.map((id) => aura2.details[id]).find((d) => d.earnedTier < 5 && d.earnedTier > 0) ??
+                aura2.details.starlight;
+              const nextEvoHint = nextEvoTarget
+                ? `${CONDENSED_ESSENCES[nextEvoTarget.id].name} T${nextEvoTarget.earnedTier + 1}: ${
+                    (nextEvoTarget as { plainNextMilestone?: string }).plainNextMilestone ?? nextEvoTarget.nextRequirement
+                  }`
+                : '';
 
               return (
                 <button
@@ -816,6 +858,24 @@ export function RoundSummary({
                             T0 Hollow Vessel
                           </span>
                         )}
+                        {hibikiTier > 0 && (
+                          <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded-full border border-[#06b6d4]/50 bg-[#06b6d4]/15 text-[#a5f3fc]">
+                            響 T{hibikiTier}
+                          </span>
+                        )}
+                        {aura2.overallReadinessState !== 'unearned' && (
+                          <span
+                            className={`text-[9.5px] font-mono capitalize ${
+                              aura2.overallReadinessState === 'sharp'
+                                ? 'text-[#34d399]'
+                                : aura2.overallReadinessState === 'fading'
+                                  ? 'text-[#fbbf24]'
+                                  : 'text-[#fb7185]'
+                            }`}
+                          >
+                            {aura2.overallReadinessState} {aura2.overallReadinessPct}%
+                          </span>
+                        )}
                       </div>
 
                       <div className="text-xs text-[#8d98ad] truncate mt-1">
@@ -828,6 +888,11 @@ export function RoundSummary({
                               : ''
                           }`}
                       </div>
+                      {nextEvoHint && (
+                        <div className="text-[10px] font-mono text-[#7c869b] truncate mt-0.5">
+                          Next: {nextEvoHint}
+                        </div>
+                      )}
                     </div>
                   </div>
 
