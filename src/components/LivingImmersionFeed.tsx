@@ -1724,21 +1724,8 @@ export function LivingImmersionFeed({
           },
         });
       }
-      if (isListenAttempt) {
-        next = recordHibikiListeningOutcome(next, {
-          chars: activeItem.allKanji,
-          level: hibikiLevel,
-          contextId: `${activeItem.snippet.id}:${q.id}`,
-          spokenText: fullAudioText,
-          correct,
-          heardAudio: hibikiHeardAudio,
-          transcriptRevealedBeforeAnswer,
-          playbackSpeed: speechSpeed,
-          elapsedMs,
-          choiceCount: q.optionsJp?.length ?? 3,
-          nowMs: now,
-        });
-      }
+      // NOTE: recordImmersionQuestionOutcome already records the single authoritative
+      // Hibiki listening credit when audioFirst + heardAudio + !transcriptRevealedBeforeAnswer.
       return next;
     });
     if (correct) {

@@ -30,6 +30,7 @@ import {
 import {
   computeSpanDiff,
   gradeFormForgeAttempt,
+  gradeSentenceForgeAttempt,
   summarizeConjugationProgress,
 } from './livingConjugationForge';
 import { recordConjugationForgeOutcome, restoreLiving } from './livingJapanese';
@@ -290,4 +291,129 @@ test('recordConjugationForgeOutcome scopes Mercury to wordSurface, respects assi
   const ba = mergeProfileArchives(aB, aA).mergedArchive.playerSave;
   assert.deepEqual(ab.living?.grammar?.conjugation, ba.living?.grammar?.conjugation);
   assert.ok(ab.living?.grammar?.conjugation?.sentenceSolvedIds.includes('sf_01'));
+});
+
+test('Regression: Sentence Forge accepts valid natural alternatives and rejects ungrammatical swaps', () => {
+  const sf01 = SENTENCE_FORGE_CHALLENGES.find((c) => c.id === 'sf_01')!; // 今、駅にいるよ。
+  assert.ok(sf01);
+  assert.equal(gradeSentenceForgeAttempt(sf01, '駅にいる。').correct, true, 'Omitted optional 今 and よ must pass');
+  assert.equal(gradeSentenceForgeAttempt(sf01, '駅にいる').correct, true);
+  assert.equal(gradeSentenceForgeAttempt(sf01, '今、駅にいるよ。').correct, true);
+  assert.equal(gradeSentenceForgeAttempt(sf01, 'えきにいる').correct, true);
+  assert.equal(gradeSentenceForgeAttempt(sf01, '駅でいる。').correct, false, 'Wrong particle で must fail');
+  assert.equal(gradeSentenceForgeAttempt(sf01, '駅にいた。').correct, false, 'Wrong tense must fail');
+  assert.equal(gradeSentenceForgeAttempt(sf01, '駅にいない。').correct, false, 'Wrong polarity must fail');
+
+  const sf04 = SENTENCE_FORGE_CHALLENGES.find((c) => c.id === 'sf_04')!; // 三時に駅に着くよ。
+  assert.equal(gradeSentenceForgeAttempt(sf04, '3時に駅に着く。').correct, true);
+  assert.equal(gradeSentenceForgeAttempt(sf04, '駅に三時に着く。').correct, true, 'Valid adjunct order swap must pass');
+  assert.equal(gradeSentenceForgeAttempt(sf04, '駅に3時に着くよ').correct, true);
+  assert.equal(gradeSentenceForgeAttempt(sf04, '三時で駅に着く。').correct, false, 'Wrong particle で must fail');
+
+  const sf36 = SENTENCE_FORGE_CHALLENGES.find((c) => c.id === 'sf_36')!; // 一緒にカフェへ行きませんか。
+  assert.equal(gradeSentenceForgeAttempt(sf36, '一緒にカフェに行きませんか。').correct, true, 'Directional へ/に equivalence');
+  assert.equal(gradeSentenceForgeAttempt(sf36, 'カフェに一緒に行きませんか。').correct, true);
+  assert.equal(gradeSentenceForgeAttempt(sf36, '一緒にカフェへ行く？').correct, false, 'Casual must fail polite invitation prompt');
+
+  const sf51 = SENTENCE_FORGE_CHALLENGES.find((c) => c.id === 'sf_51')!; // 電車が遅れているので、遅れます。
+  assert.equal(gradeSentenceForgeAttempt(sf51, '電車が遅れてるので、遅れます。').correct, true);
+});
+
+test('Regression: Conjugation Forge distinguishes recovered retries and prevents duplicate mastery/Mercury credit', () => {
+  let save = normalizePlayerSave(createEmptySaveData());
+  save.progress['駅'] = createEmptyKanjiProgress('駅');
+  save.progress['書'] = createEmptyKanjiProgress('書');
+
+  // Wrong first -> retry right on sentence = recovered ONLY (NOT sentenceSolvedIds / cleanPasses / Mercury)
+  save = recordConjugationForgeOutcome(save, {
+    kind: 'sentence',
+    itemId: 'sf_01',
+    wordSurface: '駅',
+    wordClass: 'ichidan',
+    formKey: 'plain_nonpast',
+    moduleId: 'mod_syntax',
+    correct: false,
+    typedInput: true,
+    elapsedMs: 3000,
+    now: BASE_TS,
+  });
+  save = recordConjugationForgeOutcome(save, {
+    kind: 'sentence',
+    itemId: 'sf_01',
+    wordSurface: '駅',
+    wordClass: 'ichidan',
+    formKey: 'plain_nonpast',
+    moduleId: 'mod_syntax',
+    correct: true,
+    typedInput: true,
+    elapsedMs: 4000,
+    now: BASE_TS + 20_000,
+  });
+  assert.equal(save.living?.grammar?.conjugation?.formCleanPasses ?? 0, 0);
+  assert.ok(!save.living?.grammar?.conjugation?.sentenceSolvedIds.includes('sf_01'));
+  assert.ok(save.living?.grammar?.conjugation?.recoveredItemIds?.includes('sentence:sf_01'));
+  assert.equal(save.progress['駅'].aura3?.mercury.cleanCount ?? 0, 0);
+
+  // Clean form submitted 3 times => counted ONCE (zero duplicate formCleanPasses or Mercury credit!)
+  for (let i = 0; i < 3; i++) {
+    save = recordConjugationForgeOutcome(save, {
+      kind: 'form',
+      itemId: '書_te_once',
+      wordSurface: '書く',
+      wordClass: 'godan',
+      formKey: 'te',
+      correct: true,
+      typedInput: true,
+      elapsedMs: 2500,
+      now: BASE_TS + (i + 1) * DAY_MS,
+    });
+  }
+  assert.equal(save.living?.grammar?.conjugation?.formCleanPasses, 1);
+  assert.equal(save.living?.grammar?.conjugation?.practiceRepeats, 2);
+  assert.equal(save.progress['書'].aura3?.mercury.cleanCount, 1);
+
+  const restored = restoreLiving(save.living);
+  assert.ok(restored?.grammar?.conjugation?.recoveredItemIds?.includes('sentence:sf_01'));
+  assert.equal(restored?.grammar?.conjugation?.practiceRepeats, 2);
+});
+
+test('Regression: lexicon classification fixes 上手 as na_adj, fixes ichidan/godan -iru/-eru, and exposes dual senses', () => {
+  const index = buildConjugationVocabularyIndex();
+  const jouzu = index.find((l) => l.surface === '上手' && l.wordClass === 'na_adj');
+  assert.ok(jouzu, '上手 must be indexed as na_adj (never noun_copula)');
+  assert.ok(!index.some((l) => l.surface === '上手' && l.wordClass === 'noun_copula'));
+  const jouzuForms = conjugateLexeme(jouzu);
+  assert.equal(jouzuForms.attributive.surface, '上手な');
+  assert.equal(jouzuForms.adverbial.surface, '上手に');
+  assert.equal(jouzuForms.plain_neg.surface, '上手じゃない');
+  assert.equal(jouzuForms.plain_past.surface, '上手だった');
+  assert.equal(jouzuForms.te.surface, '上手で');
+  assert.equal(jouzuForms.potential.applicable, false);
+
+  const customJouzu = parseCustomConjugationWord('上手', 'じょうず');
+  assert.equal(customJouzu.lexeme.wordClass, 'na_adj');
+
+  // Verify notorious na-adj, 〜的, ichidan, and godan classifications
+  for (const w of ['下手', '親切', '清潔', '上品', '真剣', '真面目', '可能', '不可能', '不便', '紳士的', '健康的', '穏やか']) {
+    const hit = index.find((l) => l.surface === w);
+    assert.ok(hit, `${w} should exist in index`);
+    assert.equal(hit.wordClass, 'na_adj', `${w} must be classified as na_adj`);
+  }
+  for (const w of ['信じる', '閉じる', '浴びる', '占める', '締める', '絞める', '伸びる', '尽きる', '飽きる', '鎮める', '診る', '似る', '煮る']) {
+    const hit = index.find((l) => l.surface === w);
+    assert.ok(hit, `${w} should exist in index`);
+    assert.equal(hit.wordClass, 'ichidan', `${w} must be classified as ichidan`);
+  }
+  for (const w of ['振り返る', '茂る', '鎮まる', '湿る', '魅入る', '沸き返る']) {
+    const hit = index.find((l) => l.surface === w);
+    assert.ok(hit, `${w} should exist in index`);
+    assert.equal(hit.wordClass, 'godan', `${w} must be classified as godan`);
+  }
+
+  // Dual-class sense selection for 自由 / 安全 / 自然
+  for (const dual of ['自由', '安全', '自然', '健康', '必要']) {
+    const parsed = parseCustomConjugationWord(dual);
+    assert.ok(parsed.ambiguousCandidates.some((c) => c.wordClass === 'na_adj'), `${dual} exposes na_adj sense`);
+    assert.ok(parsed.ambiguousCandidates.some((c) => c.wordClass === 'noun_copula'), `${dual} exposes noun_copula sense`);
+  }
 });

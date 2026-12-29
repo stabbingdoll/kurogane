@@ -274,25 +274,68 @@ const GODAN_TABLE: Record<GodanEnding, GodanRowTable> = {
 
 // Known godan verbs ending in -iru / -eru that learners often mistake for ichidan
 const GODAN_IRU_ERU_READINGS = new Set<string>([
-  'かえる', 'はいる', 'はしる', 'しる', 'きる', 'いる', 'へる', 'ねる',
-  'すべる', 'ける', 'しゃべる', 'あせる', 'かぎる', 'にぎる', 'まいる',
-  'ちる', 'てる', 'のる', 'ふる', 'なる', 'とる', 'やる', 'つくる',
-  'おわる', 'かわる', 'しまる', 'わかる', 'あつまる', 'はじまる', 'みつかる',
-  'かぶる', 'くばる', 'さわる', 'すわる', 'のぼる', 'はかる', 'ひかる',
-  'ひろがる', 'まがる', 'もどる', 'よる', 'わたる', 'ふとる', 'こまる',
-  'とまる', 'まもる', 'のこる', 'おくる', 'おこる', 'かざる', 'うらがえる',
-  'あざける', 'さえぎる', 'くつがえる', 'よみがえる', 'ひるがえる', 'ののしる',
-  'いじる', 'ちぎる', 'ねじれる', 'しめる', 'まじる', 'みなぎる', 'ねじる',
-  'ほじる', 'かじる', 'くびる', 'そしる', 'はびこる', 'みちる', 'うらぎる',
-  'ふける', 'へりくだる', 'あやつる', 'つまずく', 'おちいる', 'よこぎる',
+  'はいる', 'はしる', 'しる', 'すべる', 'ける', 'しゃべる', 'あせる',
+  'かぎる', 'にぎる', 'まいる', 'ちる', 'てる', 'のる', 'ふる', 'なる',
+  'とる', 'やる', 'つくる', 'おわる', 'かわる', 'しまる', 'わかる',
+  'あつまる', 'はじまる', 'みつかる', 'かぶる', 'くばる', 'さわる',
+  'すわる', 'のぼる', 'はかる', 'ひかる', 'ひろがる', 'まがる', 'もどる',
+  'よる', 'わたる', 'ふとる', 'こまる', 'とまる', 'まもる', 'のこる',
+  'おくる', 'おこる', 'かざる', 'うらがえる', 'あざける', 'さえぎる',
+  'くつがえる', 'よみがえる', 'ひるがえる', 'ののしる', 'いじる', 'ちぎる',
+  'まじる', 'みなぎる', 'ねじる', 'ほじる', 'かじる', 'くびる', 'そしる',
+  'はびこる', 'うらぎる', 'ふける', 'へりくだる', 'あやつる', 'つまずく',
+  'おちいる', 'よこぎる', 'ふりかえる', 'わきかえる', 'しげる', 'おいしげる',
+  'みいる', 'うねる', 'しずまる',
 ]);
 
-// Exclude clear ichidan readings that share spelling with a godan reading (handled by AMBIGUOUS_VERB_PAIRS)
+// Explicit kanji-verified godan -iru/-eru verbs (safe even when sharing hiragana with ichidan verbs!)
 const STRICT_GODAN_KANJI = new Set<string>([
   '帰る', '入る', '走る', '知る', '切る', '要る', '減る', '練る',
   '滑る', '蹴る', '喋る', '焦る', '限る', '握る', '参る', '散る',
-  '照る', '減る', '覆る', '蘇る', '翻る', '遮る', '罵る', '嘲る',
+  '照る', '覆る', '蘇る', '翻る', '遮る', '罵る', '嘲る',
   '裏切る', '横切る', '混じる', '齧る', '捻る', '陥る',
+  '振り返る', '沸き返る', '茂る', '生い茂る', '滋る', '魅入る',
+  '翔る', '畝る', '湿る', '鎮まる', '籠もる', '弄る', '煎る', '鋳る',
+]);
+
+// Explicit kanji-verified ichidan -iru/-eru verbs (prevents homophone collisions like 占める/締める/絞める vs 湿る!)
+const STRICT_ICHIDAN_KANJI = new Set<string>([
+  'いる', '居る', '変える', '換える', '替える', '代える', '買える',
+  '着る', '経る', '寝る', '見る', '診る', '観る', '似る', '煮る',
+  '占める', '締める', '絞める', '信じる', '閉じる', '通り過ぎる',
+  '浴びる', '恥じる', '羞じる', '尽きる', '垣間見る', '顧みる',
+  '飽きる', '懲りる', '綻びる', '焙じる', '鎮める', '満ちる',
+  '伸びる', '延びる', '起きる', '落ちる', '降りる', '借りる',
+  '感じる', '演じる', '命じる', '禁じる', '応じる', '生じる',
+  '報いる', '悔いる', '率いる', '用いる', '老いる', '強いる',
+]);
+
+// Verified everyday & literary na-adjectives (prevents falling through to noun_copula!)
+const KNOWN_NA_ADJ_SET = new Set<string>([
+  '上手', '下手', '得意', '苦手', '大丈夫', '便利', '不便', '静か', '賑やか',
+  '穏やか', '伸びやか', '華やか', '鮮やか', '爽やか', '滑らか', '柔らか', '細やか',
+  '好き', '大好き', '嫌い', '大嫌い', '元気', '有名', '綺麗', 'きれい',
+  '親切', '丁寧', '自由', '安全', '危険', '健康', '自然', '必要', '無理',
+  '平和', '清潔', '不潔', '上品', '下品', '真剣', '真面目', '誠実', '正直',
+  '素直', '器用', '不器用', '可能', '不可能', '簡単', '複雑', '重要', '大事',
+  '特別', '普通', '当然', '正確', '明確', '適切', '曖昧', '残念', '安心',
+  '心配', '不安', '不満', '満足', '退屈', '迷惑', '豪華', '質素', '派手',
+  '地味', '頑丈', '優秀', '勇敢', '冷静', '必死', '暇', '楽', '素敵',
+  '気軽', '可憐', '拙劣', '稚拙', '旺盛', '緻密', '摯実', '貞淑', '不穏',
+  '穏便', '凄艶', '須要', '周到', '慎重', '巧み', '色々', '本気', '失礼',
+  '雅', '頑固', '繊細', '大胆', '単純', '素朴', '純朴', '閑静', '懇切',
+  '簡易', '丁重', '簡素', '著名', '肝要', '緩徐', '健やか', '丈夫', '贅沢',
+  '幸い', '豊か', '確か', '明らか', '稀', 'まれ', '変', '妙', '嫌',
+]);
+
+// Verified い-adjectives that might otherwise miss keyword matching
+const KNOWN_I_ADJ_SET = new Set<string>([
+  'いい', 'よい', '良い', 'かっこいい', '格好良い', '黄色い', '暖かい', '温かい',
+  '麗しい', '心地よい', '細かい', '旨い', 'うまい', '恭しい', '生々しい',
+  '愛らしい', '心細い', '可愛い', 'かわいい', '美しい', '優しい', '嬉しい',
+  '悲しい', '楽しい', '美味しい', 'おいしい', '切ない', '愛おしい', '眩しい',
+  '気まずい', '潔い', '慌ただしい', '宜しい', '卑しい', '堆い', '心温かい',
+  '手広い', '浅黒い', '堅い', '硬い', '迅い', '昏い', '眩い', '耳聡い', '目聡い',
 ]);
 
 const HONORIFIC_EXCEPTIONS: Record<string, ConjugationException> = {
@@ -306,7 +349,7 @@ const HONORIFIC_EXCEPTIONS: Record<string, ConjugationException> = {
   ござる: 'gozaru',
 };
 
-const KANA_ICHIDAN_ENDINGS = /[いえけげせぜてでねへべぺめれ]る$/;
+const KANA_ICHIDAN_ENDINGS = /[いきぎしじちぢにひびぴみりえけげせぜてでねへべぺめれ]る$/;
 const GODAN_ENDINGS_SET = new Set<string>(GODAN_ENDINGS);
 
 /** Explicit transparent disambiguation pairs for homographs/near-homographs. */
@@ -507,6 +550,196 @@ export const AMBIGUOUS_VERB_PAIRS: Record<string, AmbiguousCandidate[]> = {
       godanEnding: 'る',
       exception: 'none',
       note: 'Godan: 練ります / 練らない / 練った.',
+    },
+  ],
+  しめる: [
+    {
+      surface: '締める',
+      reading: 'しめる',
+      meaning: 'fasten / tighten (ichidan)',
+      wordClass: 'ichidan',
+      exception: 'none',
+      note: 'Ichidan verb: 締めます / 締めない / 締めた.',
+    },
+    {
+      surface: '占める',
+      reading: 'しめる',
+      meaning: 'occupy / account for (ichidan)',
+      wordClass: 'ichidan',
+      exception: 'none',
+      note: 'Ichidan verb: 占めます / 占めない / 占めた.',
+    },
+    {
+      surface: '湿る',
+      reading: 'しめる',
+      meaning: 'become damp (godan)',
+      wordClass: 'godan',
+      godanEnding: 'る',
+      exception: 'none',
+      note: 'Godan る-verb: 湿ります / 湿らない / 湿った.',
+    },
+  ],
+  // Dual-class na-adjective / noun senses (default to na-adjective usage, switchable!)
+  自由: [
+    {
+      surface: '自由',
+      reading: 'じゆう',
+      meaning: 'free / unrestricted (な-adj)',
+      wordClass: 'na_adj',
+      exception: 'none',
+      note: 'な-adjective sense: 自由な時間 / 自由に / 自由じゃない.',
+    },
+    {
+      surface: '自由',
+      reading: 'じゆう',
+      meaning: 'freedom / liberty (noun)',
+      wordClass: 'noun_copula',
+      exception: 'none',
+      note: 'Noun sense: 自由の女神 / 自由を守る.',
+    },
+  ],
+  安全: [
+    {
+      surface: '安全',
+      reading: 'あんぜん',
+      meaning: 'safe / secure (な-adj)',
+      wordClass: 'na_adj',
+      exception: 'none',
+      note: 'な-adjective sense: 安全な場所 / 安全に / 安全じゃない.',
+    },
+    {
+      surface: '安全',
+      reading: 'あんぜん',
+      meaning: 'safety (noun)',
+      wordClass: 'noun_copula',
+      exception: 'none',
+      note: 'Noun sense: 安全の確認 / 安全第一.',
+    },
+  ],
+  健康: [
+    {
+      surface: '健康',
+      reading: 'けんこう',
+      meaning: 'healthy (な-adj)',
+      wordClass: 'na_adj',
+      exception: 'none',
+      note: 'な-adjective sense: 健康な体 / 健康じゃない.',
+    },
+    {
+      surface: '健康',
+      reading: 'けんこう',
+      meaning: 'health (noun)',
+      wordClass: 'noun_copula',
+      exception: 'none',
+      note: 'Noun sense: 健康の維持 / 健康を守る.',
+    },
+  ],
+  自然: [
+    {
+      surface: '自然',
+      reading: 'しぜん',
+      meaning: 'natural (な-adj)',
+      wordClass: 'na_adj',
+      exception: 'none',
+      note: 'な-adjective sense: 自然な日本語 / 自然に.',
+    },
+    {
+      surface: '自然',
+      reading: 'しぜん',
+      meaning: 'nature (noun)',
+      wordClass: 'noun_copula',
+      exception: 'none',
+      note: 'Noun sense: 自然の美しさ / 自然の中.',
+    },
+  ],
+  必要: [
+    {
+      surface: '必要',
+      reading: 'ひつよう',
+      meaning: 'necessary / essential (な-adj)',
+      wordClass: 'na_adj',
+      exception: 'none',
+      note: 'な-adjective sense: 必要な書類 / 必要じゃない.',
+    },
+    {
+      surface: '必要',
+      reading: 'ひつよう',
+      meaning: 'necessity / need (noun)',
+      wordClass: 'noun_copula',
+      exception: 'none',
+      note: 'Noun sense: 必要がない / 必要に応じる.',
+    },
+  ],
+  無理: [
+    {
+      surface: '無理',
+      reading: 'むり',
+      meaning: 'impossible / unreasonable (な-adj)',
+      wordClass: 'na_adj',
+      exception: 'none',
+      note: 'な-adjective sense: 無理な予定 / 無理に / 無理じゃない.',
+    },
+    {
+      surface: '無理',
+      reading: 'むり',
+      meaning: 'overexertion / excess (noun)',
+      wordClass: 'noun_copula',
+      exception: 'none',
+      note: 'Noun sense: 無理をしないで.',
+    },
+  ],
+  平和: [
+    {
+      surface: '平和',
+      reading: 'へいわ',
+      meaning: 'peaceful (な-adj)',
+      wordClass: 'na_adj',
+      exception: 'none',
+      note: 'な-adjective sense: 平和な毎日 / 平和に暮らす.',
+    },
+    {
+      surface: '平和',
+      reading: 'へいわ',
+      meaning: 'peace (noun)',
+      wordClass: 'noun_copula',
+      exception: 'none',
+      note: 'Noun sense: 平和を願う.',
+    },
+  ],
+  失礼: [
+    {
+      surface: '失礼',
+      reading: 'しつれい',
+      meaning: 'rude / impolite (な-adj)',
+      wordClass: 'na_adj',
+      exception: 'none',
+      note: 'な-adjective sense: 失礼な言い方 / 失礼でした.',
+    },
+    {
+      surface: '失礼',
+      reading: 'しつれい',
+      meaning: 'impoliteness / discourtesy (noun)',
+      wordClass: 'noun_copula',
+      exception: 'none',
+      note: 'Noun/expression sense: 失礼します / 失礼しました.',
+    },
+  ],
+  本気: [
+    {
+      surface: '本気',
+      reading: 'ほんき',
+      meaning: 'serious / in earnest (な-adj)',
+      wordClass: 'na_adj',
+      exception: 'none',
+      note: 'な-adjective sense: 本気な態度 / 本気で / 本気じゃない.',
+    },
+    {
+      surface: '本気',
+      reading: 'ほんき',
+      meaning: 'seriousness / true intent (noun)',
+      wordClass: 'noun_copula',
+      exception: 'none',
+      note: 'Noun sense: 本気を見せる / 本気の勝負.',
     },
   ],
   はいる: [
@@ -3344,6 +3577,9 @@ function mapSenseInflectionClass(cls: LivingInflectionClass): ConjugationWordCla
   return null;
 }
 
+const NOUN_ONLY_SUFFIX_RX = /(?:街|語|感|類|所|品|名|著|書|券|権|代|料|前|後|道|車|機|庫|器|法|式|化|園|祭|宿|靴|服|儀|顔|雨|風|水|火|塚|句|木|景|眉|唄|仲|毛|魚|巾|髪|鳥|罪|年|人|員|戦|言|音|さ|気?分)$/;
+const PARTICLE_PHRASE_RX = /^.{2,}[をのにもが]/;
+
 function inferClassFromSurface(
   surface: string,
   reading: string,
@@ -3353,6 +3589,7 @@ function inferClassFromSurface(
   const r = katakanaToHiragana(reading.trim());
   const m = (meaning ?? '').toLowerCase();
 
+  // 1. Explicit verified exceptions & lookup tables first
   if (s === 'する' || s.endsWith('する')) {
     return { wordClass: 'suru', confidence: s === 'する' ? 'verified' : 'heuristic' };
   }
@@ -3368,26 +3605,22 @@ function inferClassFromSurface(
   if (STRICT_GODAN_KANJI.has(s)) {
     return { wordClass: 'godan', godanEnding: 'る', confidence: 'verified' };
   }
-  if (s === 'いい' || s === 'よい' || s === '良い') {
+  if (STRICT_ICHIDAN_KANJI.has(s)) {
+    return { wordClass: 'ichidan', confidence: 'verified' };
+  }
+  if (KNOWN_I_ADJ_SET.has(s)) {
     return { wordClass: 'i_adj', confidence: 'verified' };
   }
-
-  // Known na-adjective meaning hints
-  if (/\b(na-adj|quiet|convenient|important|famous|healthy|simple|polite|kind|free)\b/.test(m) && !s.endsWith('い')) {
-    return { wordClass: 'na_adj', confidence: 'heuristic' };
+  if (KNOWN_NA_ADJ_SET.has(s)) {
+    return { wordClass: 'na_adj', confidence: 'verified' };
   }
 
-  // い-adjective check (avoid verbs ending in い? none in plain form; avoid nouns like 違い/願い via meaning check)
-  if (s.endsWith('い') && r.endsWith('い') && s.length >= 2) {
-    if (/(?:\(n\)|noun|day|holiday|smell|feeling|thought|wish|mistake|fight|promise)/.test(m) && !/\b(to be|adj|very)\b/.test(m)) {
-      return { wordClass: 'noun_copula', confidence: 'heuristic' };
-    }
-    if (/(?:^|\b)(cold|hot|high|low|big|small|new|old|good|bad|fast|slow|hard|easy|fun|sad|happy|bright|dark|near|far|long|short|wide|narrow|heavy|light|sweet|bitter|spicy|sour|salty|strong|weak|young|warm|cool|painful|scary|cute|beautiful|ugly|tasty|delicious|expensive|cheap|busy|noisy|boring|interesting|difficult|early|late|deep|shallow|thick|thin|soft|round|clean|dirty|strict|gentle|lonely|sleepy|tired|dangerous|safe|bright|sharp|narrow)/.test(m)) {
-      return { wordClass: 'i_adj', confidence: 'heuristic' };
-    }
+  // 2. Productive na-adjective suffixes (〜的, 〜やか, 〜らか)
+  if (/^[\u4e00-\u9faf]{1,4}的$/.test(s) || /^[\u4e00-\u9faf]+(?:やか|らか)$/.test(s)) {
+    return { wordClass: 'na_adj', confidence: 'verified' };
   }
 
-  // Verb ending check
+  // 3. Verb checks BEFORE na-adj gloss heuristics (prevents 鎮める "to quiet" -> na_adj!)
   const lastChar = s.slice(-1);
   if (lastChar === 'る' && r.endsWith('る')) {
     if (GODAN_IRU_ERU_READINGS.has(r)) {
@@ -3400,7 +3633,34 @@ function inferClassFromSurface(
   }
 
   if (GODAN_ENDINGS_SET.has(lastChar) && lastChar !== 'る') {
+    // Guard against nouns ending in hiragana kana (rare, e.g. 居心地 doesn't match; 微笑み doesn't match)
     return { wordClass: 'godan', godanEnding: lastChar as GodanEnding, confidence: 'heuristic' };
+  }
+
+  // 4. い-adjective check (avoid na-adj like 綺麗/嫌い/幸い already handled above & nouns like 違い/願い/見舞い)
+  if (s.endsWith('い') && r.endsWith('い') && s.length >= 2) {
+    if (s.endsWith('しい') && r.endsWith('しい')) {
+      return { wordClass: 'i_adj', confidence: 'heuristic' };
+    }
+    if (/(?:\(n\)|noun|day|holiday|smell|feeling|thought|wish|mistake|fight|promise|game|card|escape)/.test(m) && !/\b(to be|adj|very)\b/.test(m)) {
+      return { wordClass: 'noun_copula', confidence: 'heuristic' };
+    }
+    if (/(?:^|\b)(cold|hot|high|low|big|small|new|old|good|bad|fast|slow|hard|easy|fun|sad|happy|bright|dark|near|far|long|short|wide|narrow|heavy|light|sweet|bitter|spicy|sour|salty|strong|weak|young|warm|cool|painful|scary|cute|beautiful|ugly|tasty|delicious|expensive|cheap|busy|noisy|boring|interesting|difficult|early|late|deep|shallow|thick|thin|soft|round|clean|dirty|strict|gentle|lonely|sleepy|tired|dangerous|safe|sharp|detailed|yellow|fine|uneasy|adorable|vivid|helpless|polite|skillful)/.test(m)) {
+      return { wordClass: 'i_adj', confidence: 'heuristic' };
+    }
+  }
+
+  // 5. Narrowed na-adjective gloss check (never captures nouns like 住宅街, 丁寧語, 無料配布, 達成感!)
+  if (
+    !s.endsWith('い') &&
+    !NOUN_ONLY_SUFFIX_RX.test(s) &&
+    !/^(お|ご|最)/.test(s) &&
+    s.length <= 4 &&
+    !m.startsWith('to ') &&
+    /(?:^|\b)(na-adj|quiet|convenient|important|famous|healthy|simple|polite|kind|free|safe|dangerous|skillful|clumsy|serious|clean|unclean|possible|impossible|necessary|unnecessary|careful|gentle|refined|lively|earnest|dainty)\b/.test(m) &&
+    !/(?:\b(noun|district|alley|neighborhood|bow|speech|language|quote|temple|spot|book|shipping|giveaway|admission|fee|ticket|pride|complex|battle|fan|facade|tea|rest|charm|backstreet|route|type|class|winery|manner|restraint|injury|face|weapon|powder|water|sweep|investigation|observation|expense|disposition|view|literature|tree|work|rain|drizzle|breeze|smile|look|blessing|festival|center|traffic|maintenance|cut|embroidery|wrinkle|sweetness|art|cloth|napkin)\b)/.test(m)
+  ) {
+    return { wordClass: 'na_adj', confidence: 'heuristic' };
   }
 
   return { wordClass: 'noun_copula', confidence: 'heuristic' };
@@ -3410,21 +3670,56 @@ function inferClassFromSurface(
 function isLexiconEntryEligibleForOpenIndex(word: string, reading: string, meaning: string): boolean {
   if (!word || !reading) return false;
   if (word.includes(' ') || word.includes('・') || word.length > 10) return false;
+  // Always keep verified lookup entries
+  if (
+    STRICT_GODAN_KANJI.has(word) ||
+    STRICT_ICHIDAN_KANJI.has(word) ||
+    KNOWN_NA_ADJ_SET.has(word) ||
+    KNOWN_I_ADJ_SET.has(word)
+  ) {
+    return true;
+  }
+  // Exclude proverbs, idioms, particle-joined phrases, and pre-noun adjectivals
+  if (/^(?:誰にも|に伴い|飽くまで|地味に|努めて|凡ゆる|汎ゆる|犬猿の仲|猿も木から落ちる|罠を張る|噂に上る|月を眺める|虜になる|殴る蹴る|草生える|元気出る|暇がない|残暑見舞い|福笑い|命拾い)$/.test(word)) {
+    return false;
+  }
+  if (word.length >= 4 && PARTICLE_PHRASE_RX.test(word) && !word.endsWith('する') && !word.endsWith('いる') && !word.endsWith('ある')) {
+    return false;
+  }
+  // Keep productive 〜的 / 〜やか / 〜らか na-adjectives
+  if (/^[\u4e00-\u9faf]{1,4}的$/.test(word) || /^[\u4e00-\u9faf]+(?:やか|らか)$/.test(word)) {
+    return true;
+  }
   const m = meaning.toLowerCase();
-  if (m.startsWith('to ') || /\bverb\b/.test(m)) return true;
+  if ((m.startsWith('to ') || /\bverb\b/.test(m)) && /^[\u3040-\u30ff\u4e00-\u9faf]+$/.test(word)) {
+    const last = word.slice(-1);
+    if (GODAN_ENDINGS_SET.has(last) || word.endsWith('する') || word.endsWith('くる') || word.endsWith('来る')) {
+      return true;
+    }
+  }
   if (word.endsWith('する') || word.endsWith('いる') || word.endsWith('ある')) return true;
   const last = word.slice(-1);
   if (GODAN_ENDINGS_SET.has(last) && /^[\u3040-\u30ff\u4e00-\u9faf]+$/.test(word)) {
-    if (last === 'く' || last === 'ぐ' || last === 'す' || last === 'つ' || last === 'ぬ' || last === 'ぶ' || last === 'む' || last === 'う' || last === 'る') {
-      // Require either verb-like English gloss or hiragana okurigana after kanji
-      if (word.length >= 2 && /[\u4e00-\u9faf][\u3040-\u309f]+$/.test(word)) return true;
+    if (word.length >= 2 && /[\u4e00-\u9faf][\u3040-\u309f]+$/.test(word) && !/(?:ない|ず|て|で|に|まで|ばかり)$/.test(word)) {
+      return true;
     }
   }
-  if (word.endsWith('い') && /[\u4e00-\u9faf][\u3040-\u309f]*い$/.test(word) && /(cold|hot|high|low|big|small|new|old|good|bad|fast|slow|fun|hard|easy|tasty|delicious|sad|happy|warm|cool|near|far|long|short|strong|weak|bright|dark|expensive|cheap|busy|deep|heavy|light|sweet|spicy|scary|cute|interesting|boring|difficult|early|late|wide|narrow|painful|clean|dirty|sharp|gentle|kind|sleepy)/.test(m)) {
+  if (
+    word.endsWith('い') &&
+    /[\u4e00-\u9faf][\u3040-\u309f]*い$/.test(word) &&
+    !/(?:笑い|見舞い|拾い|思い|想い|違い|願い|匂い|祝い|戦い|戦い|沿い|遣い|払い|使い|占い|誓い|誘い|集い|憩い|装い|戸惑い|飼い)$/.test(word) &&
+    (word.endsWith('しい') ||
+      /(cold|hot|high|low|big|small|new|old|good|bad|fast|slow|fun|hard|easy|tasty|delicious|sad|happy|warm|cool|near|far|long|short|strong|weak|bright|dark|expensive|cheap|busy|deep|heavy|light|sweet|spicy|scary|cute|interesting|boring|difficult|early|late|wide|narrow|painful|clean|dirty|sharp|gentle|kind|sleepy|yellow|fine|uneasy|adorable|vivid|helpless|polite|skillful)/.test(m))
+  ) {
     return true;
   }
-  // Include common nouns/na-adjectives if labeled with clear adjectival gloss or short 2-kanji core
-  if (/(quiet|convenient|important|famous|healthy|simple|polite|wonderful|gentle|careful|safe|dangerous|possible|impossible|necessary|favorite|like|love|dislike|skillful|clumsy|serious|kind|lively|clean|pretty|beautiful|comfortable|free|fine|okay)/.test(m) && word.length <= 4) {
+  // Include clear core na-adjectives / copular words (never random noun compounds!)
+  if (
+    !NOUN_ONLY_SUFFIX_RX.test(word) &&
+    /(?:^|\b)(quiet|convenient|important|famous|healthy|simple|polite|wonderful|safe|dangerous|possible|impossible|necessary|favorite|skillful|clumsy|serious|lively|clean|pretty|comfortable|free|fine|okay)\b/.test(m) &&
+    !/(?:noun|district|alley|neighborhood|bow|speech|language|quote|temple|spot|book|shipping|giveaway|admission|fee|ticket|pride|complex|battle|fan|facade|tea|rest|charm|backstreet|route|type|class|winery|manner|restraint|injury|face|weapon|powder|water|sweep|investigation|observation|expense|disposition|view|literature|tree|work|rain|drizzle|breeze|smile|look|blessing|festival|center|traffic|maintenance|cut|embroidery|wrinkle|sweetness|art|cloth|napkin)/.test(m) &&
+    word.length <= 4
+  ) {
     return true;
   }
   return false;
@@ -3486,6 +3781,29 @@ export function buildConjugationVocabularyIndex(save?: PlayerSaveData): Conjugat
     ['先生', 'せんせい', 'teacher (noun)', 'noun_copula', undefined],
     ['会社員', 'かいしゃいん', 'office worker (noun)', 'noun_copula', undefined],
     ['好き', 'すき', 'liked / fond of', 'na_adj', undefined],
+    ['大好き', 'だいすき', 'loved / adore', 'na_adj', undefined],
+    ['上手', 'じょうず', 'skillful / good at', 'na_adj', undefined],
+    ['下手', 'へた', 'unskilled / bad at', 'na_adj', undefined],
+    ['得意', 'とくい', 'strong point / skilled at', 'na_adj', undefined],
+    ['苦手', 'にがて', 'weak at / dislike', 'na_adj', undefined],
+    ['大丈夫', 'だいじょうぶ', 'all right / okay', 'na_adj', undefined],
+    ['親切', 'しんせつ', 'kind / helpful', 'na_adj', undefined],
+    ['丁寧', 'ていねい', 'polite / careful', 'na_adj', undefined],
+    ['清潔', 'せいけつ', 'clean / hygienic', 'na_adj', undefined],
+    ['真剣', 'しんけん', 'serious / earnest', 'na_adj', undefined],
+    ['真面目', 'まじめ', 'serious / diligent', 'na_adj', undefined],
+    ['不便', 'ふべん', 'inconvenient', 'na_adj', undefined],
+    ['可能', 'かのう', 'possible', 'na_adj', undefined],
+    ['不可能', 'ふかのう', 'impossible', 'na_adj', undefined],
+    ['素敵', 'すてき', 'lovely / wonderful', 'na_adj', undefined],
+    ['穏やか', 'おだやか', 'calm / gentle', 'na_adj', undefined],
+    ['自由', 'じゆう', 'free / unrestricted (also noun: freedom)', 'na_adj', undefined],
+    ['安全', 'あんぜん', 'safe (also noun: safety)', 'na_adj', undefined],
+    ['健康', 'けんこう', 'healthy (also noun: health)', 'na_adj', undefined],
+    ['自然', 'しぜん', 'natural (also noun: nature)', 'na_adj', undefined],
+    ['必要', 'ひつよう', 'necessary (also noun: necessity)', 'na_adj', undefined],
+    ['無理', 'むり', 'unreasonable / impossible (also noun)', 'na_adj', undefined],
+    ['平和', 'へいわ', 'peaceful (also noun: peace)', 'na_adj', undefined],
     ['元気', 'げんき', 'energetic / well', 'na_adj', undefined],
     ['有名', 'ゆうめい', 'famous', 'na_adj', undefined],
     ['綺麗', 'きれい', 'clean / pretty (looks like い-adj!)', 'na_adj', undefined],

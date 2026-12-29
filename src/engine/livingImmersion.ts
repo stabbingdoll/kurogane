@@ -386,20 +386,316 @@ export function tokenizeImmersionLine(
 // Zero Gemini calls required.
 // =============================================================================
 
+const KANJI_DIGIT_MAP: Record<string, number> = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+
+function kanjiNumberToInt(raw: string): number | null {
+  if (/^\d+$/.test(raw)) return Number(raw);
+  let total = 0;
+  let current = 0;
+  for (const ch of raw) {
+    if (ch in KANJI_DIGIT_MAP) {
+      current = KANJI_DIGIT_MAP[ch];
+    } else if (ch === '十') {
+      total += (current || 1) * 10;
+      current = 0;
+    } else if (ch === '百') {
+      total += (current || 1) * 100;
+      current = 0;
+    } else if (ch === '千') {
+      total += (current || 1) * 1000;
+      current = 0;
+    } else {
+      return null;
+    }
+  }
+  return total + current;
+}
+
+function normalizeKanjiNumeralsWithUnits(s: string): string {
+  // Convert kanji numbers only when attached to time/counter/date units
+  return s
+    .replace(/([〇零一二三四五六七八九十百千]+)(時|分|冊|階|人|枚|個|回|番|円|年)/g, (_, num: string, unit: string) => {
+      const n = kanjiNumberToInt(num);
+      return n !== null ? `${n}${unit}` : `${num}${unit}`;
+    })
+    .replace(/([一二三四五六七八九十]+)(日)(前|後|間|まで|に|で|です|$)/g, (_, num: string, d: string, tail: string) => {
+      const n = kanjiNumberToInt(num);
+      return n !== null ? `${n}${d}${tail}` : `${num}${d}${tail}`;
+    });
+}
+
 export function normalizeJapaneseForMatch(raw: string): string {
   const nfkc = raw.normalize('NFKC');
   const hira = katakanaToHiragana(nfkc);
-  return hira
+  const numNorm = normalizeKanjiNumeralsWithUnits(hira);
+  return numNorm
     .replace(/[\s　。、，．.,!?！？「」『』（）()・:：;；"'’”〜～ー\-_]/g, '')
     .toLowerCase();
+}
+
+interface ParsedClauses {
+  fullNorm: string;
+  assertedNorm: string;
+  negatedTerms: string[];
+  hasContrastCorrection: boolean;
+}
+
+const CONTRAST_SPLIT_RX =
+  /(.+?)(ではなくて|ではなく|じゃなくって|じゃなくて|じゃなく|ではない|じゃない|じゃありません|ではありません|とは違って|とはちがって|とは異なり|とはことなり|の代わりに|のかわりに)(.*)/;
+
+function parseAssertedClauses(raw: string): ParsedClauses {
+  const nfkc = raw.normalize('NFKC');
+  const hira = katakanaToHiragana(nfkc);
+  const numNorm = normalizeKanjiNumeralsWithUnits(hira);
+  const clauses = numNorm
+    .split(/[。！？!?\n]+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  const assertedParts: string[] = [];
+  const negatedTerms: string[] = [];
+  let hasContrastCorrection = false;
+
+  for (const clause of clauses) {
+    const cleanClause = clause.replace(/[\s　、，．.,「」『』（）()・:：;；"'’”〜～ー\-_]/g, '');
+    if (!cleanClause) continue;
+    const m = cleanClause.match(CONTRAST_SPLIT_RX);
+    if (m) {
+      hasContrastCorrection = true;
+      const rejected = m[1].trim();
+      const tail = m[3].replace(/^(です|だ|ですけど|だけど|けど|が|から)/, '').trim();
+      if (rejected) negatedTerms.push(rejected);
+      // Handle nested contrast inside tail (rare, e.g. XではなくYでもなくZ)
+      const m2 = tail.match(CONTRAST_SPLIT_RX);
+      if (m2) {
+        if (m2[1]) negatedTerms.push(m2[1].trim());
+        const t2 = m2[3].trim();
+        if (t2) assertedParts.push(t2);
+      } else if (tail && !/^(です|だ|よ|ね|か|ます|でした|だった)$/.test(tail)) {
+        assertedParts.push(tail);
+      }
+    } else {
+      assertedParts.push(cleanClause);
+    }
+  }
+
+  const fullNorm = normalizeJapaneseForMatch(raw);
+  const assertedNorm = assertedParts.join('').toLowerCase();
+  return {
+    fullNorm,
+    assertedNorm,
+    negatedTerms: negatedTerms.map((t) => t.toLowerCase()),
+    hasContrastCorrection,
+  };
+}
+
+/** Mutually exclusive concept clusters used to catch factual/temporal/directional contradictions. */
+const SEMANTIC_CONFLICT_GROUPS: readonly (readonly (readonly string[])[])[] = [
+  // Relative days
+  [
+    ['今日', 'きょう', '本日', 'ほんじつ', '今日中'],
+    ['明日', 'あした', 'あす', 'みょうにち'],
+    ['昨日', 'きのう', 'さくじつ'],
+    ['明後日', 'あさって'],
+    ['一昨日', 'おととい'],
+  ],
+  // Relative weeks
+  [
+    ['今週', 'こんしゅう'],
+    ['来週', 'らいしゅう'],
+    ['先週', 'せんしゅう'],
+    ['再来週', 'さらいしゅう'],
+  ],
+  // Relative months
+  [
+    ['今月', 'こんげつ'],
+    ['来月', 'らいげつ'],
+    ['先月', 'せんげつ'],
+    ['再来月', 'さらいげつ'],
+  ],
+  // Relative years
+  [
+    ['今年', 'ことし'],
+    ['来年', 'らいねん'],
+    ['去年', 'きょねん', '昨年', 'さくねん'],
+  ],
+  // Days of week
+  [
+    ['月曜', 'げつよう'],
+    ['火曜', 'かよう'],
+    ['水曜', 'すいよう'],
+    ['木曜', 'もくよう'],
+    ['金曜', 'きんよう'],
+    ['土曜', 'どよう'],
+    ['日曜', 'にちよう'],
+  ],
+  // AM / PM
+  [
+    ['午前', 'ごぜん'],
+    ['午後', 'ごご'],
+  ],
+  // Time of day
+  [
+    ['朝', 'あさ', '明朝', 'みょうちょう', '朝方'],
+    ['昼', 'ひる', '正午', 'しょうご'],
+    ['夕方', 'ゆうがた'],
+    ['夜', 'よる', '今夜', 'こんや'],
+    ['明け方', 'あけがた'],
+  ],
+  // Station exits / compass exits
+  [
+    ['東口', 'ひがしぐち'],
+    ['西口', 'にしぐち'],
+    ['南口', 'みなみぐち'],
+    ['北口', 'きたぐち'],
+  ],
+];
+
+const UNIT_CONFLICT_RX = /(\d+)(時|冊|階|日前|日後|円)/g;
+
+const BENIGN_NEGATIVE_IDIOMS_RX =
+  /問題ない|問題ありません|大丈夫|気にしないで|気にしすぎない|気にしすぎず|油断しない|油断せず|無理しないで|無理せず|心配ない|心配しないで|遠慮なく|開かないで|開かず|構いません|かまいません|遅れない|忘れない|焦らない|慌てない|無駄にしない|悪くない|嫌じゃない|行かないと|しないと|買わないと/g;
+
+function neutralizeBenignNegatives(s: string): string {
+  return s.replace(BENIGN_NEGATIVE_IDIOMS_RX, '【ok】');
+}
+
+function findMatchedClusters(text: string, group: readonly (readonly string[])[]): Set<number> {
+  const hits = new Set<number>();
+  for (let i = 0; i < group.length; i++) {
+    if (group[i].some((term) => text.includes(term.toLowerCase()))) {
+      hits.add(i);
+    }
+  }
+  return hits;
+}
+
+function detectSemanticContradiction(
+  expectedTexts: string[],
+  parsed: ParsedClauses
+): { contradicted: boolean; reasonJp?: string; reasonEn?: string } {
+  const expNorm = expectedTexts.map(normalizeJapaneseForMatch).filter(Boolean).join(' ');
+  const asserted = parsed.assertedNorm;
+
+  // 1. Mutually exclusive temporal/weekday/exit groups
+  for (const group of SEMANTIC_CONFLICT_GROUPS) {
+    const expClusters = findMatchedClusters(expNorm, group);
+    if (expClusters.size === 0) continue;
+
+    // If user explicitly negated an expected cluster term (e.g. 明日ではなく今日)
+    for (const negSpan of parsed.negatedTerms) {
+      const negClusters = findMatchedClusters(negSpan, group);
+      for (const ci of negClusters) {
+        if (expClusters.has(ci)) {
+          // Check that the user did NOT re-assert the expected cluster in the positive part
+          const userExpHit = group[ci].some((t) => asserted.includes(t.toLowerCase()));
+          if (!userExpHit) {
+            return {
+              contradicted: true,
+              reasonJp: '本文の時期・場所と反対の答えになっています。根拠の文をもう一度確認しよう。',
+              reasonEn: 'Your answer negates or swaps the key time, day, or location from the passage.',
+            };
+          }
+        }
+      }
+    }
+
+    const userClusters = findMatchedClusters(asserted, group);
+    if (userClusters.size === 0) continue;
+
+    const hasExpected = [...expClusters].some((ci) => userClusters.has(ci));
+    const hasUnexpected = [...userClusters].some((ci) => !expClusters.has(ci));
+    if (hasUnexpected && (!hasExpected || parsed.hasContrastCorrection)) {
+      return {
+        contradicted: true,
+        reasonJp: '時期・曜日・方角などが本文の事実と食い違っています。根拠の表現を見直してみよう。',
+        reasonEn: 'Your answer introduces a conflicting time, day, or direction that contradicts the passage.',
+      };
+    }
+  }
+
+  // 2. Unit-tagged numeric conflicts (18時 vs 17時, 3冊 vs 2冊, 3日前 vs 5日前)
+  const expByUnit = new Map<string, Set<string>>();
+  for (const m of expNorm.matchAll(UNIT_CONFLICT_RX)) {
+    const set = expByUnit.get(m[2]) ?? new Set<string>();
+    set.add(m[1]);
+    expByUnit.set(m[2], set);
+  }
+  if (expByUnit.size > 0) {
+    for (const m of asserted.matchAll(UNIT_CONFLICT_RX)) {
+      const unit = m[2];
+      const num = m[1];
+      const allowed = expByUnit.get(unit);
+      if (allowed && !allowed.has(num)) {
+        // Guard against 10分 (juppun) vs 十分 (enough): UNIT_CONFLICT_RX excludes 分 deliberately
+        return {
+          contradicted: true,
+          reasonJp: `数値（${num}${unit}）が本文の条件と一致していません。もう一度本文を確かめよう。`,
+          reasonEn: `The value (${num}${unit}) conflicts with the passage detail.`,
+        };
+      }
+    }
+  }
+
+  // 3. Explicit negation of expected affirmative predicate (e.g. 明日渡しません vs 明日渡す)
+  const cleanExp = neutralizeBenignNegatives(expNorm);
+  const expLooksNegative = /ない|ません|不要|できな|できかね|無理|断|行かな|来な|渡さな|払わな|やめ|遠慮/.test(cleanExp);
+  const cleanUser = neutralizeBenignNegatives(asserted);
+  if (!expLooksNegative && cleanUser) {
+    const userNegEnd = /(渡さない|渡しません|わたさない|わたしません|払わない|払いません|はらわない|はらいません|行かない|行きません|いかない|いきません|行けない|行けません|来ない|来ません|こない|きません|できない|できません|いらない|要らない|いりません|不要だ|不要です|必要ない|必要ありません|しない|しません|ちがう|違う|違います|ではない|じゃない|ありません|ないです)$/.test(
+      cleanUser
+    );
+    if (userNegEnd) {
+      return {
+        contradicted: true,
+        reasonJp: '本文では肯定している内容が、否定表現になっています。',
+        reasonEn: 'Your answer negates an affirmative statement from the passage.',
+      };
+    }
+  }
+
+  return { contradicted: false };
+}
+
+function conceptMatchesText(
+  concept: string,
+  text: string,
+  acceptedList: string[]
+): boolean {
+  const nc = normalizeJapaneseForMatch(concept);
+  if (!nc) return true;
+  if (text.includes(nc)) return true;
+  // Match standalone kanji numerals (e.g. requiredConceptsJp: ['三']) against unit-normalized digits (e.g. '3冊')
+  const asInt = kanjiNumberToInt(nc);
+  if (asInt !== null && text.includes(String(asInt))) return true;
+  // Match explicit synonym clusters (e.g. 明日 <-> あした <-> あす)
+  for (const group of SEMANTIC_CONFLICT_GROUPS) {
+    const cluster = group.find((c) => c.some((term) => normalizeJapaneseForMatch(term) === nc));
+    if (cluster && cluster.some((term) => text.includes(normalizeJapaneseForMatch(term)))) {
+      return true;
+    }
+  }
+  return acceptedList.some((a) => a === nc && text.includes(a));
 }
 
 export function evaluateTypedImmersionAnswer(
   question: ImmersionQuestion,
   userInput: string
 ): { verdict: 'match' | 'partial' | 'miss'; feedbackJp: string; feedbackEn: string } {
-  const norm = normalizeJapaneseForMatch(userInput);
-  if (!norm) {
+  const parsed = parseAssertedClauses(userInput);
+  if (!parsed.fullNorm) {
     return {
       verdict: 'miss',
       feedbackJp: 'まず日本語で短く書いてみよう。',
@@ -407,8 +703,30 @@ export function evaluateTypedImmersionAnswer(
     };
   }
 
+  const expectedTexts = [
+    ...(question.acceptedJp ?? []),
+    ...(question.requiredConceptsJp ?? []),
+    ...(question.sampleAnswerJp ? [question.sampleAnswerJp] : []),
+  ];
+
+  const conflict = detectSemanticContradiction(expectedTexts, parsed);
+  if (conflict.contradicted) {
+    return {
+      verdict: 'miss',
+      feedbackJp: conflict.reasonJp ?? '本文の内容と矛盾する表現が含まれています。',
+      feedbackEn: conflict.reasonEn ?? 'Your answer contradicts a key detail in the passage.',
+    };
+  }
+
   const accepted = (question.acceptedJp ?? []).map(normalizeJapaneseForMatch).filter(Boolean);
-  if (accepted.some((acc) => acc === norm || (norm.length >= 2 && (norm.includes(acc) || acc.includes(norm))))) {
+  const sampleNorm = question.sampleAnswerJp ? normalizeJapaneseForMatch(question.sampleAnswerJp) : '';
+  const conceptsRaw = question.requiredConceptsJp ?? [];
+
+  // Guard against bare 1-2 char fragments unless they exactly equal a short accepted answer
+  if (
+    accepted.some((acc) => acc === parsed.assertedNorm || acc === parsed.fullNorm) ||
+    (sampleNorm && parsed.assertedNorm === sampleNorm)
+  ) {
     return {
       verdict: 'match',
       feedbackJp: '要点を正確に掴めている。根拠の文とも一致している。',
@@ -416,10 +734,26 @@ export function evaluateTypedImmersionAnswer(
     };
   }
 
-  const concepts = (question.requiredConceptsJp ?? []).map(normalizeJapaneseForMatch).filter(Boolean);
-  if (concepts.length > 0) {
-    const matched = concepts.filter((c) => norm.includes(c));
-    if (matched.length === concepts.length || matched.length >= Math.ceil(concepts.length * 0.7)) {
+  // Positive inclusion check (NEVER acc.includes(norm), and check assertedNorm so negated terms cannot pass!)
+  const requiredAllPresent =
+    conceptsRaw.length === 0 ||
+    conceptsRaw.every((c) => conceptMatchesText(c, parsed.assertedNorm, accepted));
+
+  if (
+    requiredAllPresent &&
+    accepted.some((acc) => acc.length >= 2 && parsed.assertedNorm.includes(acc))
+  ) {
+    return {
+      verdict: 'match',
+      feedbackJp: '要点を正確に掴めている。根拠の文とも一致している。',
+      feedbackEn: 'Accurate Japanese answer aligned with the evidence quote.',
+    };
+  }
+
+  if (conceptsRaw.length > 0) {
+    const matched = conceptsRaw.filter((c) => conceptMatchesText(c, parsed.assertedNorm, accepted));
+    const needed = conceptsRaw.length === 1 ? 1 : conceptsRaw.length <= 2 ? conceptsRaw.length : Math.ceil(conceptsRaw.length * 0.7);
+    if (matched.length >= needed) {
       return {
         verdict: 'match',
         feedbackJp: '必要な内容をすべて押さえられている。自然な答え方だ。',
@@ -427,9 +761,10 @@ export function evaluateTypedImmersionAnswer(
       };
     }
     if (matched.length > 0) {
+      const missing = conceptsRaw.filter((c) => !conceptMatchesText(c, parsed.assertedNorm, accepted));
       return {
         verdict: 'partial',
-        feedbackJp: `一部は合っている。あと「${question.requiredConceptsJp?.filter((c) => !norm.includes(normalizeJapaneseForMatch(c))).slice(0, 2).join('・')}」の要素も足してみよう。`,
+        feedbackJp: `一部は合っている。あと「${missing.slice(0, 2).join('・')}」の要素も足してみよう。`,
         feedbackEn: 'Partially right. Try adding the missing core concept shown above.',
       };
     }
@@ -447,12 +782,24 @@ export function evaluateTypedImmersionAnswer(
   };
 }
 
+const REFUSAL_MARKER_RX =
+  /行けない|行けません|行きません|行かない|行きたくない|いけない|いきません|いかない|来れない|来られません|こられない|参加できない|参加できません|参加しない|買わない|買えない|買いません|飲まない|飲めない|食べない|食べられない|無理|むり|厳しい|厳しくて|きびしい|できかね|辞退|お断り|断ります|断る|やめてお|やめと|やめる|やめよう|いらない|要らない|いりません|不要|必要ない|また今度|今回は見送|見送り|都合がつか|都合が悪|予定があ|用事があ|難しいです|難しいかな|行かなくていい|だめです|ダメです|駄目|だめだ|ごめん.*無理|すみません.*無理|遠慮します|遠慮したい/;
+
+const SOFT_REFUSAL_ACCEPT_RX =
+  /また今度|別の機会|予定があ|用事があ|都合がつか|都合が悪|難しい|むずかしい|厳し|きびし|行けない|行けません|できかね|今夜は少し|今回は少し|申し訳|すみません|ごめん|ありがたい|行きたいけど|行きたいんです/;
+
+const PROPOSAL_OR_INVITE_MARKER_RX =
+  /行こう|いこう|買おう|かおう|しよう|しましょう|食べよう|たべよう|飲もう|のもう|頼もう|たのもう|作ろう|つくろう|見よう|みよう|確認しよう|確認しよ|ましょう|ませんか|ない\?|ないか|どう\?|どうかな|どうでしょう|いかが|よかったら|よければ|一緒|いっしょ|持ち帰|もちかえ|買って帰|買ってい|申し出|持っていき|持っていく|ご提案|提案|どう？|どうですか|ない？|ね？/;
+
+const UNCONDITIONAL_ACCEPT_RX =
+  /行きます|行くよ|行けるよ|参加します|もちろん行く|ぜひ行く|ok|オッケー|了解しました.*行/;
+
 export function evaluateTransferAttempt(
   task: ImmersionTransferTask,
   userInput: string
 ): { passed: boolean; matchedKeywords: string[]; feedbackJp: string; feedbackEn: string } {
-  const norm = normalizeJapaneseForMatch(userInput);
-  if (!norm) {
+  const parsed = parseAssertedClauses(userInput);
+  if (!parsed.fullNorm) {
     return {
       passed: false,
       matchedKeywords: [],
@@ -461,24 +808,137 @@ export function evaluateTransferAttempt(
     };
   }
 
+  // Strip negative-framing advice inside the goal prompt (e.g. 批判ではなく改善 / 油断せず)
+  const cleanedGoal = `${task.goalJp} ${task.goalEn}`
+    .replace(/批判ではなく|気にしすぎず|油断せず|無理せず/g, '')
+    .trim();
+  const isRefusalGoal =
+    /断っ|断り|断る|見送り|soft refusal|politely refuse|decline|cannot make/i.test(cleanedGoal);
+  const isInviteOrProposalGoal =
+    !isRefusalGoal && /誘|提案|invite|suggest|proposal/i.test(`${cleanedGoal} ${task.scenarioEn}`);
+  const isAcceptOrAgreeGoal =
+    !isRefusalGoal &&
+    /合意|了解|承諾|賛成|okと|大丈夫|安心させ|accept|agree|confirm you will|reassure/i.test(cleanedGoal);
+  const isRequestGoal =
+    !isRefusalGoal && /お願い|頼んで|尋ね|依頼|申し出|request|ask politely/i.test(cleanedGoal);
+
+  const sanitizedUser = neutralizeBenignNegatives(parsed.assertedNorm);
+  const userHasRefusal = REFUSAL_MARKER_RX.test(sanitizedUser);
+
+  // 1. Speech-act alignment checks
+  if (isRefusalGoal) {
+    const hasSoftRefusal = SOFT_REFUSAL_ACCEPT_RX.test(sanitizedUser) || userHasRefusal;
+    if (!hasSoftRefusal && UNCONDITIONAL_ACCEPT_RX.test(sanitizedUser)) {
+      return {
+        passed: false,
+        matchedKeywords: [],
+        feedbackJp: 'この場面では感謝を伝えつつ、柔らかく断る表現を使ってみよう。',
+        feedbackEn: 'This task asks for a polite refusal rather than accepting the invitation.',
+      };
+    }
+    if (!hasSoftRefusal) {
+      return {
+        passed: false,
+        matchedKeywords: [],
+        feedbackJp: '予定がある・難しい・また今度など、柔らかく断るひと言を入れてみよう。',
+        feedbackEn: 'Include a polite way to decline or suggest another time.',
+      };
+    }
+  } else if (isInviteOrProposalGoal || isAcceptOrAgreeGoal || isRequestGoal) {
+    // Reject replies containing refusal/decline markers when the goal is positive/proposing/accepting
+    if (userHasRefusal && !/別の|今度じゃなく/.test(sanitizedUser)) {
+      return {
+        passed: false,
+        matchedKeywords: [],
+        feedbackJp: isInviteOrProposalGoal
+          ? '断りや否定の表現が入っています。この場面では誘う・提案する形で返答しよう。'
+          : '断りや否定の表現が入っています。場面の目的に沿った前向きな返答にしてみよう。',
+        feedbackEn: isInviteOrProposalGoal
+          ? 'Your reply reads like a refusal instead of an invitation or suggestion.'
+          : 'Your reply contains a refusal or negation that conflicts with the task goal.',
+      };
+    }
+    if (isInviteOrProposalGoal) {
+      const hasProposalTone =
+        PROPOSAL_OR_INVITE_MARKER_RX.test(userInput.normalize('NFKC')) ||
+        PROPOSAL_OR_INVITE_MARKER_RX.test(parsed.assertedNorm);
+      if (!hasProposalTone) {
+        return {
+          passed: false,
+          matchedKeywords: [],
+          feedbackJp: 'キーワードだけでなく、「〜しよう」「〜ませんか」「〜どう？」など提案・お誘いの形にしよう。',
+          feedbackEn: 'Phrase it as an actual invitation or suggestion (e.g. 〜しよう, 〜ませんか, 〜どう？).',
+        };
+      }
+    }
+  }
+
+  // 2. Semantic conflict check (temporal/weekday/exit/numeric contradictions)
+  const expectedForConflict = [
+    task.sampleReplyJp,
+    ...(task.requiredKeywordsJp ?? []),
+    ...task.acceptedJp.filter((a) => a.length >= 2),
+  ];
+  // Only flag negation-of-affirmative inside detectSemanticContradiction when task is not a refusal goal
+  if (!isRefusalGoal) {
+    const conflict = detectSemanticContradiction(expectedForConflict, parsed);
+    if (conflict.contradicted) {
+      return {
+        passed: false,
+        matchedKeywords: [],
+        feedbackJp: conflict.reasonJp ?? '返答の内容が場面の前提と食い違っています。',
+        feedbackEn: conflict.reasonEn ?? 'Your reply conflicts with the scenario details.',
+      };
+    }
+  }
+
   const accepted = task.acceptedJp.map(normalizeJapaneseForMatch).filter(Boolean);
-  if (accepted.some((a) => norm === a || (a.length >= 3 && norm.includes(a)))) {
+  const sampleNorm = normalizeJapaneseForMatch(task.sampleReplyJp);
+  const keywords = task.requiredKeywordsJp ?? [];
+  const matchedKeywords = keywords.filter((kw) =>
+    conceptMatchesText(kw, parsed.assertedNorm, accepted)
+  );
+  const matchedAccepted = accepted.filter((a) => a.length >= 2 && parsed.assertedNorm.includes(a));
+
+  // Extract explicitly quoted goal keywords in 「...」 (e.g. 「再入荷」または「持ち帰り」)
+  const goalQuotedTerms = [...task.goalJp.matchAll(/「([^」]+)」/g)]
+    .flatMap((m) => m[1].split(/[／/]/))
+    .map(normalizeJapaneseForMatch)
+    .filter((t) => t.length >= 2);
+  const matchedGoalQuoted = goalQuotedTerms.filter((t) => parsed.assertedNorm.includes(t));
+
+  // 3. Exact full reply match (after speech-act & conflict checks!)
+  if (sampleNorm && parsed.assertedNorm === sampleNorm) {
     return {
       passed: true,
-      matchedKeywords: task.requiredKeywordsJp ?? [],
+      matchedKeywords: keywords.length > 0 ? keywords : matchedAccepted,
       feedbackJp: `この場面にふさわしい${task.register === 'Polite' ? '丁寧な' : '自然な'}返答になっている。`,
       feedbackEn: `Natural ${task.register.toLowerCase()} response for the scenario.`,
     };
   }
 
-  const keywords = task.requiredKeywordsJp ?? [];
+  // 4. Keyword + semantic fulfillment check (no single-word substring bypass!)
   if (keywords.length > 0) {
-    const matchedKeywords = keywords.filter((kw) => norm.includes(normalizeJapaneseForMatch(kw)));
     const needed = keywords.length === 1 ? 1 : Math.ceil(keywords.length * 0.6);
-    if (matchedKeywords.length >= needed) {
+    const hasAltGoalFulfillment =
+      isInviteOrProposalGoal &&
+      matchedGoalQuoted.length >= 1 &&
+      matchedAccepted.length >= 1 &&
+      parsed.assertedNorm.length >= 5;
+
+    if (matchedKeywords.length >= needed || hasAltGoalFulfillment) {
+      // Require minimally formed reply (>= 4 chars) unless user exactly matched a concise accepted phrase
+      if (parsed.assertedNorm.length < 4 && !accepted.includes(parsed.assertedNorm)) {
+        return {
+          passed: false,
+          matchedKeywords,
+          feedbackJp: '単語だけでなく、相手にそのまま送れる短い文にしてみよう。',
+          feedbackEn: 'Turn the keyword into a short, natural reply sentence.',
+        };
+      }
       return {
         passed: true,
-        matchedKeywords,
+        matchedKeywords: matchedKeywords.length > 0 ? matchedKeywords : matchedGoalQuoted,
         feedbackJp: '目的の伝わる自然な返答になっている。表現例とも比べてみよう。',
         feedbackEn: 'Your reply communicates the goal cleanly. Compare with the sample reply to refine tone.',
       };
@@ -494,12 +954,18 @@ export function evaluateTransferAttempt(
     };
   }
 
-  // Fallback length-based check when task has no strict keyword list
-  const looksJapanese = /[\u3040-\u30ff\u4e00-\u9faf]/.test(userInput);
-  if (looksJapanese && norm.length >= 6) {
+  // 5. Fallback when no requiredKeywordsJp is set: require actual semantic overlap with accepted/sample (never bare length >= 6!)
+  const sampleBigrams: string[] = [];
+  for (let i = 0; i + 2 <= sampleNorm.length; i++) {
+    const bg = sampleNorm.slice(i, i + 2);
+    if (/[\u4e00-\u9faf]/.test(bg) || bg.length === 2) sampleBigrams.push(bg);
+  }
+  const uniqueSampleBigrams = [...new Set(sampleBigrams)];
+  const overlap = uniqueSampleBigrams.filter((bg) => parsed.assertedNorm.includes(bg));
+  if (matchedAccepted.length >= 1 || overlap.length >= 3) {
     return {
       passed: true,
-      matchedKeywords: [],
+      matchedKeywords: matchedAccepted,
       feedbackJp: '日本語で自分の返答を組み立てられた。表現例も参考にしてみよう。',
       feedbackEn: 'Valid Japanese response recorded. Compare against the sample reply below.',
     };
@@ -508,7 +974,7 @@ export function evaluateTransferAttempt(
   return {
     passed: false,
     matchedKeywords: [],
-    feedbackJp: 'もう少し具体的に日本語で書いてみよう。',
+    feedbackJp: '場面の目的に沿って、もう少し具体的に日本語で書いてみよう。',
     feedbackEn: 'Write a slightly fuller Japanese response addressing the goal.',
   };
 }

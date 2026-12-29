@@ -310,3 +310,161 @@ test('Commutative merge & Observatory studioF.academySummary surface immersion a
   assert.equal(snap.studioF.academySummary.jpFirstQuestionsClean, 1);
   assert.equal(snap.studioF.academySummary.transfersClean, 1);
 });
+
+test('Regression: semantic contradiction & speech-act grading reject swapped dates, negations, short fragments, and refusals', () => {
+  // 1. Payment date question (uq_warikan_1: expects 明日 / tomorrow)
+  const warikanEnc = ALL_IMMERSION_ENCOUNTERS.find((e) => e.id === 'imm_line_warikan_nomikai')!;
+  const warikanQ = warikanEnc.questions.find((q) => q.id === 'uq_warikan_1')!;
+  assert.ok(warikanQ);
+  assert.equal(evaluateTypedImmersionAnswer(warikanQ, '明日ちゃんと渡すと言っています。').verdict, 'match');
+  assert.equal(evaluateTypedImmersionAnswer(warikanQ, 'あした払うと言っていた').verdict, 'match');
+  assert.equal(evaluateTypedImmersionAnswer(warikanQ, '今日じゃなくて明日です').verdict, 'match');
+  assert.equal(evaluateTypedImmersionAnswer(warikanQ, '明日').verdict, 'match');
+  assert.equal(evaluateTypedImmersionAnswer(warikanQ, '今日です').verdict, 'miss', 'Today contradicts tomorrow');
+  assert.equal(evaluateTypedImmersionAnswer(warikanQ, '明日ではなく今日渡します').verdict, 'miss', 'Negating tomorrow for today must fail');
+  assert.equal(evaluateTypedImmersionAnswer(warikanQ, '明日渡しません').verdict, 'miss', 'Negated verb must fail affirmative detail');
+  assert.equal(evaluateTypedImmersionAnswer(warikanQ, '明').verdict, 'miss', 'Tiny partial fragment must fail');
+
+  // 2. Numeric unit conflict (rq_f03_1: 3冊)
+  const libEnc = ALL_IMMERSION_ENCOUNTERS.find((e) => e.id === 'acad_read_f03_library_card')!;
+  const libQ = libEnc.questions.find((q) => q.id === 'rq_f03_1')!;
+  assert.equal(evaluateTypedImmersionAnswer(libQ, '三冊です').verdict, 'match');
+  assert.equal(evaluateTypedImmersionAnswer(libQ, '3冊借りた').verdict, 'match');
+  assert.equal(evaluateTypedImmersionAnswer(libQ, '2冊です').verdict, 'miss', 'Conflicting count must fail');
+
+  // 3. Invitation transfer task (tr_x_restock: requires inviting/suggesting, NOT refusing!)
+  const restockEnc = ALL_IMMERSION_ENCOUNTERS.find((e) => e.id === 'imm_x_limited_restock')!;
+  const restockTr = restockEnc.conversationTransfer!;
+  assert.equal(evaluateTransferAttempt(restockTr, restockTr.sampleReplyJp).passed, true);
+  assert.equal(evaluateTransferAttempt(restockTr, '再入荷してるから、持ち帰りで買おうよ！').passed, true);
+  assert.equal(evaluateTransferAttempt(restockTr, '再入荷は無理です。行けません。').passed, false, 'Refusal embedded with keyword must fail');
+  assert.equal(evaluateTransferAttempt(restockTr, '今日はちょっと行けないので、やめておきます。').passed, false);
+  assert.equal(evaluateTransferAttempt(restockTr, '再入荷すごいね。').passed, false, 'Statement with no invitation/proposal must fail');
+
+  // 4. Acceptance transfer task (tr_ra06: warm casual acceptance)
+  const ra06 = ALL_IMMERSION_ENCOUNTERS.find((e) => e.id === 'acad_read_a06_register_shift_scene')!.conversationTransfer!;
+  assert.equal(evaluateTransferAttempt(ra06, ra06.sampleReplyJp).passed, true);
+  assert.equal(evaluateTransferAttempt(ra06, '今日はちょっと行けません。コーヒーはいらない。').passed, false);
+
+  // 5. Refusal transfer task (acad_listen_s04_tr: MUST still accept soft refusal & reject unconditional acceptance!)
+  const s04 = ALL_IMMERSION_ENCOUNTERS.find((e) => e.id === 'acad_listen_s04_club_after')!.conversationTransfer!;
+  assert.equal(evaluateTransferAttempt(s04, s04.sampleReplyJp).passed, true);
+  assert.equal(evaluateTransferAttempt(s04, 'お誘いありがとう！はい、今夜ぜひ行きます！').passed, false);
+
+  // 6. Tomorrow reassurance transfer task (tr_line_warikan)
+  const wTr = warikanEnc.conversationTransfer!;
+  assert.equal(evaluateTransferAttempt(wTr, wTr.sampleReplyJp).passed, true);
+  assert.equal(evaluateTransferAttempt(wTr, '大丈夫だよ、明日じゃなくて今日でお願いね。').passed, false);
+});
+
+test('Regression: recovered answers never earn clean mastery and repeated submits never duplicate credit', () => {
+  const enc = READING_ENCOUNTERS[0];
+  const q = enc.questions[0];
+
+  let save = createEmptySaveData();
+  save.progress['駅'] = createEmptyKanjiProgress('駅');
+
+  // Wrong first attempt -> retry right => recovered practice ONLY (zero cleanPasses, zero Aura 3.0 clean credit!)
+  save = recordImmersionQuestionOutcome(save, {
+    encounterId: enc.id,
+    questionId: q.id,
+    questionKind: q.kind,
+    correct: false,
+    usedEnglish: false,
+    usedFurigana: false,
+    audioFirst: true,
+    heardAudio: true,
+    transcriptRevealedBeforeAnswer: false,
+    assessedWords: ['駅'],
+    elapsedMs: 3000,
+    now: BASE_TS,
+  });
+  save = recordImmersionQuestionOutcome(save, {
+    encounterId: enc.id,
+    questionId: q.id,
+    questionKind: q.kind,
+    correct: true,
+    usedEnglish: false,
+    usedFurigana: false,
+    audioFirst: true,
+    heardAudio: true,
+    transcriptRevealedBeforeAnswer: false,
+    assessedWords: ['駅'],
+    elapsedMs: 3500,
+    now: BASE_TS + 15_000,
+  });
+  const recQ = save.living?.immersionQuestions?.[`${enc.id}/${q.id}`];
+  assert.equal(recQ?.attempts, 2);
+  assert.equal(recQ?.cleanPasses, 0, 'Recovered retry must NOT award cleanPasses');
+  assert.equal(recQ?.recoveredPasses, 1, 'Recovered retry must be tracked as recoveredPasses');
+  assert.equal(save.progress['駅'].aura3?.context.cleanCount ?? 0, 0, 'Recovered retry must NOT inflate Sakura/context');
+  assert.equal(save.progress['駅'].aura3?.hibiki.cleanCount ?? 0, 0, 'Recovered retry must NOT inflate Hibiki');
+  assert.equal(evaluateLiveKanjiAura3('駅', save.progress['駅'], BASE_TS + 15_000).tiers.hibiki, 0);
+
+  // Clean first-attempt question submitted 3 times => counted ONCE (zero duplicate mastery/Aura credit!)
+  const q2Id = `${q.id}_idemp`;
+  for (let i = 0; i < 3; i++) {
+    save = recordImmersionQuestionOutcome(save, {
+      encounterId: enc.id,
+      questionId: q2Id,
+      questionKind: q.kind,
+      correct: true,
+      usedEnglish: false,
+      usedFurigana: false,
+      audioFirst: true,
+      heardAudio: true,
+      transcriptRevealedBeforeAnswer: false,
+      assessedWords: ['駅'],
+      elapsedMs: 3200,
+      now: BASE_TS + (i + 1) * DAY_MS,
+    });
+  }
+  const idempQ = save.living?.immersionQuestions?.[`${enc.id}/${q2Id}`];
+  assert.equal(idempQ?.attempts, 3, 'Unlimited practice attempts stay tracked');
+  assert.equal(idempQ?.cleanPasses, 1, 'cleanPasses must cap at 1 per unique question');
+  assert.equal(idempQ?.practiceRepeats, 2, 'Extra submits recorded as practiceRepeats');
+  assert.equal(save.progress['駅'].aura3?.context.cleanCount ?? 0, 1, 'Aura context credit must fire once');
+  assert.equal(save.progress['駅'].aura3?.hibiki.cleanCount ?? 0, 1, 'Hibiki credit must fire once');
+
+  // Transfer: wrong -> right = recovered; clean x 3 = 1 livingRoutesCompleted & 1 Mercury credit
+  save = recordImmersionTransferOutcome(save, {
+    encounterId: enc.id,
+    transferId: 'tr_rec',
+    passed: false,
+    assisted: false,
+    typedInput: true,
+    assessedWords: ['駅'],
+    elapsedMs: 4000,
+    now: BASE_TS + 4 * DAY_MS,
+  });
+  save = recordImmersionTransferOutcome(save, {
+    encounterId: enc.id,
+    transferId: 'tr_rec',
+    passed: true,
+    assisted: false,
+    typedInput: true,
+    assessedWords: ['駅'],
+    elapsedMs: 5000,
+    now: BASE_TS + 4 * DAY_MS + 10_000,
+  });
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_rec`]?.cleanPasses, 0);
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_rec`]?.recoveredPasses, 1);
+  assert.equal(save.progress['駅'].livingRoutesCompleted ?? 0, 0);
+
+  for (let i = 0; i < 3; i++) {
+    save = recordImmersionTransferOutcome(save, {
+      encounterId: enc.id,
+      transferId: 'tr_clean_once',
+      passed: true,
+      assisted: false,
+      typedInput: true,
+      assessedWords: ['駅'],
+      elapsedMs: 5000,
+      now: BASE_TS + (5 + i) * DAY_MS,
+    });
+  }
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_clean_once`]?.cleanPasses, 1);
+  assert.equal(save.living?.immersionTransfers?.[`${enc.id}/tr_clean_once`]?.practiceRepeats, 2);
+  assert.equal(save.progress['駅'].livingRoutesCompleted, 1);
+  assert.equal(save.progress['駅'].aura3?.mercury.cleanCount, 1);
+});

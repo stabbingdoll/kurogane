@@ -391,6 +391,7 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
       update((prev) => {
         let next = recordImmersionQuestionOutcome(prev, payload);
         if (q.id === encounter.questions[0]?.id) {
+          // Audio-first Hibiki evidence is already recorded once by recordImmersionQuestionOutcome above.
           next = recordImmersion(next, encounter.id, {
             id: (next.living?.serial ?? 0) + 1,
             now: payload.now ?? Date.now(),
@@ -398,7 +399,7 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
             usedTranslation: payload.usedEnglish,
             usedFurigana: payload.usedFurigana,
             elapsedMs,
-            audioFirst: listenFirst && heardAudio && !payload.transcriptRevealedBeforeAnswer,
+            audioFirst: false,
             playbackSpeed: speechSpeed,
           });
         }
@@ -1040,9 +1041,21 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
                     }`}
                   >
                     <div className="font-semibold flex items-center justify-between gap-2">
-                      <span className={currentQState.correct ? 'text-emerald-200' : 'text-rose-200'}>
-                        {currentQState.correct ? 'Understood · Verified' : 'Review the evidence line'}
-                      </span>
+                      {(() => {
+                        const savedQ = save.living?.immersionQuestions?.[`${encounter.id}/${currentQuestion.id}`];
+                        const label = !currentQState.correct
+                          ? 'Review the evidence line'
+                          : (savedQ?.practiceRepeats ?? 0) > 0 && savedQ?.cleanPasses === 1
+                            ? 'Already mastered · extra practice logged'
+                            : savedQ?.hasFailed && (savedQ?.cleanPasses ?? 0) === 0
+                              ? 'Recovered practice logged'
+                              : 'Understood · Verified';
+                        return (
+                          <span className={currentQState.correct ? 'text-emerald-200' : 'text-rose-200'}>
+                            {label}
+                          </span>
+                        );
+                      })()}
                       <span className="font-mono text-[10px] text-[#94a3b8]">AI.RI</span>
                     </div>
                     <p className="font-[var(--font-jp)] text-[#f1f5f9] leading-relaxed" lang="ja">
@@ -1206,7 +1219,17 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
                     }`}
                   >
                     <div className="font-semibold">
-                      {transferResult.passed ? 'Transfer Complete' : 'Refine Your Reply'}
+                      {(() => {
+                        const savedT = save.living?.immersionTransfers?.[`${encounter.id}/${encounter.conversationTransfer.id}`];
+                        if (!transferResult.passed) return 'Refine Your Reply';
+                        if ((savedT?.practiceRepeats ?? 0) > 0 && savedT?.cleanPasses === 1) {
+                          return 'Already mastered · extra practice logged';
+                        }
+                        if (savedT?.hasFailed && (savedT?.cleanPasses ?? 0) === 0) {
+                          return 'Recovered practice logged';
+                        }
+                        return 'Transfer Complete';
+                      })()}
                     </div>
                     <p className="font-[var(--font-jp)]" lang="ja">
                       {transferResult.feedbackJp}

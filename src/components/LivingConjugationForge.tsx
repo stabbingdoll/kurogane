@@ -1649,6 +1649,10 @@ export function LivingConjugationForge({
                   {savedConj?.sentenceSolvedIds?.includes(activeSentence.id) && (
                     <span className="lj-cf-badge" style={{ color: '#6ee7b7' }}><Check size={11} /> Solved</span>
                   )}
+                  {!savedConj?.sentenceSolvedIds?.includes(activeSentence.id) &&
+                    savedConj?.recoveredItemIds?.includes(`sentence:${activeSentence.id}`) && (
+                      <span className="lj-cf-badge" style={{ color: '#fbbf24' }}>Recovered</span>
+                    )}
                 </div>
                 <button type="button" className="lj-audio" onClick={() => speakJp(activeSentence.situationJp)}>
                   <Volume2 size={14} /> Hear context
@@ -1809,6 +1813,10 @@ export function LivingConjugationForge({
                   {savedConj?.surgerySolvedIds?.includes(activeSurgery.id) && (
                     <span className="lj-cf-badge" style={{ color: '#6ee7b7' }}><Check size={11} /> Solved</span>
                   )}
+                  {!savedConj?.surgerySolvedIds?.includes(activeSurgery.id) &&
+                    savedConj?.recoveredItemIds?.includes(`surgery:${activeSurgery.id}`) && (
+                      <span className="lj-cf-badge" style={{ color: '#fbbf24' }}>Recovered</span>
+                    )}
                 </div>
                 <button type="button" className="lj-audio" onClick={() => speakJp(activeSurgery.sourceReading)}>
                   <Volume2 size={14} /> Hear source

@@ -1069,7 +1069,14 @@ export function mergeProfileArchives(
                       : a.lastCleanAt || b.lastCleanAt;
                   mergedIq[k] = {
                     attempts: Math.max(a.attempts, b.attempts),
-                    cleanPasses: Math.max(a.cleanPasses, b.cleanPasses),
+                    cleanPasses: Math.min(1, Math.max(a.cleanPasses, b.cleanPasses)),
+                    ...(Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) > 0
+                      ? { recoveredPasses: Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) }
+                      : {}),
+                    ...(Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) > 0
+                      ? { practiceRepeats: Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) }
+                      : {}),
+                    ...(a.hasFailed || b.hasFailed ? { hasFailed: true } : {}),
                     lastSeen: Math.max(a.lastSeen, b.lastSeen),
                     ...(firstClean ? { lastCleanAt: firstClean } : {}),
                     ...(a.jpOnly || b.jpOnly ? { jpOnly: true } : {}),
@@ -1094,7 +1101,14 @@ export function mergeProfileArchives(
                 else {
                   mergedIt[k] = {
                     attempts: Math.max(a.attempts, b.attempts),
-                    cleanPasses: Math.max(a.cleanPasses, b.cleanPasses),
+                    cleanPasses: Math.min(1, Math.max(a.cleanPasses, b.cleanPasses)),
+                    ...(Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) > 0
+                      ? { recoveredPasses: Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) }
+                      : {}),
+                    ...(Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) > 0
+                      ? { practiceRepeats: Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) }
+                      : {}),
+                    ...(a.hasFailed || b.hasFailed ? { hasFailed: true } : {}),
                     lastSeen: Math.max(a.lastSeen, b.lastSeen),
                   };
                 }
@@ -1135,6 +1149,10 @@ export function mergeProfileArchives(
                 gA?.lastTrapRemediation || gB?.lastTrapRemediation
                   ? mergeNumRec(gA?.lastTrapRemediation, gB?.lastTrapRemediation)
                   : undefined;
+              const mergedCleanIds = unionArr(cA?.cleanItemIds, cB?.cleanItemIds);
+              const mergedRecoveredIds = unionArr(cA?.recoveredItemIds, cB?.recoveredItemIds);
+              const mergedFailedIds = unionArr(cA?.failedItemIds, cB?.failedItemIds);
+              const mergedRepeats = Math.max(cA?.practiceRepeats ?? 0, cB?.practiceRepeats ?? 0);
               mergedGrammar = {
                 quizzes: mergeNumRec(gA?.quizzes, gB?.quizzes),
                 puzzles: mergeNumRec(gA?.puzzles, gB?.puzzles),
@@ -1149,6 +1167,10 @@ export function mergeProfileArchives(
                         practicedClasses: unionArr(cA?.practicedClasses, cB?.practicedClasses),
                         practicedForms: unionArr(cA?.practicedForms, cB?.practicedForms),
                         completedModules: unionArr(cA?.completedModules, cB?.completedModules),
+                        ...(mergedCleanIds.length ? { cleanItemIds: mergedCleanIds } : {}),
+                        ...(mergedRecoveredIds.length ? { recoveredItemIds: mergedRecoveredIds } : {}),
+                        ...(mergedFailedIds.length ? { failedItemIds: mergedFailedIds } : {}),
+                        ...(mergedRepeats > 0 ? { practiceRepeats: mergedRepeats } : {}),
                         ...(Math.max(cA?.lastPracticedAt ?? 0, cB?.lastPracticedAt ?? 0) > 0
                           ? { lastPracticedAt: Math.max(cA?.lastPracticedAt ?? 0, cB?.lastPracticedAt ?? 0) }
                           : {}),

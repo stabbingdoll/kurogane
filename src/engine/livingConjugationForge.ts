@@ -82,6 +82,192 @@ export function normalizeJpForGrading(input: string, foldKatakana = false): stri
   return foldKatakana ? katakanaToHiragana(cleaned) : cleaned;
 }
 
+const FORGE_KANJI_DIGITS: Record<string, number> = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+
+function forgeKanjiNum(raw: string): number | null {
+  if (/^\d+$/.test(raw)) return Number(raw);
+  let total = 0;
+  let cur = 0;
+  for (const ch of raw) {
+    if (ch in FORGE_KANJI_DIGITS) cur = FORGE_KANJI_DIGITS[ch];
+    else if (ch === '十') {
+      total += (cur || 1) * 10;
+      cur = 0;
+    } else if (ch === '百') {
+      total += (cur || 1) * 100;
+      cur = 0;
+    } else return null;
+  }
+  return total + cur;
+}
+
+/**
+ * Canonicalizes natural Japanese orthographic variants (numerals, safe kanji/kana pairs,
+ * directional へ/に, and spoken contractions) WITHOUT erasing particles, polarity, or tense.
+ */
+function canonicalizeSentenceVariant(
+  raw: string,
+  opts: {
+    allowTrailingToneStrip?: boolean;
+    allowDirectionalHeNi?: boolean;
+    allowContractions?: boolean;
+    foldKatakana?: boolean;
+  }
+): string {
+  let s = normalizeJpForGrading(raw, opts.foldKatakana);
+  if (!s) return s;
+
+  // Normalize kanji numerals with counter/time units (三時 <-> 3時, 二時間 <-> 2時間)
+  s = s.replace(
+    /([〇零一二三四五六七八九十百]+)(時間|時|分|冊|階|日|回|度|人|枚|個|円)/g,
+    (_, num: string, unit: string) => {
+      const n = forgeKanjiNum(num);
+      return n !== null ? `${n}${unit}` : `${num}${unit}`;
+    }
+  );
+
+  // Safe orthographic kanji/kana equivalents (never alters tense, polarity, or particle role)
+  s = s
+    .replace(/居る/g, 'いる')
+    .replace(/良くない/g, 'よくない')
+    .replace(/良かった/g, 'よかった')
+    .replace(/良ければ/g, 'よければ')
+    .replace(/朝ご飯|朝御飯/g, '朝ごはん')
+    .replace(/ご飯|御飯/g, 'ごはん')
+    .replace(/お店/g, '店')
+    .replace(/聴き/g, '聞き')
+    .replace(/聴い/g, '聞い')
+    .replace(/聴く/g, '聞く')
+    .replace(/聴け/g, '聞け')
+    .replace(/僕/g, '私')
+    .replace(/俺/g, '私');
+
+  if (opts.allowContractions) {
+    s = s
+      .replace(/ている/g, 'てる')
+      .replace(/ていた/g, 'てた')
+      .replace(/ていない/g, 'てない')
+      .replace(/ておく/g, 'とく')
+      .replace(/ておいて/g, 'といて')
+      .replace(/てしまう/g, 'ちゃう')
+      .replace(/てしまった/g, 'ちゃった');
+  }
+
+  // Directional へ <-> に only before motion/arrival stems (never touches で vs に!)
+  if (opts.allowDirectionalHeNi) {
+    s = s.replace(/へ(?=(?:行|い|来|き|こ|帰|かえ|着|つ|向|む|戻|もど))/g, 'に');
+  }
+
+  // Optional trailing tone particles (よ/ね/な/よね/わ) when not testing questions
+  if (opts.allowTrailingToneStrip) {
+    s = s.replace(/(?:よね|よな|よ|ね|な|わ)+$/, '');
+    // Optional plain だ after な-adj/noun ending (e.g. 好きだ <-> 好き)
+    if (/(?:好き|嫌い|元気|静か|便利|大変|大丈夫)だ$/.test(s)) {
+      s = s.slice(0, -1);
+    }
+  }
+
+  return s;
+}
+
+const OPTIONAL_LEADING_CONTEXT_RX = /^(?:今|いま|私は|わたしは|私たちは|わたしたちは|ここでは|ここは)/;
+const SUBORDINATE_MARKER_RX = /(?:たら|ので|のに|のとき|たとき|るとき|いるとき|いたとき|ないとき|の時|た時|る時|いる時|いた時|ない時|なら|れば|えば|けば|げば|せば|てば|めば|べば|ねば|から|けど|けれど|ながら|つつ)/;
+
+function splitSimpleAdjunctSignature(s: string): { prefixChunks: string[]; predicate: string } | null {
+  if (!s || SUBORDINATE_MARKER_RX.test(s)) return null;
+  const chunks: string[] = [];
+  const rx = /[\u4e00-\u9faf\u3040-\u309f\u30a0-\u30ff0-9]+?(?:に|で|へ|を|から|まで|より)/g;
+  let lastEnd = 0;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(s)) !== null) {
+    if (m.index !== lastEnd) return null;
+    chunks.push(m[0]);
+    lastEnd = m.index + m[0].length;
+  }
+  const predicate = s.slice(lastEnd);
+  if (chunks.length < 2 || !predicate) return null;
+  return { prefixChunks: [...chunks].sort(), predicate };
+}
+
+function sentencesMatchEquivalent(
+  userRaw: string,
+  candidateRaw: string,
+  opts: {
+    targetSurface: string;
+    isQuestion: boolean;
+    isPoliteStrict: boolean;
+    allowOptionalLeading: boolean;
+    foldKatakana?: boolean;
+  }
+): boolean {
+  const allowTrailingToneStrip = !opts.isQuestion;
+  const uCanon = canonicalizeSentenceVariant(userRaw, {
+    allowTrailingToneStrip,
+    allowDirectionalHeNi: true,
+    allowContractions: true,
+    foldKatakana: opts.foldKatakana,
+  });
+  const cCanon = canonicalizeSentenceVariant(candidateRaw, {
+    allowTrailingToneStrip,
+    allowDirectionalHeNi: true,
+    allowContractions: true,
+    foldKatakana: opts.foldKatakana,
+  });
+  if (!uCanon || !cCanon) return false;
+
+  // Enforce strict politeness match when polite target is explicitly tested
+  if (opts.isPoliteStrict) {
+    const cIsPolite = /(?:ます|ました|ません|ませんでした|でした|です|ください|ませんか|でしょうか|でしょう|ございます)(?:よ|ね)?$/.test(cCanon);
+    const uIsPolite = /(?:ます|ました|ません|ませんでした|でした|です|ください|ませんか|でしょうか|でしょう|ございます)(?:よ|ね)?$/.test(uCanon);
+    if (cIsPolite !== uIsPolite) return false;
+  }
+
+  if (uCanon === cCanon) return true;
+
+  // Optional recoverable leading context/subject (e.g. 今 in 今、駅にいるよ。 -> 駅にいる。)
+  if (opts.allowOptionalLeading) {
+    const targetNorm = normalizeJpForGrading(opts.targetSurface, opts.foldKatakana);
+    const leadMatch = cCanon.match(OPTIONAL_LEADING_CONTEXT_RX);
+    if (leadMatch && !targetNorm.includes(leadMatch[0])) {
+      const cTrimmed = cCanon.slice(leadMatch[0].length);
+      if (cTrimmed && uCanon === cTrimmed) return true;
+      // Also allow user omitting leading context + matching safe adjunct order
+      const uTrimmed = uCanon.replace(OPTIONAL_LEADING_CONTEXT_RX, '');
+      if (cTrimmed && uTrimmed === cTrimmed && !targetNorm.includes(uCanon.match(OPTIONAL_LEADING_CONTEXT_RX)?.[0] ?? '§')) {
+        return true;
+      }
+    }
+  }
+
+  // Natural word-order equivalence of particle-tagged adjuncts in a simple clause
+  // e.g. 三時に駅に着く ≡ 駅に三時に着く
+  const uSig = splitSimpleAdjunctSignature(uCanon);
+  const cSig = splitSimpleAdjunctSignature(cCanon);
+  if (
+    uSig &&
+    cSig &&
+    uSig.predicate === cSig.predicate &&
+    uSig.prefixChunks.length === cSig.prefixChunks.length &&
+    uSig.prefixChunks.every((ch, i) => ch === cSig.prefixChunks[i])
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 /** Computes a surgical prefix/middle/suffix span diff between two Japanese strings. */
 export function computeSpanDiff(source: string, target: string): DiffSpan[] {
   const a = Array.from(source);
@@ -409,6 +595,51 @@ export function gradeSentenceForgeAttempt(
     };
   }
 
+  // Principled grammatical/contextual equivalence check (optional tone particlesよ/ね/な,
+  // recoverable leading context like 今/私は, directional へ/に, numerals, safe adjunct order)
+  const isQuestion = /[?？]/.test(challenge.sampleJp) || /(?:か|の)[。?!！？]?$/.test(challenge.sampleJp);
+  const isPoliteStrict =
+    /\bpolite\b/i.test(challenge.promptEn) ||
+    /(?:ます|ました|ません|ませんでした|でした|ください|ませんか|でしょうか)$/.test(
+      normalizeJpForGrading(challenge.targetSurface)
+    );
+  const equivOpts = {
+    targetSurface: challenge.targetSurface,
+    isQuestion,
+    isPoliteStrict,
+    allowOptionalLeading: true,
+  };
+  const candidates = [challenge.sampleJp, ...challenge.acceptedJp];
+  if (candidates.some((cand) => sentencesMatchEquivalent(typedInput, cand, equivOpts))) {
+    return {
+      correct: true,
+      verdict: 'alternate',
+      expectedSurface: challenge.sampleJp,
+      expectedReading: challenge.sampleReading,
+      matchedVariant: typedInput.trim(),
+      feedbackJp: `「${typedInput.trim()}」も自然で正しい言い方だよ。`,
+      feedbackEn: `Grammatically valid natural alternative! Model answer: ${challenge.sampleJp}.`,
+      tip: challenge.airiNoteJp,
+    };
+  }
+  const readingCandidates = [challenge.sampleReading, ...challenge.acceptedJp];
+  if (
+    readingCandidates.some((cand) =>
+      sentencesMatchEquivalent(typedInput, cand, { ...equivOpts, foldKatakana: true })
+    )
+  ) {
+    return {
+      correct: true,
+      verdict: 'kana_match',
+      expectedSurface: challenge.sampleJp,
+      expectedReading: challenge.sampleReading,
+      matchedVariant: typedInput.trim(),
+      feedbackJp: `音と形は合ってるよ。漢字を交えると「${challenge.sampleJp}」だね。`,
+      feedbackEn: `Valid natural reading! Written form: ${challenge.sampleJp}.`,
+      tip: challenge.airiNoteJp,
+    };
+  }
+
   const hasTarget = normIn.includes(normTarget) || normInKana.includes(normTargetKana);
   if (hasTarget) {
     return {
@@ -508,6 +739,48 @@ export function gradeSentenceSurgeryAttempt(
       expectedReading: drill.targetReading,
       feedbackJp: `音はぴったり。表記例：「${drill.targetJp}」`,
       feedbackEn: `Correct reading! Written form: ${drill.targetJp}.`,
+      tip: drill.explanationJp,
+      diffSpans: surgicalDiff,
+    };
+  }
+
+  const isQuestion = /[?？]/.test(drill.targetJp) || /(?:か|の)[。?!！？]?$/.test(drill.targetJp);
+  const isPoliteStrict =
+    /(?:polite|register|formal|casual|plain)/i.test(`${drill.kind} ${drill.goalLabel} ${drill.instructionEn}`) ||
+    /(?:ます|ました|ません|ませんでした|でした|ください|ませんか)$/.test(normTarget);
+  const surgeryEquivOpts = {
+    targetSurface: drill.changedFocus || drill.targetJp,
+    isQuestion,
+    isPoliteStrict,
+    allowOptionalLeading: false,
+  };
+  const surgeryCandidates = [drill.targetJp, ...drill.acceptedJp];
+  if (surgeryCandidates.some((cand) => sentencesMatchEquivalent(typedInput, cand, surgeryEquivOpts))) {
+    return {
+      correct: true,
+      verdict: 'alternate',
+      expectedSurface: drill.targetJp,
+      expectedReading: drill.targetReading,
+      matchedVariant: typedInput.trim(),
+      feedbackJp: `「${typedInput.trim()}」も自然な書き換えだよ。`,
+      feedbackEn: `Valid natural transformation! Model answer: ${drill.targetJp}.`,
+      tip: drill.explanationJp,
+      diffSpans: surgicalDiff,
+    };
+  }
+  if (
+    [drill.targetReading, ...drill.acceptedJp].some((cand) =>
+      sentencesMatchEquivalent(typedInput, cand, { ...surgeryEquivOpts, foldKatakana: true })
+    )
+  ) {
+    return {
+      correct: true,
+      verdict: 'kana_match',
+      expectedSurface: drill.targetJp,
+      expectedReading: drill.targetReading,
+      matchedVariant: typedInput.trim(),
+      feedbackJp: `読みは合ってるよ。漢字だと「${drill.targetJp}」。`,
+      feedbackEn: `Correct reading! Standard form: ${drill.targetJp}.`,
       tip: drill.explanationJp,
       diffSpans: surgicalDiff,
     };
