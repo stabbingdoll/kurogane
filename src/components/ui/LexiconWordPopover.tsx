@@ -13,6 +13,12 @@ import { PitchAccentBadge } from './PitchAccentBadge';
 export type LexiconDockMode = 'auto' | 'side' | 'inline';
 
 interface InteractiveLexiconTokenProps {
+  /** Optional contextual sense and per-kanji detail for a selected study word. */
+  sense?: string;
+  kanjiNote?: (char: string) => React.ReactNode;
+  pronunciation?: (char: string) => string | undefined;
+  triggerProps?: Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'draggable' | 'onDragStart' | 'onDragEnd' | 'aria-pressed' | 'aria-label' | 'title'> & { 'data-testid'?: string };
+  onPronounce?: () => void;
   surface: string;
   reading?: string;
   showFurigana?: boolean;
@@ -120,6 +126,8 @@ export interface LexiconGrammarBadge {
 }
 
 interface LexiconHoverPortalCardProps {
+  kanjiNote?: InteractiveLexiconTokenProps['kanjiNote'];
+  pronunciation?: InteractiveLexiconTokenProps['pronunciation'];
   info: InspectedWordLexicon;
   anchorRect: DOMRect;
   avoidRect?: DOMRect | null;
@@ -138,6 +146,7 @@ interface LexiconHoverPortalCardProps {
  */
 export function LexiconHoverPortalCard({
   info,
+  kanjiNote, pronunciation,
   anchorRect,
   avoidRect = null,
   dockMode = 'side',
@@ -175,11 +184,13 @@ export function LexiconHoverPortalCard({
         position: 'fixed',
         top: pos.top,
         left: pos.left,
-        maxHeight: 'calc(100vh - 32px)',
+        maxHeight: kanjiNote ? Math.max(100, pos.placeAbove ? pos.top - 12 : window.innerHeight - pos.top - 12) : 'calc(100vh - 32px)',
         overflowY: 'auto',
         transform: pos.placeAbove ? 'translateY(-100%)' : 'none',
         zIndex: 9999,
       }}
+      onFocus={onMouseEnter}
+      onBlur={onMouseLeave}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
@@ -305,17 +316,18 @@ export function LexiconHoverPortalCard({
                 data-sfx="custom"
                 data-testid={`lexicon-kanji-chip-${kd.char}`}
                 className="kurogane-lex-kanji-glyph"
-                title={`Click to hear AI.RI speak 「${kd.char}」 (${kd.primaryReading})`}
+                title={`Click to hear AI.RI speak 「${kd.char}」 (${pronunciation?.(kd.char) || kd.primaryReading})`}
                 onClick={(e) => {
                   e.stopPropagation();
+                  const contextual = pronunciation?.(kd.char);
                   const kanjiKana = kd.primaryReading || '';
                   speakAiriVoice(
-                    kanjiKana ? `${kd.char}。読み方は、${kanjiKana}。` : kd.char,
+                    contextual || (kanjiKana ? `${kd.char}。読み方は、${kanjiKana}。` : kd.char),
                     {
                       emotion: 'normal',
                       voisonaPresetId: 'dictionary_crisp',
-                      speechKind: kanjiKana ? 'sentence' : 'isolated_vocab',
-                      fallbackText: kanjiKana ? `${kanjiKana}。` : undefined,
+                      speechKind: !contextual && kanjiKana ? 'sentence' : 'isolated_vocab',
+                      fallbackText: contextual || (kanjiKana ? `${kanjiKana}。` : undefined),
                       force: true,
                     }
                   );
@@ -327,7 +339,7 @@ export function LexiconHoverPortalCard({
                 <div className="kurogane-lex-kanji-top">
                   <strong>{kd.meaning}</strong>
                   <span className="kurogane-lex-jlpt">{kd.jlpt}</span>
-                  <span
+                  {!kanjiNote && <span
                     className={`kurogane-lex-status ${
                       kd.masteredInMode1
                         ? 'is-mastered'
@@ -341,8 +353,9 @@ export function LexiconHoverPortalCard({
                       : kd.seenInMode1
                         ? `Mode 1 · ${kd.mode1AccuracyPct}%`
                         : 'Unseen'}
-                  </span>
+                  </span>}
                 </div>
+                {kanjiNote?.(kd.char)}
                 <div className="kurogane-lex-auras">
                   {kd.topAuras.length > 0 ? (
                     kd.topAuras.map((a) => (
@@ -360,7 +373,7 @@ export function LexiconHoverPortalCard({
                     ))
                   ) : (
                     <span className="kurogane-lex-aura-dim">
-                      {kd.primaryReading ? `Reading: ${kd.primaryReading}` : 'No Aura yet'}
+                      {!kanjiNote && kd.primaryReading ? `Reading: ${kd.primaryReading}` : 'No Aura yet'}
                     </span>
                   )}
                   {onOpenKanji && (
@@ -385,7 +398,7 @@ export function LexiconHoverPortalCard({
 
       <div className="kurogane-lex-airi-note">
         <span className="kurogane-lex-airi-tag">AI.RI</span>
-        <span>{info.airiNote}</span>
+        <span>{kanjiNote ? 'Select the speaker for the word, or a kanji to hear its reading.' : info.airiNote}</span>
       </div>
     </div>,
     document.body
@@ -400,6 +413,7 @@ let nextLexPopoverId = 1;
 
 export function InteractiveLexiconToken({
   surface,
+  sense, kanjiNote, pronunciation, triggerProps, onPronounce,
   reading,
   showFurigana = false,
   showRomaji = false,
@@ -425,8 +439,12 @@ export function InteractiveLexiconToken({
   );
 
   const info = useMemo(
-    () => (open ? inspectJapaneseWord(surface, reading, save) : null),
-    [open, surface, reading, save]
+    () => {
+      if (!open) return null;
+      const inspected = inspectJapaneseWord(surface, reading, save);
+      return sense ? { ...inspected, meaning: sense, exampleFrame: undefined } : inspected;
+    },
+    [open, surface, reading, save, sense]
   );
 
   const clearCloseTimer = () => {
@@ -441,7 +459,7 @@ export function InteractiveLexiconToken({
     if (!el) return;
     const anchor = el.getBoundingClientRect();
     const avoidContainer = el.closest(
-      '.kumi-shell, .lj-scaffold-bar, .lj-card, .fa-study-main'
+      '.kumi-shell, .lj-scaffold-bar, .lj-card, .fa-study-main, .rw-panel, .rw-session'
     ) as HTMLElement | null;
     const inLivingOrField = Boolean(el.closest('.lj-screen, .fa-screen'));
     const resolvedDock: LexiconDockMode =
@@ -484,9 +502,13 @@ export function InteractiveLexiconToken({
 
   useEffect(() => {
     if (!open) return;
+    if (disablePopover) { setOpen(false); return; }
     const onScrollOrResize = () => captureRects();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        if (popoverRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
+        setOpen(false);
+      }
     };
     const onPointerDown = (e: MouseEvent) => {
       const t = e.target as Node | null;
@@ -504,14 +526,15 @@ export function InteractiveLexiconToken({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('mousedown', onPointerDown);
     };
-  }, [open]);
+  }, [open, disablePopover]);
 
   useEffect(() => () => clearCloseTimer(), []);
 
   const handleTriggerClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     const resolved = inspectJapaneseWord(surface, reading, save);
-    speakAiriVoice(resolved.spokenJp, {
+    if (onPronounce) onPronounce();
+    else speakAiriVoice(resolved.spokenJp, {
       emotion: 'normal',
       voisonaPresetId: 'dictionary_crisp',
       speechKind: 'isolated_vocab',
@@ -542,6 +565,14 @@ export function InteractiveLexiconToken({
         data-testid="lexicon-hover-token"
         data-word={surface}
         className={className}
+        {...triggerProps}
+        onDragStart={e => { setOpen(false); triggerProps?.onDragStart?.(e); }}
+        onKeyDown={e => {
+          if (e.key === 'ArrowDown' && open && popoverRef.current) {
+            e.preventDefault();
+            popoverRef.current.querySelector('button')?.focus();
+          }
+        }}
         onMouseEnter={openCard}
         onMouseLeave={scheduleClose}
         onFocus={openCard}
@@ -567,9 +598,10 @@ export function InteractiveLexiconToken({
         )}
       </button>
 
-      {open && info && rects && (
+      {open && !disablePopover && info && rects && (
         <LexiconHoverPortalCard
           info={info}
+          kanjiNote={kanjiNote} pronunciation={pronunciation}
           anchorRect={rects.anchor}
           avoidRect={rects.avoid}
           dockMode={rects.resolvedDock}

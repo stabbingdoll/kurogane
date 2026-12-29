@@ -1193,7 +1193,7 @@ const KANA_DISTRACTOR_POOL: readonly string[] = [
 
 // Match the actual highlighted conjugation. Keep the dictionary reading
 // unchanged for word identity and for the verified individual kanji split.
-function readingForSpan(sentence: SavedRescueSentenceV1, spanText: string): string {
+export function readingForSpan(sentence: SavedRescueSentenceV1, spanText: string): string {
   const dictionary = katakanaToHiragana(sentence.vocabReading);
   const word = sentence.vocabSurface;
   if (spanText === word) return dictionary;
@@ -1279,9 +1279,9 @@ export function buildWorkshopBlitzRound(params: {
     const promptPrefix = span ? jp.slice(0, span.start) : '';
     const promptTarget = span ? span.matchedText : vocab;
     const promptSuffix = span ? jp.slice(span.end) : '';
-    const distractors = KANA_DISTRACTOR_POOL.filter((w) => w !== vocab).slice(0, gridSize - 1);
+    const distractors = KANA_DISTRACTOR_POOL.filter((w) => w !== promptTarget && w !== vocab).slice(0, gridSize - 1);
     const rawTiles: WorkshopBlitzTile[] = [
-      { id: `kana-ok-${vocab}`, label: vocab, isCorrect: true },
+      { id: `kana-ok-${vocab}`, label: promptTarget, isCorrect: true },
       ...distractors.map((w, i) => ({ id: `kana-d-${i}-${w}`, label: w, isCorrect: false })),
     ];
     return {
@@ -1292,7 +1292,7 @@ export function buildWorkshopBlitzRound(params: {
       targetKanji: null,
       isKanaOnly: true,
       vocabSurface: vocab,
-      correctAnswer: vocab,
+      correctAnswer: promptTarget,
       promptPrefix,
       promptTarget,
       promptSuffix,
@@ -1566,10 +1566,11 @@ export function buildPracticeDrillDeck(params: {
   config: RescuePracticeConfig;
   allKanjiPool?: KanjiEntry[];
   seed?: number;
+  preserveOrder?: boolean;
 }): PracticeDrillCard[] {
   const { config } = params;
   const seed = params.seed ?? 31;
-  const ordered = orderPracticeSentencesNoConsecutiveWord(params.sentences, seed);
+  const ordered = params.preserveOrder ? params.sentences : orderPracticeSentencesNoConsecutiveWord(params.sentences, seed);
   const allKanji = params.allKanjiPool ?? Object.values(KANJI_BY_CHAR);
 
   return ordered.map((sentence, idx) => {
@@ -1717,7 +1718,7 @@ export function buildPracticeDrillDeck(params: {
       vocabSurface: vocab,
       matchedSpanText,
       promptPrefix: span ? jp.slice(0, spanStart) : '',
-      promptBlankDisplay: matchedSpanText,
+      promptBlankDisplay: sentence.isKanaOnly ? '＿＿' : matchedSpanText,
       promptSuffix: span ? jp.slice(spanEnd) : '',
       expectedAnswer: expectedReading,
       acceptedTypedAnswers: [expectedReading],

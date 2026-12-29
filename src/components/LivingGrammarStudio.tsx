@@ -656,6 +656,7 @@ export function LivingGrammarStudio({
   initialTab = 'order',
   onStartFirstLesson,
   onLaunchRoute,
+  onActivityChange,
   recommendedTitle,
   recommendedRoute,
   save,
@@ -664,6 +665,7 @@ export function LivingGrammarStudio({
   initialTab?: GrammarStudioTab;
   onStartFirstLesson?: () => void;
   onLaunchRoute?: (routeId: string) => void;
+  onActivityChange?: (active: boolean) => void;
   recommendedTitle?: string;
   recommendedRoute?: { id: string; title: string };
   save?: PlayerSaveData;
@@ -675,8 +677,11 @@ export function LivingGrammarStudio({
     defaultCueForTab(initialTab)
   );
   const [senseiSeed, setSenseiSeed] = useState(0);
+  const previousInitialTab = useRef(initialTab);
 
   useEffect(() => {
+    if (previousInitialTab.current === initialTab) return;
+    previousInitialTab.current = initialTab;
     setTab(initialTab);
     setSenseiCue(defaultCueForTab(initialTab));
   }, [initialTab]);
@@ -706,6 +711,10 @@ export function LivingGrammarStudio({
   const [puzzleStatus, setPuzzleStatus] = useState<'idle' | 'pass' | 'miss'>('idle');
   const [showSandboxHint, setShowSandboxHint] = useState(false);
   const [rewardBanner, setRewardBanner] = useState<string | null>(null);
+  useEffect(() => {
+    onActivityChange?.(tab === 'sandbox' && placed.length > 0 && puzzleStatus !== 'pass');
+    return () => onActivityChange?.(false);
+  }, [onActivityChange, placed.length, puzzleStatus, tab]);
 
   // Real save mastery telemetry
   const savedQuizzes = save?.living?.grammar?.quizzes ?? {};

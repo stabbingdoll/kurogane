@@ -965,7 +965,7 @@ const KANJI_READING_TYPE_OVERRIDES: Record<string, { on: string[]; kun: string[]
   間: { on: ['かん', 'けん'], kun: ['あいだ', 'ま'] },
 };
 
-function getAuthoritativeReadingLists(kanji: KanjiEntry): { on: string[]; kun: string[] } {
+export function getAuthoritativeReadingLists(kanji: KanjiEntry): { on: string[]; kun: string[] } {
   const override = KANJI_READING_TYPE_OVERRIDES[kanji.char];
   if (override) {
     return override;

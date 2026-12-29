@@ -178,9 +178,9 @@ export const RESCUE_WORKSHOP_DIFFICULTY_SPECS: Record<
     shortLabel: 'Kana-Light',
     jpTag: 'やさしい',
     accentHex: '#34d399',
-    summary: 'Short, memorable Japanese, predominantly hiragana outside the target word.',
+    summary: 'One short clause with a basic predicate and kana around the target word.',
     grammarDirective:
-      'Lv.1: Short, memorable single-clause Japanese. Predominantly hiragana outside the exact target word. Use only ultra-basic particles and simple predicates so the learner focuses directly on the target word.',
+      'Lv.1: Short, memorable single-clause Japanese. Write the words around the exact target in hiragana or ordinary katakana. Use familiar particles and a simple predicate.',
   },
   2: {
     level: 2,

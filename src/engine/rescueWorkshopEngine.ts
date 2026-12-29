@@ -12,6 +12,7 @@ import type {
   ConstituentKanjiReading,
   RescueBatchTarget,
   RescueFeedbackSummaryForGemini,
+  RescueSentenceLength,
   RescueSentenceRecipe,
   RescueSentenceRegister,
   RescueWorkshopDifficulty,
@@ -19,7 +20,8 @@ import type {
 } from '../types/rescueWorkshop';
 import { containsKanji, extractKanjiChars, katakanaToHiragana } from '../utils/japanese';
 import { analyzeCompoundConstituentReadings } from './rescueDictionaryEngine';
-import { findTargetVocabSpanInSentence, isValidPureKanaReading } from './rescueCollectionEngine';
+import { findGeneratedRescueTargetSpan, isValidPureKanaReading } from './rescueCollectionEngine';
+import { checkRescueSentenceDifficulty } from './rescueDifficulty';
 
 export interface GeneratedWorkshopSentencePayload {
   sentenceJp: string;
@@ -46,6 +48,7 @@ export interface WorkshopGenerationResult {
   sentences: GeneratedWorkshopSentencePayload[];
   modelLabel?: string;
   error?: string;
+  warning?: string;
   reason?: string;
   /** Returned verbatim so callers can confirm the locked recipe was never mutated */
   lockedRecipe?: RescueSentenceRecipe;
@@ -172,39 +175,53 @@ export function buildDistractorReadingsForSentence(
 export function validateGeneratedWorkshopSentence(
   raw: unknown,
   recipe: RescueSentenceRecipe,
-  opts?: { allowDifferentVocab?: boolean; targetKanji?: string | null }
+  opts?: {
+    allowDifferentVocab?: boolean;
+    targetKanji?: string | null;
+    excludeVocabSurfaces?: readonly string[];
+    differentFrom?: string;
+    onDifficultyFailure?: (message: string) => void;
+  }
 ): GeneratedWorkshopSentencePayload | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Record<string, unknown>;
 
-  const sentenceJp = cleanText(item.sentenceJp, 200);
-  const fullHiragana = katakanaToHiragana(cleanText(item.fullHiragana, 320));
+  const sentenceJp = cleanText(item.sentenceJp, 200).replace(/(?<=[\u3000-\u9faf])\s+(?=[\u3000-\u9faf])/g, '');
+  const fullHiragana = katakanaToHiragana(cleanText(item.fullHiragana, 320)).replace(/(?<=[\u3000-\u9faf])\s+(?=[\u3000-\u9faf])/g, '');
   const english = cleanText(item.english, 320);
   const contextNote = cleanText(item.contextNote, 240);
 
   if (!sentenceJp || !english || !fullHiragana) return null;
   if (!isValidPureKanaReading(fullHiragana)) return null;
+  if (opts?.differentFrom && workshopSentenceKey(sentenceJp) === workshopSentenceKey(opts.differentFrom)) return null;
 
   const transferVocab = opts?.allowDifferentVocab
     ? cleanText(item.vocabSurface, 32)
     : '';
+  if (opts?.allowDifferentVocab && (!transferVocab || opts.excludeVocabSurfaces?.includes(transferVocab))) return null;
+  if (!opts?.allowDifferentVocab && typeof item.vocabSurface === 'string' && item.vocabSurface.trim() !== recipe.vocabSurface) return null;
   const effectiveSurface = transferVocab || recipe.vocabSurface;
   if (!effectiveSurface) return null;
   if (opts?.allowDifferentVocab && opts.targetKanji && !effectiveSurface.includes(opts.targetKanji)) {
     return null;
   }
-  const span = findTargetVocabSpanInSentence(
-    sentenceJp,
-    effectiveSurface,
-    opts?.allowDifferentVocab ? opts.targetKanji ?? recipe.targetKanji : recipe.targetKanji,
-    recipe.isKanaOnly
-  );
+  const span = findGeneratedRescueTargetSpan(sentenceJp, {
+    vocabSurface: effectiveSurface,
+    targetKanji: opts?.allowDifferentVocab ? opts.targetKanji ?? recipe.targetKanji : recipe.targetKanji,
+    isKanaOnly: recipe.isKanaOnly,
+  });
   if (!span) return null;
 
-  const vocabReading = katakanaToHiragana(
-    cleanText(item.vocabReading, 64) || recipe.vocabReading
-  );
+  const expectedReading = katakanaToHiragana(recipe.vocabReading.trim());
+  const returnedReading = katakanaToHiragana(cleanText(item.vocabReading, 64));
+  if (!opts?.allowDifferentVocab && expectedReading && returnedReading && returnedReading !== expectedReading) return null;
+  const vocabReading = returnedReading || expectedReading;
   if (!isValidPureKanaReading(vocabReading)) return null;
+  const difficultyError = checkRescueSentenceDifficulty(sentenceJp, span, { ...recipe, vocabSurface: effectiveSurface });
+  if (difficultyError) {
+    opts?.onDifficultyFailure?.(difficultyError);
+    return null;
+  }
 
   const usageLabels = Array.isArray(item.usageLabels)
     ? Array.from(
@@ -233,6 +250,7 @@ export function validateGeneratedWorkshopSentence(
   const transferIntendedMeaning = opts?.allowDifferentVocab
     ? cleanText(item.intendedMeaning, 100) || undefined
     : undefined;
+  if (opts?.allowDifferentVocab && !transferIntendedMeaning) return null;
 
   return {
     sentenceJp,
@@ -247,6 +265,22 @@ export function validateGeneratedWorkshopSentence(
     ...(transferVocab ? { transferVocabSurface: transferVocab } : {}),
     ...(transferIntendedMeaning ? { transferIntendedMeaning } : {}),
   };
+}
+
+export function workshopSentenceKey(sentenceJp: string): string {
+  return sentenceJp.normalize('NFKC').replace(/[\p{P}\s]/gu, '');
+}
+
+export function matchWorkshopBatchTarget(raw: unknown, targets: readonly RescueBatchTarget[]): number {
+  if (!raw || typeof raw !== 'object') return -1;
+  const item = raw as Record<string, unknown>;
+  const surface = cleanText(item.vocabSurface, 32);
+  if (Number.isInteger(item.targetIndex)) {
+    const index = item.targetIndex as number;
+    return targets[index]?.vocabSurface === surface ? index : -1;
+  }
+  const matchingIndices = targets.flatMap((target, index) => target.vocabSurface === surface ? [index] : []);
+  return matchingIndices.length === 1 ? matchingIndices[0] : -1;
 }
 
 export async function generateWorkshopSentences(params: {
@@ -322,28 +356,21 @@ export async function generateWorkshopSentences(params: {
     const modelLabel = typeof data.modelLabel === 'string' ? data.modelLabel : undefined;
     const seenJp = new Set<string>();
     const validated: GeneratedWorkshopSentencePayload[] = [];
+    let difficultyError: string | undefined;
+    const onDifficultyFailure = (message: string) => { difficultyError ??= message; };
     for (const item of rawList) {
+      if (validated.length >= effectiveCount) break;
       if (!isMultiTarget) {
-        const v = validateGeneratedWorkshopSentence(item, lockedRecipe);
+        const v = validateGeneratedWorkshopSentence(item, lockedRecipe, { onDifficultyFailure });
         if (!v) continue;
-        const key = v.sentenceJp.replace(/\s+/g, '');
+        const key = workshopSentenceKey(v.sentenceJp);
         if (seenJp.has(key)) continue;
         seenJp.add(key);
         validated.push({ ...v, ...(modelLabel ? { modelLabel } : {}) });
         continue;
       }
 
-      if (!item || typeof item !== 'object') continue;
-      const obj = item as Record<string, unknown>;
-      const rawIdx =
-        typeof obj.targetIndex === 'number' && Number.isInteger(obj.targetIndex)
-          ? obj.targetIndex
-          : -1;
-      const rawSurface = typeof obj.vocabSurface === 'string' ? obj.vocabSurface.trim() : '';
-      let matchedIdx = rawIdx >= 0 && rawIdx < normalizedTargets.length ? rawIdx : -1;
-      if (matchedIdx < 0 && rawSurface) {
-        matchedIdx = normalizedTargets.findIndex((t) => t.vocabSurface === rawSurface);
-      }
+      const matchedIdx = matchWorkshopBatchTarget(item, normalizedTargets);
       if (matchedIdx < 0) continue;
       const matchedTarget = normalizedTargets[matchedIdx];
       const targetRecipe: RescueSentenceRecipe = {
@@ -355,9 +382,9 @@ export async function generateWorkshopSentences(params: {
         meaningKey: matchedTarget.meaningKey,
         isKanaOnly: matchedTarget.isKanaOnly,
       };
-      const v = validateGeneratedWorkshopSentence(item, targetRecipe);
+      const v = validateGeneratedWorkshopSentence(item, targetRecipe, { onDifficultyFailure });
       if (!v) continue;
-      const key = v.sentenceJp.replace(/\s+/g, '');
+      const key = workshopSentenceKey(v.sentenceJp);
       if (seenJp.has(key)) continue;
       seenJp.add(key);
       validated.push({
@@ -372,15 +399,20 @@ export async function generateWorkshopSentences(params: {
       return {
         ok: false,
         sentences: [],
-        reason: 'validation_failed',
-        error: isMultiTarget
+        reason: difficultyError ? 'difficulty_mismatch' : 'validation_failed',
+        error: difficultyError ?? (isMultiTarget
           ? 'Returned sentences did not match the queued target words or pure-hiragana reading check.'
-          : 'Returned sentence did not match the exact target word or pure-hiragana reading check.',
+          : 'Returned sentence did not match the exact target word or pure-hiragana reading check.'),
         lockedRecipe,
       };
     }
 
-    return { ok: true, sentences: validated, modelLabel, lockedRecipe };
+    const warning = typeof data.warning === 'string'
+      ? data.warning
+      : validated.length < effectiveCount
+        ? `Only ${validated.length} of ${effectiveCount} requested sentences passed validation.${difficultyError ? ` ${difficultyError}` : ''}`
+        : undefined;
+    return { ok: true, sentences: validated, modelLabel, lockedRecipe, warning };
   } catch (err) {
     return {
       ok: false,
@@ -413,7 +445,13 @@ export async function refineWorkshopSentence(params: {
       signal: params.signal,
       body: JSON.stringify({
         direction: params.direction,
-        currentSentence: params.currentSentence,
+        currentSentence: {
+          sentenceJp: params.currentSentence.sentenceJp,
+          fullHiragana: params.currentSentence.fullHiragana,
+          english: params.currentSentence.english,
+          contextNote: params.currentSentence.contextNote,
+          difficulty: params.currentSentence.difficulty,
+        },
         recipe: lockedRecipe,
         feedbackSummary: params.feedbackSummary,
       }),
@@ -439,13 +477,17 @@ export async function refineWorkshopSentence(params: {
       };
     }
     const modelLabel = typeof data.modelLabel === 'string' ? data.modelLabel : undefined;
-    const valid = validateGeneratedWorkshopSentence(data.sentence, lockedRecipe);
+    let difficultyError: string | undefined;
+    const valid = validateGeneratedWorkshopSentence(data.sentence, lockedRecipe, {
+      differentFrom: params.currentSentence.sentenceJp,
+      onDifficultyFailure: (message) => { difficultyError = message; },
+    });
     if (!valid) {
       return {
         ok: false,
         sentences: [],
-        reason: 'validation_failed',
-        error: 'Refined sentence failed target word or reading validation.',
+        reason: difficultyError ? 'difficulty_mismatch' : 'validation_failed',
+        error: difficultyError ?? 'Refinement must provide a different sentence with the same target and reading.',
         lockedRecipe,
       };
     }
@@ -470,6 +512,7 @@ export async function generateTransferSentence(params: {
   targetKanji: string;
   excludeVocabSurfaces: string[];
   difficulty: RescueWorkshopDifficulty;
+  length?: RescueSentenceLength;
   register: RescueSentenceRegister;
   optionalContext?: string;
   feedbackSummary?: RescueFeedbackSummaryForGemini;
@@ -486,6 +529,7 @@ export async function generateTransferSentence(params: {
         targetKanji: params.targetKanji,
         excludeVocabSurfaces: params.excludeVocabSurfaces,
         difficulty: params.difficulty,
+        length: params.length ?? 'medium',
         register: params.register,
         optionalContext: params.optionalContext ?? '',
         feedbackSummary: params.feedbackSummary,
@@ -518,21 +562,24 @@ export async function generateTransferSentence(params: {
       intendedMeaning: cleanText(rawSent.intendedMeaning, 100) || params.targetKanji,
       meaningKey: 'transfer',
       isKanaOnly: false,
-      length: 'medium',
+      length: params.length ?? 'medium',
       difficulty: params.difficulty,
       register: params.register,
       optionalContext: params.optionalContext ?? '',
     };
+    let difficultyError: string | undefined;
     const valid = validateGeneratedWorkshopSentence(rawSent, dummyRecipe, {
       allowDifferentVocab: true,
       targetKanji: params.targetKanji,
+      excludeVocabSurfaces: params.excludeVocabSurfaces,
+      onDifficultyFailure: (message) => { difficultyError = message; },
     });
     if (!valid) {
       return {
         ok: false,
         sentences: [],
-        reason: 'validation_failed',
-        error: 'Transfer sentence did not contain a valid word with the target kanji.',
+        reason: difficultyError ? 'difficulty_mismatch' : 'validation_failed',
+        error: difficultyError ?? 'Transfer sentence must contain a different valid word with the target kanji.',
       };
     }
     return {

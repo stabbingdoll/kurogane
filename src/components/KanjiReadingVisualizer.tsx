@@ -118,8 +118,9 @@ export const KanjiReadingVisualizer: React.FC<KanjiReadingVisualizerProps> = ({
             return (
               <React.Fragment key={`${c.char}-${idx}`}>
                 {idx > 0 && <span className="text-white/25 font-mono text-xs">+</span>}
-                <span
+                <button type="button"
                   data-testid={c.isWholeWordIrregular ? 'whole-word-irregular-chip' : undefined}
+                  onClick={() => onSpeak?.(c.char, c.reading, `rv-part-${idx}`)}
                   className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] border text-xs font-[var(--font-jp)]"
                   style={{
                     borderColor: meta.borderRgba,
@@ -138,7 +139,7 @@ export const KanjiReadingVisualizer: React.FC<KanjiReadingVisualizerProps> = ({
                   <span className="text-[9px] font-mono opacity-80" style={{ color: meta.colorHex }}>
                     {c.isWholeWordIrregular ? '熟字訓 · whole word' : meta.jp}
                   </span>
-                </span>
+                </button>
               </React.Fragment>
             );
           })}
@@ -168,7 +169,6 @@ export const KanjiReadingVisualizer: React.FC<KanjiReadingVisualizerProps> = ({
                 {items.map((item) => {
                   const spKey = `rv-${kind}-${item.reading}`;
                   const active = activeSpokenKey === spKey;
-                  const firstSample = item.sampleWords[0];
                   return (
                     <div
                       key={`${kind}-${item.reading}`}
@@ -179,8 +179,8 @@ export const KanjiReadingVisualizer: React.FC<KanjiReadingVisualizerProps> = ({
                           type="button"
                           onClick={() =>
                             onSpeak?.(
-                              firstSample?.word ?? item.reading,
-                              firstSample?.reading ?? item.reading,
+                              item.reading.replace(/[.・-]/g, ''),
+                              item.reading.replace(/[.・-]/g, ''),
                               spKey
                             )
                           }

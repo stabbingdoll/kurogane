@@ -4,7 +4,7 @@ import {
   KanjiEntry,
   KanjiProgress,
   Mode1AnswerTrack,
-  RoundResultItem,
+  SessionResultItem,
   StageNumber,
 } from '../types/kanji';
 import { evaluateKanjiFacetProfile } from './kanjiFacetTracker';
@@ -645,7 +645,7 @@ export interface Mode1SessionGradeReport {
   speedBonusTotal: number;
 }
 
-export function computeMode1SessionGrade(results: RoundResultItem[]): Mode1SessionGradeReport {
+export function computeMode1SessionGrade(results: SessionResultItem[]): Mode1SessionGradeReport {
   if (results.length === 0) {
     return {
       grade: 'C',

@@ -45,6 +45,7 @@ import { AiriCompanion } from './ui/AiriCompanion';
 import { AiriPostCardAsk } from './ui/AiriPostCardAsk';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { StrokePracticePad } from './StrokePracticePad';
+import { useLeaveExercise } from './ui/LeaveExerciseDialog';
 
 interface Mode3ArenaProps {
   stage: StageNumber;
@@ -76,6 +77,7 @@ interface Mode3ArenaProps {
     examPassed?: boolean;
   }) => void;
   onFinishSession: (results: RoundResultItem[]) => void;
+  onBack: () => void;
   onExitToMenu: () => void;
 }
 
@@ -102,6 +104,7 @@ export function Mode3Arena({
   onRecordMastery,
   onRecordWritingOutcome,
   onFinishSession,
+  onBack,
   onExitToMenu,
 }: Mode3ArenaProps) {
   const [index, setIndex] = useState(0);
@@ -109,6 +112,7 @@ export function Mode3Arena({
 
   // Per-kanji trial phases
   const [phase, setPhase] = useState<TrialPhase>('reading');
+  const { requestLeave, leaveDialog } = useLeaveExercise(phase !== 'result' || index + 1 < queue.length);
   const [readingIdx, setReadingIdx] = useState(0);
   const [readingWrongIds, setReadingWrongIds] = useState<string[]>([]);
   const [readingFirstTryCount, setReadingFirstTryCount] = useState(0);
@@ -387,16 +391,17 @@ export function Mode3Arena({
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up">
+      {leaveDialog}
       {/* Top HUD */}
       <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-4 mb-5">
-        <button
-          type="button"
-          onClick={onExitToMenu}
-          className="squircle-btn inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 text-xs sm:text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap shrink-0"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Main Menu
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => requestLeave(onBack, 'the previous screen')} className="squircle-btn inline-flex items-center gap-2 border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs text-[#c5cedf] hover:text-white cursor-pointer">
+            <ArrowLeft className="w-4 h-4" /> Back
+          </button>
+          <button type="button" onClick={() => requestLeave(onExitToMenu, 'the Hub')} className="squircle-btn border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs text-[#c5cedf] hover:text-white cursor-pointer">
+            Exit to Hub
+          </button>
+        </div>
 
         <div className="order-3 sm:order-2 w-full sm:w-auto min-w-0 flex items-center justify-center gap-2 sm:gap-3 text-xs sm:text-sm text-[#9aa5ba]">
           <span className="font-medium text-[#d9a441] truncate">{stageMeta.title}</span>

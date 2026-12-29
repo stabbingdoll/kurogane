@@ -18,6 +18,8 @@ import {
 } from '../engine/rescueDictionaryEngine';
 import { playSound } from '../engine/soundEngine';
 import type { KanjiEntry, PlayerSaveData, RescueGenre } from '../types/kanji';
+import { getPrimarySpokenJapaneseReading } from '../engine/airiVoiceDirector';
+import { RescueToken } from './RescueLexicon';
 import { speakAiriVoice } from '../utils/japaneseSpeech';
 import { PitchAccentBadge } from './ui/PitchAccentBadge';
 
@@ -106,7 +108,7 @@ export function RescueDictionaryDrawer({
   if (!open) return null;
 
   const handleSpeakWord = (word: RescueDictionaryWord) => {
-    speakAiriVoice(word.word, {
+    speakAiriVoice(word.reading || word.word, {
       voisonaPresetId: 'dictionary_crisp',
       speechKind: 'isolated_vocab',
       fallbackText: word.reading,
@@ -276,14 +278,11 @@ export function RescueDictionaryDrawer({
                         type="button"
                         onClick={() => {
                           speakAiriVoice(
-                            rec.kanji.examples[0]?.word ?? rec.kanji.char,
+                            getPrimarySpokenJapaneseReading(rec.kanji) || rec.kanji.char,
                             {
                               voisonaPresetId: 'dictionary_crisp',
                               speechKind: 'isolated_vocab',
-                              fallbackText:
-                                rec.kanji.examples[0]?.reading ??
-                                rec.kanji.kun[0] ??
-                                rec.kanji.on[0],
+                              fallbackText: getPrimarySpokenJapaneseReading(rec.kanji),
                               force: true,
                             }
                           );
@@ -341,9 +340,8 @@ export function RescueDictionaryDrawer({
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 flex-wrap min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => handleSpeakWord(w)}
+                              <RescueToken surface={w.word} reading={w.reading} sense={w.meaning}
+                                save={save} onPronounce={() => handleSpeakWord(w)}
                                 className="inline-flex items-center gap-1.5 text-left group cursor-pointer"
                               >
                                 <Volume2 className="w-3.5 h-3.5 text-[#38bdf8] group-hover:scale-110 transition-transform shrink-0" />
@@ -356,7 +354,7 @@ export function RescueDictionaryDrawer({
                                     {w.reading}
                                   </rt>
                                 </ruby>
-                              </button>
+                              </RescueToken>
                               <PitchAccentBadge word={w.word} reading={w.reading} compact />
                               <span
                                 className="px-1.5 py-0.5 rounded text-[10px] font-mono border"

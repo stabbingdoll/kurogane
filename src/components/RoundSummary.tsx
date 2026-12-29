@@ -55,7 +55,7 @@ import {
   GameMode,
   KanjiEntry,
   KanjiProgress,
-  RoundResultItem,
+  SessionResultItem,
   StageNumber,
 } from '../types/kanji';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
@@ -72,7 +72,7 @@ export interface RoundSurvivalMeta {
 interface RoundSummaryProps {
   stage: StageNumber;
   mode: GameMode;
-  results: RoundResultItem[];
+  results: SessionResultItem[];
   progressMap: Record<string, KanjiProgress>;
   save: PlayerSaveData;
   ledgerEvents?: readonly LedgerEventV2[];
@@ -88,6 +88,7 @@ interface RoundSummaryProps {
   onRetryMissedKanji?: (missedKanji: KanjiEntry[]) => void;
   onLaunchSurvivalCrucible?: () => void;
   onPlayAgain: () => void;
+  onBack?: () => void;
   onReturnToMenu: () => void;
   onInspectKanji: (char: string) => void;
 }
@@ -120,6 +121,7 @@ export function RoundSummary({
   onRetryMissedKanji,
   onLaunchSurvivalCrucible,
   onPlayAgain,
+  onBack,
   onReturnToMenu,
   onInspectKanji,
 }: RoundSummaryProps) {
@@ -226,12 +228,13 @@ export function RoundSummary({
     );
   };
 
-  const acquaintedNow = results.filter((r) => isKanjiAcquainted(progressMap[r.kanji.char])).length;
-  const mode3ReadyNow = results.filter((r) => isKanjiMode3Eligible(progressMap[r.kanji.char])).length;
+  const acquaintedNow = results.filter((r) => 'kanji' in r && isKanjiAcquainted(progressMap[r.kanji.char])).length;
+  const mode3ReadyNow = results.filter((r) => 'kanji' in r && isKanjiMode3Eligible(progressMap[r.kanji.char])).length;
   const missedKanjiForDrill = useMemo(() => {
     const seen = new Set<string>();
     const list: KanjiEntry[] = [];
     for (const r of results) {
+      if ('kanaWord' in r) continue;
       if ((r.lost || r.wrongAttempts > 0 || r.skipped) && !seen.has(r.kanji.char)) {
         seen.add(r.kanji.char);
         list.push(r.kanji);
@@ -330,15 +333,19 @@ export function RoundSummary({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onBack && (
+              <button type="button" onClick={onBack} className="squircle-btn inline-flex items-center gap-2 border border-white/12 bg-white/[0.05] px-4 py-2.5 text-sm text-[#cfd6e3] hover:text-white cursor-pointer">
+                <ArrowLeft className="w-4 h-4" /> Back
+              </button>
+            )}
             <button
               type="button"
               data-testid="summary-return-menu-btn"
               onClick={onReturnToMenu}
               className="relative squircle-btn inline-flex items-center gap-2 px-4 py-2.5 text-sm text-[#cfd6e3] hover:text-white bg-white/[0.05] hover:bg-white/[0.10] border border-white/12 whitespace-nowrap cursor-pointer"
             >
-              <GlowingEffect targetId="summary-menu-btn" targetLabel="Session Report · Main Menu" />
-              <ArrowLeft className="w-4 h-4" />
-              Main Menu
+              <GlowingEffect targetId="summary-menu-btn" targetLabel="Session Report · Exit to Hub" />
+              {onBack ? 'Exit to Hub' : <><ArrowLeft className="w-4 h-4" /> Main Menu</>}
             </button>
             {(!isSpecialized || strugglingCount > 0) && (
               <button
@@ -734,6 +741,13 @@ export function RoundSummary({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {results.map((item, idx) => {
+              if ('kanaWord' in item) return (
+                <div key={idx} className="squircle-card bg-[#07070b] border border-white/[0.09] p-3.5 flex items-center justify-between gap-3">
+                  <div><strong lang="ja" className="text-xl">{item.kanaWord.surface}</strong>
+                    <p className="text-sm text-zinc-300">{item.kanaWord.meaning}</p></div>
+                  <span className="text-xs font-mono">{item.ratingLabel} · {item.score}/{item.maxScore}</span>
+                </div>
+              );
               const p = progressMap[item.kanji.char];
               const aura2 = evaluateLiveKanjiAura2(item.kanji.char, p);
               const vState = COGNITIVE_STATES[aura2.viterbi.currentState];

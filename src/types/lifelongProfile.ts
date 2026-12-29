@@ -261,7 +261,10 @@ export interface LedgerReadingDiagnostics {
 }
 
 export interface LedgerRescueDiagnostics {
-  genre: import('./kanji').RescueGenre;
+  /** Optional link to the exact personal recipe, including same-spelling senses. */
+  sentenceId?: string;
+  vocabReading?: string;
+  genre?: import('./kanji').RescueGenre;
   clueType: import('./kanji').RescueClueType;
   sameSessionBrief?: boolean;
   meaningKey?: string;

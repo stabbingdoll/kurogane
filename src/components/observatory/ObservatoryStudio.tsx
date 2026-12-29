@@ -67,6 +67,7 @@ interface ObservatoryStudioProps {
   onLaunchTarget: (target: ActiveLaunchTarget) => void;
   onOpenVault: () => void;
   onOpenFeedback?: () => void;
+  onBack: () => void;
   onClose: () => void;
 }
 
@@ -79,6 +80,7 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
   onLaunchTarget,
   onOpenVault,
   onOpenFeedback,
+  onBack,
   onClose,
 }) => {
   const [mainTab, setMainTab] = useState<ObservatoryMainTab>(initialTab);
@@ -155,13 +157,16 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
       <header className="obs-topbar">
         <div className="max-w-[1520px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
+            <button type="button" onClick={onBack} className="obs-pill-tab !text-xs shrink-0">
+              <ArrowLeft className="w-3.5 h-3.5" /> Back
+            </button>
             <button
               type="button"
               data-testid="observatory-return-hub-btn"
               onClick={onClose}
               className="obs-pill-tab !text-xs shrink-0"
             >
-              <ArrowLeft className="w-3.5 h-3.5" /> Hub
+              Exit to Hub
             </button>
             <div className="min-w-0">
               <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#7dd3fc] truncate">

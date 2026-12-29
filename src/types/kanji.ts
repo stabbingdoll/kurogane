@@ -768,6 +768,11 @@ export interface StageMetadata {
   accentHex: string;
 }
 
+/** A kana-only Rescue card participates in the session without a synthetic kanji or Aura. */
+export type SessionResultItem = RoundResultItem | (Omit<RoundResultItem, 'kanji'> & {
+  kanaWord: { surface: string; meaning: string };
+});
+
 export interface RoundResultItem {
   kanji: KanjiEntry;
   score: number;

@@ -1086,7 +1086,14 @@ export function LivingImmersionFeed({
   update,
   openCodex,
   initialSnippetId,
-}: LivingProps & { openCodex: (ch: string) => void; initialSnippetId?: string }) {
+  onActivityChange,
+  pauseMs,
+}: LivingProps & {
+  openCodex: (ch: string) => void;
+  initialSnippetId?: string;
+  onActivityChange: (active: boolean) => void;
+  pauseMs: Readonly<{ current: number }>;
+}) {
   const [channel, setChannel] = useState<ChannelFilter>('all');
   const [levelFilter, setLevelFilter] = useState<ReadingLevelFilter>('all');
   const [sort, setSort] = useState<ImmersionSortMode>('i_plus_one');
@@ -1098,6 +1105,8 @@ export function LivingImmersionFeed({
   const tapLookupCountRef = useRef(0);
   const [pickedOption, setPickedOption] = useState<number | null>(null);
   const [startedAt, setStartedAt] = useState(Date.now);
+  const pauseAtStart = useRef(pauseMs.current);
+  const previousSnippet = useRef('');
   const [shelfOpen, setShelfOpen] = useState(true);
   const [radarTab, setRadarTab] = useState<RadarTab>('kanji');
   const [gaugeMode, setGaugeMode] = useState<'snippet' | 'feed'>('snippet');
@@ -1193,6 +1202,8 @@ export function LivingImmersionFeed({
 
   const activeSnippetId = activeItem?.snippet.id ?? '';
   useEffect(() => {
+    if (previousSnippet.current === activeSnippetId) return;
+    previousSnippet.current = activeSnippetId;
     setShowReading(false);
     setShowEnglish(false);
     setInspected(null);
@@ -1200,8 +1211,15 @@ export function LivingImmersionFeed({
     setSpeakingLineIdx(null);
     setLastHarvestedCount(0);
     setStartedAt(Date.now());
+    pauseAtStart.current = pauseMs.current;
     tapLookupCountRef.current = 0;
-  }, [activeSnippetId]);
+  }, [activeSnippetId, pauseMs]);
+
+  useEffect(() => {
+    const reading = Boolean(activeId || showReading || showEnglish || inspected);
+    onActivityChange(Boolean(activeSnippetId) && reading && pickedOption === null);
+    return () => onActivityChange(false);
+  }, [activeId, activeSnippetId, inspected, onActivityChange, pickedOption, showEnglish, showReading]);
 
   const selectSnippet = useCallback((snippet: ImmersionSnippet, scrollToReader = false) => {
     setActiveId(snippet.id);
@@ -1236,7 +1254,7 @@ export function LivingImmersionFeed({
     setPickedOption(origIdx);
     const now = Date.now();
     const id = (save.living?.serial ?? 0) + 1;
-    const elapsedMs = Math.max(0, now - startedAt);
+    const elapsedMs = Math.max(0, now - startedAt - (pauseMs.current - pauseAtStart.current));
     const fullJp = activeItem.snippet.lines.map((l) => l.jp).join('');
     const jpCharCount = fullJp.replace(/\s+/g, '').length;
     const knownKanjiRatioAtRead =

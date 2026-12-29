@@ -14,7 +14,7 @@ import {
   AiriOutfitId,
   GameMode,
   KanjiEntry,
-  RoundResultItem,
+  SessionResultItem,
   SessionRecord,
   StageNumber,
 } from '../../types/kanji';
@@ -2116,7 +2116,7 @@ export function composeForgeReaction(kanji: KanjiEntry, acceptedWord?: string): 
 
 export function composeSessionEndDebrief(params: {
   mode: GameMode;
-  results: RoundResultItem[];
+  results: SessionResultItem[];
   grade: string;
   averageScore: number;
   perfectCount: number;
@@ -2145,7 +2145,9 @@ export function composeSessionEndDebrief(params: {
   const struggled = params.results
     .filter((r) => r.lost || r.wrongAttempts >= 2)
     .slice(0, 3);
-  const struggledChars = struggled.map((r) => `「${r.kanji.char}」 (${r.kanji.meaning})`).join(', ');
+  const struggledChars = struggled.map(r => 'kanaWord' in r
+    ? `「${r.kanaWord.surface}」 (${r.kanaWord.meaning})`
+    : `「${r.kanji.char}」 (${r.kanji.meaning})`).join(', ');
 
   const multiRounds = params.results.filter((r) => r.questionVariant === 'select-all');
   const multiClean = multiRounds.filter((r) => !r.lost && r.wrongAttempts === 0).length;

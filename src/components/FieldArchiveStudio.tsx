@@ -48,6 +48,7 @@ import { setAiriPreferredOutfit } from '../engine/storage';
 import { playSound } from '../engine/soundEngine';
 import { romajiToHiragana, katakanaToHiragana } from '../utils/japanese';
 import { speakAiriVoice, stopJapaneseSpeech } from '../utils/japaneseSpeech';
+import { useLeaveExercise } from './ui/LeaveExerciseDialog';
 import type { AiriSpeechPacket } from '../engine/airiFormula';
 import type { PlayerSaveData } from '../types/kanji';
 import type { ObservatoryMainTab } from './observatory/ObservatoryStudio';
@@ -68,6 +69,7 @@ type StudyPhase = 'deconstruct' | 'recall' | 'context';
 interface FieldArchiveStudioProps {
   save: PlayerSaveData;
   update: Dispatch<SetStateAction<PlayerSaveData>>;
+  onBack: () => void;
   close: () => void;
   openCodex: (char: string) => void;
   openLiving?: (target: { routeId?: string; snippetId?: string }) => void;
@@ -148,6 +150,7 @@ function InteractiveSentenceLine({
 export function FieldArchiveStudio({
   save,
   update,
+  onBack,
   close,
   openCodex,
   openLiving,
@@ -164,6 +167,8 @@ export function FieldArchiveStudio({
     }
     return 'collection';
   });
+  const [studyOrigin, setStudyOrigin] = useState<'collection' | 'intake'>('collection');
+  const [intakeFromCollection, setIntakeFromCollection] = useState(false);
   const [filter, setFilter] = useState<CollectionFilter>('all');
   const [sourceFilter, setSourceFilter] = useState<FieldArchiveSourceTag | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -194,6 +199,9 @@ export function FieldArchiveStudio({
   const [studyPhase, setStudyPhase] = useState<StudyPhase>('deconstruct');
   const [recallUnlocked, setRecallUnlocked] = useState(false);
   const [studyStartedAt, setStudyStartedAt] = useState(Date.now);
+  const { requestLeave, leavePending, leaveDialog } = useLeaveExercise(tab === 'study', (pausedMs) => {
+    setStudyStartedAt((startedAt) => startedAt + pausedMs);
+  });
   const [readingDraft, setReadingDraft] = useState('');
   const [readingChecked, setReadingChecked] = useState<'idle' | 'ok' | 'miss'>('idle');
   const [readingAttempts, setReadingAttempts] = useState(0);
@@ -374,6 +382,7 @@ export function FieldArchiveStudio({
 
   function launchStudy(ids: string[]) {
     if (ids.length === 0) return;
+    if (tab === 'collection' || tab === 'intake') setStudyOrigin(tab);
     playSound('choiceSelect');
     setStudyQueueIds(ids);
     setStudyCursor(0);
@@ -385,6 +394,38 @@ export function FieldArchiveStudio({
     setReviewedCountThisRun(0);
     lastAutoSpokenStudyKeyRef.current = '';
     setTab('study');
+  }
+
+  function hideStudy() {
+    setStudyQueueIds([]);
+    setTab(studyOrigin);
+  }
+
+  function goBack() {
+    if (tab === 'study') {
+      requestLeave(hideStudy, studyOrigin === 'intake' ? 'Collect from Text' : 'the Collection');
+    } else if (tab === 'recap') {
+      setTab(studyOrigin);
+    } else if (tab === 'intake' && intakeFromCollection) {
+      setTab('collection');
+    } else {
+      onBack();
+    }
+  }
+
+  function openIntake() {
+    requestLeave(() => {
+      if (tab === 'study') setStudyQueueIds([]);
+      setIntakeFromCollection(tab !== 'intake');
+      setTab('intake');
+    }, 'Collect from Text');
+  }
+
+  function openFromArchive(action: () => void, destination: string) {
+    requestLeave(() => {
+      if (tab === 'study') hideStudy();
+      action();
+    }, destination);
   }
 
   function handleCommitCandidates(andStudyNow = false) {
@@ -415,6 +456,7 @@ export function FieldArchiveStudio({
     setCustomEdits({});
 
     if (andStudyNow) {
+      setStudyOrigin('intake');
       setStudyQueueIds(savedIds);
       setStudyCursor(0);
       setRequeueCounts({});
@@ -586,8 +628,9 @@ export function FieldArchiveStudio({
 
   // Keyboard shortcuts during Guided Study (1/2/3/4 FSRS rate once context revealed, R hear audio)
   useEffect(() => {
-    if (tab !== 'study' || !activeStudyEntry) return;
+    if (tab !== 'study' || !activeStudyEntry || leavePending) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('dialog'))) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key.toLowerCase() === 'r') {
@@ -726,10 +769,16 @@ export function FieldArchiveStudio({
       aria-label="Field Archive"
       className="fa fa-screen max-w-[1260px] min-h-screen mx-auto px-4 sm:px-6 py-3 sm:py-4 animate-fade-up"
     >
+      {leaveDialog}
       <header className="fa-top">
-        <button type="button" className="fa-exit" onClick={close}>
-          <ArrowLeft size={16} /> Main Menu
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="fa-exit" onClick={goBack}>
+            <ArrowLeft size={16} /> Back
+          </button>
+          <button type="button" className="fa-exit" onClick={() => requestLeave(close, 'the Hub')}>
+            Exit to Hub
+          </button>
+        </div>
         <div className="fa-brand">
           <strong>
             Field Archive <span lang="ja">言葉の採集</span>
@@ -744,7 +793,7 @@ export function FieldArchiveStudio({
               type="button"
               data-testid="field-open-observatory-btn"
               className="fa-mini-btn"
-              onClick={() => openObservatory('pulse')}
+              onClick={() => openFromArchive(() => openObservatory('pulse'), 'the Observatory')}
               title="Open Unified Intelligence Observatory"
             >
               <Activity size={13} /> Observatory
@@ -763,7 +812,10 @@ export function FieldArchiveStudio({
           type="button"
           data-testid="field-tab-collection"
           aria-pressed={tab === 'collection'}
-          onClick={() => setTab('collection')}
+          onClick={() => requestLeave(() => {
+            if (tab === 'study') setStudyQueueIds([]);
+            setTab('collection');
+          }, 'the Collection')}
         >
           <BookOpen size={15} /> Collection ({stats.total})
         </button>
@@ -771,7 +823,7 @@ export function FieldArchiveStudio({
           type="button"
           data-testid="field-tab-intake"
           aria-pressed={tab === 'intake'}
-          onClick={() => setTab('intake')}
+          onClick={openIntake}
         >
           <Feather size={15} /> Collect from Text
         </button>
@@ -782,7 +834,7 @@ export function FieldArchiveStudio({
           disabled={entries.length === 0}
           onClick={() => {
             if (tab === 'study' && studyQueueIds.length <= 1 && dueEntries.length > 1) {
-              launchStudy(dueEntries.slice(0, 12).map((e) => e.id));
+              requestLeave(() => launchStudy(dueEntries.slice(0, 12).map((e) => e.id)), 'the Due Queue');
               return;
             }
             if (activeStudyEntry) {
@@ -863,7 +915,7 @@ export function FieldArchiveStudio({
                   type="button"
                   data-testid="field-collect-cta"
                   className="fa-primary"
-                  onClick={() => setTab('intake')}
+                  onClick={openIntake}
                 >
                   <Plus size={16} /> Collect Words / Paste Text
                 </button>
@@ -1233,7 +1285,7 @@ export function FieldArchiveStudio({
                     onClick={() => {
                       setPasteInput(p.text);
                       setSourceTag(p.sourceTag);
-                      setTab('intake');
+                      openIntake();
                     }}
                   >
                     <span className="fa-tag">{p.label}</span>
@@ -1471,16 +1523,16 @@ export function FieldArchiveStudio({
                 <button
                   type="button"
                   className="fa-mini-btn"
-                  onClick={() => setTab('collection')}
+                  onClick={goBack}
                 >
-                  <ArrowLeft size={12} /> Collection
+                  <ArrowLeft size={12} /> {studyOrigin === 'intake' ? 'Collect from Text' : 'Collection'}
                 </button>
                 {studyQueueIds.length <= 1 && dueEntries.length > 1 && (
                   <button
                     type="button"
                     data-testid="field-switch-due-queue-btn"
                     className="fa-mini-btn is-primary"
-                    onClick={() => launchStudy(dueEntries.slice(0, 12).map((e) => e.id))}
+                    onClick={() => requestLeave(() => launchStudy(dueEntries.slice(0, 12).map((e) => e.id)), 'the Due Queue')}
                   >
                     Switch to Due Queue ({dueEntries.length})
                   </button>
@@ -1671,7 +1723,7 @@ export function FieldArchiveStudio({
                             key={r.id}
                             type="button"
                             className="fa-mini-btn"
-                            onClick={() => openLiving({ routeId: r.id })}
+                            onClick={() => openFromArchive(() => openLiving({ routeId: r.id }), 'Living Japanese')}
                           >
                             {r.title} · {r.band} <ArrowRight size={11} />
                           </button>
@@ -1681,7 +1733,7 @@ export function FieldArchiveStudio({
                             key={s.id}
                             type="button"
                             className="fa-mini-btn"
-                            onClick={() => openLiving({ snippetId: s.id })}
+                            onClick={() => openFromArchive(() => openLiving({ snippetId: s.id }), 'Living Japanese')}
                           >
                             Immersion: {s.title} <ArrowRight size={11} />
                           </button>
@@ -2058,7 +2110,7 @@ export function FieldArchiveStudio({
             <button type="button" className="fa-primary" onClick={() => setTab('collection')}>
               Return to Collection <ArrowRight size={15} />
             </button>
-            <button type="button" className="fa-secondary" onClick={() => setTab('intake')}>
+            <button type="button" className="fa-secondary" onClick={openIntake}>
               <Plus size={15} /> Collect More Text
             </button>
             {openObservatory && (

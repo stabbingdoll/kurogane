@@ -10,13 +10,14 @@ import {
   Volume2,
   Zap,
 } from 'lucide-react';
+import { RescueLine } from './RescueLexicon';
+import type { PlayerSaveData } from '../types/kanji';
 import { ALL_KANJI, KANJI_BY_CHAR } from '../data/kanjiCatalog';
 import {
   KANJI_READING_KIND_META,
   type KanjiReadingKind,
   type RescueBlitzFormat,
   type RescuePracticeConfig,
-  type RescueSentenceRecipe,
   type SavedRescueSentenceV1,
 } from '../types/rescueWorkshop';
 import { buildRescueDictionaryForKanji } from '../engine/rescueDictionaryEngine';
@@ -33,7 +34,9 @@ import { KanjiReadingVisualizer } from './KanjiReadingVisualizer';
 interface RescuePracticeStageProps {
   sentences: SavedRescueSentenceV1[];
   config: RescuePracticeConfig;
-  lockedRecipe: RescueSentenceRecipe;
+  ordered: boolean;
+  hidden: boolean;
+  save: PlayerSaveData;
   targetBlitzFormat: RescueBlitzFormat;
   canEnterBlitz: boolean;
   onEnterBlitz: () => void;
@@ -52,7 +55,7 @@ const READING_LEGEND_ORDER: readonly KanjiReadingKind[] = ['on', 'kun', 'irregul
 export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
   sentences,
   config,
-  lockedRecipe,
+  ordered, hidden, save,
   targetBlitzFormat,
   canEnterBlitz,
   onEnterBlitz,
@@ -61,6 +64,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
   activeSpokenKey,
   onAiriNote,
 }) => {
+  const [shuffled, setShuffled] = useState(false);
   const [shuffleSeed, setShuffleSeed] = useState<number>(() => Date.now() % 100_000);
   const [cardIdx, setCardIdx] = useState<number>(0);
   const [highlightReadings, setHighlightReadings] = useState<boolean>(config.highlightReadings);
@@ -78,8 +82,9 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
         config: { ...config, highlightReadings },
         allKanjiPool: ALL_KANJI,
         seed: shuffleSeed,
+        preserveOrder: ordered && !shuffled,
       }),
-    [sentences, config, highlightReadings, shuffleSeed]
+    [sentences, config, highlightReadings, shuffleSeed, ordered, shuffled]
   );
 
   const activeCard: PracticeDrillCard | null = deck[cardIdx] ?? deck[0] ?? null;
@@ -146,6 +151,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
     playSound('uiClick');
     resetCardState();
     if (cardIdx + 1 >= deck.length) {
+      setShuffled(true);
       setShuffleSeed((s) => s + 137);
       setCardIdx(0);
     } else {
@@ -156,6 +162,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
   const handleReshuffle = useCallback(() => {
     playSound('uiClick');
     resetCardState();
+    setShuffled(true);
     setShuffleSeed((s) => s + 97);
     setCardIdx(0);
   }, [resetCardState]);
@@ -298,7 +305,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
                 : 'Fill in the missing kanji'}
           </span>
           <span className="px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[#cbd5e1]">
-            Lv.{lockedRecipe.difficulty}{revealed && ` · ${activeCard.vocabSurface}`}
+            Lv.{activeCard.sentence.difficulty}{revealed && ` · ${activeCard.vocabSurface}`}
           </span>
         </div>
 
@@ -321,7 +328,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
           >
             {revealed
               ? config.answerScript === 'kana'
-                ? `${activeCard.promptBlankDisplay} (${activeCard.expectedAnswer})`
+                ? activeCard.sentence.isKanaOnly ? activeCard.expectedAnswer : `${activeCard.promptBlankDisplay} (${activeCard.expectedAnswer})`
                 : activeCard.expectedAnswer
               : config.answerScript === 'kana'
                 ? activeCard.promptBlankDisplay
@@ -335,7 +342,11 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
         <div className="text-sm text-[#cbd5e1]">{activeCard.sentence.english}</div>
 
         <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-[#7dd3fc]/85">
-          {revealed && <span>{activeCard.sentence.contextNote}</span>}
+          {revealed && <>
+            <span className="text-base text-white"><RescueLine item={activeCard.sentence} save={save} hidden={hidden}
+              onPlay={() => onSpeakText(activeCard.sentence.sentenceJp, activeCard.sentence.fullHiragana, `pr-${activeCard.id}`)}/></span>
+            <span>{activeCard.sentence.contextNote}</span>
+          </>}
           <button
             type="button"
             onClick={() =>
@@ -365,7 +376,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
             {activeCard.constituentReadings.map((cr, ci) => {
               const meta = KANJI_READING_KIND_META[cr.readingType];
               return (
-                <span
+                <button type="button" onClick={() => onSpeakText(cr.char, cr.reading, `part-${ci}`)}
                   key={`${cr.char}-${ci}`}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border text-xs font-[var(--font-jp)]"
                   style={{
@@ -383,7 +394,7 @@ export const RescuePracticeStage: React.FC<RescuePracticeStageProps> = ({
                   <span className="text-[9px] font-mono opacity-80" style={{ color: meta.colorHex }}>
                     {cr.isWholeWordIrregular ? '熟字訓 · whole word' : meta.jp}
                   </span>
-                </span>
+                </button>
               );
             })}
           </div>

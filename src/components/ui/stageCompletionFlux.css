@@ -1,0 +1,30 @@
+.stage-completion-flux {
+  margin-top: 0.375rem;
+}
+
+.stage-completion-flux .lui-flux-root {
+  --flux-from: color-mix(in srgb, var(--stage-flux-accent) 76%, #050506);
+  --flux-mid: var(--stage-flux-accent);
+  --flux-to: color-mix(in srgb, var(--stage-flux-accent) 76%, white);
+  --flux-glow-a: color-mix(in srgb, var(--stage-flux-accent) 34%, transparent);
+}
+
+.stage-completion-flux .lui-flux-track {
+  background-color: color-mix(in srgb, var(--stage-flux-accent) 5%, var(--lui-well));
+  border-color: color-mix(in srgb, var(--stage-flux-accent) 24%, transparent);
+}
+
+/* Keep the original small visual cue for a seen stage without inflating its progress value. */
+.stage-completion-flux[data-seen="true"] .lui-flux-fill {
+  min-width: 4%;
+}
+
+.stage-completion-flux .lui-flux-shimmer {
+  opacity: 0;
+  animation-play-state: paused;
+}
+
+:is([aria-selected="true"], button:hover, button:focus-visible) .stage-completion-flux .lui-flux-shimmer {
+  opacity: 0.6;
+  animation-play-state: running;
+}

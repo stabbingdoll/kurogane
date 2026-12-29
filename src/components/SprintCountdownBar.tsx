@@ -20,15 +20,19 @@ interface SprintCountdownBarProps {
  */
 export const SprintCountdownBar: React.FC<SprintCountdownBarProps> = React.memo(
   ({ durationSec, cardKey, paused = false, onTimeout, elapsedRef }) => {
+    const currentCard = useRef<string | null>(null);
     const fillRef = useRef<HTMLDivElement | null>(null);
     const labelRef = useRef<HTMLSpanElement | null>(null);
     const onTimeoutRef = useRef(onTimeout);
     onTimeoutRef.current = onTimeout;
 
     useEffect(() => {
-      const startMs = performance.now();
       const totalMs = Math.max(1000, durationSec * 1000);
-      elapsedRef.current = 0;
+      if (currentCard.current !== cardKey) {
+        currentCard.current = cardKey;
+        elapsedRef.current = 0;
+      }
+      const startMs = performance.now() - elapsedRef.current;
       let fired = false;
       let rafId = 0;
 
@@ -48,9 +52,9 @@ export const SprintCountdownBar: React.FC<SprintCountdownBarProps> = React.memo(
 
       if (paused) return;
 
-      updateDom(totalMs);
+      updateDom(totalMs - elapsedRef.current);
       const tick = (now: number) => {
-        const elapsed = now - startMs;
+        const elapsed = Math.max(elapsedRef.current, now - startMs);
         elapsedRef.current = elapsed;
         const left = Math.max(0, totalMs - elapsed);
         updateDom(left);

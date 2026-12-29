@@ -1,4 +1,4 @@
-import type { KanjiEntry, RoundResultItem } from '../types/kanji';
+import type { KanjiEntry, RoundResultItem, SessionResultItem } from '../types/kanji';
 
 /** One classification for Rescue grading, session results and AI.RI's post-card context. */
 export function classifyRescueAttempt(attempt: {
@@ -19,9 +19,18 @@ export function rescueRoundResult(
   kanji: KanjiEntry,
   attempt: Parameters<typeof classifyRescueAttempt>[0] & { points: number }
 ): RoundResultItem {
+  return { kanji, ...resultFields(attempt) };
+}
+
+export function rescueKanaResult(
+  surface: string, meaning: string, attempt: Parameters<typeof rescueRoundResult>[1]
+): SessionResultItem {
+  return { kanaWord: { surface, meaning }, ...resultFields(attempt) };
+}
+
+function resultFields(attempt: Parameters<typeof rescueRoundResult>[1]) {
   const result = classifyRescueAttempt(attempt);
   return {
-    kanji,
     score: attempt.points,
     maxScore: 125,
     ratingLabel: result.label,

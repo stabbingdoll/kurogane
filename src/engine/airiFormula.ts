@@ -15,7 +15,7 @@ import {
   Mode1HiraganaTarget,
   Mode1QuestionPromptType,
   Mode2WordMemory,
-  RoundResultItem,
+  SessionResultItem,
   SessionRecord,
   StageNumber,
 } from '../types/kanji';
@@ -669,7 +669,7 @@ export function synthesizeAiriForgeReaction(
 
 export function synthesizeAiriSessionDebrief(params: {
   mode: GameMode;
-  results: RoundResultItem[];
+  results: SessionResultItem[];
   grade: string;
   averageScore: number;
   perfectCount: number;

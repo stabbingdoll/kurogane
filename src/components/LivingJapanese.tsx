@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowDown, ArrowLeft, ArrowRight, Bookmark, BookOpen, Check, Clock3, Compass, Eye, EyeOff, Flame, HelpCircle, Layers, Library, MapPin, MessagesSquare, Network, Newspaper, Plus, RotateCcw, Sparkles, ChevronRight, Volume2 } from 'lucide-react';
 import { HiraganaKeyboard } from './HiraganaKeyboard';
+import { useLeaveExercise } from './ui/LeaveExerciseDialog';
 import { applyHiraganaModifier } from '../utils/japanese';
 import { instructions, allRoutes as routes, senses, type Route } from '../data/livingPlans';
 import { IMMERSION_SNIPPETS } from '../data/livingImmersionData';
@@ -769,8 +770,11 @@ type ExerciseProps = Props & {
   openCodex?: (char: string) => void;
   previous?: string;
   remember: (s: string) => void;
+  pauseMs: Readonly<{ current: number }>;
+  leavePending: boolean;
+  waitUntilActive: () => Promise<boolean>;
 };
-function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previous,remember}: ExerciseProps) {
+function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previous,remember,pauseMs,leavePending,waitUntilActive}: ExerciseProps) {
   const build = step === 'build';
   const listen = step === 'listen';
   const [rawIncoming, rawGoal] = prompt(r, step, save);
@@ -785,6 +789,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
     return pending && Date.now()-pending.at < interval ? pending.aids : [];
   });
   const [started] = useState(Date.now);
+  const [pauseAtStart] = useState(() => pauseMs.current);
   const [draft,setDraft] = useState('');
   const [heard,setHeard] = useState(false);
 
@@ -872,7 +877,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
     build && !revisiting ? 'examples' : 'forge'
   );
   const [drillIdx, setDrillIdx] = useState(0);
-  const drillStarted = useRef(started);
+  const drillStarted = useRef(started - pauseAtStart);
   const drillChecked = useRef(false);
   const [drillRoundSet, setDrillRoundSet] = useState(1);
   const [drillCompletedCount, setDrillCompletedCount] = useState(0);
@@ -963,7 +968,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
   // On Step 0 speaks immediately; on Steps 1..N waits 720ms so the clicked tile's pronunciation finishes cleanly first.
   const lastSpokenStepRef = useRef<string>('');
   useEffect(() => {
-    if (!walkthroughActive || !activeWalkthrough) return;
+    if (!walkthroughActive || !activeWalkthrough || leavePending) return;
     const stepKey = `${r.id}:${drillRoundSet}:${drillIdx}:${placedTileIds.length}`;
     if (lastSpokenStepRef.current === stepKey) return;
     lastSpokenStepRef.current = stepKey;
@@ -985,6 +990,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
     return () => window.clearTimeout(timer);
   }, [
     walkthroughActive,
+    leavePending,
     activeWalkthrough,
     activeWalkthroughStep,
     walkthroughReadyToCheck,
@@ -1011,7 +1017,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
   // Sync audio-first peek, scroll position & reshuffle cleanly whenever moving to a new Build drill
   useEffect(() => {
     if (!build || !activeDrill) return;
-    drillStarted.current = Date.now();
+    drillStarted.current = Date.now() - pauseMs.current;
     drillChecked.current = false;
     setShuffledDrillOrder(shuffled(activeDrill.bankTiles.length));
     setPlacedTileIds([]);
@@ -1079,8 +1085,8 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
       const now = Date.now();
       const sub: Submission = {
         id: (save.living?.serial ?? 0) + 1, route: r, step: 'build',
-        answer: modelText(r), now, elapsedMs: now - started,
-        drillElapsedMs: Math.max(0, now - drillStarted.current), aids, studied: false,
+        answer: modelText(r), now, elapsedMs: now - started - (pauseMs.current - pauseAtStart),
+        drillElapsedMs: Math.max(0, now - pauseMs.current - drillStarted.current), aids, studied: false,
       };
       update(prev => recordCompletedBuildDrill(prev, sub, learnedNow, drillIdx, briefing.drills.length));
       // Speak the completed natural Japanese sentence in AI.RI's dictionary_crisp voice!
@@ -1162,7 +1168,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
             setEvaluating(false);
           }
         }
-        if (controller.signal.aborted) return;
+        if (!(await waitUntilActive()) || controller.signal.aborted) return;
       }
     }
 
@@ -1173,7 +1179,7 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
       step,
       answer,
       now,
-      elapsedMs: now - started,
+      elapsedMs: now - started - (pauseMs.current - pauseAtStart),
       aids: studied ? [...aids, 'example'] : aids,
       studied,
       semanticOverride: !studied
@@ -2948,6 +2954,7 @@ type View='stories'|'lesson'|'grammar'|'immersion'|'graph'|'journal'|'summary'|'
 export function LivingJapanese({
   save,
   update,
+  onBack,
   close,
   openCodex,
   openFudeDojo,
@@ -2956,6 +2963,7 @@ export function LivingJapanese({
   initialSnippetId,
   initialView,
 }: Props & {
+  onBack: () => void;
   close: () => void;
   openCodex: (ch: string) => void;
   openFudeDojo?: (ch: string) => void;
@@ -2997,16 +3005,64 @@ export function LivingJapanese({
   // ALWAYS land on the Studio Home main menu when clicking "Open studio" so learners choose
   // their own lesson cleanly instead of getting dropped into a session automatically!
   // Only deep-links (e.g. "Practice in Living" from Codex or Reflect Hub) open straight into a view.
-  const [view,setView] = useState<View>(() => {
+  const initialSection = (): View => {
     if (initialSnippetId) return 'immersion';
     if (initialRouteId && routes.some(r => r.id === initialRouteId)) return 'lesson';
     if (initialView) return initialView;
     return 'stories';
-  });
+  };
+  const [viewPath, setViewPath] = useState<View[]>(() => [initialSection()]);
+  const view = viewPath[viewPath.length - 1];
+  const [wordsFinished, setWordsFinished] = useState(false);
+  const [grammarInProgress, setGrammarInProgress] = useState(false);
+  const [immersionInProgress, setImmersionInProgress] = useState(false);
+  const pausedMs = useRef(0);
+  const inProgress =
+    view === 'lesson' || (view === 'words' && !wordsFinished) ||
+    (view === 'grammar' && grammarInProgress) || (view === 'immersion' && immersionInProgress);
+  const { requestLeave, leaveDialog, leavePending, waitUntilActive } = useLeaveExercise(
+    inProgress,
+    (duration) => { pausedMs.current += duration; }
+  );
+
+  function commitView(next: View, replace = view === 'lesson' || view === 'words' || view === 'summary') {
+    if (view === next) return;
+    setViewPath((path) => replace ? [...path.slice(0, -1), next] : [...path, next]);
+    window.scrollTo(0, 0);
+    stopJapaneseSpeech();
+  }
+
+  function setView(next: View) {
+    if (view !== next) requestLeave(() => commitView(next), 'another Living Japanese section');
+  }
+
+  function goBack() {
+    requestLeave(() => {
+      if (viewPath.length === 1) {
+        onBack();
+      } else {
+        setViewPath((path) => path.slice(0, -1));
+        window.scrollTo(0, 0);
+        stopJapaneseSpeech();
+      }
+    }, 'the previous screen');
+  }
+
+  function viewObservatory() {
+    requestLeave(() => {
+      if (inProgress) {
+        setViewPath((path) => path.length > 1 ? path.slice(0, -1) : ['stories']);
+      }
+      openObservatory?.('pulse');
+    }, 'the Observatory');
+  }
+
   const [grammarTab, setGrammarTab] = useState<GrammarStudioTab>('order');
   const openGrammarTab = (t: GrammarStudioTab = 'order') => {
-    setGrammarTab(t);
-    setView('grammar');
+    requestLeave(() => {
+      setGrammarTab(t);
+      commitView('grammar');
+    }, 'Grammar Lab');
   };
   const [previous,remember]=useState('');
   const [deck,setDeck]=useState<Word[]>([]);
@@ -3027,28 +3083,35 @@ export function LivingJapanese({
     const timer=window.setInterval(()=>setNow(Date.now()),15000);
     return ()=>{window.clearInterval(timer);stopJapaneseSpeech()};
   },[]);
-  useEffect(()=>{window.scrollTo(0,0);stopJapaneseSpeech()},[view,route,step]);
-  function choose(r:Route,replayRecall=false){
-    const t=Date.now();
-    const plan=progressFor(save,r,t);
-    setNow(t);setRoute(r);select(r);
-    update(prev=>resumeLesson(prev,r));
-    setStep(replayRecall&&!plan.next?'return':plan.ready&&plan.next?plan.next:'build');
-    remember('');
-    setView('lesson');
+  function choose(r:Route,replayRecall=false) {
+    if (view === 'lesson' && r.id === route.id) return;
+    requestLeave(() => {
+      const t=Date.now();
+      const plan=progressFor(save,r,t);
+      setNow(t);setRoute(r);select(r);
+      update(prev=>resumeLesson(prev,r));
+      setStep(replayRecall&&!plan.next?'return':plan.ready&&plan.next?plan.next:'build');
+      remember('');
+      if (view === 'lesson') window.scrollTo(0, 0);
+      commitView('lesson');
+    }, r.title);
   }
   function practice(words:Word[],isPreview=false){
     if(!words.length) return;
-    setDeck(words);setPreview(isPreview);setView('words');
+    requestLeave(() => {
+      setDeck(words);setPreview(isPreview);setWordsFinished(false);commitView('words');
+    }, 'Vocabulary Recall');
   }
   function advance(){
     setNow(Date.now());
     if(step==='transfer'||step==='return') {
-      setView('summary');
+      commitView('summary', true);
       playSound('kanjiAcquainted');
       speakLivingOutcome('summary', save.living?.serial ?? 0);
     } else {
       setStep(steps[steps.indexOf(step)+1]);
+      window.scrollTo(0,0);
+      stopJapaneseSpeech();
     }
   }
   const pageBreadcrumb =
@@ -3069,8 +3132,12 @@ export function LivingJapanese({
                   : 'Journal';
   const activeNavTarget = selected ?? next;
   return <section aria-label="Living Japanese" style={combinedDesignVars} className="lj lj-screen w-full max-w-[1540px] min-h-screen mx-auto px-4 sm:px-6 xl:px-8 py-3 sm:py-4 animate-fade-up">
+    {leaveDialog}
     <header className="lj-top">
-      <button className="lj-exit" onClick={close}><ArrowLeft size={16}/> Main Menu</button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="lj-exit" onClick={goBack}><ArrowLeft size={16}/> Back</button>
+        <button type="button" className="lj-exit" onClick={() => requestLeave(close, 'the Hub')}>Exit to Hub</button>
+      </div>
       <div className="lj-header-brand">
         <strong>Living Japanese <span lang="ja">生きた日本語</span></strong>
         <span className="lj-page-pill" data-testid="living-current-page-pill">{pageBreadcrumb}</span>
@@ -3081,7 +3148,7 @@ export function LivingJapanese({
             type="button"
             data-testid="living-open-observatory-btn"
             className="lj-mini-btn"
-            onClick={() => openObservatory('pulse')}
+            onClick={viewObservatory}
             title="Open Unified Intelligence Observatory"
           >
             <Activity size={13} /> Observatory
@@ -3207,6 +3274,7 @@ export function LivingJapanese({
         <LivingGrammarStudio
           save={save}
           update={update}
+          onActivityChange={setGrammarInProgress}
           initialTab={grammarTab}
           recommendedTitle={next.title}
           recommendedRoute={{ id: next.id, title: next.title }}
@@ -3217,11 +3285,11 @@ export function LivingJapanese({
           }}
         />
       )}
-      {view==='immersion' && <LivingImmersionFeed {...{save,update,openCodex}} initialSnippetId={initialSnippetId}/>}
+      {view==='immersion' && <LivingImmersionFeed {...{save,update,openCodex}} initialSnippetId={initialSnippetId} onActivityChange={setImmersionInProgress} pauseMs={pausedMs}/>}
       {view==='graph' && <LivingSkillGraph save={save} now={now} choose={choose}/>}
       {view==='journal' && <Journal {...{save,update}} accentHex={activeAccentHex}/>}
       {view==='index' && <LivingIndex {...{save,update,choose,openCodex,openFudeDojo}} start={practice}/>}
-      {view==='words' && <WordPractice {...{save,update,deck,preview}} exit={()=>setView('index')}/>}
+      {view==='words' && <WordPractice {...{save,update,deck,preview}} exit={goBack} onComplete={() => setWordsFinished(true)} pauseMs={pausedMs}/>}
       {view==='lesson' && <>
         <div className="lj-lesson-title">
           <div className="lj-inline" style={{ margin: 0, gap: 10 }}>
@@ -3229,9 +3297,9 @@ export function LivingJapanese({
               type="button"
               data-testid="living-back-to-studio-home"
               className="lj-mini-btn"
-              onClick={() => setView('stories')}
+              onClick={goBack}
             >
-              <ArrowLeft size={13} /> All Lessons
+              <ArrowLeft size={13} /> Back
             </button>
             <h1>{route.title}</h1>
             {step !== 'build' && (
@@ -3259,7 +3327,7 @@ export function LivingJapanese({
         <div className="lj-progress">{steps.map(s=>
           <div key={s} aria-current={s===step?'step':undefined} data-done={skill(save,route,s)?.complete}>
             {skill(save,route,s)?.complete && <Check size={13}/>}{route.world&&s==='change'?'Choose':labels[s]}</div>)}</div>
-        <Exercise {...{save,update,route,step,advance,previous,remember,openCodex}} openGrammar={openGrammarTab} key={route.id+step}/>
+        <Exercise {...{save,update,route,step,advance,previous,remember,openCodex,leavePending,waitUntilActive}} pauseMs={pausedMs} openGrammar={openGrammarTab} key={route.id+step}/>
       </>}
       {view==='summary' && <div className="lj-summary">
         <div className="lj-kicker">{formatArcDisplay(routeTierIndex(route)).name} · Session record</div>
@@ -3273,7 +3341,7 @@ export function LivingJapanese({
         {summary.due > 0 && <p className="lj-inline"><Clock3 size={17}/> Next recall · {stamp(summary.due)}</p>}
         <div className="lj-inline">
           {progressFor(save,localNext,now).ready && <button className="lj-primary" onClick={()=>choose(localNext)}>{localNext.title} <ArrowRight size={16}/></button>}
-          <button onClick={()=>setView('graph')}>View skills</button><button onClick={close}>Finish</button>
+          <button onClick={()=>setView('graph')}>View skills</button><button onClick={goBack}>Finish</button>
         </div>
       </div>}
     </div>

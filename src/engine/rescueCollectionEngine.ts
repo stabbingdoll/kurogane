@@ -24,6 +24,7 @@ import type {
   SavedRescueSentenceV1,
 } from '../types/rescueWorkshop';
 import { containsKanji, katakanaToHiragana } from '../utils/japanese';
+import { checkRescueSentenceDifficulty } from './rescueDifficulty';
 
 /**
  * Validates that a reading contains ONLY kana (plus standard Japanese punctuation/prolonged marks).
@@ -118,6 +119,21 @@ export function findTargetVocabSpanInSentence(
   }
 
   return null;
+}
+
+/** Reject a kanji target that's merely part of a different compound in new generated text. */
+export function findGeneratedRescueTargetSpan(sentenceJp: string, recipe: Pick<
+  RescueSentenceRecipe, 'vocabSurface' | 'targetKanji' | 'isKanaOnly'
+>): ReturnType<typeof findTargetVocabSpanInSentence> {
+  const sentence = sentenceJp.trim();
+  const span = findTargetVocabSpanInSentence(sentence, recipe.vocabSurface, recipe.targetKanji, recipe.isKanaOnly);
+  if (!span || recipe.isKanaOnly) return span;
+
+  const compoundKanji = /[\p{Script=Han}々]/u;
+  const previous = Array.from(sentence.slice(0, span.start)).at(-1) ?? '';
+  const following = Array.from(sentence.slice(span.end))[0] ?? '';
+  if (compoundKanji.test(previous) || (containsKanji(span.matchedText.slice(-1)) && compoundKanji.test(following))) return null;
+  return span;
 }
 
 export function normalizeWorkshopMeaningKey(raw: string): string {
@@ -440,18 +456,24 @@ export function saveRescueSentenceVariant(
   const cleanJp = sanitizeCopy(input.sentenceJp, 200);
   const cleanEn = sanitizeCopy(input.english, 320);
 
-  // Deduplicate exact same text within the same sense & difficulty (refresh updatedAt instead)
+  // Duplicate text can belong to a different locked recipe and remain independently selectable.
   const existing = collection.items.find(
     (it) =>
       !it.deletedAt &&
-      it.senseKey === senseKey &&
-      it.difficulty === recipe.difficulty &&
+      matchesLockedRecipe(it, recipe) &&
       it.sentenceJp === cleanJp &&
       it.english === cleanEn
   );
   if (existing) {
     return { save, saved: existing };
   }
+
+  // This guard applies to new generated variants. Existing saved profiles and
+  // their revisions still normalize and restore through their own paths.
+  const span = findGeneratedRescueTargetSpan(cleanJp, recipe);
+  if (!span) throw new Error(`Sentence must retain 「${recipe.vocabSurface}」.`);
+  const difficultyError = checkRescueSentenceDifficulty(cleanJp, span, recipe);
+  if (difficultyError) throw new Error(difficultyError);
 
   const record: SavedRescueSentenceV1 = {
     id,
@@ -1018,8 +1040,8 @@ export function evaluateFormat2TransferUnlock(
   );
   for (const item of save.rescueSentences?.items ?? []) {
     if (item.deletedAt || item.isKanaOnly) continue;
-    // Only count sentences where targetKanji actually belongs to the practiced vocab AND clean pass!
-    if (!item.vocabSurface.includes(targetKanji)) continue;
+    // Recall here belongs to the kanji the sentence was saved and practised for.
+    if (item.targetKanji !== targetKanji) continue;
     if (item.recallStats.clozePasses >= 1) {
       recalledIds.add(item.id);
     }
@@ -1077,8 +1099,8 @@ export function evaluateReadingChallengeUnlock(
   for (const item of save.rescueSentences?.items ?? []) {
     if (item.deletedAt) continue;
     const matches = targetKanji
-      ? !item.isKanaOnly && item.vocabSurface.includes(targetKanji)
-      : Boolean(vocabSurface && item.vocabSurface === vocabSurface);
+      ? !item.isKanaOnly && item.targetKanji === targetKanji
+      : Boolean(item.isKanaOnly && vocabSurface && item.vocabSurface === vocabSurface);
     if (!matches) continue;
     cleanPasses += item.recallStats.clozePasses + item.recallStats.transferPasses;
     nonCleanAttempts +=

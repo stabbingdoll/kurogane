@@ -30,6 +30,7 @@ import { UiSkinId } from '../../engine/uiSkin';
 import { GameMode, PlayerSaveData, StageNumber } from '../../types/kanji';
 import { Mode2WorkspaceTab } from '../Mode2Workspace';
 import { SkinSwitcherBar } from '../SkinSwitcherBar';
+import { StageCompletionFlux } from '../ui/StageCompletionFlux';
 
 interface OgProfile3HubProps {
   save: PlayerSaveData;
@@ -397,7 +398,6 @@ export function OgProfile3Hub({
             const meta = STAGE_METADATA[st];
             const stats = stageStats[st];
             const isSelected = selectedStage === st;
-            const pct = Math.round((stats.acquainted / stats.total) * 100);
 
             return (
               <button
@@ -437,15 +437,12 @@ export function OgProfile3Hub({
                   </span>
                 </div>
 
-                <div className="mt-1.5 h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.max(pct, stats.seen > 0 ? 4 : 0)}%`,
-                      backgroundColor: meta.accentHex,
-                    }}
-                  />
-                </div>
+                <StageCompletionFlux
+                  stage={st}
+                  acquainted={stats.acquainted}
+                  seen={stats.seen}
+                  total={stats.total}
+                />
               </button>
             );
           })}

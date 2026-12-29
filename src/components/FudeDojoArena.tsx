@@ -70,6 +70,7 @@ import {
   StageNumber,
 } from '../types/kanji';
 import { isJapaneseSpeechSupported, speakAiriVoice, speakJapanese } from '../utils/japaneseSpeech';
+import { useLeaveExercise } from './ui/LeaveExerciseDialog';
 import {
   getAiriMoodVoiceEmotion,
   sanitizeJpLeadForSpeech,
@@ -106,7 +107,8 @@ interface FudeDojoArenaProps {
   onSelectAiriOutfit?: (outfit: AiriOutfitId) => void;
   onOpenSessionHistory?: () => void;
   onRecordWritingOutcome: (params: WritingOutcomePayload) => void;
-  onFinishSession: (stage: StageNumber, results: RoundResultItem[]) => void;
+  onFinishSession: (stage: StageNumber, results: RoundResultItem[], returnToSetup: boolean) => void;
+  onBack: () => void;
   onExitToMenu: () => void;
 }
 
@@ -150,6 +152,7 @@ export function FudeDojoArena({
   onOpenSessionHistory,
   onRecordWritingOutcome,
   onFinishSession,
+  onBack,
   onExitToMenu,
 }: FudeDojoArenaProps) {
   const [stage, setStage] = useState<StageNumber>(
@@ -163,6 +166,12 @@ export function FudeDojoArena({
   const [phase, setPhase] = useState<'setup' | 'playing'>(() =>
     initialFocusKanji ? 'playing' : 'setup'
   );
+  const [startedFromSetup, setStartedFromSetup] = useState(!initialFocusKanji);
+  const { requestLeave, leavePending, leaveDialog } = useLeaveExercise(phase === 'playing');
+  const requestBack = () => requestLeave(() => {
+    if (startedFromSetup) setPhase('setup');
+    else onBack();
+  }, startedFromSetup ? 'Dojo Setup' : 'the previous screen');
 
   // Active live arena mode (can switch cleanly mid-run e.g. "Take Blind Exam on this Kanji" or "Drill This Kanji")
   const [activeDojoMode, setActiveDojoMode] = useState<FudeDojoMode>(() =>
@@ -714,6 +723,11 @@ export function FudeDojoArena({
     setPadResetKey((k) => k + 1);
   }, []);
 
+  const finishSession = useCallback((completed: RoundResultItem[]) => {
+    if (startedFromSetup) setPhase('setup');
+    onFinishSession(stage, completed, startedFromSetup);
+  }, [onFinishSession, stage, startedFromSetup]);
+
   const handleNextCard = useCallback((completed = results) => {
     playSound('uiClick');
     const nextIdx = index + 1;
@@ -727,11 +741,11 @@ export function FudeDojoArena({
           return;
         }
       }
-      onFinishSession(stage, completed);
+      finishSession(completed);
       return;
     }
     setIndex(nextIdx);
-  }, [config, index, isBlindExam, onFinishSession, progressMap, queue.length, results, stage, stagePool]);
+  }, [config, finishSession, index, isBlindExam, progressMap, queue.length, results, stagePool]);
 
   const handleChallengeCurrentKanjiBlind = () => {
     if (!currentKanji) return;
@@ -775,7 +789,7 @@ export function FudeDojoArena({
 
   // Enter hotkey advances smoothly to Next Rep or Next Kanji
   useEffect(() => {
-    if (phase !== 'playing') return;
+    if (phase !== 'playing' || leavePending) return;
     const canAdvanceExam = isBlindExam && Boolean(examResult);
     const canAdvanceDrillRep = !isBlindExam && Boolean(lastRepOutcome) && !drillBlockFinished;
     const canAdvanceDrillNext = !isBlindExam && Boolean(lastRepOutcome) && drillBlockFinished;
@@ -784,6 +798,8 @@ export function FudeDojoArena({
     const onKey = (e: KeyboardEvent) => {
       // Never hijack Enter when the user is typing in Mode 4's Pronunciation Typing Bar!
       if (
+        e.defaultPrevented ||
+        (e.target instanceof Element && Boolean(e.target.closest('button, dialog'))) ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
       ) {
@@ -798,6 +814,7 @@ export function FudeDojoArena({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
+    leavePending,
     phase,
     isBlindExam,
     examResult,
@@ -821,14 +838,14 @@ export function FudeDojoArena({
         className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onExitToMenu}
-            className="squircle-btn inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#cbd5e1] bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Back to Hub
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={onBack} className="squircle-btn inline-flex items-center gap-2 border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-[#cbd5e1] hover:text-white cursor-pointer">
+              <ArrowLeft className="w-3.5 h-3.5" /> Back
+            </button>
+            <button type="button" onClick={onExitToMenu} className="squircle-btn border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-[#cbd5e1] hover:text-white cursor-pointer">
+              Exit to Hub
+            </button>
+          </div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#e63946]/15 border border-[#e63946]/40 text-[#fecaca] text-xs font-mono">
             <PenTool className="w-3.5 h-3.5" />
             <span>MODE 4 · FUDE CALLIGRAPHY DOJO 「筆道場」</span>
@@ -1369,16 +1386,32 @@ export function FudeDojoArena({
       data-dojo-mode={activeDojoMode}
       className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-5 space-y-4"
     >
+      {leaveDialog}
       {/* Compact Top Telemetry Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setPhase('setup')}
+            onClick={requestBack}
             className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#cbd5e1] bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Dojo Setup
+            Back
+          </button>
+          {!startedFromSetup && (
+            <button type="button" onClick={() => requestLeave(() => {
+              setPhase('setup');
+              setStartedFromSetup(true);
+            }, 'Dojo Setup')} className="squircle-btn px-3 py-1.5 text-xs text-[#cbd5e1] bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 cursor-pointer">
+              Dojo Setup
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => requestLeave(onExitToMenu, 'the Hub')}
+            className="squircle-btn px-3 py-1.5 text-xs text-[#cbd5e1] bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 cursor-pointer"
+          >
+            Exit to Hub
           </button>
           <span
             className={`px-2.5 py-1 rounded-full text-[11px] font-mono border ${
@@ -1444,10 +1477,13 @@ export function FudeDojoArena({
             <button
               type="button"
               data-testid="fude-dojo-finish-run"
-              onClick={() => onFinishSession(stage, results)}
+              onClick={() => {
+                if (results.length > 0) requestLeave(() => finishSession(results), 'the Session Report');
+                else requestBack();
+              }}
               className="squircle-btn px-3 py-1 text-xs font-medium bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white cursor-pointer"
             >
-              Finish &amp; Report
+              {results.length ? 'Finish & Report' : 'End run'}
             </button>
           )}
         </div>

@@ -1,3 +1,7 @@
+import './stageFlux.test';
+import './exerciseNavigation.test';
+import './rescueDeck.test';
+import './rescueDifficulty.test';
 import { recordTrial, awardPromotion, careerStatus, REVIEW_GAP, WEEK, MONTH, accountLevel, observe, passMark } from './masteryCareer';
 import { getRankXpMultiplier } from './masteryRanks';
 import { applySessionCompletion, encodeLocalSave, decodeLocalSave, readPlayerSave } from './storage';
@@ -10499,13 +10503,13 @@ test('Rescue Core Overhaul: 5-level difficulty rubric, mocked Gemini Workshop + 
           sentences: [
             {
               sentenceJp: body.recipe.isKanaOnly
-                ? 'やっぱりあしたもいくことにした。'
+                ? 'やっぱりあしたもいくよ。'
                 : 'えきのまえでともだちを待つよ。',
               fullHiragana: body.recipe.isKanaOnly
-                ? 'やっぱりあしたもいくことにした。'
+                ? 'やっぱりあしたもいくよ。'
                 : 'えきのまえでともだちをまつよ。',
               english: body.recipe.isKanaOnly
-                ? 'After all, I decided to go tomorrow too.'
+                ? 'After all, I’ll go tomorrow too.'
                 : 'I will wait for my friend in front of the station.',
               contextNote: 'Natural spoken remark.',
               usageLabels: [],
@@ -11158,7 +11162,7 @@ test('Rescue QA Hardening: recipe fidelity, Format 2 target integrity, lifetime 
         register: 'casual',
         optionalContext: '',
       },
-      sentenceJp: 'やっぱり雨だね。',
+      sentenceJp: 'やっぱりあめだね。',
       fullHiragana: 'やっぱりあめだね。',
       english: 'It really is raining after all.',
       contextNote: 'Casual observation.',
@@ -11728,7 +11732,7 @@ test('Rescue queue uses active evidence across Mode 1, Field Archive and Fude, w
       meaningKey: 'adult', isKanaOnly: false, length: 'short', difficulty: 1, register: 'polite',
       optionalContext: '',
     },
-    sentenceJp: '大人は二人です。',
+    sentenceJp: '大人はふたりです。',
     fullHiragana: 'おとなはふたりです。',
     english: 'There are two adults.',
     contextNote: 'Counting people.',

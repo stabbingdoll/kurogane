@@ -1810,6 +1810,12 @@ export function applySpecializedOutcome(
   const blitzFormat: RescueBlitzFormat | undefined = params.blitzFormat;
   const isReadingChallenge = blitzFormat === 'reading_challenge';
   const isTransferFormat = blitzFormat === 'format2_transfer';
+  const source = params.sentenceId && save.rescueSentences?.items.find(item =>
+    item.id === params.sentenceId && !item.deletedAt && item.vocabSurface === params.vocabSurface);
+  const sourceDetails = source ? {
+    sentenceId: source.id, vocabReading: source.vocabReading,
+    meaningKey: source.meaningKey, featuredWord: source.vocabSurface,
+  } : {};
 
   const { dailyStreak, activeDate } = computeNextDailyStreak(
     save.lastActiveDate,
@@ -1838,6 +1844,9 @@ export function applySpecializedOutcome(
     const idx = items.findIndex((it) => it.id === params.sentenceId && !it.deletedAt);
     if (idx < 0) return baseSave;
     const cur = items[idx];
+    // Transfer can blank a different constituent of the same saved word.
+    // Keep that evidence in the tested target's history and ledger only.
+    if (isTransferFormat && cur.targetKanji !== params.char) return baseSave;
     const rs = { ...cur.recallStats };
     if (isRecoveredPass) {
       rs.recoveredPasses = (rs.recoveredPasses ?? 0) + 1;
@@ -1893,6 +1902,11 @@ export function applySpecializedOutcome(
       aidsUsed: isSameSessionAssisted ? ['same_session_brief'] : [],
       primaryUri: wUri,
       facets: [{ facet: isReadingChallenge ? 'reading' : 'vocabulary', uri: wUri }],
+      rescueDiagnostics: {
+        ...(params.genre ? { genre: params.genre } : {}),
+        clueType: isReadingChallenge ? 'reading_challenge' : 'sentence_cloze',
+        ...sourceDetails,
+      },
       activeMs: engaged.activeMs,
       elapsedMs: rawElapsedMs,
       timingProvenance: engaged.timingProvenance,
@@ -2148,7 +2162,8 @@ export function applySpecializedOutcome(
     ...(params.genre || effectiveClueType
       ? {
           rescueDiagnostics: {
-            genre: params.genre ?? 'essay_note',
+            ...sourceDetails,
+            ...(params.genre ? { genre: params.genre } : {}),
             clueType: effectiveClueType ?? 'sentence_cloze',
             ...(isSameSessionAssisted ? { sameSessionBrief: true } : {}),
             ...(params.meaningKey ? { meaningKey: params.meaningKey } : {}),

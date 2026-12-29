@@ -2675,10 +2675,14 @@ export function WordPractice({
   deck,
   preview,
   exit,
+  onComplete,
+  pauseMs,
 }: LivingProps & {
   deck: Word[];
   preview: boolean;
   exit: () => void;
+  onComplete: () => void;
+  pauseMs: Readonly<{ current: number }>;
 }) {
   const [i, setI] = useState(0);
   const [matches, setMatches] = useState(0);
@@ -2713,7 +2717,7 @@ export function WordPractice({
           Evidence logged · See the Observatory or journal for assistance and retry history.
         </p>
         <button type="button" className="lj-primary" onClick={exit}>
-          Back to the index
+          Back
         </button>
       </SpotlightGlowCard>
     );
@@ -2731,7 +2735,7 @@ export function WordPractice({
           <h1>Reverse recall</h1>
         </div>
         <button type="button" onClick={exit}>
-          <ArrowLeft size={15} /> End set
+          <ArrowLeft size={15} /> Back
         </button>
       </div>
       <ProgressiveFluxBar
@@ -2743,10 +2747,11 @@ export function WordPractice({
       />
       <WordPrompt
         key={word.id}
-        {...{ word, save, update, preview }}
+        {...{ word, save, update, preview, pauseMs }}
         next={(matched) => {
           setI(i + 1);
           if (matched) setMatches(matches + 1);
+          if (i + 1 >= deck.length) onComplete();
         }}
       />
     </div>
@@ -2759,11 +2764,13 @@ function WordPrompt({
   word: w,
   next,
   preview,
-}: LivingProps & { word: Word; next: (matched: boolean) => void; preview: boolean }) {
+  pauseMs,
+}: LivingProps & { word: Word; next: (matched: boolean) => void; preview: boolean; pauseMs: Readonly<{ current: number }> }) {
   const [draft, setDraft] = useState('');
   const [keyboard, setKeyboard] = useState(false);
   const [hintShown, setHintShown] = useState(false);
   const [started] = useState(Date.now);
+  const [pauseAtStart] = useState(() => pauseMs.current);
   const [supported] = useState(
     () => preview || started - (save.living?.pending?.[w.id]?.at ?? 0) < interval
   );
@@ -2783,7 +2790,8 @@ function WordPrompt({
     if (supported || studied) aids.push('example');
     if (hintShown) aids.push('coach');
     const matched = !studied && wordMatches(w, draft);
-    update((s) => recordWord(s, w.id, { now, id, answer: draft, aids, studied, elapsedMs: now - started }));
+    const elapsedMs = now - started - (pauseMs.current - pauseAtStart);
+    update((s) => recordWord(s, w.id, { now, id, answer: draft, aids, studied, elapsedMs }));
     if (studied) {
       playSound('learned');
     } else if (matched) {

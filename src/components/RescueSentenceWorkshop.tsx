@@ -15,10 +15,12 @@ import {
   Trash2,
   Unlock,
   Volume2,
-  Wand2,
   X,
   Zap,
 } from 'lucide-react';
+import { planRescueDeck, type DeckPick, type RescueExercise } from '../engine/rescueDeck';
+import { dragPick, RescueExerciseDeck } from './RescueExerciseDeck';
+import { RescueToken, RescueLine } from './RescueLexicon';
 import type { KanjiEntry, PlayerSaveData } from '../types/kanji';
 import {
   DEFAULT_RESCUE_PRACTICE_CONFIG,
@@ -40,11 +42,11 @@ import { buildRescueDictionaryForKanji } from '../engine/rescueDictionaryEngine'
 import { ALL_KANJI } from '../data/kanjiCatalog';
 import {
   buildRescueSenseKey,
+  type SaveRescueSentenceInput,
   collectWorkshopAccessibleKanji,
   deleteRescueSentenceVariant,
   evaluateFormat2TransferUnlock,
   evaluateReadingChallengeUnlock,
-  findEligibleBlitzSentences,
   findMatchingSavedSentences,
   findTransferSavedSentencesForKanji,
   isValidPureKanaReading,
@@ -79,15 +81,14 @@ interface RescueSentenceWorkshopProps {
   onAiriSay: (line: string) => void;
   onLaunchBlitz: (params: {
     format: RescueBlitzFormat;
-    lockedRecipe: RescueSentenceRecipe;
-    sentences: SavedRescueSentenceV1[];
+    exercises: RescueExercise[];
   }) => void;
   onLaunchPractice?: (params: {
     config: RescuePracticeConfig;
-    lockedRecipe: RescueSentenceRecipe;
+    ordered: boolean;
     targetBlitzFormat: RescueBlitzFormat;
     practiceSentences: SavedRescueSentenceV1[];
-    blitzSentences: SavedRescueSentenceV1[];
+    exercises: RescueExercise[];
   }) => void;
   gridSize: 10 | 12;
   onGridSizeChange: (size: 10 | 12) => void;
@@ -134,7 +135,8 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
   );
   const [practiceTargetFormat, setPracticeTargetFormat] =
     useState<RescueBlitzFormat>('format1_cloze');
-  const [mixOtherSavedWords, setMixOtherSavedWords] = useState<boolean>(false);
+  const [selection, setSelection] = useState<DeckPick[]>([]);
+  const drag = React.useRef<DeckPick | null>(null);
   const [refiningId, setRefiningId] = useState<string | null>(null);
   const [generatingTransfer, setGeneratingTransfer] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -223,14 +225,18 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
     setEditingId(null);
   }
 
-  function restoreRecipe(s: SavedRescueSentenceV1) {
+  function applyRecipe(s: RescueSentenceRecipe) {
     if (s.targetKanji) setSelectedChar(s.targetKanji);
     setIsKanaOnly(s.isKanaOnly);
     chooseWord(s.vocabSurface, s.vocabReading, s.intendedMeaning, s.meaningKey);
     setDifficulty(s.difficulty);
-    setLength(s.recipe.length);
-    setRegister(s.recipe.register);
-    setOptionalContext(s.recipe.optionalContext);
+    setLength(s.length);
+    setRegister(s.register);
+    setOptionalContext(s.optionalContext);
+  }
+
+  function restoreRecipe(s: SavedRescueSentenceV1) {
+    applyRecipe(s.recipe);
     setSelectedSentenceId(s.id);
   }
 
@@ -324,12 +330,10 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
   }).filter(s => !activeRecipe.vocabReading || s.vocabReading === activeRecipe.vocabReading)
     .sort((a,b) => Number(matchesLockedRecipe(b, activeRecipe)) - Number(matchesLockedRecipe(a, activeRecipe))),
     [save, activeRecipe, showAllDifficulties]);
-  // STRICT Blitz eligibility: MUST match locked recipe (senseKey, difficulty, length, register, optionalContext)
-  // AND contain a playable target span! Browsing "All Levels" NEVER injects mismatched sentences into Blitz!
-  const eligibleBlitzSentences = useMemo(
-    () => findEligibleBlitzSentences(save, activeRecipe),
-    [save, activeRecipe]
-  );
+  const usingDeck = selection.length > 0;
+  const plan = useMemo(() => planRescueDeck(save, selection.length ? selection : [{ recipe: activeRecipe }]),
+    [save, selection, activeRecipe]);
+  const { format1_cloze: cloze, format2_transfer: transfers, reading_challenge: readings } = plan.all;
 
   const recipeFilter = useMemo(
     () => ({
@@ -354,7 +358,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
     [isKanaOnly, activeKanji, save, activeRecipe.vocabSurface, recipeFilter]
   );
 
-  const format2Status = useMemo(
+  const activeTransferStatus = useMemo(
     () =>
       evaluateFormat2TransferUnlock(
         save,
@@ -365,7 +369,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
     [save, isKanaOnly, activeKanji, activeRecipe.vocabSurface, recipeFilter]
   );
 
-  const readingChallengeStatus = useMemo(
+  const activeReadingStatus = useMemo(
     () =>
       evaluateReadingChallengeUnlock(
         save,
@@ -374,6 +378,17 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
       ),
     [save, isKanaOnly, activeKanji, activeRecipe.vocabSurface]
   );
+
+  const format2Status = usingDeck ? {
+    unlocked: transfers.length > 0,
+    reason: transfers.length ? `${transfers.length} ready · matching alternate words only`
+      : 'Needs two clean sentences for a kanji and another word in the same recipe.',
+  } : activeTransferStatus;
+  const readingChallengeStatus = usingDeck ? {
+    unlocked: readings.length > 0,
+    reason: readings.length ? `${readings.length} ready · unlocked targets only`
+      : 'Build independent cloze accuracy on the selected targets first.',
+  } : activeReadingStatus;
 
   const activeConstituents = useMemo(() => {
     if (isKanaOnly || !effectiveWord.surface || !effectiveWord.reading) return [];
@@ -384,6 +399,29 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
     () => matchingSaved.find((s) => s.id === selectedSentenceId) ?? matchingSaved[0] ?? null,
     [matchingSaved, selectedSentenceId]
   );
+
+  // The durable save command can run later or replay on a new snapshot. Select
+  // the new card immediately without relying on side effects inside a reducer.
+  const storeGenerated = useCallback((inputs: SaveRescueSentenceInput[]) => {
+    const now = Date.now();
+    try {
+      let preview = save;
+      const saved = inputs.map(input => {
+        const result = saveRescueSentenceVariant(preview, input, now);
+        preview = result.save;
+        return result.saved;
+      });
+      const additions = inputs.flatMap((input, index) =>
+        save.rescueSentences?.items.some(s => s.id === saved[index].id)
+          ? [] : [{ ...input, id: saved[index].id }]);
+      if (additions.length) onUpdateSave(prev => additions.reduce((state, input) =>
+        saveRescueSentenceVariant(state, input, now).save, prev));
+      return { saved, added: additions.length };
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Could not save these sentences.');
+      return null;
+    }
+  }, [save, onUpdateSave]);
 
   const handleGenerate = useCallback(async () => {
     if (!isMultiTargetBatch) {
@@ -430,54 +468,25 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
       return;
     }
 
-    let firstCreatedId: string | null = null;
-    let savedCount = 0;
-    const coveredTargets = new Set<string>();
-    onUpdateSave((prev) => {
-      let curSave = prev;
-      for (const gen of res.sentences) {
-        const targetRecipe: RescueSentenceRecipe =
-          isMultiTargetBatch && gen.matchedTarget
-            ? {
-                ...activeRecipe,
-                targetKanji: gen.matchedTarget.targetKanji,
-                vocabSurface: gen.matchedTarget.vocabSurface,
-                vocabReading: gen.matchedTarget.vocabReading || gen.vocabReading,
-                intendedMeaning: gen.matchedTarget.intendedMeaning,
-                meaningKey: gen.matchedTarget.meaningKey,
-                isKanaOnly: gen.matchedTarget.isKanaOnly,
-              }
-            : { ...activeRecipe, vocabReading: activeRecipe.vocabReading || gen.vocabReading };
-        coveredTargets.add(targetRecipe.vocabSurface);
-        const { save: nextSave, saved } = saveRescueSentenceVariant(curSave, {
-          recipe: targetRecipe,
-          sentenceJp: gen.sentenceJp,
-          fullHiragana: gen.fullHiragana,
-          english: gen.english,
-          contextNote: gen.contextNote,
-          usageLabels: gen.usageLabels,
-          constituentReadings: gen.constituentReadings,
-          distractorReadings: gen.distractorReadings,
-          grammarNote: gen.grammarNote,
-          modelLabel: res.modelLabel,
-        });
-        if (!firstCreatedId) firstCreatedId = saved.id;
-        if (nextSave !== curSave) savedCount += 1;
-        curSave = nextSave;
-      }
-      return curSave;
-    });
-    if (firstCreatedId) setSelectedSentenceId(firstCreatedId);
-    if (!isMultiTargetBatch && !activeRecipe.vocabReading) setCustomVocabReading(res.sentences[0].vocabReading);
-    const total = savedCount || res.sentences.length;
-    setStatusNotice(
-      isMultiTargetBatch
-        ? `Saved ${total} variant${total === 1 ? '' : 's'} across ${coveredTargets.size} target${coveredTargets.size === 1 ? '' : 's'} (${res.modelLabel ?? 'Gemini'}). No passive mastery awarded.`
-        : `Saved ${total} variant${total === 1 ? '' : 's'} to your collection (${res.modelLabel ?? 'Gemini'}). No passive mastery awarded.`
-    );
+    const result = storeGenerated(res.sentences.map(gen => ({
+      ...gen, modelLabel: res.modelLabel,
+      recipe: {
+        ...activeRecipe,
+        ...gen.matchedTarget,
+        vocabReading: gen.matchedTarget?.vocabReading || (!gen.matchedTarget && activeRecipe.vocabReading) || gen.vocabReading,
+      },
+    })));
+    if (!result) return;
+    const { saved, added } = result;
+    restoreRecipe(saved[0]);
+    const targets = new Set(saved.map(s => s.senseKey)).size;
+    const notice = added
+      ? `Saved ${added} new variant${added === 1 ? '' : 's'}${isMultiTargetBatch ? ` · ${targets} target${targets === 1 ? '' : 's'} covered` : ''}.`
+      : 'Already in your collection.';
+    setStatusNotice([notice, res.warning].filter(Boolean).join(' '));
     onAiriSay(getWorkshopAiriLine('generated', Date.now()));
     playSound('choiceSelect');
-  }, [activeRecipe, batchTargets, isMultiTargetBatch, effectiveBatchCount, save, matchingSaved, onUpdateSave, onAiriSay]);
+  }, [activeRecipe, batchTargets, isMultiTargetBatch, effectiveBatchCount, save, matchingSaved, storeGenerated, onAiriSay]);
 
   const handleRefine = useCallback(
     async (sentence: SavedRescueSentenceV1, direction: 'simpler' | 'harder') => {
@@ -502,28 +511,13 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
       }
 
       const refined = res.sentences[0];
-      let createdId: string | null = null;
-      onUpdateSave((prev) => {
-        const { save: nextSave, saved } = saveRescueSentenceVariant(prev, {
-          recipe: sentence.recipe,
-          sentenceJp: refined.sentenceJp,
-          fullHiragana: refined.fullHiragana,
-          english: refined.english,
-          contextNote: refined.contextNote,
-          usageLabels: refined.usageLabels,
-          constituentReadings: refined.constituentReadings,
-          distractorReadings: refined.distractorReadings,
-          grammarNote: refined.grammarNote,
-          refinementApplied: direction,
-          modelLabel: res.modelLabel,
-        });
-        createdId = saved.id;
-        return nextSave;
-      });
-      if (createdId) setSelectedSentenceId(createdId);
-      setStatusNotice(
-        `Added ${direction === 'simpler' ? 'simpler' : 'harder'} variant. Your locked recipe stays Lv.${sentence.recipe.difficulty}.`
-      );
+      const result = storeGenerated([{ ...refined, recipe: sentence.recipe,
+        refinementApplied: direction, modelLabel: res.modelLabel }]);
+      if (!result) return;
+      restoreRecipe(result.saved[0]);
+      setStatusNotice(result.added
+        ? `Added a ${direction} variant within Lv.${sentence.recipe.difficulty}.`
+        : 'This variant is already in your collection.');
       onAiriSay(
         getWorkshopAiriLine(
           direction === 'simpler' ? 'refined_simpler' : 'refined_harder',
@@ -531,7 +525,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
         )
       );
     },
-    [save, activeRecipe, onUpdateSave, onAiriSay]
+    [save, activeRecipe, storeGenerated, onAiriSay]
   );
 
   const handleGenerateTransfer = useCallback(async () => {
@@ -549,6 +543,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
     const res = await generateTransferSentence({
       targetKanji: activeKanji.char,
       excludeVocabSurfaces: excluded,
+      length,
       difficulty,
       register,
       optionalContext,
@@ -576,23 +571,11 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
       register,
       optionalContext: optionalContext.trim(),
     };
-    onUpdateSave((prev) =>
-      saveRescueSentenceVariant(prev, {
-        recipe: transferRecipe,
-        sentenceJp: gen.sentenceJp,
-        fullHiragana: gen.fullHiragana,
-        english: gen.english,
-        contextNote: gen.contextNote,
-        usageLabels: gen.usageLabels,
-        constituentReadings: gen.constituentReadings,
-        distractorReadings: gen.distractorReadings,
-        grammarNote: gen.grammarNote,
-        modelLabel: res.modelLabel,
-      }).save
-    );
-    setStatusNotice(`Saved new transfer sentence using 「${transferSurface}」.`);
+    const result = storeGenerated([{ ...gen, recipe: transferRecipe, modelLabel: res.modelLabel }]);
+    if (!result) return;
+    setStatusNotice(result.added ? `Saved transfer sentence using 「${transferSurface}」.` : 'Already saved.');
     onAiriSay(getWorkshopAiriLine('saved', Date.now()));
-  }, [activeKanji, activeRecipe, transferCached, difficulty, register, optionalContext, save, length, onUpdateSave, onAiriSay]);
+  }, [activeKanji, activeRecipe, transferCached, difficulty, register, optionalContext, save, length, storeGenerated, onAiriSay]);
 
   const beginEdit = (s: SavedRescueSentenceV1) => {
     setEditingId(s.id);
@@ -602,25 +585,16 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
   };
 
   const commitEdit = (id: string) => {
-    let editError: string | undefined;
-    let didSave = false;
-    onUpdateSave((prev) => {
-      const res = validateAndEditRescueSentenceVariant(prev, id, {
-        sentenceJp: editJp,
-        fullHiragana: editHira,
-        english: editEn,
-      });
-      if (!res.ok) {
-        editError = res.error ?? 'Invalid edit.';
-        return prev;
-      }
-      didSave = true;
-      return res.save;
-    });
-    if (!didSave && editError) {
-      setErrorMsg(editError);
+    const changes = { sentenceJp: editJp, fullHiragana: editHira, english: editEn };
+    const preview = validateAndEditRescueSentenceVariant(save, id, changes);
+    if (!preview.ok) {
+      setErrorMsg(preview.error ?? 'Invalid edit.');
       return;
     }
+    onUpdateSave(prev => {
+      const result = validateAndEditRescueSentenceVariant(prev, id, changes);
+      return result.ok ? result.save : prev;
+    });
     setErrorMsg(null);
     setEditingId(null);
     setStatusNotice('Edited sentence saved. Previous version preserved in Revisions.');
@@ -688,12 +662,16 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
               {filteredKanjiList.map(k => {
                 const count = accessible.savedCountByChar[k.char] ?? 0;
                 const why = getRescueCandidateReasons(k.char, save, focusChars);
-                return <button key={k.char} type="button" lang="ja" data-testid={`workshop-kanji-${k.char}`}
-                  aria-pressed={activeKanji?.char === k.char}
-                  title={[k.meaning, ...why.map(r => RESCUE_CANDIDATE_REASON_LABELS[r]), count ? `${count} saved` : ''].filter(Boolean).join(' · ')}
-                  onClick={() => { playSound('uiClick'); chooseTarget(k.char); }}>
+                const hit = activeKanji?.char === k.char && activeConstituents.find(c =>
+                  c.char === k.char && c.verifiedInWord && !c.isWholeWordIrregular);
+                return <RescueToken key={k.char} surface={k.char} save={save} sense={k.meaning}
+                  reading={hit ? hit.reading : undefined} disablePopover={!companion}
+                  triggerProps={{ ...dragPick(drag, { char: k.char }), 'data-testid': `workshop-kanji-${k.char}`,
+                    'aria-pressed': activeKanji?.char === k.char,
+                    'aria-label': [k.char, ...why.map(r => RESCUE_CANDIDATE_REASON_LABELS[r]), count ? `${count} saved` : ''].filter(Boolean).join(' · ') }}
+                  onWordClick={() => chooseTarget(k.char)}>
                   {k.char}{count > 0 && <sup>{count}</sup>}
-                </button>;
+                </RescueToken>;
               })}
               {!filteredKanjiList.length && <p>{q ? 'No matching targets.' : kanjiScope === 'queue'
                 ? 'No active flags. Your saved sentences are still available.' : 'No saved kanji here yet.'}</p>}
@@ -721,14 +699,19 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
           </label>}
 
           {!!dictionaryWords.length && <div className="rw-words">
-            {dictionaryWords.map(word => (
-              <button key={`${word.word}:${word.reading}:${word.meaning}`} type="button" title={`${word.word} · ${word.reading} · ${word.meaning}`}
-                aria-pressed={effectiveWord.surface === word.word && effectiveWord.reading === word.reading &&
-                  effectiveWord.meaning === word.meaning}
-                onClick={() => chooseWord(word.word, word.reading, word.meaning)}>
+            {dictionaryWords.map(word => {
+              const saved = recipes.find(s => s.vocabSurface === word.word && s.vocabReading === word.reading &&
+                s.intendedMeaning === word.meaning);
+              const recipe = saved?.recipe ?? { ...activeRecipe, vocabSurface: word.word, vocabReading: word.reading,
+                intendedMeaning: word.meaning, meaningKey: normalizeWorkshopMeaningKey(word.meaning) };
+              return <RescueToken key={`${word.word}:${word.reading}:${word.meaning}`} surface={word.word}
+                reading={word.reading} sense={word.meaning} save={save} disablePopover={!companion}
+                triggerProps={{ ...dragPick(drag, { recipe }), 'aria-pressed': effectiveWord.surface === word.word &&
+                  effectiveWord.reading === word.reading && effectiveWord.meaning === word.meaning }}
+                onWordClick={() => saved ? restoreRecipe(saved) : chooseWord(word.word, word.reading, word.meaning)}>
                 <strong lang="ja">{word.word}</strong><span>{word.meaning}</span>
-              </button>
-            ))}
+              </RescueToken>;
+            })}
           </div>}
           <div className="rw-fields">
             <input aria-label="Word" lang="ja" data-testid="workshop-vocab-input"
@@ -805,11 +788,13 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
               </div>
             </div>
             <div className="rw-row rw-actions">
-              <div className="rw-sense" title={activeSenseKey}>
+              <RescueToken className="rw-sense" surface={effectiveWord.surface} reading={effectiveWord.reading}
+                sense={effectiveWord.meaning} save={save} disablePopover={!companion}
+                triggerProps={dragPick(drag, { recipe: activeRecipe })}>
                 <strong lang="ja">{effectiveWord.surface}</strong>
                 <span lang="ja">{effectiveWord.reading}</span>
                 <span>{effectiveWord.meaning}</span>
-              </div>
+              </RescueToken>
               <div className="flex flex-wrap items-center gap-2">
                 <div
                   className="inline-flex items-center rounded-[8px] bg-[#07080c] border border-white/[0.1] p-0.5"
@@ -1110,9 +1095,11 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className="rw-copy">
-                          <p lang="ja">{s.sentenceJp}</p>
-                          <p lang="ja">{s.fullHiragana}</p>
+                        <div className="rw-copy" {...dragPick(drag, { recipe: s.recipe })}>
+                          <p lang="ja"><RescueLine item={s} save={save} hidden={!companion}
+                            onPlay={() => onSpeakText(s.sentenceJp, s.fullHiragana, `ws-${s.id}`)} /></p>
+                          <p lang="ja"><button className="rw-token" type="button"
+                            onClick={() => onSpeakText(s.sentenceJp, s.fullHiragana, `ws-${s.id}`)}>{s.fullHiragana}</button></p>
                           <p>{s.english}</p>
                           {s.contextNote && <p>{s.contextNote}</p>}
                         </div>
@@ -1123,7 +1110,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                         <button
                           type="button"
                           data-testid={`refine-simpler-${s.id}`}
-                          disabled={refiningId === s.id}
+                          disabled={refiningId === s.id || !matchesLockedRecipe(s, activeRecipe)}
                           onClick={() => handleRefine(s, 'simpler')}
                           className="px-2.5 py-1 rounded-[7px] bg-white/[0.04] hover:bg-[#34d399]/15 border border-white/[0.1] hover:border-[#34d399]/50 text-[11px] font-mono text-[#cbd5e1] hover:text-white cursor-pointer disabled:opacity-50"
                         >
@@ -1132,14 +1119,14 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                         <button
                           type="button"
                           data-testid={`refine-harder-${s.id}`}
-                          disabled={refiningId === s.id}
+                          disabled={refiningId === s.id || !matchesLockedRecipe(s, activeRecipe)}
                           onClick={() => handleRefine(s, 'harder')}
                           className="px-2.5 py-1 rounded-[7px] bg-white/[0.04] hover:bg-[#fb7185]/15 border border-white/[0.1] hover:border-[#fb7185]/50 text-[11px] font-mono text-[#cbd5e1] hover:text-white cursor-pointer disabled:opacity-50"
                         >
                           {refiningId === s.id ? 'Refining...' : 'Make harder'}
                         </button>
                         <span className="text-[10px] font-mono text-[#64748b] ml-auto">
-                          Locked recipe · Lv.{activeRecipe.difficulty}
+                          {matchesLockedRecipe(s, activeRecipe) ? `Within Lv.${s.difficulty}` : 'Match recipe to refine'}
                         </span>
                       </div>
 
@@ -1283,73 +1270,37 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                 </button>
               </div>
             </div>
+          <RescueExerciseDeck selection={selection} setSelection={setSelection} plan={plan}
+            recipe={activeRecipe} library={library} drag={drag}
+            onInspect={(pick, sentence) => {
+              if (sentence) restoreRecipe(sentence);
+              else if ('recipe' in pick) applyRecipe(pick.recipe);
+              else chooseTarget(pick.char);
+            }}/>
           {training === 'practice' && onLaunchPractice && (() => {
-            const batchTargetKeys = isMultiTargetBatch
-              ? new Set(
-                  batchTargets.map((t) =>
-                    buildRescueSenseKey(t.targetKanji, t.vocabSurface, t.meaningKey)
-                  )
-                )
-              : null;
-            const batchPoolSentences = batchTargetKeys
-              ? (save.rescueSentences?.items ?? []).filter(
-                  (it) =>
-                    !it.deletedAt &&
-                    batchTargetKeys.has(it.senseKey) &&
-                    it.difficulty === activeRecipe.difficulty
-                )
-              : [];
-            const otherKanjiSentences =
-              !isKanaOnly && activeKanji
-                ? (save.rescueSentences?.items ?? []).filter(
-                    (it) =>
-                      !it.deletedAt &&
-                      !it.isKanaOnly &&
-                      it.vocabSurface.includes(activeKanji.char) &&
-                      it.difficulty === activeRecipe.difficulty &&
-                      it.id !== undefined
-                  )
-                : [];
-            const practicePool = (() => {
-              if (isMultiTargetBatch && batchPoolSentences.length > 0) {
-                const byId = new Map<string, SavedRescueSentenceV1>();
-                for (const s of batchPoolSentences) byId.set(s.id, s);
-                return Array.from(byId.values());
-              }
-              if (mixOtherSavedWords && otherKanjiSentences.length > eligibleBlitzSentences.length) {
-                const byId = new Map<string, SavedRescueSentenceV1>();
-                for (const s of eligibleBlitzSentences) byId.set(s.id, s);
-                for (const s of otherKanjiSentences) byId.set(s.id, s);
-                return Array.from(byId.values());
-              }
-              return eligibleBlitzSentences.length > 0 ? eligibleBlitzSentences : matchingSaved;
-            })();
-            const nextFormat = (practiceTargetFormat === 'format2_transfer' && !format2Status.unlocked) ||
-              (practiceTargetFormat === 'reading_challenge' && !readingChallengeStatus.unlocked)
-              ? 'format1_cloze' : practiceTargetFormat;
-            const targetBlitzSentences = nextFormat === 'format2_transfer' ? transferCached : eligibleBlitzSentences;
+            const nextFormat = plan.all[practiceTargetFormat].length ? practiceTargetFormat : 'format1_cloze';
             return (
               <div data-testid="workshop-practice-card" className="rw-practice">
                 <div className="rw-row rw-launch">
-                  <p>{isMultiTargetBatch ? `${batchTargets.length} targets · ` : ''}Untimed · No mastery credit</p>
+                  <p>Untimed · No mastery credit</p>
                   <button
                     type="button"
                     data-testid="workshop-launch-practice"
-                    disabled={practicePool.length === 0}
+                    disabled={cloze.length === 0}
                     onClick={() => {
-                      if (practicePool.length === 0) return;
+                      if (cloze.length === 0) return;
                       playSound('stageSelect');
                       onLaunchPractice({
                         config: { ...practiceConfig },
-                        lockedRecipe: { ...activeRecipe },
+                        ordered: usingDeck,
                         targetBlitzFormat: nextFormat,
-                        practiceSentences: practicePool,
-                        blitzSentences: targetBlitzSentences,
+                        practiceSentences: cloze.map(card => card.sentence),
+                        exercises: plan.all[nextFormat],
                       });
                     }}
                     className="rw-primary"
                   >
-                    Start Practice ({practicePool.length})
+                    Start Practice ({cloze.length})
                   </button>
                 </div>
 
@@ -1436,17 +1387,6 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                     />
                     <span>Color-code readings (On / Kun / Irregular)</span>
                   </label>
-                  {!isKanaOnly && otherKanjiSentences.length > eligibleBlitzSentences.length && (
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={mixOtherSavedWords}
-                        onChange={(e) => setMixOtherSavedWords(e.target.checked)}
-                        className="accent-[#34d399]"
-                      />
-                      <span>Mix other saved words for 「{activeKanji?.char}」 (Lv.{activeRecipe.difficulty})</span>
-                    </label>
-                  )}
                   <label className="inline-flex items-center gap-1.5 ml-auto text-[10.5px] font-mono text-[#94a3b8]">
                     <span>Next Blitz:</span>
                     <select
@@ -1455,10 +1395,10 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                       className="px-2 py-0.5 rounded bg-black border border-white/[0.1] text-white"
                     >
                       <option value="format1_cloze">Format 1 · Cloze</option>
-                      {format2Status.unlocked && (
+                      {transfers.length > 0 && (
                         <option value="format2_transfer">Format 2 · Transfer</option>
                       )}
-                      {readingChallengeStatus.unlocked && (
+                      {readings.length > 0 && (
                         <option value="reading_challenge">Reading Challenge</option>
                       )}
                     </select>
@@ -1470,7 +1410,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
 
           {training === 'blitz' && <div className="rw-blitz">
             <div className="rw-row">
-              <p><Lock size={13} /> Recipe locks at launch · {activeRecipe.length} · {activeRecipe.register}</p>
+              <p><Lock size={13} /> {usingDeck ? 'Each saved recipe locks at launch' : `Recipe locks at launch · ${length} · ${register}`}</p>
               <div className="inline-flex items-center gap-1.5 text-[10.5px] font-mono text-[#94a3b8]">
                 <span>Grid:</span>
                 {([10, 12] as const).map((sz) => (
@@ -1495,15 +1435,14 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
               <button
                 type="button"
                 data-testid="workshop-launch-format1"
-                disabled={eligibleBlitzSentences.length === 0}
+                disabled={cloze.length === 0}
                 onClick={() => {
-                  if (eligibleBlitzSentences.length === 0) return;
+                  if (cloze.length === 0) return;
                   playSound('stageSelect');
                   onAiriSay(getWorkshopAiriLine('recipe_locked', Date.now()));
                   onLaunchBlitz({
                     format: 'format1_cloze',
-                    lockedRecipe: { ...activeRecipe },
-                    sentences: eligibleBlitzSentences,
+                    exercises: cloze,
                   });
                 }}
                 className="min-w-0 flex flex-col justify-between rounded-[11px] border border-[#38bdf8]/45 bg-[#09121a] hover:bg-[#0d1c29] p-3 text-left space-y-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed transition-colors"
@@ -1514,12 +1453,12 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                     <Zap className="w-3.5 h-3.5 shrink-0" />
                   </div>
                   <p className="text-[11px] text-[#cbd5e1] leading-snug">
-                    Uniform timed kanji cloze strictly matching your locked recipe.
+                    Find the missing target in each saved sentence.
                   </p>
                 </div>
                 <div className="text-[10px] font-mono text-[#7dd3fc] pt-1">
-                  {eligibleBlitzSentences.length > 0
-                    ? `${eligibleBlitzSentences.length} eligible (Lv.${activeRecipe.difficulty})`
+                  {usingDeck ? `${cloze.length} eligible` : cloze.length > 0
+                    ? `${cloze.length} eligible (Lv.${activeRecipe.difficulty})`
                     : `0 matching Lv.${activeRecipe.difficulty} / ${activeRecipe.length} / ${activeRecipe.register}`}
                 </div>
               </button>
@@ -1549,7 +1488,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                 </div>
                 {format2Status.unlocked && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {transferCached.length > 0 ? (
+                    {transfers.length > 0 ? (
                       <button
                         type="button"
                         data-testid="workshop-launch-format2"
@@ -1557,16 +1496,15 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                           playSound('stageSelect');
                           onLaunchBlitz({
                             format: 'format2_transfer',
-                            lockedRecipe: { ...activeRecipe },
-                            sentences: transferCached,
+                            exercises: transfers,
                           });
                         }}
                         className="px-2.5 py-1 rounded-[6px] bg-[#34d399] text-[#050507] text-[10.5px] font-bold cursor-pointer"
                       >
-                        Launch ({transferCached.length})
+                        Launch ({transfers.length})
                       </button>
                     ) : null}
-                    <button
+                    {!usingDeck && <button
                       type="button"
                       data-testid="workshop-generate-transfer"
                       disabled={generatingTransfer}
@@ -1574,7 +1512,7 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
                       className="px-2 py-1 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[10px] font-mono text-white cursor-pointer"
                     >
                       {generatingTransfer ? 'Generating...' : '+ Transfer Sentence'}
-                    </button>
+                    </button>}
                   </div>
                 )}
               </div>
@@ -1583,18 +1521,17 @@ export const RescueSentenceWorkshop: React.FC<RescueSentenceWorkshopProps> = ({
               <button
                 type="button"
                 data-testid="workshop-launch-reading"
-                disabled={!readingChallengeStatus.unlocked || eligibleBlitzSentences.length === 0}
+                disabled={!readingChallengeStatus.unlocked || readings.length === 0}
                 onClick={() => {
-                  if (!readingChallengeStatus.unlocked || eligibleBlitzSentences.length === 0) return;
+                  if (!readingChallengeStatus.unlocked || readings.length === 0) return;
                   playSound('stageSelect');
                   onLaunchBlitz({
                     format: 'reading_challenge',
-                    lockedRecipe: { ...activeRecipe },
-                    sentences: eligibleBlitzSentences,
+                    exercises: readings,
                   });
                 }}
                 className={`min-w-0 flex flex-col justify-between rounded-[11px] border p-3 text-left space-y-1.5 transition-colors ${
-                  readingChallengeStatus.unlocked && eligibleBlitzSentences.length > 0
+                  readingChallengeStatus.unlocked && readings.length > 0
                     ? 'border-[#a78bfa]/50 bg-[#110d1b] hover:bg-[#191329] cursor-pointer'
                     : 'border-white/[0.08] bg-black/60 opacity-75 cursor-not-allowed'
                 }`}

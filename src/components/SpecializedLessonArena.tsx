@@ -1,6 +1,9 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { classifyRescueAttempt, rescueRoundResult } from '../engine/rescueAttempt';
+import { classifyRescueAttempt, rescueKanaResult, rescueRoundResult } from '../engine/rescueAttempt';
 import './rescueWorkshop.css';
+import { confirmRescueLaunch, type RescueExercise } from '../engine/rescueDeck';
+import { useLeaveExercise } from './ui/LeaveExerciseDialog';
+import { RescueLine } from './RescueLexicon';
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,8 +25,6 @@ import {
 import { getAiriMoodVoiceEmotion } from '../engine/airiVoiceDirector';
 import { buildFieldArchiveCandidateFromRescue } from '../engine/rescueDictionaryEngine';
 import {
-  findEligibleBlitzSentences,
-  findTransferSavedSentencesForKanji,
   evaluateFormat2TransferUnlock,
   evaluateReadingChallengeUnlock,
 } from '../engine/rescueCollectionEngine';
@@ -52,7 +53,7 @@ import {
   type PlayerSaveData,
   type RescueClueType,
   type RescueGenre,
-  type RoundResultItem,
+  type SessionResultItem,
   type SavedAiriNote,
 } from '../types/kanji';
 import {
@@ -61,7 +62,6 @@ import {
   type ConstituentKanjiReading,
   type RescueBlitzFormat,
   type RescuePracticeConfig,
-  type RescueSentenceRecipe,
   type SavedRescueSentenceV1,
 } from '../types/rescueWorkshop';
 import { fetchJpVoiceServerStatus, speakAiriVoice } from '../utils/japaneseSpeech';
@@ -124,23 +124,23 @@ interface SpecializedLessonArenaProps {
   onOpenFudeKanji?: (kanji: KanjiEntry) => void;
   onOpenCodexKanji?: (char: string) => void;
   onRecordSprintOutcome: (params: SpecializedSprintOutcomeParams) => void;
-  onFinishSession: (results: RoundResultItem[]) => void;
+  onFinishSession: (results: SessionResultItem[]) => void;
   onExitToMenu: () => void;
+  onBack?: () => void;
 }
 
 type ArenaPhase = 'workshop' | 'practice' | 'sprint' | 'summary';
 
 interface PracticeSessionState {
   config: RescuePracticeConfig;
-  lockedRecipe: RescueSentenceRecipe;
+  ordered: boolean;
   targetBlitzFormat: RescueBlitzFormat;
   practiceSentences: SavedRescueSentenceV1[];
-  blitzSentences: SavedRescueSentenceV1[];
+  exercises: RescueExercise[];
 }
 
 interface FrozenSprintSession {
   format: RescueBlitzFormat;
-  lockedRecipe: RescueSentenceRecipe;
   rounds: WorkshopBlitzRound[];
   durationSec: number;
   maxAttempts: number;
@@ -195,6 +195,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
   onRecordSprintOutcome,
   onFinishSession,
   onExitToMenu,
+  onBack,
 }) => {
   const [phase, setPhase] = useState<ArenaPhase>('workshop');
   const [prefs, setPrefs] = useState(() => loadSpecializedPrefs());
@@ -214,6 +215,9 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
   const [wrongTaps, setWrongTaps] = useState(0);
   const [wrongChars, setWrongChars] = useState<string[]>([]);
   const [resolved, setResolved] = useState<ResolvedRoundState | null>(null);
+  const { leavePending: leave, leaveDialog, requestLeave: confirmLeave } = useLeaveExercise(
+    phase === 'practice' || (phase === 'sprint' && (!resolved || roundIdx + 1 < (frozenSession?.rounds.length ?? 0)))
+  );
   const [sessionLog, setSessionLog] = useState<
     Array<{
       round: WorkshopBlitzRound;
@@ -279,7 +283,10 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
   const speakManual = useCallback((textJp: string, fallbackKana: string, key: string) => {
     setActiveSpokenKey(key);
     playSound('uiClick');
-    speakAiriVoice(textJp, {
+    const sentence = /^(ws|pr|res|summary)-/.test(key);
+    speakAiriVoice(fallbackKana || textJp, {
+      force: true,
+      speechKind: sentence ? 'sentence' : 'isolated_vocab',
       voisonaPresetId: 'dictionary_crisp',
       fallbackText: fallbackKana || textJp,
     });
@@ -321,34 +328,19 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
     []
   );
 
-  // Launch Sprint with a strictly LOCKED recipe snapshot (defensively rejects mismatched sentences)
+  // Recheck each individual recipe on both routes into timed play.
   const handleLaunchBlitz = useCallback(
-    (params: {
-      format: RescueBlitzFormat;
-      lockedRecipe: RescueSentenceRecipe;
-      sentences: SavedRescueSentenceV1[];
-    }) => {
-      const frozenRecipe: RescueSentenceRecipe = { ...params.lockedRecipe };
-      const { targetKanji, vocabSurface } = frozenRecipe;
-      if (params.format === 'reading_challenge' &&
-          !evaluateReadingChallengeUnlock(save, targetKanji, vocabSurface).unlocked) return;
-      const transfer = params.format === 'format2_transfer';
-      if (transfer && (!targetKanji ||
-          !evaluateFormat2TransferUnlock(save, targetKanji, vocabSurface, frozenRecipe).unlocked)) return;
-      // Recheck the current save when entering via practice, too. A previous
-      // selection must not bypass a locked format or resurrect a deleted item.
-      const requested = new Set(params.sentences.map(s => s.id));
-      const pool = transfer && targetKanji
-        ? findTransferSavedSentencesForKanji(save, targetKanji, vocabSurface, frozenRecipe)
-        : findEligibleBlitzSentences(save, frozenRecipe);
-      const eligible = pool.filter(s => requested.has(s.id));
-      if (!eligible.length) return;
-
-      const rounds: WorkshopBlitzRound[] = eligible.map((sentence, idx) =>
+    (params: { format: RescueBlitzFormat; exercises: RescueExercise[] }) => {
+      const eligible = confirmRescueLaunch(save, params.format, params.exercises);
+      if (!eligible.length) {
+        sayAiri('保存した例文をもう一度確認して。', 'Deck changed · Check saved recipes', 'idle_deadpan', false);
+        return;
+      }
+      const rounds = eligible.map(({ sentence, recipe }, idx) =>
         buildWorkshopBlitzRound({
           format: params.format,
           sentence,
-          lockedRecipe: frozenRecipe,
+          lockedRecipe: { ...recipe },
           gridSize,
           allKanjiPool: ALL_KANJI,
           seed: Date.now() + idx * 97,
@@ -363,7 +355,6 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
 
       setFrozenSession({
         format: params.format,
-        lockedRecipe: frozenRecipe,
         rounds,
         durationSec,
         maxAttempts,
@@ -565,9 +556,11 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
 
   // Keyboard shortcuts 1-9 / 0 / Enter during Sprint
   useEffect(() => {
-    if (phase !== 'sprint' || !activeRound) return;
+    if (phase !== 'sprint' || !activeRound || leave || dictionaryOpen) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
       const target = e.target as HTMLElement | null;
+      if (target?.closest('button,select') && (e.key === 'Enter' || e.key === ' ')) return;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
       }
@@ -586,7 +579,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [phase, activeRound, resolved, handleNextRound, handleSelectTile]);
+  }, [phase, activeRound, resolved, handleNextRound, handleSelectTile, leave, dictionaryOpen]);
 
   const handleUpdateSaveSafe = useCallback(
     (updater: (prev: PlayerSaveData) => PlayerSaveData) => {
@@ -602,6 +595,22 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
     setFrozenSession(null);
     sayAiri('「設定はそのまま。次は、どの文で練習する？」', 'Workshop Ready', 'idle_deadpan', false);
   };
+
+  const previous = phase === 'workshop' ? 'Previous screen'
+    : phase === 'sprint' && practiceSession ? 'Practice' : 'Workshop';
+  function navigate(destination: 'back' | 'hub') {
+    if (destination === 'hub') return onExitToMenu();
+    if (phase === 'workshop') return (onBack ?? onExitToMenu)();
+    if (phase === 'sprint' && practiceSession) {
+      setFrozenSession(null);
+      setResolved(null);
+      setPhase('practice');
+      sayAiri('練習に戻るよ。', 'Untimed Practice', 'idle_deadpan', false);
+    } else backToWorkshop();
+  }
+  function requestLeave(destination: 'back' | 'hub') {
+    confirmLeave(() => navigate(destination), destination === 'hub' ? 'Hub' : previous);
+  }
 
   const companion = (
     <AiriCompanion
@@ -639,34 +648,17 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
           <div><small>KUROGANE</small><h1>Rescue Workshop</h1></div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              playSound('modalClose');
-              onExitToMenu();
-            }}
-            className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#cbd5e1] hover:text-white bg-black hover:bg-white/[0.08] border border-white/[0.09] cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Exit
+          <button type="button" onClick={() => requestLeave('back')} className="rw-nav">
+            <ArrowLeft size={15}/> {phase === 'workshop' ? 'Back' : `Back to ${previous}`}
           </button>
-
-          {phase !== 'workshop' && (
-            <button
-              type="button"
-              onClick={() => {
-                playSound('uiClick');
-                backToWorkshop();
-              }}
-              className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#cbd5e1] hover:text-white bg-black hover:bg-white/[0.08] border border-white/[0.09] cursor-pointer"
-            >
-              Workshop
-            </button>
-          )}
+          <button type="button" onClick={() => requestLeave('hub')} className="rw-nav">Exit to Hub</button>
+          {leaveDialog}
 
           <button
             type="button"
             data-testid="arena-open-dictionary-btn"
+            disabled={phase === 'practice' || (phase === 'sprint' && !resolved)}
+            title="Dictionary is available in the Workshop and after timed answers"
             onClick={() => {
               playSound('uiClick');
               setDictionaryOpen(true);
@@ -699,7 +691,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
 
         <div className="flex items-center gap-2 flex-wrap">
           {/* Locked Recipe Status Pill during Sprint */}
-          {frozenSession && phase === 'sprint' && (
+          {frozenSession && activeRound && phase === 'sprint' && (
             <div className="flex items-center gap-2 text-[11px] font-mono flex-wrap">
               <span
                 data-testid="sprint-locked-recipe-pill"
@@ -708,8 +700,8 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                 <Lock className="w-3 h-3 text-[#38bdf8]" />
                 <span>
                   Recipe locked · Lv.
-                  {frozenSession.lockedRecipe.difficulty} (
-                  {RESCUE_WORKSHOP_DIFFICULTY_SPECS[frozenSession.lockedRecipe.difficulty].jpTag})
+                  {activeRound.lockedRecipe.difficulty} (
+                  {RESCUE_WORKSHOP_DIFFICULTY_SPECS[activeRound.lockedRecipe.difficulty].jpTag})
                 </span>
               </span>
               <span
@@ -757,25 +749,28 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
       {phase !== 'workshop' && (
         <div className="rw-session">
           {companion}
-          {phase === 'practice' && practiceSession && (
+          {practiceSession && phase !== 'summary' && (
+            <div hidden={phase !== 'practice'}>
             <RescuePracticeStage
+              save={save}
+              hidden={phase !== 'practice' || !!leave}
+              ordered={practiceSession.ordered}
               sentences={practiceSession.practiceSentences}
               config={practiceSession.config}
-              lockedRecipe={practiceSession.lockedRecipe}
               targetBlitzFormat={practiceSession.targetBlitzFormat}
-              canEnterBlitz={practiceSession.blitzSentences.length > 0}
+              canEnterBlitz={practiceSession.exercises.length > 0}
               onEnterBlitz={() => {
                 handleLaunchBlitz({
                   format: practiceSession.targetBlitzFormat,
-                  lockedRecipe: practiceSession.lockedRecipe,
-                  sentences: practiceSession.blitzSentences,
+                  exercises: practiceSession.exercises,
                 });
               }}
-              onBackToWorkshop={backToWorkshop}
+              onBackToWorkshop={() => requestLeave('back')}
               onSpeakText={speakManual}
               activeSpokenKey={activeSpokenKey}
               onAiriNote={(line) => sayAiri(line, 'AI.RI · Practice', 'idle_deadpan', false)}
             />
+            </div>
           )}
 
           {phase === 'sprint' && frozenSession && activeRound && (
@@ -799,7 +794,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                 <SprintCountdownBar
                   durationSec={frozenSession.durationSec}
                   cardKey={`${activeRound.id}-${roundIdx}`}
-                  paused={Boolean(resolved)}
+                  paused={Boolean(resolved || leave)}
                   onTimeout={handleTimeout}
                   elapsedRef={elapsedRef}
                 />
@@ -809,7 +804,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
               <div className="rounded-[16px] bg-[#050507] border border-white/[0.09] p-6 sm:p-8 text-center space-y-4">
                 <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#94a3b8]">
                   {frozenSession.format === 'reading_challenge'
-                    ? 'Select the exact contextual reading (furigana)'
+                    ? activeRound.isKanaOnly ? 'Select the missing kana word' : 'Select the exact contextual reading (furigana)'
                     : frozenSession.format === 'format2_transfer'
                       ? 'Select the missing kanji in this transfer word'
                       : 'Select the missing target'}
@@ -822,7 +817,8 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                   <span>{activeRound.promptPrefix}</span>
                   {frozenSession.format === 'reading_challenge' ? (
                     <span className="inline-block mx-1 px-3 py-0.5 rounded-[9px] bg-[#a78bfa]/18 border border-[#a78bfa]/65 text-[#ede9fe] font-bold">
-                      {resolved ? `${activeRound.promptTarget} (${activeRound.correctAnswer})` : activeRound.promptTarget}
+                      {activeRound.isKanaOnly ? (resolved ? activeRound.correctAnswer : '＿＿')
+                        : resolved ? `${activeRound.promptTarget} (${activeRound.correctAnswer})` : activeRound.promptTarget}
                     </span>
                   ) : (
                     <span
@@ -848,7 +844,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                   </div>
                 )}
 
-                {activeRound.sentence.usageLabels.length > 0 && (
+                {resolved && activeRound.sentence.usageLabels.length > 0 && (
                   <div className="flex flex-wrap justify-center gap-1.5">
                     {activeRound.sentence.usageLabels.map((lbl) => (
                       <span
@@ -880,7 +876,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                     hotkeyLabel={idx < 9 ? String(idx + 1) : idx === 9 ? '0' : undefined}
                     state={tileStates[tile.id] ?? 'idle'}
                     isReadingMode={frozenSession.format === 'reading_challenge'}
-                    disabled={Boolean(resolved) || tileStates[tile.id] === 'miss'}
+                    disabled={Boolean(resolved || leave) || tileStates[tile.id] === 'miss'}
                     onSelect={handleSelectTile}
                   />
                 ))}
@@ -915,7 +911,8 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
 
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-[var(--font-jp)] text-white" lang="ja">
-                          {activeRound.sentence.sentenceJp}
+                          <RescueLine item={activeRound.sentence} save={save} hidden={!!leave}
+                            onPlay={() => speakManual(activeRound.sentence.sentenceJp, activeRound.sentence.fullHiragana, `res-${activeRound.id}`)}/>
                         </span>
                         <button
                           type="button"
@@ -939,7 +936,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                           {activeRound.constituentReadings.map((cr, ci) => {
                             const meta = KANJI_READING_KIND_META[cr.readingType];
                             return (
-                              <span
+                              <button type="button" onClick={() => speakManual(cr.char, cr.reading, `part-${ci}`)}
                                 key={`${cr.char}-${ci}`}
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border text-[11px] font-[var(--font-jp)]"
                                 style={{
@@ -961,7 +958,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                                     熟字訓
                                   </span>
                                 )}
-                              </span>
+                              </button>
                             );
                           })}
                         </div>
@@ -1015,16 +1012,19 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
           )}
 
           {phase === 'summary' && frozenSession && (() => {
-            const targetKanji = frozenSession.lockedRecipe.targetKanji;
+            const { lockedRecipe } = frozenSession.rounds[0];
+            const singleTarget = frozenSession.rounds.every(r => r.targetKanji === lockedRecipe.targetKanji &&
+              r.lockedRecipe.vocabSurface === lockedRecipe.vocabSurface);
+            const targetKanji = lockedRecipe.targetKanji;
             const f2Status = evaluateFormat2TransferUnlock(
               save,
               targetKanji,
-              frozenSession.lockedRecipe.vocabSurface
+              lockedRecipe.vocabSurface
             );
             const rcStatus = evaluateReadingChallengeUnlock(
               save,
               targetKanji,
-              frozenSession.lockedRecipe.vocabSurface
+              lockedRecipe.vocabSurface
             );
             return (
               <div
@@ -1052,9 +1052,12 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const results: RoundResultItem[] = sessionLog
-                          .filter((l) => l.round.targetKanji && KANJI_BY_CHAR[l.round.targetKanji])
-                          .map(l => rescueRoundResult(KANJI_BY_CHAR[l.round.targetKanji!], l.outcome));
+                        const results = sessionLog.map(({ round, outcome }) => {
+                          const kanji = round.targetKanji && KANJI_BY_CHAR[round.targetKanji];
+                          return kanji ? rescueRoundResult(kanji, outcome)
+                            : rescueKanaResult(round.vocabSurface, round.sentence.intendedMeaning, outcome);
+                        });
+                        backToWorkshop();
                         onFinishSession(results);
                       }}
                       className="px-4 py-2 rounded-[9px] bg-white/[0.08] border border-white/[0.12] text-xs text-white cursor-pointer"
@@ -1064,8 +1067,8 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                   </div>
                 </div>
 
-                {/* Live Unlock Progress */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Single-target prerequisites would misrepresent a mixed deck. */}
+                {singleTarget && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="rounded-[11px] bg-black/70 border border-white/[0.08] p-3 space-y-1">
                     <div className="flex items-center gap-1.5 text-xs font-mono text-[#34d399]">
                       {f2Status.unlocked ? <Zap className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5 text-[#64748b]" />}
@@ -1080,7 +1083,7 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                     </div>
                     <div className="text-[11px] text-[#cbd5e1]">{rcStatus.reason}</div>
                   </div>
-                </div>
+                </div>}
 
                 {/* Honest Per-Sentence Log */}
                 <div className="space-y-2">
@@ -1091,16 +1094,17 @@ export const SpecializedLessonArena: React.FC<SpecializedLessonArenaProps> = ({
                     >
                       <div className="min-w-0">
                         <div className="text-sm font-[var(--font-jp)] text-white truncate" lang="ja">
-                          {entry.round.sentence.sentenceJp}
+                          <RescueLine item={entry.round.sentence} save={save}
+                            onPlay={() => speakManual(entry.round.sentence.sentenceJp, entry.round.sentence.fullHiragana, `summary-${idx}`)}/>
                         </div>
                         <div className="text-[11px] text-[#94a3b8]">
-                          Facet assessed:{' '}
+                          Lv.{entry.round.sentence.difficulty} · {entry.round.vocabSurface} · {entry.round.sentence.intendedMeaning} · Facet assessed:{' '}
                           <span className="font-mono text-[#cbd5e1]">
                             {frozenSession.format === 'reading_challenge'
                               ? 'contextual reading'
                               : frozenSession.format === 'format2_transfer'
                                 ? 'contextual transfer'
-                                : 'kanji cloze recognition'}
+                                : entry.round.isKanaOnly ? 'kana word recognition' : 'kanji cloze recognition'}
                           </span>
                         </div>
                       </div>

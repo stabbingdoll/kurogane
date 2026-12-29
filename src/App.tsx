@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, History, Sparkles } from 'lucide-react';
 import { ALL_KANJI, KANJI_BY_CHAR, KANJI_BY_STAGE, STAGE_METADATA } from './data/kanjiCatalog';
 import { synthesizeAiriSessionDebrief } from './engine/airiFormula';
@@ -17,6 +17,7 @@ import type { SpecializedSprintOutcomeParams } from './components/SpecializedLes
 import type { Milestone } from './engine/masteryCareer';
 import { computeMode1SessionGrade } from './engine/mode1SmartEngine';
 import { playSound } from './engine/soundEngine';
+import { navigateExercise, type ExerciseNavigationFrame } from './engine/exerciseNavigation';
 import {
   selectMode1RoundQueue,
   selectMode2Queue,
@@ -73,7 +74,7 @@ import {
   GameMode,
   KanjiEntry,
   PlayerSaveData,
-  RoundResultItem,
+  SessionResultItem,
   SavedAiriNote,
   StageNumber,
 } from './types/kanji';
@@ -214,7 +215,7 @@ type ActiveScreen =
       view: 'summary';
       stage: StageNumber;
       mode: GameMode;
-      results: RoundResultItem[];
+      results: SessionResultItem[];
       roundCount: number;
       airiDebrief?: AiriDebriefSnapshot;
       survivalMeta?: RoundSurvivalMeta;
@@ -235,7 +236,28 @@ export default function App() {
   const [selectedStage, setSelectedStage] = useState<StageNumber>(save.lastPlayedStage);
   const [uiSkin, setUiSkin] = useState<UiSkinId>(() => loadSavedUiSkin());
   const { resolvedTheme } = useColorMode();
-  const [screen, setScreen] = useState<ActiveScreen>({ view: 'hub' });
+  const [screenPath, setScreenPath] = useState<readonly ExerciseNavigationFrame<ActiveScreen>[]>([
+    { id: 0, screen: { view: 'hub' }, scrollY: 0 },
+  ]);
+  const nextScreenId = useRef(1);
+  const activeFrame = screenPath[screenPath.length - 1];
+  const screen = activeFrame.screen;
+  const setScreen = useCallback((next: ActiveScreen, replace = false) => {
+    const frame = { id: nextScreenId.current++, screen: next, scrollY: 0 };
+    const previousScrollY = window.scrollY;
+    setScreenPath((path) => navigateExercise(path, next.view === 'hub'
+      ? { type: 'hub' }
+      : replace
+        ? { type: 'replace', frame }
+        : { type: 'open', frame, previousScrollY }));
+  }, []);
+  const back = useCallback(() => {
+    setScreenPath((path) => navigateExercise(path, { type: 'back' }));
+  }, []);
+  const exitToHub = useCallback(() => setScreen({ view: 'hub' }), [setScreen]);
+  useLayoutEffect(() => {
+    window.scrollTo(0, activeFrame.scrollY);
+  }, [activeFrame]);
   const [codexOpen, setCodexOpen] = useState(false);
   const [codexChar, setCodexChar] = useState<string | null>(null);
   const [codexTab, setCodexTab] = useState<'kanji' | 'lexicon'>('kanji');
@@ -448,9 +470,8 @@ export default function App() {
         queue,
         ...(safeFocus.length > 0 ? { focusChars: safeFocus } : {}),
       });
-      window.scrollTo(0, 0);
     },
-    [rescueAvailability, save]
+    [rescueAvailability, save, setScreen]
   );
 
   const combinedFocusChars = useMemo(() => {
@@ -507,7 +528,7 @@ export default function App() {
         setScreen({ view: 'fude_dojo', stage, launchNonce: Date.now() });
       }
     },
-    [save.progress, combinedFocusChars, startSpecializedLesson]
+    [save.progress, combinedFocusChars, setScreen, startSpecializedLesson]
   );
 
   const openObservatory = useCallback(
@@ -518,9 +539,8 @@ export default function App() {
         initialStudio: studio,
         launchNonce: Date.now(),
       });
-      window.scrollTo(0, 0);
     },
-    []
+    [setScreen]
   );
 
   const handleLaunchActiveTarget = useCallback(
@@ -536,7 +556,6 @@ export default function App() {
           initialView: target.tab,
           launchNonce: Date.now(),
         });
-        window.scrollTo(0, 0);
         return;
       }
       if (target.kind === 'field_archive') {
@@ -545,7 +564,6 @@ export default function App() {
           initialTab: target.tab,
           launchNonce: Date.now(),
         });
-        window.scrollTo(0, 0);
         return;
       }
       if (target.kind === 'fude_dojo') {
@@ -601,7 +619,7 @@ export default function App() {
         launchNonce: Date.now(),
       });
     },
-    [selectedStage, save.progress, combinedFocusChars, startMode, startSpecializedLesson]
+    [selectedStage, save.progress, combinedFocusChars, setScreen, startMode, startSpecializedLesson]
   );
 
   // Support ?autostart=1 to jump straight into Stage 1 Mode 1 gameplay
@@ -876,7 +894,7 @@ export default function App() {
       stage: StageNumber,
       mode: GameMode,
       roundCount: number,
-      results: RoundResultItem[],
+      results: SessionResultItem[],
       sessionMeta?: {
         durationSec?: number;
         hintsUsed?: number;
@@ -887,7 +905,8 @@ export default function App() {
         survivalLivesLeft?: number;
         survivalMaxLives?: number;
         crucibleBadgesEarned?: string[];
-      }
+      },
+      returnToSetup = false
     ) => {
       const totalPoints = results.reduce((s, r) => s + r.score, 0);
       const startXp = sessionStart.current;
@@ -898,7 +917,7 @@ export default function App() {
       const hintsUsed = sessionMeta?.hintsUsed ?? results.reduce((s, r) => s + r.hintsUsed, 0);
       const fastSlips = sessionMeta?.fastSlips ?? 0;
 
-      const kanjiHighlights: AiriSessionKanjiHighlight[] = results.slice(0, 20).map((r) => ({
+      const kanjiHighlights: AiriSessionKanjiHighlight[] = results.filter(r => 'kanji' in r).slice(0, 20).map((r) => ({
         char: r.kanji.char,
         meaning: r.kanji.meaning,
         score: r.score,
@@ -958,9 +977,12 @@ export default function App() {
         })
       );
 
-      setScreen({ view: 'summary', stage, mode, results, roundCount, airiDebrief, survivalMeta });
+      setScreen(
+        { view: 'summary', stage, mode, results, roundCount, airiDebrief, survivalMeta },
+        !returnToSetup
+      );
     },
-    [save.airiMemory, save.sessions]
+    [save.airiMemory, save.sessions, setScreen]
   );
 
   const handleExportSave = () => {
@@ -1142,19 +1164,14 @@ export default function App() {
         >
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => setScreen({ view: 'hub' })}
-                title="Return to Main Menu"
-                className="inline-flex items-center gap-2.5 cursor-pointer group shrink-0"
-              >
-                <span className="w-7 h-7 rounded-[8px] bg-gradient-to-br from-[#9465ff]/55 via-[#4c1d95]/75 to-[#030014] border border-[#cfb8ff]/45 shadow-[inset_0_0_10px_rgba(207,184,255,0.45)] flex items-center justify-center group-hover:brightness-110 transition">
+              <div className="inline-flex items-center gap-2.5 shrink-0">
+                <span className="w-7 h-7 rounded-[8px] bg-gradient-to-br from-[#9465ff]/55 via-[#4c1d95]/75 to-[#030014] border border-[#cfb8ff]/45 shadow-[inset_0_0_10px_rgba(207,184,255,0.45)] flex items-center justify-center">
                   <span className="font-[var(--font-kanji)] text-sm font-semibold text-white">鉄</span>
                 </span>
                 <span className="hidden sm:inline text-sm font-medium text-[#f4f0ff] tracking-tight">
                   Kurogane Kanji
                 </span>
-              </button>
+              </div>
 
               <span className="reflect-badge inline-flex items-center gap-1.5 px-3 py-0.5 text-[11px] font-medium truncate">
                 <Sparkles className="w-3 h-3 text-[#cfb8ff] shrink-0" />
@@ -1202,6 +1219,8 @@ export default function App() {
       )}
 
       <main className="relative z-10 min-h-screen">
+        {screenPath.map(({ id, screen }) => (
+          <Activity key={id} mode={id === activeFrame.id ? 'visible' : 'hidden'}>
         <Suspense fallback={<StudioSuspenseFallback />}>
         {screen.view === 'hub' && uiSkin !== 'profile2' && uiSkin !== 'profile2_bs1' && uiSkin !== 'profile1' && (
           <div className="max-w-6xl mx-auto px-4 pt-5">
@@ -1284,10 +1303,8 @@ export default function App() {
             onLaunchTarget={handleLaunchActiveTarget}
             onOpenVault={() => setVaultOpen(true)}
             onOpenFeedback={() => setFeedbackOpen(true)}
-            onClose={() => {
-              setScreen({ view: 'hub' });
-              window.scrollTo(0, 0);
-            }}
+            onBack={back}
+            onClose={exitToHub}
           />
         )}
 
@@ -1298,10 +1315,8 @@ export default function App() {
             update={setSave}
             initialTab={screen.initialTab}
             openObservatory={openObservatory}
-            close={() => {
-              setScreen({ view: 'hub' });
-              window.scrollTo(0, 0);
-            }}
+            onBack={back}
+            close={exitToHub}
             openCodex={(ch) => {
               setCodexChar(ch);
               setCodexTab('kanji');
@@ -1323,7 +1338,8 @@ export default function App() {
           initialSnippetId={screen.initialSnippetId}
           initialView={screen.initialView}
           openObservatory={openObservatory}
-          close={()=>{setScreen({view:'hub'});window.scrollTo(0,0)}}
+          onBack={back}
+          close={exitToHub}
           openCodex={ch=>{setCodexChar(ch);setCodexTab('kanji');setCodexStageFilter(0);setCodexOpen(true)}}
           openFudeDojo={ch=>{
             const entry = ALL_KANJI.find((k) => k.char === ch);
@@ -1380,16 +1396,18 @@ export default function App() {
             onForgeTriggered={handleForgeTriggered}
             onForgeEntry={handleForgeEntry}
             onRecordWritingOutcome={handleRecordWritingOutcome}
-            onFinishSession={(results, finishedStage, meta) =>
+            onFinishSession={(results, finishedStage, meta, returnToSetup) =>
               handleFinishSession(
                 finishedStage ?? screen.stage,
                 'mode1',
                 results.length || screen.roundCount,
                 results,
-                meta
+                meta,
+                returnToSetup
               )
             }
-            onExitToMenu={() => setScreen({ view: 'hub' })}
+            onBack={back}
+            onExitToMenu={exitToHub}
           />
         )}
 
@@ -1424,7 +1442,8 @@ export default function App() {
             onFinishSession={(results) =>
               handleFinishSession(screen.stage, 'mode3', screen.roundCount, results)
             }
-            onExitToMenu={() => setScreen({ view: 'hub' })}
+            onBack={back}
+            onExitToMenu={exitToHub}
           />
         )}
 
@@ -1439,14 +1458,15 @@ export default function App() {
             onSelectAiriOutfit={handleSelectAiriOutfit}
             onOpenSessionHistory={() => setHistoryOpen(true)}
             onRecordWritingOutcome={handleRecordWritingOutcome}
-            onFinishSession={(finishedStage, results) => {
+            onFinishSession={(finishedStage, results, returnToSetup) => {
               if (results.length === 0) {
-                setScreen({ view: 'hub' });
+                back();
                 return;
               }
-              handleFinishSession(finishedStage, 'fude_dojo', results.length, results);
+              handleFinishSession(finishedStage, 'fude_dojo', results.length, results, undefined, returnToSetup);
             }}
-            onExitToMenu={() => setScreen({ view: 'hub' })}
+            onBack={back}
+            onExitToMenu={exitToHub}
           />
         )}
 
@@ -1473,7 +1493,6 @@ export default function App() {
                 initialRouteId: routeId,
                 launchNonce: Date.now(),
               });
-              window.scrollTo(0, 0);
             }}
             onOpenLivingSnippet={(snippetId) => {
               setScreen({
@@ -1482,7 +1501,6 @@ export default function App() {
                 initialView: 'immersion',
                 launchNonce: Date.now(),
               });
-              window.scrollTo(0, 0);
             }}
             onOpenFudeKanji={(kanji) => {
               setSelectedStage(kanji.stage);
@@ -1492,7 +1510,6 @@ export default function App() {
                 focusKanji: kanji,
                 launchNonce: Date.now(),
               });
-              window.scrollTo(0, 0);
             }}
             onOpenCodexKanji={(char) => {
               setCodexChar(char);
@@ -1502,9 +1519,10 @@ export default function App() {
             }}
             onRecordSprintOutcome={handleSpecializedOutcome}
             onFinishSession={(results) =>
-              handleFinishSession(selectedStage, 'specialized', results.length || screen.queue.length, results)
+              handleFinishSession(selectedStage, 'specialized', results.length || screen.queue.length, results, undefined, true)
             }
-            onExitToMenu={() => setScreen({ view: 'hub' })}
+            onBack={back}
+            onExitToMenu={exitToHub}
           />
         )}
 
@@ -1553,8 +1571,16 @@ export default function App() {
                 launchNonce: Date.now(),
               });
             }}
-            onPlayAgain={() => startMode(screen.stage, screen.mode, screen.roundCount)}
-            onReturnToMenu={() => setScreen({ view: 'hub' })}
+            onPlayAgain={() => {
+              const previous = screenPath[screenPath.length - 2]?.screen;
+              if (previous?.view === screen.mode && (screen.mode === 'mode1' || screen.mode === 'fude_dojo' || screen.mode === 'specialized')) {
+                back();
+              } else {
+                startMode(screen.stage, screen.mode, screen.roundCount);
+              }
+            }}
+            onBack={screen.mode === 'mode2' || screen.mode === 'mode2_5' ? undefined : back}
+            onReturnToMenu={exitToHub}
             onInspectKanji={(char) => {
               setCodexChar(char);
               setCodexOpen(true);
@@ -1562,6 +1588,8 @@ export default function App() {
           />
         )}
         </Suspense>
+          </Activity>
+        ))}
       </main>
 
       <Suspense fallback={null}>

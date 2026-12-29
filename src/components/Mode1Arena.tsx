@@ -14,7 +14,6 @@ import {
   PenTool,
   Shield,
   ShieldAlert,
-  SlidersHorizontal,
   Sparkles,
   Timer,
   Volume2,
@@ -147,6 +146,7 @@ import {
 } from '../types/kanji';
 import { kanaToRomaji } from '../utils/japanese';
 import { isJapaneseSpeechSupported, speakAiriVoice, speakJapanese } from '../utils/japaneseSpeech';
+import { useLeaveExercise } from './ui/LeaveExerciseDialog';
 import {
   AIRI_AURA_EVOLVED_LINES,
   AIRI_CRUCIBLE_HEART_CRACKED_LINES,
@@ -285,8 +285,10 @@ interface Mode1ArenaProps {
       survivalLivesLeft?: number;
       survivalMaxLives?: number;
       crucibleBadgesEarned?: CrucibleBadgeId[];
-    }
+    },
+    returnToSetup?: boolean
   ) => void;
+  onBack: () => void;
   onExitToMenu: () => void;
 }
 
@@ -317,6 +319,7 @@ export function Mode1Arena({
   onForgeEntry,
   onRecordWritingOutcome,
   onFinishSession,
+  onBack,
   onExitToMenu,
 }: Mode1ArenaProps) {
   const { resolvedTheme } = useColorMode();
@@ -324,6 +327,7 @@ export function Mode1Arena({
 
   // Customizable Pre-Game Session Configuration (persisted locally)
   const [phase, setPhase] = useState<'setup' | 'playing'>(initialPhase);
+  const [startedFromSetup, setStartedFromSetup] = useState(initialPhase === 'setup');
   const [activeStage, setActiveStage] = useState<StageNumber>(stage);
   const [activeAct, setActiveAct] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [config, setConfig] = useState<Mode1SessionConfig>(() => loadMode1SessionPrefs());
@@ -463,6 +467,8 @@ export function Mode1Arena({
   const lastActivityRef = useRef<number>(Date.now());
   const hesitationFiredRef = useRef<boolean>(false);
   const hesitationTimerRef = useRef<number | null>(null);
+  const hesitationDueAt = useRef(0);
+  const pausedHesitationMs = useRef<number | null>(null);
   const deepGeminiLoadingRef = useRef<boolean>(false);
   const deepGeminiPendingCostRef = useRef<number>(0);
   const hintAbortRef = useRef<AbortController | null>(null);
@@ -471,6 +477,19 @@ export function Mode1Arena({
   airiEngineMetaRef.current = airiEngineMeta;
   const currentCardKeyRef = useRef<string>('');
   const questionStartRef = useRef<number>(Date.now());
+  const { requestLeave, leavePending, leaveDialog } = useLeaveExercise(phase === 'playing', (pausedMs) => {
+    sessionStartRef.current += pausedMs;
+    questionStartRef.current += pausedMs;
+    lastActivityRef.current += pausedMs;
+  });
+
+  function leaveRound(action: () => void, destination: string) {
+    pausedHesitationMs.current = hesitationTimerRef.current === null
+      ? null
+      : Math.max(0, hesitationDueAt.current - Date.now());
+    clearHesitationTimer();
+    requestLeave(action, destination);
+  }
   const questionFinalized = useRef(false);
   const lossStreakRef = useRef<number>(0);
   const progressMapRef = useRef(progressMap);
@@ -1086,6 +1105,9 @@ export function Mode1Arena({
   // Gentle ONE-TIME hesitation check ONLY when user hasn't bought a hint, clicked, or opened Deep Gemini!
   useEffect(() => {
     clearHesitationTimer();
+    if (leavePending) return;
+    const remaining = pausedHesitationMs.current ?? 14000;
+    pausedHesitationMs.current = null;
     if (
       phase !== 'playing' ||
       resolved ||
@@ -1107,6 +1129,7 @@ export function Mode1Arena({
     }
     const armedCardKey = currentCardKeyRef.current;
     const armedReqSeq = airiReqSeqRef.current;
+    hesitationDueAt.current = Date.now() + remaining;
     hesitationTimerRef.current = window.setTimeout(() => {
       hesitationTimerRef.current = null;
       if (
@@ -1130,10 +1153,11 @@ export function Mode1Arena({
         emotion: nudgeLine.emotion,
         voisonaPresetId: nudgeLine.voisonaPresetId,
       });
-    }, 14000);
+    }, remaining);
     return () => clearHesitationTimer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    leavePending,
     phase,
     resolved,
     currentKanji?.char,
@@ -3096,6 +3120,7 @@ export function Mode1Arena({
             cardsCompleted: results.length,
           })
         : [];
+      if (startedFromSetup) setPhase('setup');
       onFinishSession(results, activeStage, {
         durationSec,
         hintsUsed,
@@ -3110,7 +3135,7 @@ export function Mode1Arena({
               crucibleBadgesEarned: earnedBadges,
             }
           : {}),
-      });
+      }, startedFromSetup);
     } else {
       setIndex((prev) => prev + 1);
       resetQuestionState();
@@ -3119,10 +3144,12 @@ export function Mode1Arena({
 
   // Keyboard shortcuts during play
   useEffect(() => {
-    if (phase !== 'playing') return;
+    if (phase !== 'playing' || leavePending) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('[aria-modal="true"], dialog'))) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (resolved) {
+        if (e.target instanceof HTMLButtonElement) return;
         if (!forgeActive && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           handleNext();
@@ -3250,17 +3277,14 @@ export function Mode1Arena({
         className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-up space-y-5"
       >
         <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              playSound('modalClose');
-              onExitToMenu();
-            }}
-            className="squircle-btn inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Main Menu
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={onBack} className="squircle-btn inline-flex items-center gap-2 border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs text-[#c5cedf] hover:text-white cursor-pointer">
+              <ArrowLeft className="w-4 h-4" /> Back
+            </button>
+            <button type="button" onClick={onExitToMenu} className="squircle-btn border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs text-[#c5cedf] hover:text-white cursor-pointer">
+              Exit to Hub
+            </button>
+          </div>
 
           <div className="inline-flex items-center gap-2 text-xs font-mono text-[#9aa5ba]">
             <Brain className="w-4 h-4 text-[#38bdf8]" />
@@ -3953,31 +3977,35 @@ export function Mode1Arena({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 animate-fade-up">
+      {leaveDialog}
       {/* Compact Gamified Psychometric Session HUD */}
       <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2 mb-2.5 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              playSound('modalClose');
-              onExitToMenu();
-            }}
+            onClick={() => leaveRound(() => {
+              if (startedFromSetup) setPhase('setup');
+              else onBack();
+            }, startedFromSetup ? 'Forge Setup' : 'the previous screen')}
             className="squircle-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm text-[#c5cedf] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            Main Menu
+            Back
           </button>
+          {!startedFromSetup && (
+            <button type="button" onClick={() => leaveRound(() => {
+              setPhase('setup');
+              setStartedFromSetup(true);
+            }, 'Forge Setup')} className="squircle-btn border border-white/[0.08] bg-white/[0.04] px-2.5 py-2 text-xs text-[#c5cedf] hover:text-white cursor-pointer">
+              Forge Setup
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => {
-              playSound('uiClick');
-              setPhase('setup');
-            }}
-            title="Adjust Mode 1 session settings"
+            onClick={() => leaveRound(onExitToMenu, 'the Hub')}
             className="squircle-btn inline-flex items-center gap-1.5 px-2.5 py-2 text-xs text-[#a1a1aa] hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] whitespace-nowrap cursor-pointer"
           >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            Setup
+            Exit to Hub
           </button>
         </div>
 
