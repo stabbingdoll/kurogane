@@ -11,7 +11,7 @@ import { boundedStability, recordClock, skillClock } from './retrieval';
 import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiveEngine';
 import { attachLedgerDrafts } from './learningLedger';
 import { computeEngagedActiveMs } from './hlcClock';
-import { grammarUri, immersionUri, kanjiUri, routeUri, wordUri } from './skillUriRegistry';
+import { grammarUri, immersionUri, kanjiUri, routeUri, wordSenseUri, wordUri } from './skillUriRegistry';
 import type { EpistemicTier, LedgerReadingDiagnostics, ResponseModality } from '../types/lifelongProfile';
 
 export const steps = ['build','listen','change','reply','transfer','return'] as const;
@@ -247,6 +247,13 @@ export interface LivingGrammarProgress {
   lastTrapRemediation?: Record<string, number>;
 }
 
+export interface LivingSenseProgressEntry {
+  attempts: number;
+  cleanPasses: number;
+  lastSeen: number;
+  lastCleanAt?: number;
+}
+
 export interface LivingRecord {
   version: 1;
   serial: number;
@@ -258,6 +265,8 @@ export interface LivingRecord {
   grammarWeaknesses?: Record<string, GrammarWeaknessEntry>;
   /** Exact Japanese tiles/words/particles the learner has already studied & locked in Living drills */
   learnedWords?: Record<string, number>;
+  /** Sense-level contextual vocabulary mastery (E0 exposure vs E2 clean checks) */
+  learnedSenses?: Record<string, LivingSenseProgressEntry>;
   /** Persistent Grammar Lab quiz & sandbox mastery */
   grammar?: LivingGrammarProgress;
 }
@@ -1233,6 +1242,7 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
       ...(Object.keys(pending).length ? {pending} : {}),
       ...(grammarWeaknesses && Object.keys(grammarWeaknesses).length ? {grammarWeaknesses} : {}),
       ...(record.learnedWords && Object.keys(record.learnedWords).length ? {learnedWords:record.learnedWords} : {}),
+      ...(record.learnedSenses && Object.keys(record.learnedSenses).length ? {learnedSenses:record.learnedSenses} : {}),
       ...(record.grammar ? {grammar:record.grammar} : {}),
       items: { ...record.items, [itemId]: item },
       history: [...record.history,event].slice(-120) } };
@@ -1330,5 +1340,147 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
             productionConstraint: step === 'build' ? 'walkthrough' : 'shuffled_tiles',
           }
         : undefined,
+  });
+}
+
+/**
+ * Records passive inspection of a Living 2.0 sense entry (E0_EXPOSURE ONLY).
+ * Zero cleanPasses, zero attempts, zero mastery or streak inflation.
+ */
+export function markSenseInspected(
+  save: PlayerSaveData,
+  senseId: string,
+  now: number
+): PlayerSaveData {
+  if (!senseId || !validTime(now)) return save;
+  const record = save.living ?? blank();
+  const existing = record.learnedSenses?.[senseId];
+  if (existing && existing.lastSeen > 0) return save;
+
+  const nextSenses: Record<string, LivingSenseProgressEntry> = {
+    ...(record.learnedSenses ?? {}),
+    [senseId]: {
+      attempts: 0,
+      cleanPasses: 0,
+      lastSeen: now,
+    },
+  };
+  const nextSave: PlayerSaveData = {
+    ...save,
+    living: {
+      ...record,
+      learnedSenses: nextSenses,
+    },
+  };
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `living_sense_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: 1,
+    ts: now,
+    arena: 'living_vocab',
+    contentRevision: Number(contentRevision) || 1,
+    modality: 'passive_inspect',
+    tier: 'E0_EXPOSURE',
+    outcome: 'exposed',
+    wrongAttempts: 0,
+    aidsUsed: [],
+    primaryUri: wordSenseUri(senseId),
+    skillUris: [wordSenseUri(senseId)],
+    facets: [{ facet: 'vocabulary', uri: wordSenseUri(senseId) }],
+    activeMs: 0,
+    elapsedMs: 0,
+    timingProvenance: 'clamped_cap',
+  });
+}
+
+/**
+ * Records an interactive Living 2.0 Sense Check (`context_register`,
+ * `collocation_particle`, or `contrast_trap`).
+ * Distinguishes clean independent checks (E2) from assisted (E1) and failed misses.
+ * Emits canonical `word:sense:<senseId>` ledger evidence with confusion diagnostics.
+ */
+export function recordSenseCheck(
+  save: PlayerSaveData,
+  params: {
+    senseId: string;
+    now: number;
+    correct: boolean;
+    assisted?: boolean;
+    elapsedMs: number;
+    mode: 'context_register' | 'collocation_particle' | 'contrast_trap';
+    chosenDistractorSenseId?: string;
+  }
+): PlayerSaveData {
+  const { senseId, now, correct, assisted = false, elapsedMs, mode, chosenDistractorSenseId } = params;
+  if (!senseId || !validTime(now)) return save;
+  const record = save.living ?? blank();
+  const prev = record.learnedSenses?.[senseId];
+  const isClean = correct && !assisted;
+  const nextAttempts = (prev?.attempts ?? 0) + 1;
+  const nextCleanPasses = (prev?.cleanPasses ?? 0) + (isClean ? 1 : 0);
+
+  const nextSenses: Record<string, LivingSenseProgressEntry> = {
+    ...(record.learnedSenses ?? {}),
+    [senseId]: {
+      attempts: nextAttempts,
+      cleanPasses: nextCleanPasses,
+      lastSeen: now,
+      ...(isClean ? { lastCleanAt: now } : prev?.lastCleanAt ? { lastCleanAt: prev.lastCleanAt } : {}),
+    },
+  };
+
+  const { dailyStreak, activeDate } = computeNextDailyStreak(save.lastActiveDate, save.dailyStreak, now);
+  const nextSave: PlayerSaveData = {
+    ...save,
+    ...(isClean ? { dailyStreak, lastActiveDate: activeDate } : {}),
+    living: {
+      ...record,
+      learnedSenses: nextSenses,
+    },
+  };
+
+  const engaged = computeEngagedActiveMs({
+    rawElapsedMs: elapsedMs,
+    modality: 'mcq_3',
+  });
+
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `living_sense_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: nextAttempts,
+    ts: now,
+    arena: 'living_vocab',
+    contentRevision: Number(contentRevision) || 1,
+    modality: 'mcq_3',
+    choiceSpace: { k: 3 },
+    tier: assisted ? 'E1_SCAFFOLDED' : 'E2_RECOGNITION',
+    outcome: assisted ? 'assisted' : correct ? 'clean' : 'failed',
+    wrongAttempts: correct ? 0 : 1,
+    aidsUsed: assisted ? ['coach'] : [],
+    primaryUri: wordSenseUri(senseId),
+    skillUris: [wordSenseUri(senseId)],
+    facets: [
+      {
+        facet: 'vocabulary',
+        uri: wordSenseUri(senseId),
+        elapsedDaysSinceLastTest:
+          prev?.lastSeen && now >= prev.lastSeen
+            ? Number(((now - prev.lastSeen) / DAY_MS).toFixed(4))
+            : undefined,
+      },
+    ],
+    activeMs: engaged.activeMs,
+    elapsedMs: Math.max(0, Math.round(elapsedMs)),
+    timingProvenance: engaged.timingProvenance,
+    ...(!correct
+      ? {
+          errorDiagnostics: {
+            confusionKind: mode === 'collocation_particle' ? 'particle_role' : 'synonym_register',
+            ...(chosenDistractorSenseId
+              ? { chosenDistractorUri: wordSenseUri(chosenDistractorSenseId) }
+              : {}),
+          },
+        }
+      : {}),
   });
 }

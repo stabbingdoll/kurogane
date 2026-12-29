@@ -28,6 +28,7 @@ import { fsrsRetrievability } from './fsrs45';
 import { addStudyDays, clampRolloverHour, computeStudyDayKey, DEFAULT_ROLLOVER_HOUR, getLocalTzOffsetMin } from './hlcClock';
 import { isDeprecatedLegacyArena, resolveActiveKanjiStability } from './learningLedger';
 import { getTopGrammarWeaknesses } from './livingJapanese';
+import { computeSenseCurriculumStats, type SenseCurriculumStats } from './livingSenseEngine';
 import {
   computeDelayedSurvivalBuckets,
   computeDualRetentionForecast,
@@ -160,6 +161,7 @@ export interface ObservatoryFullSnapshot {
       consolidated: number;
       mastered: number;
     }>;
+    senseCurriculum: SenseCurriculumStats;
   };
 
   // Studio D · Kanji Intelligence (D1-D7)
@@ -611,16 +613,18 @@ export function buildObservatoryFullSnapshot(
   // STUDIO C · VOCABULARY INTELLIGENCE (C1-C7)
   // =========================================================================
   const learnedLivingWords = Object.keys(save.living?.learnedWords ?? {});
+  const senseCurriculum = computeSenseCurriculumStats(save);
   const typedWordCount = new Set(
     Object.values(save.progress ?? {}).flatMap((p) => [...(p.typedWordIds ?? []), ...(p.masteredHiraganaWords ?? [])])
   ).size;
-  const vocabEncountered = faLive.length + learnedLivingWords.length + typedWordCount;
-  const vocabRecalled = faLive.filter((e) => e.srs.reps >= 1).length + learnedLivingWords.length + typedWordCount;
+  const vocabEncountered = faLive.length + learnedLivingWords.length + typedWordCount + senseCurriculum.encountered;
+  const vocabRecalled = faLive.filter((e) => e.srs.reps >= 1).length + learnedLivingWords.length + typedWordCount + senseCurriculum.verifiedClean;
   const vocabActive =
     faLive.filter((e) => e.srs.reps >= 2).length +
     typedWordCount +
+    senseCurriculum.verifiedClean +
     Object.values(save.progress ?? {}).reduce((s, p) => s + (p.livingVocabIndependent ?? 0), 0);
-  const vocabConsolidated = faConsol + Math.floor(typedWordCount * 0.5);
+  const vocabConsolidated = faConsol + Math.floor(typedWordCount * 0.5) + senseCurriculum.consolidated;
 
   // Kanji print coverage via Zipf-weighted active kanji frequency
   let knownKanjiCount = 0;
@@ -709,9 +713,13 @@ export function buildObservatoryFullSnapshot(
     faSourceMap.set(e.sourceTag, rec);
   }
 
+  const byMed = (m: string) => senseCurriculum.byMedium.find((x) => x.medium === m)?.verified ?? 0;
   const byDomainAndRegister = [
     { label: 'Daily Core (Field Archive)', count: faLive.filter((e) => e.sourceTag === 'Conversation' || e.sourceTag === 'X / Social').length + learnedLivingWords.length, consolidated: faLive.filter((e) => (e.sourceTag === 'Conversation' || e.sourceTag === 'X / Social') && e.srs.stabilityDays >= 14).length },
-    { label: 'News & Formal Media', count: faLive.filter((e) => e.sourceTag === 'NHK / News' || e.sourceTag === 'Article / Book').length, consolidated: faLive.filter((e) => (e.sourceTag === 'NHK / News' || e.sourceTag === 'Article / Book') && e.srs.stabilityDays >= 14).length },
+    { label: 'Casual & LINE Senses (2.0)', count: byMed('casual_spoken') + byMed('line_texting'), consolidated: Math.min(senseCurriculum.consolidated, byMed('casual_spoken') + byMed('line_texting')) },
+    { label: 'Polite, Service & Work Senses (2.0)', count: byMed('polite_service') + byMed('workplace'), consolidated: Math.min(senseCurriculum.consolidated, byMed('polite_service') + byMed('workplace')) },
+    { label: 'Kana-Only Everyday Senses', count: senseCurriculum.kanaOnlyVerified, consolidated: senseCurriculum.kanaOnlyVerified },
+    { label: 'News & Formal Media', count: faLive.filter((e) => e.sourceTag === 'NHK / News' || e.sourceTag === 'Article / Book').length + byMed('media_news'), consolidated: faLive.filter((e) => (e.sourceTag === 'NHK / News' || e.sourceTag === 'Article / Book') && e.srs.stabilityDays >= 14).length },
     { label: 'Anime, Drama & Subculture', count: faLive.filter((e) => e.sourceTag === 'Anime / Drama').length, consolidated: faLive.filter((e) => e.sourceTag === 'Anime / Drama' && e.srs.stabilityDays >= 14).length },
     { label: 'Active Forge Compounds', count: typedWordCount, consolidated: Math.floor(typedWordCount * 0.5) },
   ];
@@ -1391,6 +1399,7 @@ export function buildObservatoryFullSnapshot(
         source,
         ...v,
       })),
+      senseCurriculum,
     },
     studioD: {
       stageMatrix,

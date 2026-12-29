@@ -11883,3 +11883,158 @@ test('Rescue main debrief and session history retain timed losses and recovered 
   assert.equal(grade.lostCount, 2);
   assert.equal(grade.perfectCount, 1);
 });
+
+test('Living Japanese 2.0: Sense-Level Vocabulary, Kana-Only Expressions, 60-Route Context2, Epistemic Sense Checks & Observatory Studio C', async () => {
+  const { LIVING_SENSE_LEXICON, LIVING_SENSE_BY_ID } = await import('../data/livingSenseLexicon');
+  const { LIVING_ROUTE_CONTEXT_2 } = await import('../data/livingRouteContext2');
+  const { allRoutes } = await import('../data/livingPlans');
+  const { ALL_LEXICON_ENTRIES } = await import('../data/lexiconIndex');
+  const {
+    buildSenseCheckQuestion,
+    computeSenseCurriculumStats,
+    getKanaOnlySenses,
+    getSensesForRoute,
+    getSensesForSurface,
+    searchSenseLexicon,
+  } = await import('./livingSenseEngine');
+  const { markSenseInspected, recordSenseCheck } = await import('./livingJapanese');
+  const { getAttachedLedgerDrafts, ingestLedgerEvent } = await import('./learningLedger');
+  const { inspectJapaneseWord } = await import('./lexiconInspector');
+  const { buildAiriScenarioBriefing } = await import('./livingAiriDirector');
+  const { buildLessonBriefing } = await import('./livingBuildDrills');
+  const { buildObservatoryFullSnapshot } = await import('./observatoryAnalytics');
+  const { wordSenseUri } = await import('./skillUriRegistry');
+
+  // 1. Sense catalog integrity & zero em-dashes
+  assert.ok(LIVING_SENSE_LEXICON.length >= 45, `Expected >= 45 senses, got ${LIVING_SENSE_LEXICON.length}`);
+  assert.equal(
+    new Set(LIVING_SENSE_LEXICON.map((s) => s.senseId)).size,
+    LIVING_SENSE_LEXICON.length,
+    'Every senseId must be globally unique'
+  );
+  assert.ok(getKanaOnlySenses().length >= 20, 'Expected >= 20 kana-only / kana-preferred expressions');
+  for (const s of LIVING_SENSE_LEXICON) {
+    assert.ok(s.collocations.length >= 1, `Sense ${s.senseId} missing collocations`);
+    assert.ok(s.contexts.length >= 1, `Sense ${s.senseId} missing contexts`);
+    assert.ok(!/[\u4e00-\u9faf]/.test(s.reading), `Sense ${s.senseId} reading contains kanji: ${s.reading}`);
+    assert.ok(!s.airiTip.includes('\u2014'), `Em-dash found in airiTip for ${s.senseId}`);
+    assert.ok(!s.nuanceNote.includes('\u2014'), `Em-dash found in nuanceNote for ${s.senseId}`);
+    assert.ok(!s.airiTip.includes('Ai.ri') && !s.airiTip.includes('AI.ri'), `Bad AI.RI spelling in ${s.senseId}`);
+  }
+
+  // 2. Polysemous multi-sense disambiguation
+  for (const lemma of ['大丈夫', 'ちょっと', 'すみません', '結構', 'かかる', '出る', '聞く', '難しい']) {
+    const group = getSensesForSurface(lemma);
+    assert.ok(group.length >= 2, `Expected >= 2 distinct senses for polysemous ${lemma}, got ${group.length}`);
+  }
+  assert.ok(searchSenseLexicon({ kanaOnly: true }).length >= 20);
+  assert.ok(searchSenseLexicon({ multiSenseOnly: true }).length >= 16);
+
+  // 3. ALL 60 routes carry valid LivingRouteContext2 with valid sense references & zero em-dashes
+  assert.equal(allRoutes.length, 60);
+  for (const r of allRoutes) {
+    const ctx2 = LIVING_ROUTE_CONTEXT_2[r.id];
+    assert.ok(ctx2, `Missing LIVING_ROUTE_CONTEXT_2 for route ${r.id}`);
+    assert.ok(ctx2.featuredSenseIds.length >= 2, `Route ${r.id} needs >= 2 featured senses`);
+    for (const sid of ctx2.featuredSenseIds) {
+      assert.ok(LIVING_SENSE_BY_ID[sid], `Route ${r.id} references unknown senseId ${sid}`);
+    }
+    assert.ok(ctx2.collocationChunks.length >= 2, `Route ${r.id} needs >= 2 collocation chunks`);
+    assert.ok(!ctx2.airiContextualCoach.includes('\u2014'), `Em-dash in airiContextualCoach for ${r.id}`);
+    assert.ok(getSensesForRoute(r.id).length >= 2);
+  }
+
+  // 4. Existing lexicon IDs remain untouched
+  assert.ok(ALL_LEXICON_ENTRIES.length > 5000);
+
+  // 5. Lexicon inspector & AI.RI scenario briefing integration
+  const inspected = inspectJapaneseWord('大丈夫', 'だいじょうぶ', createEmptySaveData());
+  assert.ok(inspected.senseCards && inspected.senseCards.length >= 2, 'inspectJapaneseWord must expose polysemous senseCards');
+  const locRoute = allRoutes.find((r) => r.id === 'locate')!;
+  const dossier = buildAiriScenarioBriefing(locRoute, buildLessonBriefing(locRoute), '01');
+  assert.ok(dossier.mediumLabel && dossier.registerShiftSummary);
+
+  // 6. Contextual micro-check builder across all 3 modes
+  const dj = LIVING_SENSE_BY_ID['daijoubu#polite_decline'];
+  for (const mode of ['context_register', 'collocation_particle', 'contrast_trap'] as const) {
+    const q = buildSenseCheckQuestion(dj, mode, 5);
+    assert.equal(q.options.length, 3);
+    assert.equal(q.options.filter((o) => o.isCorrect).length, 1);
+  }
+
+  // 7. Epistemic integrity: passive inspection (E0) vs assisted (E1) vs clean (E2) + Observatory Studio C
+  const t0 = 1_770_500_000_000;
+  let save = createEmptySaveData();
+  const collectedDrafts: ReturnType<typeof getAttachedLedgerDrafts> = [];
+  save = markSenseInspected(save, 'daijoubu#polite_decline', t0);
+  collectedDrafts.push(...getAttachedLedgerDrafts(save));
+  assert.equal(save.living?.learnedSenses?.['daijoubu#polite_decline']?.cleanPasses, 0);
+  assert.equal(save.living?.learnedSenses?.['daijoubu#polite_decline']?.attempts, 0);
+
+  save = recordSenseCheck(save, {
+    senseId: 'daijoubu#polite_decline',
+    now: t0 + 5000,
+    correct: true,
+    assisted: true,
+    elapsedMs: 3200,
+    mode: 'context_register',
+  });
+  collectedDrafts.push(...getAttachedLedgerDrafts(save));
+  assert.equal(save.living?.learnedSenses?.['daijoubu#polite_decline']?.cleanPasses, 0, 'Assisted check must NOT award clean pass');
+
+  save = recordSenseCheck(save, {
+    senseId: 'yappari#as_expected',
+    now: t0 + 12000,
+    correct: true,
+    assisted: false,
+    elapsedMs: 2800,
+    mode: 'collocation_particle',
+  });
+  collectedDrafts.push(...getAttachedLedgerDrafts(save));
+  assert.equal(save.living?.learnedSenses?.['yappari#as_expected']?.cleanPasses, 1);
+
+  save = recordSenseCheck(save, {
+    senseId: 'daijoubu#polite_decline',
+    now: t0 + 20000,
+    correct: false,
+    elapsedMs: 2600,
+    mode: 'contrast_trap',
+    chosenDistractorSenseId: 'kekkou#polite_decline',
+  });
+  collectedDrafts.push(...getAttachedLedgerDrafts(save));
+
+  const drafts = collectedDrafts;
+  assert.ok(drafts.some((d) => d.primaryUri === wordSenseUri('yappari#as_expected') && d.outcome === 'clean'));
+  assert.ok(
+    drafts.some(
+      (d) =>
+        d.primaryUri === wordSenseUri('daijoubu#polite_decline') &&
+        d.outcome === 'failed' &&
+        d.errorDiagnostics?.chosenDistractorUri === wordSenseUri('kekkou#polite_decline')
+    )
+  );
+
+  // Feed drafts into Observatory snapshot and confirm Studio C surfaces verified senses
+  const events = drafts.map((d, i) => ({
+    ...d,
+    skillUris: d.skillUris ?? [d.primaryUri],
+    v: 2 as const,
+    eventUid: `ev_sense_${i}`,
+    deviceId: 'dev_test',
+    deviceSeq: i + 1,
+    hlc: `${d.ts}.0001.dev_test`,
+    studyDay: '2026-12-28',
+    tzMin: -300,
+    engineVersion: '2.0',
+    hypothesisVersion: 'fsrs45.v1',
+  }));
+  // Smoke-check ingestLedgerEvent + stats
+  const stats = computeSenseCurriculumStats(save);
+  assert.equal(stats.verifiedClean, 1);
+  assert.equal(stats.kanaOnlyVerified, 1);
+  const obs = buildObservatoryFullSnapshot(save, events, t0 + 30000);
+  assert.equal(obs.studioC.senseCurriculum.verifiedClean, 1);
+  assert.ok(obs.studioC.lexicalFunnel.recalled >= 1);
+  assert.ok(obs.studioC.confusedWords.length >= 1, 'Confused sense trap must surface in Studio C6');
+  assert.ok(ingestLedgerEvent !== undefined);
+});

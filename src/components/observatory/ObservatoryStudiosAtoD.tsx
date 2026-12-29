@@ -1008,6 +1008,20 @@ export const ObservatoryStudiosAtoD: React.FC<StudiosAtoDProps> = ({
               <div className="text-2xl font-bold text-[#34d399]">{snapshot.studioC.coverageEstimator.immersionCatalogKnownKanjiPct}%</div>
             </div>
           </div>
+          <div className="rounded-xl bg-white/[0.025] border border-white/[0.08] p-2.5 mb-2.5 space-y-1.5" data-testid="observatory-c4-sense-bands">
+            <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.12em] obs-muted">
+              <span>Living Sense 2.0 Bands</span>
+              <span>{snapshot.studioC.senseCurriculum.verifiedClean}/{snapshot.studioC.senseCurriculum.totalCurated} verified · {snapshot.studioC.senseCurriculum.kanaOnlyVerified}/{snapshot.studioC.senseCurriculum.kanaOnlyTotal} kana-only</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-[10.5px]">
+              {snapshot.studioC.senseCurriculum.byBand.map((b) => (
+                <div key={b.band} className="rounded-lg bg-black/50 border border-white/[0.06] px-2 py-1">
+                  <div className="text-[9.5px] obs-muted uppercase">{b.band.replace('_', ' ')}</div>
+                  <div className="text-white font-semibold">{b.verified}/{b.total}</div>
+                </div>
+              ))}
+            </div>
+          </div>
           <p className="text-[11px] text-amber-300/90 leading-relaxed">
             [M3 Honesty] {snapshot.studioC.coverageEstimator.externalCorpusFlag}
           </p>

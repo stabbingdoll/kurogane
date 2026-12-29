@@ -27,6 +27,7 @@ export const facetUri = (char: string, facet: PortfolioFacetId | 'meaning' | 're
 export const readingUri = (char: string, kind: 'kun' | 'on' | 'word', kana: string): string =>
   `reading:${char.trim()}:${kind}:${kana.trim()}`;
 export const wordUri = (wordIdOrSurface: string): string => `word:${wordIdOrSurface.trim()}`;
+export const wordSenseUri = (senseId: string): string => `word:sense:${senseId.trim()}`;
 export const routeUri = (routeId: string, step?: string): string =>
   step ? `route:${routeId.trim()}:${step.trim()}` : `route:${routeId.trim()}`;
 export const grammarUri = (tag: string): string => `grammar:${tag.trim()}`;

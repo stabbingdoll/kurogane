@@ -48,6 +48,9 @@ import {
   type Word,
 } from '../engine/livingIndex';
 import { inspectJapaneseWord } from '../engine/lexiconInspector';
+import { getSensesForSurface } from '../engine/livingSenseEngine';
+import { LIVING_SENSE_LEXICON } from '../data/livingSenseLexicon';
+import { LivingSenseStudio } from './LivingSenseStudio';
 import { playSound } from '../engine/soundEngine';
 import { COGNITIVE_STATES, decodeKanjiViterbi } from '../engine/viterbiCognitiveEngine';
 import { resolveActiveKanjiStability } from '../engine/learningLedger';
@@ -1219,7 +1222,7 @@ export type LivingIndexProps = LivingProps & {
 };
 
 type IndexProps = LivingIndexProps;
-type IndexViewMode = 'kanji' | 'words';
+type IndexViewMode = 'kanji' | 'words' | 'senses';
 type KanjiStatusFilter = 'all' | 'mastered' | 'studying' | 'in_living' | 'selected' | 'needs_work';
 type WordScopeFilter = 'all' | 'dialogue' | 'selected';
 
@@ -1325,6 +1328,7 @@ export function LivingIndex({
   const [stage, setStage] = useState<number>(0);
   const [statusFilter, setStatusFilter] = useState<KanjiStatusFilter>('all');
   const [mode, setMode] = useState<IndexViewMode>('kanji');
+  const [focusedSenseId, setFocusedSenseId] = useState<string | null>(null);
   const [wordScope, setWordScope] = useState<WordScopeFilter>('all');
   const [size, setSize] = useState(10);
   const [showFolders, setShowFolders] = useState(true);
@@ -1658,6 +1662,13 @@ export function LivingIndex({
         badge: wordBank.size.toLocaleString(),
         testId: 'living-index-mode-words',
       },
+      {
+        id: 'senses',
+        label: 'Senses & Kana',
+        icon: <Sparkles size={14} />,
+        badge: LIVING_SENSE_LEXICON.length.toLocaleString(),
+        testId: 'living-index-mode-senses',
+      },
     ],
     []
   );
@@ -1717,6 +1728,14 @@ export function LivingIndex({
       </div>
 
       {/* Live Telemetry Strip (OdometerCounters + ProgressiveFluxBar) */}
+      {mode === 'senses' ? (
+        <LivingSenseStudio
+          save={save}
+          update={update}
+          onOpenRoute={choose}
+          initialSenseId={focusedSenseId}
+        />
+      ) : <>
       <section className="lj-kidx-telemetry" aria-label="Kanji and lexicon telemetry">
         <div className="lj-kidx-kpi-grid">
           <div className="lj-kidx-kpi" data-testid="living-index-kpi-mastered">
@@ -2162,6 +2181,19 @@ export function LivingIndex({
                           <span className="lj-kidx-word-romaji">{wordRomaji}</span>
                         </div>
                         <div className="lj-kidx-role-chips">
+                          {getSensesForSurface(w.word).length > 0 && (
+                            <button
+                              type="button"
+                              className="lj-kidx-role-chip"
+                              style={{ cursor: 'pointer', borderColor: 'rgba(56,189,248,0.45)', color: '#7dd3fc' }}
+                              onClick={() => {
+                                setFocusedSenseId(getSensesForSurface(w.word)[0].senseId);
+                                setMode('senses');
+                              }}
+                            >
+                              Sense 2.0
+                            </button>
+                          )}
                           {w.usage ? (
                             <>
                               <span className="lj-kidx-role-chip" data-tone="dialogue">
@@ -2665,6 +2697,7 @@ export function LivingIndex({
           </div>
         </div>
       </div>
+      </>}
     </div>
   );
 }

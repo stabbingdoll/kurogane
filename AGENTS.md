@@ -97,13 +97,4 @@ description: Kurogane project architecture, AI.RI central product identity & Voi
 
 ## 5. Key File Map
 
-| Area | Primary Files |
-| :--- | :--- |
-| Server, Gemini Bridge & TTS API | `server.ts`, `src/server/jpTtsServer.ts`, `src/engine/voisonaPresets.ts` |
-| Lifelong ACID Persistence & Merge | `src/types/lifelongProfile.ts`, `src/engine/hlcClock.ts`, `skillUriRegistry.ts`, `lifelongIdb.ts`, `learningLedger.ts`, `profileArchive.ts`, `profileMerge.ts`, `src/components/ui/ProfileVaultModal.tsx` |
-| Observatory, Rituals & Portfolio | `src/engine/observatoryQueries.ts`, `src/engine/ritualEngine.ts`, `src/engine/portfolioEngine.ts`, `src/engine/airiAnalystEngine.ts`, `src/components/ObservatoryStudio.tsx` |
-| Project AI.RI Brain & Voice | `src/engine/airiFormula.ts`, `airiVoiceDirector.ts`, `livingAiriDirector.ts`, `src/engine/airi/airiVoiceValidator.ts`, `src/components/ui/AiriCompanion.tsx` |
-| Living Japanese & Field Archive | `src/components/LivingJapanese.tsx`, `KumiWordBuilder.tsx`, `LivingGrammarStudio.tsx`, `LivingImmersionFeed.tsx`, `FieldArchiveStudio.tsx`, `src/engine/livingJapanese.ts`, `fieldArchiveEngine.ts`, `kumiClassifier.ts` |
-| Mode 1, Mode 4 Fude & Mode 3 Kiwami | `src/components/Mode1Arena.tsx`, `FudeDojoArena.tsx`, `Mode3Arena.tsx`, `src/engine/mode1SmartEngine.ts`, `fudeDojoEngine.ts`, `kanjiStrokeEngine.ts`, `scoring.ts` |
-| Cognitive Engines & Aura 2.0 | `src/engine/fsrs45.ts`, `retrieval.ts`, `viterbiCognitiveEngine.ts`, `aura2Engine.ts`, `src/components/ui/FluxVolumeSlider.tsx`, `SpotlightGlowCard.tsx` |
-| Regression Test Suite (`116+` tests) | `src/engine/engine.test.ts` |
+See [CODEBASE_MAP.md](CODEBASE_MAP.md) for feature-specific entry points, source dependencies, data modules, API routes and focused tests. It replaces the earlier abbreviated file table.

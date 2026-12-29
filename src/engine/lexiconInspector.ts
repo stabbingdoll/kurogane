@@ -28,6 +28,8 @@ import {
   type KumiCategory,
   type KumiClassificationContext,
 } from './kumiClassifier';
+import { getSensesForSurface } from './livingSenseEngine';
+import { LIVING_MEDIUM_META } from '../data/livingSenseLexicon';
 import type { KanjiEntry, LexiconDomain, LexiconEntry, PlayerSaveData } from '../types/kanji';
 
 export interface InspectedKanjiAuraBadge {
@@ -55,6 +57,21 @@ export interface InspectedKanjiDetail {
   spokenJp: string;
 }
 
+export interface InspectedSenseCardSummary {
+  senseId: string;
+  senseLabel: string;
+  nuanceNote: string;
+  kanaPreferred: boolean;
+  isKanaOnly: boolean;
+  frequencyBand: string;
+  primaryMedium?: string;
+  primaryRegister?: string;
+  topCollocation?: { jp: string; reading: string; en: string };
+  particleFrame?: string;
+  contrastHint?: string;
+  antiExampleNote?: string;
+}
+
 export interface InspectedWordLexicon {
   surface: string;
   reading: string;
@@ -73,6 +90,7 @@ export interface InspectedWordLexicon {
   exampleFrame?: string;
   usagePart?: string;
   usageRegister?: string;
+  senseCards?: InspectedSenseCardSummary[];
 }
 
 const GRAMMAR_AND_CONVERSATION_DICT: Record<
@@ -694,6 +712,40 @@ export function inspectJapaneseWord(
 
   const romaji = formatKumiRomaji(surface, reading, classification.category).trim();
   const spokenJp = reading && reading !== surface ? reading : surface;
+  const matchedSenses = getSensesForSurface(surface);
+  const senseCards: InspectedSenseCardSummary[] | undefined =
+    matchedSenses.length > 0
+      ? matchedSenses.map((ms) => ({
+          senseId: ms.senseId,
+          senseLabel: ms.senseLabel,
+          nuanceNote: ms.nuanceNote,
+          kanaPreferred: ms.kanaPreferred,
+          isKanaOnly: ms.isKanaOnly,
+          frequencyBand: ms.frequencyBand,
+          primaryMedium: ms.contexts[0]
+            ? LIVING_MEDIUM_META[ms.contexts[0].medium].label
+            : undefined,
+          primaryRegister: ms.contexts[0]?.register,
+          topCollocation: ms.collocations[0]
+            ? {
+                jp: ms.collocations[0].jp,
+                reading: ms.collocations[0].reading,
+                en: ms.collocations[0].en,
+              }
+            : undefined,
+          particleFrame: ms.particleFrames[0]?.frame,
+          contrastHint: ms.contrasts[0]
+            ? `vs ${ms.contrasts[0].otherLemma}: ${ms.contrasts[0].difference}`
+            : undefined,
+          antiExampleNote: ms.antiExamples[0]
+            ? `Avoid 「${ms.antiExamples[0].wrongJp}」 (${ms.antiExamples[0].betterJp})`
+            : undefined,
+        }))
+      : undefined;
+
+  if (matchedSenses.length > 0 && !studiedKanji.length && matchedSenses[0].airiTip) {
+    airiNote = matchedSenses[0].airiTip;
+  }
 
   return {
     surface,
@@ -710,6 +762,7 @@ export function inspectJapaneseWord(
     kanjiDetails,
     airiNote,
     spokenJp,
+    ...(senseCards ? { senseCards } : {}),
     ...(usageEntry
       ? {
           exampleFrame: usageEntry.frame,

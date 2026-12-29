@@ -15,6 +15,8 @@
 import type { Route } from '../data/livingPlans';
 import type { LessonBriefing } from './livingBuildDrills';
 import { modelText } from './livingJapanese';
+import { getRouteContext2 } from './livingSenseEngine';
+import { LIVING_MEDIUM_META } from '../data/livingSenseLexicon';
 import { sanitizeTextForVoiSonaTalk } from './voisonaPresets';
 
 export interface AiriScenarioDossier {
@@ -27,6 +29,9 @@ export interface AiriScenarioDossier {
   spokenIntroJp: string;
   coachBriefingBody: string;
   stepRoadmapLines: string[];
+  mediumLabel?: string;
+  socialDistance?: string;
+  registerShiftSummary?: string;
 }
 
 interface CustomDossierSeed {
@@ -567,9 +572,17 @@ export function buildAiriScenarioBriefing(
     `4. Roleplay live responses with me; any natural Japanese phrasing is accepted.`,
   ];
 
+  const ctx2 = getRouteContext2(route.id);
+  const mediumLabel = ctx2 ? LIVING_MEDIUM_META[ctx2.medium].label : undefined;
+  const socialDistance = ctx2?.socialDistance;
+  const registerShiftSummary = ctx2
+    ? `${ctx2.registerShift.fromLabel}: 「${ctx2.registerShift.fromJp}」 → ${ctx2.registerShift.toLabel}: 「${ctx2.registerShift.toJp}」`
+    : undefined;
+
   const coachBriefingBody = [
     `Roleplay: ${roleplaySetup}`,
     `Where you'll hear this: ${whereCommon}`,
+    ...(ctx2 ? [`Register shift: ${registerShiftSummary}`] : []),
     `AI.RI's note: ${signatureThought}`,
   ].join('\n');
 
@@ -583,6 +596,9 @@ export function buildAiriScenarioBriefing(
     spokenIntroJp,
     coachBriefingBody,
     stepRoadmapLines,
+    ...(mediumLabel ? { mediumLabel } : {}),
+    ...(socialDistance ? { socialDistance } : {}),
+    ...(registerShiftSummary ? { registerShiftSummary } : {}),
   };
   dossierCache.set(route.id, dossier);
   return dossier;

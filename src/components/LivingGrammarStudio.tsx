@@ -42,6 +42,8 @@ import {
   getTopGrammarWeaknesses,
   recordGrammarPractice,
 } from '../engine/livingJapanese';
+import { getSensesForGrammarTag } from '../engine/livingSenseEngine';
+import { LIVING_MEDIUM_META } from '../data/livingSenseLexicon';
 import { playSound } from '../engine/soundEngine';
 import type { PlayerSaveData } from '../types/kanji';
 import { speakAiriVoice } from '../utils/japaneseSpeech';
@@ -2337,6 +2339,72 @@ export function LivingGrammarStudio({
               </div>
             </SpotlightGlowCard>
           )}
+
+          {/* Contextual Senses & Collocations Bridge for Active Grammar Lab */}
+          {(() => {
+            const tagForTab =
+              tab === 'particles'
+                ? 'ni_vs_de'
+                : tab === 'contrast'
+                  ? 'particle_wa_ga'
+                  : tab === 'conjugation'
+                    ? 'adj_conjugation'
+                    : tab === 'blocks'
+                      ? 'desu_register'
+                      : tab === 'sandbox'
+                        ? 'te_form_request'
+                        : 'nuance_contrast';
+            const linkedSenses = getSensesForGrammarTag(tagForTab).slice(0, 4);
+            if (linkedSenses.length === 0) return null;
+            return (
+              <div
+                data-testid="grammar-linked-senses"
+                className="mt-3 rounded-[14px] bg-[#0a0a0c] border border-white/[0.08] p-3.5 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-[#7dd3fc]">
+                    Real-World Senses &amp; Collocations for This Pattern
+                  </span>
+                  <span className="text-[10px] font-mono text-[#64748b]">
+                    Tap any chip to hear AI.RI
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {linkedSenses.map((sn) => {
+                    const coll = sn.collocations[0];
+                    const med = sn.contexts[0]?.medium;
+                    return (
+                      <button
+                        key={sn.senseId}
+                        type="button"
+                        data-sfx="custom"
+                        onClick={() => speakJp(coll?.reading || sn.reading)}
+                        className="text-left rounded-[10px] bg-black/80 border border-white/[0.08] hover:border-[#38bdf8]/45 p-2.5 space-y-1 cursor-pointer transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-[var(--font-jp)] text-sm font-bold text-white" lang="ja">
+                            {sn.lemma}
+                          </span>
+                          {med && (
+                            <span className="text-[9.5px] font-mono text-[#94a3b8]">
+                              {LIVING_MEDIUM_META[med].label}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#cbd5e1]">{sn.senseLabel}</div>
+                        {coll && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#6ee7b7]">
+                            <span className="font-[var(--font-jp)]" lang="ja">{coll.jp}</span>
+                            <Volume2 size={11} />
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* RIGHT 35% STICKY AI.RI GRAMMAR SENSEI + TELEMETRY RAIL */}

@@ -25,6 +25,8 @@ import {
 } from '../engine/livingBuildDrills';
 import { renderWithBoostedKanji } from './ui/AiriCompanion';
 import { buildAiriScenarioBriefing } from '../engine/livingAiriDirector';
+import { getRouteContext2, getSensesForRoute } from '../engine/livingSenseEngine';
+import { LIVING_MEDIUM_META } from '../data/livingSenseLexicon';
 import {
   computeAdaptiveLivingThreshold,
   evaluateLivingTier1,
@@ -803,6 +805,9 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
     () => buildAiriScenarioBriefing(r, briefing, order(r)),
     [r, briefing]
   );
+  const routeContext2 = useMemo(() => getRouteContext2(r.id), [r.id]);
+  const routeSenses = useMemo(() => getSensesForRoute(r.id), [r.id]);
+  const [contextRefOpen, setContextRefOpen] = useState(false);
   const routeReadiness = useMemo(() => getRouteKanjiReadiness(save, r), [save, r]);
   const activeRouteTrap = useMemo(() => getGrammarCoachingCue(save, r), [save, r]);
   const liveWarmupCoachBody = useMemo(() => {
@@ -1504,6 +1509,116 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
             </div>
           </div>
 
+          {routeContext2 && (
+            <div
+              data-testid="living-route-context2"
+              className="rounded-[12px] bg-[#070a0f] border border-white/[0.09] p-3.5 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-[#7dd3fc]">
+                  Contextual Usage &amp; Register Shift
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                  <span
+                    className="px-2 py-0.5 rounded-full border"
+                    style={{
+                      color: LIVING_MEDIUM_META[routeContext2.medium].accent,
+                      borderColor: `${LIVING_MEDIUM_META[routeContext2.medium].accent}4d`,
+                      backgroundColor: `${LIVING_MEDIUM_META[routeContext2.medium].accent}14`,
+                    }}
+                  >
+                    {LIVING_MEDIUM_META[routeContext2.medium].label} · {LIVING_MEDIUM_META[routeContext2.medium].jp}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-black border border-white/[0.1] text-[#cbd5e1]">
+                    {routeContext2.socialDistance}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {routeContext2.collocationChunks.map((ck) => (
+                  <button
+                    key={ck.jp}
+                    type="button"
+                    data-sfx="custom"
+                    onClick={() =>
+                      speakAiriVoice(ck.reading || ck.jp, {
+                        emotion: 'normal',
+                        voisonaPresetId: 'dictionary_crisp',
+                        force: true,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-black border border-white/[0.09] hover:border-[#34d399]/50 text-xs cursor-pointer transition-colors"
+                  >
+                    <strong className="font-[var(--font-jp)] text-white" lang="ja">{ck.jp}</strong>
+                    <span className="text-[10.5px] text-[#94a3b8]">· {ck.en}</span>
+                    <Volume2 size={11} className="text-[#34d399]" />
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-sfx="custom"
+                  onClick={() =>
+                    speakAiriVoice(routeContext2.registerShift.fromReading || routeContext2.registerShift.fromJp, {
+                      emotion: 'normal',
+                      voisonaPresetId: 'dictionary_crisp',
+                      force: true,
+                    })
+                  }
+                  className="text-left rounded-[9px] bg-black/80 border border-white/[0.08] hover:border-[#38bdf8]/45 p-2.5 cursor-pointer"
+                >
+                  <div className="text-[9.5px] font-mono uppercase text-[#7dd3fc]">
+                    {routeContext2.registerShift.fromLabel}
+                  </div>
+                  <div className="font-[var(--font-jp)] text-sm font-semibold text-white mt-0.5" lang="ja">
+                    {routeContext2.registerShift.fromJp}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-sfx="custom"
+                  onClick={() =>
+                    speakAiriVoice(routeContext2.registerShift.toReading || routeContext2.registerShift.toJp, {
+                      emotion: 'normal',
+                      voisonaPresetId: 'dictionary_crisp',
+                      force: true,
+                    })
+                  }
+                  className="text-left rounded-[9px] bg-black/80 border border-white/[0.08] hover:border-[#a78bfa]/45 p-2.5 cursor-pointer"
+                >
+                  <div className="text-[9.5px] font-mono uppercase text-[#c4b5fd]">
+                    {routeContext2.registerShift.toLabel}
+                  </div>
+                  <div className="font-[var(--font-jp)] text-sm font-semibold text-white mt-0.5" lang="ja">
+                    {routeContext2.registerShift.toJp}
+                  </div>
+                </button>
+              </div>
+              <p className="text-[11px] text-[#94a3b8] leading-snug">{routeContext2.registerShift.why}</p>
+
+              {routeSenses.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t border-white/[0.07]">
+                  {routeSenses.slice(0, 4).map((sn) => (
+                    <span
+                      key={sn.senseId}
+                      title={`${sn.nuanceNote}${sn.contrasts[0] ? ` | vs ${sn.contrasts[0].otherLemma}: ${sn.contrasts[0].difference}` : ''}`}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/[0.03] border border-white/[0.09] text-[10.5px] text-[#cbd5e1]"
+                    >
+                      <strong className="font-[var(--font-jp)] text-white" lang="ja">{sn.lemma}</strong>
+                      <span className="text-[#94a3b8]">{sn.senseLabel}</span>
+                      {(sn.isKanaOnly || sn.kanaPreferred) && (
+                        <span className="text-[9px] font-mono text-[#38bdf8]">かな</span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className={`lj-builder-action-bar ${guideOpen && guidePlan.target === 'start_forge' ? 'lj-guide-focus' : ''}`}>
             {guideOpen && guidePlan.target === 'start_forge' && (
               <span className="lj-guide-pointer" aria-hidden="true">
@@ -1945,7 +2060,14 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
           )}
         </div>
       ) : listen ? <>
-        <h2>{sanitizeLivingCopy(r.listen[1])}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+          <h2>{sanitizeLivingCopy(r.listen[1])}</h2>
+          {routeContext2 && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black border border-white/[0.1] text-[#94a3b8]">
+              {LIVING_MEDIUM_META[routeContext2.medium].label} · {routeContext2.socialDistance}
+            </span>
+          )}
+        </div>
         <div className={`lj-inline ${guideOpen && guidePlan.target === 'listen_play' ? 'lj-guide-focus' : ''}`}>
           {guideOpen && guidePlan.target === 'listen_play' && (
             <span className="lj-guide-pointer" aria-hidden="true">
@@ -1959,6 +2081,34 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
           <p className="lj-jp" lang="ja">
             <FuriganaText text={r.listen[0]} show={showPromptFurigana} save={save} onInspectWord={setInspectedWord} />
           </p>
+        )}
+        {(transcript || finished) && routeContext2?.listeningNuanceCue && (
+          <div
+            data-testid="living-listening-nuance-cue"
+            className="mt-2 rounded-[10px] bg-black/75 border border-[#34d399]/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div className="min-w-0">
+              <span className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#6ee7b7] mr-2">
+                Spoken Cue
+              </span>
+              <span className="text-[#cbd5e1]">{routeContext2.listeningNuanceCue.spokenReductionNote}</span>
+            </div>
+            <button
+              type="button"
+              data-sfx="custom"
+              onClick={() =>
+                speakAiriVoice(
+                  routeContext2.listeningNuanceCue.keyCueReading || routeContext2.listeningNuanceCue.keyCueJp,
+                  { emotion: 'normal', voisonaPresetId: 'dictionary_crisp', force: true }
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] bg-[#34d399]/12 border border-[#34d399]/40 text-[#a7f3d0] text-[11px] cursor-pointer shrink-0"
+            >
+              <strong lang="ja">{routeContext2.listeningNuanceCue.keyCueJp}</strong>
+              <span className="text-[#94a3b8]">({routeContext2.listeningNuanceCue.cueMeaning})</span>
+              <Volume2 size={11} />
+            </button>
+          </div>
         )}
         {!heard && !transcript && !feedback && (
           <small className="lj-muted" style={{ display: 'block', marginTop: 8 }}>
@@ -1981,17 +2131,68 @@ function Exercise({save,update,route:r,step,advance,openGrammar,openCodex,previo
       </> : <>
         <div className="lj-kicker-row" style={{ marginBottom: 4 }}>
           {step === 'reply' && replyTo && <div className="lj-history" lang="ja">{sanitizeLivingCopy(r.turns[0][0])}<br/>↳ {replyTo}</div>}
-          <button
-            type="button"
-            className="lj-mini-btn"
-            style={{ marginLeft: 'auto' }}
-            data-testid="living-furigana-toggle"
-            onClick={() => setShowPromptFurigana((v) => !v)}
-          >
-            {showPromptFurigana ? <Eye size={12} /> : <EyeOff size={12} />}
-            <span>{showPromptFurigana ? 'ふりがな ON' : 'ふりがな OFF'}</span>
-          </button>
+          <div className="flex items-center gap-1.5 ml-auto">
+            {routeContext2 && (
+              <button
+                type="button"
+                className="lj-mini-btn"
+                data-testid="living-context-ref-toggle"
+                onClick={() => {
+                  if (!contextRefOpen && finalTask && !feedback) {
+                    assisted('coach');
+                  }
+                  setContextRefOpen((v) => !v);
+                }}
+              >
+                <Layers size={12} />
+                <span>{contextRefOpen ? 'Hide Usage' : finalTask ? 'Usage Hint' : 'Register & Chunks'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="lj-mini-btn"
+              data-testid="living-furigana-toggle"
+              onClick={() => setShowPromptFurigana((v) => !v)}
+            >
+              {showPromptFurigana ? <Eye size={12} /> : <EyeOff size={12} />}
+              <span>{showPromptFurigana ? 'ふりがな ON' : 'ふりがな OFF'}</span>
+            </button>
+          </div>
         </div>
+        {contextRefOpen && routeContext2 && (
+          <div
+            className="mb-2 rounded-[10px] bg-black/80 border border-[#38bdf8]/30 p-2.5 space-y-1.5 text-xs"
+            data-testid="living-forge-context-drawer"
+          >
+            <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#7dd3fc]">
+              {LIVING_MEDIUM_META[routeContext2.medium].label} · {routeContext2.socialDistance}
+              {finalTask ? ' (counts as assisted)' : ''}
+            </div>
+            <div className="text-[11px] text-[#cbd5e1]">{routeContext2.registerShift.why}</div>
+            {!finalTask && (
+              <div className="flex flex-wrap gap-1.5">
+                {routeContext2.collocationChunks.map((ck) => (
+                  <button
+                    key={ck.jp}
+                    type="button"
+                    data-sfx="custom"
+                    onClick={() =>
+                      speakAiriVoice(ck.reading || ck.jp, {
+                        emotion: 'normal',
+                        voisonaPresetId: 'dictionary_crisp',
+                        force: true,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.1] text-[11px] text-white cursor-pointer"
+                  >
+                    <span lang="ja">{ck.jp}</span>
+                    <Volume2 size={10} className="text-[#34d399]" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <div className="lj-jp" lang="ja">
           <FuriganaText text={incoming} show={showPromptFurigana} save={save} onInspectWord={setInspectedWord} />{' '}
           <Audio text={incoming} />

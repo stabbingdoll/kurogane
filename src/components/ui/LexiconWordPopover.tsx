@@ -307,6 +307,80 @@ export function LexiconHoverPortalCard({
         </div>
       )}
 
+      {info.senseCards && info.senseCards.length > 0 && (
+        <div
+          data-testid="lexicon-sense-cards"
+          style={{
+            marginBottom: 8,
+            padding: '7px 9px',
+            borderRadius: 9,
+            background: 'rgba(56, 189, 248, 0.06)',
+            border: '1px solid rgba(56, 189, 248, 0.25)',
+            display: 'grid',
+            gap: 5,
+            fontSize: 11,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#7dd3fc' }}>
+              Contextual Sense{info.senseCards.length > 1 ? `s (${info.senseCards.length})` : ''}
+            </span>
+            {info.senseCards[0].primaryMedium && (
+              <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 9.5, color: '#94a3b8' }}>
+                {info.senseCards[0].primaryMedium}
+              </span>
+            )}
+          </div>
+          {info.senseCards.slice(0, 2).map((sc) => (
+            <div key={sc.senseId} style={{ display: 'grid', gap: 2 }}>
+              <div style={{ color: '#f8fafc', fontWeight: 600 }}>
+                {sc.senseLabel}
+                {sc.isKanaOnly && (
+                  <span style={{ marginLeft: 5, fontSize: 9, color: '#38bdf8', fontFamily: 'ui-monospace, monospace' }}>
+                    かな
+                  </span>
+                )}
+              </div>
+              {sc.topCollocation && (
+                <button
+                  type="button"
+                  data-sfx="custom"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    speakAiriVoice(sc.topCollocation!.reading || sc.topCollocation!.jp, {
+                      emotion: 'normal',
+                      voisonaPresetId: 'dictionary_crisp',
+                      force: true,
+                    });
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    textAlign: 'left',
+                    background: 'transparent',
+                    border: 'none',
+                    padding: 0,
+                    color: '#a7f3d0',
+                    cursor: 'pointer',
+                    fontSize: 11,
+                  }}
+                >
+                  <span lang="ja">{sc.topCollocation.jp}</span>
+                  <span style={{ color: '#94a3b8' }}>· {sc.topCollocation.en}</span>
+                  <Volume2 size={10} />
+                </button>
+              )}
+              {sc.contrastHint && (
+                <div style={{ color: '#c4b5fd', fontSize: 10.5, lineHeight: 1.3 }}>
+                  {sc.contrastHint}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {info.kanjiDetails.length > 0 && (
         <div className="kurogane-lex-kanji-list">
           {info.kanjiDetails.map((kd) => (
