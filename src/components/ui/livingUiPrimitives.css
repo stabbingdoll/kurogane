@@ -632,7 +632,7 @@ canvas.lui-gf-sheet-art[data-ready] {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-width: 230px;
+  max-width: calc(100% - 110px);
   pointer-events: none;
   color: var(--gf-ink);
 }
@@ -685,7 +685,8 @@ canvas.lui-gf-sheet-art[data-ready] {
 .lui-gf-badge {
   position: absolute;
   right: 20px;
-  top: 46px;
+  bottom: 24px;
+  top: auto;
   z-index: 2;
   pointer-events: none;
   padding: 4px 10px;

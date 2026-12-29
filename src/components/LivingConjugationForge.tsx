@@ -307,13 +307,16 @@ const FORGE_SCOPED_CSS = `
 
 .lj-cf-table {
   width: 100%;
+  min-width: 680px;
   border-collapse: collapse;
   font-size: 12.5px;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .lj-cf-table th,
 .lj-cf-table td {
-  padding: 8px 10px;
+  padding: 10px 12px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   text-align: left;
   vertical-align: top;
@@ -325,6 +328,17 @@ const FORGE_SCOPED_CSS = `
   text-transform: uppercase;
   color: #94a3b8;
   background: #0d0d11;
+  white-space: nowrap;
+}
+
+.lj-cf-table td[lang="ja"] {
+  white-space: nowrap;
+}
+
+.lj-cf-table.is-prose-matrix td[lang="ja"],
+.lj-cf-table.is-prose-matrix .lj-cf-cell-btn {
+  white-space: normal;
+  min-width: 210px;
 }
 
 .lj-cf-cell-btn {
@@ -336,7 +350,8 @@ const FORGE_SCOPED_CSS = `
   color: #f8fafc;
   cursor: pointer;
   display: grid;
-  gap: 2px;
+  gap: 3px;
+  white-space: nowrap;
 }
 
 .lj-cf-cell-btn:hover {
@@ -371,6 +386,7 @@ const FORGE_SCOPED_CSS = `
   border-radius: 999px;
   font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0.05em;
+  white-space: nowrap;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: #cbd5e1;
@@ -398,8 +414,28 @@ const FORGE_SCOPED_CSS = `
 
 .lj-cf-compare-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.lj-screen .lj-cf-root button.lj-cf-compare-card {
+  display: grid;
+  justify-items: stretch;
+  align-content: start;
+  gap: 6px;
+  width: 100%;
+  padding: 14px 15px;
+  text-align: left;
+  border-radius: 13px;
+  background: #0a0a0c;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  cursor: pointer;
+}
+
+.lj-screen .lj-cf-root button.lj-cf-compare-card:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: #0e1218;
 }
 
 .lj-cf-chip-bank {
@@ -729,7 +765,7 @@ export function LivingConjugationForge({
           formKey: activeSentence.formKey,
           moduleId: activeSentence.moduleId,
           correct: result.correct,
-          assisted: sfHintOpen || sfMode === 'tiles',
+          assisted: sfHintOpen,
           typedInput: sfMode === 'type',
           jpOnly,
           elapsedMs,
@@ -901,7 +937,7 @@ export function LivingConjugationForge({
           <div className="lj-cf-card">
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <span className="lj-native-label" style={{ marginBottom: 0 }}>
-                Open Lexicon Search ({searchMatches.length.toLocaleString()} matches) · Drills + Senses + Field Archive + Lexicon
+                Open Lexicon Search ({searchMatches.length.toLocaleString()} {searchMatches.length === 1 ? 'match' : 'matches'}) · Drills + Senses + Field Archive + Lexicon
               </span>
               <span className="lj-cf-badge">
                 Previewing is study exposure (E0)
@@ -969,26 +1005,26 @@ export function LivingConjugationForge({
                 type="text"
                 className="lj-cf-input"
                 data-testid="forge-custom-word-input"
-                placeholder="Custom word (e.g. 走る, 料理する, 帰る)"
+                placeholder="Custom word (e.g. 帰る, 料理する)"
                 value={customInput}
                 onChange={(e) => setCustomInput(e.target.value)}
-                style={{ flex: '1 1 160px' }}
+                style={{ flex: '1 1 200px' }}
               />
               <input
                 type="text"
                 className="lj-cf-input"
-                placeholder="Reading (optional)"
+                placeholder="Reading (opt.)"
                 value={customReading}
                 onChange={(e) => setCustomReading(e.target.value)}
-                style={{ flex: '0 1 140px' }}
+                style={{ flex: '1 1 150px' }}
               />
               <input
                 type="text"
                 className="lj-cf-input"
-                placeholder="Meaning (optional)"
+                placeholder="Meaning (opt.)"
                 value={customMeaning}
                 onChange={(e) => setCustomMeaning(e.target.value)}
-                style={{ flex: '1 1 140px' }}
+                style={{ flex: '1 1 160px' }}
               />
               <button
                 type="button"
@@ -1196,8 +1232,7 @@ export function LivingConjugationForge({
                   <button
                     key={ck}
                     type="button"
-                    className="lj-cf-card"
-                    style={{ textAlign: 'left', cursor: 'pointer' }}
+                    className="lj-cf-compare-card"
                     onClick={() => {
                       if (f.applicable) {
                         setSpotlightKey(ck);
@@ -1205,11 +1240,11 @@ export function LivingConjugationForge({
                       }
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <span className="lj-cf-badge">{f.label}</span>
                       {f.applicable && <Volume2 size={12} />}
                     </div>
-                    <div style={{ fontSize: 19, fontWeight: 700 }}>{renderMorphText(f)}</div>
+                    <div style={{ fontSize: 20, fontWeight: 700, whiteSpace: 'nowrap' }}>{renderMorphText(f)}</div>
                     <small className="lj-muted" lang="ja">{f.reading}</small>
                     {!jpOnly && <small className="lj-muted">{f.meaningHint}</small>}
                   </button>
@@ -1276,7 +1311,7 @@ export function LivingConjugationForge({
               </div>
             </div>
             <div className="lj-cf-matrix-wrap">
-              <table className="lj-cf-table" data-testid="forge-tense-matrix">
+              <table className="lj-cf-table is-prose-matrix" data-testid="forge-tense-matrix">
                 <thead>
                   <tr>
                     <th>English Concept</th>
@@ -1317,7 +1352,7 @@ export function LivingConjugationForge({
               10-Row English "-ing" Counterparts Cluster (Not Just One Continuous Form!)
             </span>
             <div className="lj-cf-matrix-wrap">
-              <table className="lj-cf-table" data-testid="forge-ing-matrix">
+              <table className="lj-cf-table is-prose-matrix" data-testid="forge-ing-matrix">
                 <thead>
                   <tr>
                     <th>English Function</th>
@@ -1361,7 +1396,7 @@ export function LivingConjugationForge({
             </span>
             <div className="lj-cf-compare-grid">
               {TE_FORM_FAMILY.map((item) => (
-                <button key={item.id} type="button" className="lj-cf-card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => speakJp(item.reading)}>
+                <button key={item.id} type="button" className="lj-cf-compare-card" onClick={() => speakJp(item.reading)}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="lj-cf-badge">{item.pattern}</span>
                     <Volume2 size={12} />
@@ -1381,7 +1416,7 @@ export function LivingConjugationForge({
             </span>
             <div className="lj-cf-compare-grid">
               {SUBJECT_QUESTION_GUIDE.map((q) => (
-                <button key={q.id} type="button" className="lj-cf-card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => speakJp(q.reading)}>
+                <button key={q.id} type="button" className="lj-cf-compare-card" onClick={() => speakJp(q.reading)}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span className="lj-cf-badge">{q.label}</span>
                     <span className="lj-cf-badge">{q.register}</span>
@@ -1494,9 +1529,9 @@ export function LivingConjugationForge({
                     )}
                   </div>
                   <div className="lj-cf-chip-bank">
-                    {activeFormItem.kanaChips.map((chip) => (
+                    {activeFormItem.kanaChips.map((chip, idx) => (
                       <button
-                        key={chip}
+                        key={`${chip}_${idx}`}
                         type="button"
                         className="lj-cf-morpheme-btn"
                         lang="ja"
@@ -1918,7 +1953,7 @@ export function LivingConjugationForge({
 
               <div className="lj-cf-compare-grid">
                 {activeModule.examples.map((ex, i) => (
-                  <button key={i} type="button" className="lj-cf-card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => speakJp(ex.reading)}>
+                  <button key={i} type="button" className="lj-cf-compare-card" onClick={() => speakJp(ex.reading)}>
                     <div lang="ja" style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>{ex.jp}</div>
                     {!jpOnly && <small style={{ color: '#cbd5e1' }}>{ex.en}</small>}
                     <small className="lj-muted">{ex.note}</small>

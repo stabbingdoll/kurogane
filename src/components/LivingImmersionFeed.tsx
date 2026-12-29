@@ -36,22 +36,24 @@ import {
 } from '../engine/fieldArchiveEngine';
 import { inspectJapaneseWord } from '../engine/lexiconInspector';
 import {
+  evaluateTypedImmersionAnswer,
   getCalibratedImmersionFeed,
   IMMERSION_LEARNING_BANDS,
+  IMMERSION_QUESTION_KIND_META,
   lookupImmersionWord,
   tokenizeImmersionLine,
   type ImmersionCalibration,
   type ImmersionFocusFilter,
   type ImmersionSortMode,
 } from '../engine/livingImmersion';
-import type { ImmersionLearningBand } from '../types/livingImmersion';
+import type { ImmersionLearningBand, ImmersionQuestion } from '../types/livingImmersion';
 import { LivingImmersionReader } from './LivingImmersionReader';
 import {
   classifyHibikiListeningOutcome,
   recordHibikiListeningOutcome,
   type HibikiOutcomeClassification,
 } from '../engine/hibikiListeningEngine';
-import { focusKanji, recordImmersion } from '../engine/livingJapanese';
+import { focusKanji, recordImmersion, recordImmersionQuestionOutcome } from '../engine/livingJapanese';
 import { indexChars, type Word } from '../engine/livingIndex';
 import { playSound } from '../engine/soundEngine';
 import { toggleSavedAiriNote } from '../engine/storage';
@@ -311,6 +313,7 @@ const IMMERSION_STUDIO_CSS = `
   display: flex;
   flex-direction: column;
   gap: 16px;
+  padding-bottom: 88px;
 }
 
 .lj-immersion .imms-hero {
@@ -560,6 +563,7 @@ const IMMERSION_STUDIO_CSS = `
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  flex-shrink: 0;
   gap: 4px;
   text-align: left;
   width: 100%;
@@ -1230,6 +1234,11 @@ export function LivingImmersionFeed({
   const [inspected, setInspected] = useState<InspectState | null>(null);
   const tapLookupCountRef = useRef(0);
   const [pickedOption, setPickedOption] = useState<number | null>(null);
+  const [inlineQIdx, setInlineQIdx] = useState(0);
+  const [inlineQAnswers, setInlineQAnswers] = useState<
+    Record<string, { pickedIdx?: number; typedText?: string; correct: boolean; feedbackJp: string; feedbackEn: string }>
+  >({});
+  const [inlineTypedDraft, setInlineTypedDraft] = useState('');
   const [startedAt, setStartedAt] = useState(Date.now);
   const pauseAtStart = useRef(pauseMs.current);
   const previousSnippet = useRef('');
@@ -1351,6 +1360,9 @@ export function LivingImmersionFeed({
     setShowEnglish(false);
     setInspected(null);
     setPickedOption(null);
+    setInlineQIdx(0);
+    setInlineQAnswers({});
+    setInlineTypedDraft('');
     setSpeakingLineIdx(null);
     setLastHarvestedCount(0);
     setHibikiHeardAudio(false);
@@ -1634,7 +1646,147 @@ export function LivingImmersionFeed({
     setSpeechSpeed((prev) => (prev === 1 ? 1.15 : 1));
   };
 
-  const isAudioVeiled = listenFirst && pickedOption === null && !hibikiTextRevealed;
+  const inlineQuestions: ImmersionQuestion[] = activeItem?.encounter?.questions ?? [];
+  const activeInlineQ: ImmersionQuestion | undefined = inlineQuestions[inlineQIdx];
+  const activeInlineQState = activeInlineQ ? inlineQAnswers[activeInlineQ.id] : undefined;
+  const activeInlineEvidence = activeInlineQState ? activeInlineQ?.evidenceQuoteJp?.trim() : '';
+
+  const commitInlineQuestion = (q: ImmersionQuestion, correct: boolean, typedInput: boolean) => {
+    if (!activeItem) return;
+    pinActiveSnippet();
+    const now = Date.now();
+    const id = (save.living?.serial ?? 0) + 1;
+    const elapsedMs = Math.max(0, now - startedAt - (pauseMs.current - pauseAtStart.current));
+    const fullJp = activeItem.snippet.lines.map((l) => l.jp).join('');
+    const jpCharCount = fullJp.replace(/\s+/g, '').length;
+    const knownKanjiRatioAtRead =
+      activeItem.allKanji.length > 0
+        ? Number((activeItem.knownKanji.length / activeItem.allKanji.length).toFixed(4))
+        : undefined;
+    const tapLookupCount = tapLookupCountRef.current;
+    const isListenAttempt = listenFirst;
+    const hibikiLevel: HibikiListeningLevel =
+      activeItem.snippet.tier !== 'Foundation' ||
+      activeItem.fitBand === 'stretch' ||
+      activeItem.snippet.lines.length >= 3 ||
+      speechSpeed >= 1.15
+        ? 'rich_speech'
+        : 'unfamiliar_sentence';
+    const transcriptRevealedBeforeAnswer = hibikiTextRevealed || showReading || showEnglish;
+    const classification = isListenAttempt
+      ? classifyHibikiListeningOutcome({
+          correct,
+          heardAudio: hibikiHeardAudio,
+          transcriptRevealedBeforeAnswer,
+          level: hibikiLevel,
+        })
+      : null;
+    if (classification) setHibikiOutcome(classification);
+    const nextAnsweredCount = Object.keys(inlineQAnswers).length + 1;
+    if (isListenAttempt && nextAnsweredCount >= Math.max(1, inlineQuestions.length)) {
+      setHibikiTextRevealed(true);
+    }
+
+    update((prev) => {
+      let next = recordImmersionQuestionOutcome(prev, {
+        encounterId: activeItem.snippet.id,
+        questionId: q.id,
+        questionKind: q.kind,
+        correct,
+        usedEnglish: showEnglish,
+        usedFurigana: showReading || (isListenAttempt && transcriptRevealedBeforeAnswer),
+        audioFirst: isListenAttempt,
+        heardAudio: hibikiHeardAudio,
+        transcriptRevealedBeforeAnswer,
+        typedInput,
+        assessedWords: q.assessedWords,
+        elapsedMs,
+        playbackSpeed: speechSpeed,
+        choiceCount: q.optionsJp?.length,
+        now,
+      });
+      if (q.id === inlineQuestions[0]?.id) {
+        next = recordImmersion(next, activeItem.snippet.id, {
+          id,
+          now,
+          correct,
+          usedTranslation: showEnglish,
+          usedFurigana: showReading || (isListenAttempt && transcriptRevealedBeforeAnswer),
+          elapsedMs,
+          tapLookupCount,
+          readingDiagnostics: {
+            channel: activeItem.snippet.channel,
+            difficultyTier: activeItem.snippet.tier,
+            jpCharCount,
+            readingActiveMs: elapsedMs,
+            ...(typeof knownKanjiRatioAtRead === 'number' ? { knownKanjiRatioAtRead } : {}),
+            tapLookupCount,
+          },
+        });
+      }
+      if (isListenAttempt) {
+        next = recordHibikiListeningOutcome(next, {
+          chars: activeItem.allKanji,
+          level: hibikiLevel,
+          contextId: `${activeItem.snippet.id}:${q.id}`,
+          spokenText: fullAudioText,
+          correct,
+          heardAudio: hibikiHeardAudio,
+          transcriptRevealedBeforeAnswer,
+          playbackSpeed: speechSpeed,
+          elapsedMs,
+          choiceCount: q.optionsJp?.length ?? 3,
+          nowMs: now,
+        });
+      }
+      return next;
+    });
+    if (correct) {
+      playSound(!showEnglish && !showReading && (!isListenAttempt || (hibikiHeardAudio && !transcriptRevealedBeforeAnswer)) ? 'perfect' : 'correct');
+      speakLivingOutcome('match', id);
+    } else {
+      playSound('wrong');
+      speakLivingOutcome('miss', id);
+    }
+  };
+
+  const handlePickInlineMcq = (idx: number) => {
+    if (!activeInlineQ || activeInlineQState) return;
+    const correct = idx === activeInlineQ.correctIndex;
+    setInlineQAnswers((prev) => ({
+      ...prev,
+      [activeInlineQ.id]: {
+        pickedIdx: idx,
+        correct,
+        feedbackJp: activeInlineQ.explanationJp,
+        feedbackEn: activeInlineQ.explanationEn,
+      },
+    }));
+    commitInlineQuestion(activeInlineQ, correct, false);
+  };
+
+  const handleSubmitInlineTyped = () => {
+    if (!activeInlineQ || activeInlineQState) return;
+    const res = evaluateTypedImmersionAnswer(activeInlineQ, inlineTypedDraft);
+    const correct = res.verdict === 'match';
+    setInlineQAnswers((prev) => ({
+      ...prev,
+      [activeInlineQ.id]: {
+        typedText: inlineTypedDraft,
+        correct,
+        feedbackJp: res.feedbackJp,
+        feedbackEn: res.feedbackEn,
+      },
+    }));
+    commitInlineQuestion(activeInlineQ, correct, true);
+  };
+
+  const isAudioVeiled =
+    listenFirst &&
+    !hibikiTextRevealed &&
+    (inlineQuestions.length > 0
+      ? Object.keys(inlineQAnswers).length < inlineQuestions.length
+      : pickedOption === null);
 
   const newTargetSet = useMemo(
     () => new Set(activeItem?.newTargetKanji ?? []),
@@ -2325,8 +2477,19 @@ export function LivingImmersionFeed({
                         </p>
                       )}
                       {showEnglish && <p className="lj-imm-en">{line.en}</p>}
+                      {activeInlineEvidence && line.jp.includes(activeInlineEvidence) && (
+                        <span
+                          className="lj-imm-reading"
+                          style={{ color: '#6ee7b7', fontSize: 11, fontWeight: 600 }}
+                        >
+                          ✓ Evidence line
+                        </span>
+                      )}
                     </>
                   );
+
+                  const isInlineEvidenceLine =
+                    Boolean(activeInlineEvidence) && line.jp.includes(activeInlineEvidence!);
 
                   if (activeItem.snippet.channel === 'line') {
                     return (
@@ -2335,6 +2498,15 @@ export function LivingImmersionFeed({
                         className="imms-bubble-card"
                         data-side={line.side ?? 'left'}
                         data-speaking={isSpeaking ? 'true' : undefined}
+                        data-evidence-line={isInlineEvidenceLine ? 'true' : undefined}
+                        style={
+                          isInlineEvidenceLine
+                            ? {
+                                borderColor: 'rgba(52, 211, 153, 0.55)',
+                                background: 'rgba(16, 185, 129, 0.08)',
+                              }
+                            : undefined
+                        }
                       >
                         <div className="imms-bubble-top">
                           <div className="imms-bubble-sender">
@@ -2364,6 +2536,15 @@ export function LivingImmersionFeed({
                       className="imms-line-row"
                       data-channel={activeItem.snippet.channel}
                       data-speaking={isSpeaking ? 'true' : undefined}
+                      data-evidence-line={isInlineEvidenceLine ? 'true' : undefined}
+                      style={
+                        isInlineEvidenceLine
+                          ? {
+                              borderColor: 'rgba(52, 211, 153, 0.55)',
+                              background: 'rgba(16, 185, 129, 0.08)',
+                            }
+                          : undefined
+                      }
                     >
                       <div className="imms-line-content">{renderedText}</div>
                       <button
@@ -2429,7 +2610,7 @@ export function LivingImmersionFeed({
                     ) : (
                       <>
                         <Plus size={14} />
-                        <span>+ Queue All {unqueuedUnknownKanji.length} Unknown Kanji</span>
+                        <span>Queue All {unqueuedUnknownKanji.length} Unknown Kanji</span>
                       </>
                     )}
                   </button>
@@ -2585,96 +2766,333 @@ export function LivingImmersionFeed({
                 </div>
               )}
 
-              {/* 1-Question Real-World Comprehension Check */}
-              <div className="lj-imm-quiz">
-                <div className="lj-kicker">
-                  Comprehension Check{' '}
-                  {activeItem.completed ? '· Logged' : '· Evidence recorded'}
-                </div>
-                <h3>{sanitizeLivingCopy(activeItem.snippet.question.prompt)}</h3>
-                <div className="lj-imm-options">
-                  {shuffledOptions.map(({ text: opt, origIndex: oi }, displayIdx) => {
-                    const isPicked = pickedOption === oi;
-                    const isRight = oi === activeItem.snippet.question.correctIndex;
-                    const stateAttr =
-                      pickedOption === null
-                        ? undefined
-                        : isRight
-                          ? 'correct'
-                          : isPicked
-                            ? 'wrong'
-                            : 'dim';
-                    return (
-                      <button
-                        key={oi}
-                        type="button"
-                        data-testid={`immersion-opt-${displayIdx}`}
-                        data-state={stateAttr}
-                        disabled={pickedOption !== null}
-                        onClick={() => handleSelectOption(oi)}
-                      >
-                        {pickedOption !== null && isRight && <CheckCircle2 size={16} />}
-                        <span>{sanitizeLivingCopy(opt)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {pickedOption !== null && (
-                  <div className="lj-result" role="status" data-testid="immersion-quiz-result">
-                    {hibikiOutcome && (
-                      <div
-                        className="imms-hibiki-chip"
-                        data-testid="immersion-hibiki-outcome-chip"
-                        data-state={
-                          hibikiOutcome.credited
-                            ? 'credited'
-                            : hibikiOutcome.assisted
-                              ? 'assisted'
-                              : 'failed'
-                        }
-                      >
-                        <Headphones size={12} />
-                        <span>{hibikiOutcome.badgeLabel}</span>
+              {/* JP-First Multi-Question Comprehension Check (falls back to legacy 1-Q if unupgraded) */}
+              <div className="lj-imm-quiz" data-testid="immersion-inline-quiz">
+                {activeInlineQ ? (
+                  <>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <div className="lj-kicker">
+                        Comprehension ({Object.keys(inlineQAnswers).length}/{inlineQuestions.length}){' '}
+                        · {IMMERSION_QUESTION_KIND_META[activeInlineQ.kind].jpLabel}{' '}
+                        {IMMERSION_QUESTION_KIND_META[activeInlineQ.kind].label}
                       </div>
-                    )}
-                    <strong>
-                      {activeCorrect
-                        ? showEnglish || showReading || (listenFirst && hibikiOutcome?.assisted)
-                          ? 'Understood · Assisted'
-                          : 'Understood · Unaided'
-                        : 'Check the Japanese line again'}
-                    </strong>
-                    <p>{sanitizeLivingCopy(activeItem.snippet.question.explanation)}</p>
-                    {hibikiOutcome && (
-                      <p className="lj-muted" style={{ fontSize: 12, marginTop: 4 }}>
-                        {hibikiOutcome.detailText}
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        {inlineQuestions.map((q, idx) => {
+                          const st = inlineQAnswers[q.id];
+                          return (
+                            <button
+                              key={q.id}
+                              type="button"
+                              aria-pressed={idx === inlineQIdx}
+                              onClick={() => {
+                                setInlineQIdx(idx);
+                                setInlineTypedDraft('');
+                              }}
+                              style={{
+                                minHeight: 28,
+                                minWidth: 28,
+                                padding: '2px 8px',
+                                fontSize: 12,
+                                borderRadius: 8,
+                                borderColor: st?.correct
+                                  ? 'rgba(52,211,153,0.6)'
+                                  : st
+                                    ? 'rgba(244,63,94,0.6)'
+                                    : undefined,
+                              }}
+                            >
+                              {idx + 1}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          className="imms-compact-btn"
+                          onClick={() => setFullReaderOpen(true)}
+                        >
+                          <BookOpen size={12} />
+                          <span>Open Full Reader</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <h3 lang="ja">{sanitizeLivingCopy(activeInlineQ.promptJp)}</h3>
+                    {showReading && activeInlineQ.promptReading && (
+                      <p className="lj-imm-reading" lang="ja" style={{ marginTop: -4 }}>
+                        {activeInlineQ.promptReading}
                       </p>
                     )}
-                    <div className="lj-inline" style={{ margin: '10px 0 0' }}>
-                      {!activeCorrect && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPickedOption(null);
-                            setHibikiOutcome(null);
+                    {showEnglish && (
+                      <p className="lj-muted" style={{ fontSize: 12.5, marginTop: -2 }}>
+                        {activeInlineQ.promptEn}
+                      </p>
+                    )}
+
+                    {activeInlineQ.format === 'mcq_jp' && activeInlineQ.optionsJp ? (
+                      <div className="lj-imm-options">
+                        {activeInlineQ.optionsJp.map((optJp, oi) => {
+                          const isPicked = activeInlineQState?.pickedIdx === oi;
+                          const isRight = oi === activeInlineQ.correctIndex;
+                          const stateAttr = !activeInlineQState
+                            ? undefined
+                            : isRight
+                              ? 'correct'
+                              : isPicked
+                                ? 'wrong'
+                                : 'dim';
+                          return (
+                            <button
+                              key={oi}
+                              type="button"
+                              lang="ja"
+                              data-testid={`immersion-opt-${oi}`}
+                              data-state={stateAttr}
+                              disabled={Boolean(activeInlineQState)}
+                              onClick={() => handlePickInlineMcq(oi)}
+                            >
+                              {activeInlineQState && isRight && <CheckCircle2 size={16} />}
+                              <div style={{ textAlign: 'left' }}>
+                                <div>{sanitizeLivingCopy(optJp)}</div>
+                                {showReading && activeInlineQ.optionsReading?.[oi] && (
+                                  <div style={{ fontSize: 11, color: '#a5b4fc', marginTop: 2 }}>
+                                    {activeInlineQ.optionsReading[oi]}
+                                  </div>
+                                )}
+                                {showEnglish && activeInlineQ.optionsEn?.[oi] && (
+                                  <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
+                                    {activeInlineQ.optionsEn[oi]}
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gap: 8 }}>
+                        <textarea
+                          value={inlineTypedDraft}
+                          disabled={Boolean(activeInlineQState)}
+                          onChange={(e) => setInlineTypedDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (
+                              (e.key === 'Enter' && !e.shiftKey) ||
+                              (e.key === 'Enter' && (e.ctrlKey || e.metaKey))
+                            ) {
+                              e.preventDefault();
+                              handleSubmitInlineTyped();
+                            }
                           }}
-                        >
-                          Try again
-                        </button>
-                      )}
-                      {activeCorrect && nextSnippet && (
-                        <button
-                          type="button"
-                          className="lj-primary"
-                          data-testid="immersion-next-snippet-btn"
-                          onClick={() => selectSnippet(nextSnippet.snippet, true)}
-                        >
-                          <span>Next encounter: {nextSnippet.snippet.title}</span>
-                          <ArrowRight size={15} />
-                        </button>
-                      )}
+                          rows={2}
+                          placeholder="日本語で短く答えてみよう... (Enter で確認)"
+                          lang="ja"
+                          style={{
+                            width: '100%',
+                            borderRadius: 12,
+                            background: '#050507',
+                            border: '1px solid rgba(255,255,255,0.14)',
+                            padding: '10px 12px',
+                            color: '#f8fafc',
+                            fontSize: 14,
+                            outline: 'none',
+                          }}
+                        />
+                        {!activeInlineQState && (
+                          <div className="lj-inline" style={{ margin: 0 }}>
+                            <button
+                              type="button"
+                              className="lj-primary"
+                              onClick={handleSubmitInlineTyped}
+                            >
+                              Check Answer
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {activeInlineQState && (
+                      <div className="lj-result" role="status" data-testid="immersion-quiz-result">
+                        {hibikiOutcome && (
+                          <div
+                            className="imms-hibiki-chip"
+                            data-testid="immersion-hibiki-outcome-chip"
+                            data-state={
+                              hibikiOutcome.credited
+                                ? 'credited'
+                                : hibikiOutcome.assisted
+                                  ? 'assisted'
+                                  : 'failed'
+                            }
+                          >
+                            <Headphones size={12} />
+                            <span>{hibikiOutcome.badgeLabel}</span>
+                          </div>
+                        )}
+                        <strong>
+                          {activeInlineQState.correct
+                            ? showEnglish || showReading || (listenFirst && hibikiOutcome?.assisted)
+                              ? 'Understood · Assisted'
+                              : 'Understood · Unaided'
+                            : 'Check the Japanese line again'}
+                        </strong>
+                        <p lang="ja">{sanitizeLivingCopy(activeInlineQState.feedbackJp)}</p>
+                        <p className="lj-muted" style={{ fontSize: 12.5, marginTop: 2 }}>
+                          {sanitizeLivingCopy(activeInlineQState.feedbackEn)}
+                        </p>
+                        <div className="lj-inline" style={{ margin: '10px 0 0' }}>
+                          {!activeInlineQState.correct && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInlineQAnswers((prev) => {
+                                  const next = { ...prev };
+                                  delete next[activeInlineQ.id];
+                                  return next;
+                                });
+                                setInlineTypedDraft('');
+                                setHibikiOutcome(null);
+                              }}
+                            >
+                              Try again
+                            </button>
+                          )}
+                          {inlineQIdx < inlineQuestions.length - 1 ? (
+                            <button
+                              type="button"
+                              className="lj-primary"
+                              onClick={() => {
+                                setInlineQIdx((i) => i + 1);
+                                setInlineTypedDraft('');
+                              }}
+                            >
+                              <span>Next question ({inlineQIdx + 2}/{inlineQuestions.length})</span>
+                              <ArrowRight size={15} />
+                            </button>
+                          ) : activeItem.encounter?.conversationTransfer ? (
+                            <button
+                              type="button"
+                              className="lj-primary"
+                              onClick={() => setFullReaderOpen(true)}
+                            >
+                              <span>Conversation Transfer in Reader</span>
+                              <ArrowRight size={15} />
+                            </button>
+                          ) : nextSnippet ? (
+                            <button
+                              type="button"
+                              className="lj-primary"
+                              data-testid="immersion-next-snippet-btn"
+                              onClick={() => selectSnippet(nextSnippet.snippet, true)}
+                            >
+                              <span>Next encounter: {nextSnippet.snippet.title}</span>
+                              <ArrowRight size={15} />
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="lj-kicker">
+                      Comprehension Check{' '}
+                      {activeItem.completed ? '· Logged' : '· Evidence recorded'}
                     </div>
-                  </div>
+                    <h3>{sanitizeLivingCopy(activeItem.snippet.question.prompt)}</h3>
+                    <div className="lj-imm-options">
+                      {shuffledOptions.map(({ text: opt, origIndex: oi }, displayIdx) => {
+                        const isPicked = pickedOption === oi;
+                        const isRight = oi === activeItem.snippet.question.correctIndex;
+                        const stateAttr =
+                          pickedOption === null
+                            ? undefined
+                            : isRight
+                              ? 'correct'
+                              : isPicked
+                                ? 'wrong'
+                                : 'dim';
+                        return (
+                          <button
+                            key={oi}
+                            type="button"
+                            data-testid={`immersion-opt-${displayIdx}`}
+                            data-state={stateAttr}
+                            disabled={pickedOption !== null}
+                            onClick={() => handleSelectOption(oi)}
+                          >
+                            {pickedOption !== null && isRight && <CheckCircle2 size={16} />}
+                            <span>{sanitizeLivingCopy(opt)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {pickedOption !== null && (
+                      <div className="lj-result" role="status" data-testid="immersion-quiz-result">
+                        {hibikiOutcome && (
+                          <div
+                            className="imms-hibiki-chip"
+                            data-testid="immersion-hibiki-outcome-chip"
+                            data-state={
+                              hibikiOutcome.credited
+                                ? 'credited'
+                                : hibikiOutcome.assisted
+                                  ? 'assisted'
+                                  : 'failed'
+                            }
+                          >
+                            <Headphones size={12} />
+                            <span>{hibikiOutcome.badgeLabel}</span>
+                          </div>
+                        )}
+                        <strong>
+                          {activeCorrect
+                            ? showEnglish || showReading || (listenFirst && hibikiOutcome?.assisted)
+                              ? 'Understood · Assisted'
+                              : 'Understood · Unaided'
+                            : 'Check the Japanese line again'}
+                        </strong>
+                        <p>{sanitizeLivingCopy(activeItem.snippet.question.explanation)}</p>
+                        {hibikiOutcome && (
+                          <p className="lj-muted" style={{ fontSize: 12, marginTop: 4 }}>
+                            {hibikiOutcome.detailText}
+                          </p>
+                        )}
+                        <div className="lj-inline" style={{ margin: '10px 0 0' }}>
+                          {!activeCorrect && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPickedOption(null);
+                                setHibikiOutcome(null);
+                              }}
+                            >
+                              Try again
+                            </button>
+                          )}
+                          {activeCorrect && nextSnippet && (
+                            <button
+                              type="button"
+                              className="lj-primary"
+                              data-testid="immersion-next-snippet-btn"
+                              onClick={() => selectSnippet(nextSnippet.snippet, true)}
+                            >
+                              <span>Next encounter: {nextSnippet.snippet.title}</span>
+                              <ArrowRight size={15} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 

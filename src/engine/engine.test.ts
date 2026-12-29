@@ -6637,8 +6637,8 @@ test('Phase D Studio Polish: Tokyo Pitch-Accent curves, FSRS-4.5 forecast & TSV 
   const livingSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LivingJapanese.tsx'), 'utf8');
   assert.ok(!livingSrc.includes('IMMERSION_SNIPPETS.length + 34'), 'Journal denominator must not hardcode + 34');
   assert.ok(
-    livingSrc.includes('IMMERSION_SNIPPETS.length + PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length'),
-    'Journal denominator must derive PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length'
+    livingSrc.includes('ALL_IMMERSION_ENCOUNTERS.length + PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length'),
+    'Journal denominator must derive ALL_IMMERSION_ENCOUNTERS.length + PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length'
   );
 });
 

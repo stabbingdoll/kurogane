@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -41,6 +42,7 @@ import {
   stopJapaneseSpeech,
   subscribeJapaneseSpeechState,
 } from '../utils/japaneseSpeech';
+import { allRoutes as livingRoutes } from '../data/livingPlans';
 import { HiraganaKeyboard } from './HiraganaKeyboard';
 import { sanitizeLivingCopy } from './LivingCompanion';
 import { FluxVolumeSlider } from './ui/FluxVolumeSlider';
@@ -89,6 +91,30 @@ export interface LivingImmersionReaderProps {
   onOpenGrammarTab?: (tab?: string) => void;
   onRecordQuestionOutcome?: (payload: ImmersionQuestionOutcomePayload) => void;
   onRecordTransferOutcome?: (payload: ImmersionTransferOutcomePayload) => void;
+}
+
+function formatGrammarTagLabel(tag: string): string {
+  const map: Record<string, string> = {
+    ni_vs_de: 'に vs で',
+    wa_vs_ga: 'は vs が',
+    particle_wa_ga: 'は vs が',
+    desu_register: 'Polite / Casual',
+    te_form_request: 'て-form Requests',
+    made_vs_madeni: 'まで vs までに',
+    adj_conjugation: 'Adjective Forms',
+    te_auxiliaries: 'て Auxiliaries',
+    giving_receiving: 'あげる / くれる / もらう',
+    comparison_yori: 'より / ほど',
+    keigo_register: 'Keigo Register',
+    nuance_contrast: 'Nuance & Framing',
+    counters: 'Counters',
+  };
+  if (map[tag]) return map[tag];
+  return tag.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatRouteLabel(routeId: string): string {
+  return livingRoutes.find((r) => r.id === routeId)?.title ?? routeId.replace(/_/g, ' ');
 }
 
 function applyModifier(text: string, mod: 'dakuten' | 'handakuten' | 'small'): string {
@@ -175,7 +201,12 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
 
   const currentQuestion: ImmersionQuestion | undefined = encounter.questions[qIdx];
   const currentQState = currentQuestion ? qAnswers[currentQuestion.id] : undefined;
-  const isVeiled = listenFirst && !transcriptRevealed && Object.keys(qAnswers).length === 0;
+  // Keep audio-first transcript veiled across multi-question encounters until
+  // the learner explicitly reveals it OR finishes every question in the encounter.
+  const isVeiled =
+    listenFirst &&
+    !transcriptRevealed &&
+    Object.keys(qAnswers).length < Math.max(1, encounter.questions.length);
   const newTargetSet = useMemo(() => new Set(calibration.newTargetKanji), [calibration.newTargetKanji]);
 
   const activeEvidenceQuote = currentQState ? currentQuestion?.evidenceQuoteJp?.trim() : '';
@@ -203,7 +234,13 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.closest('[data-testid="quick-note-overlay"]'))) {
+        target.blur();
+        return;
+      }
+      onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -462,16 +499,16 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
       ? Math.round((Object.keys(qAnswers).length / encounter.questions.length) * 100)
       : 0;
 
-  return (
+  return createPortal(
     <div
       data-testid="living-immersion-full-reader"
       role="dialog"
       aria-modal="true"
       aria-label={`Full Immersion Reader: ${encounter.title}`}
-      className="fixed inset-0 z-50 bg-[#050506]/96 backdrop-blur-xl overflow-y-auto text-white"
+      className="fixed inset-0 z-[80] bg-[#050506]/97 backdrop-blur-xl overflow-y-auto text-white"
     >
       <div
-        className={`mx-auto px-4 sm:px-6 py-5 space-y-5 ${
+        className={`mx-auto px-4 sm:px-6 pt-5 pb-28 space-y-5 ${
           focusMode ? 'max-w-4xl' : 'max-w-7xl'
         }`}
       >
@@ -792,7 +829,7 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
                       onClick={() => onLaunchRoute?.(rid)}
                       className="px-2.5 py-1 rounded-lg bg-[#34d399]/12 border border-[#34d399]/35 text-[#a7f3d0] hover:bg-[#34d399]/22 inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <BookOpen className="w-3 h-3" /> Route: {rid}
+                      <BookOpen className="w-3 h-3" /> {formatRouteLabel(rid)}
                     </button>
                   ))}
                   {encounter.linkedGrammarTags?.slice(0, 3).map((tag) => (
@@ -802,7 +839,7 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
                       onClick={() => onOpenGrammarTab?.(tag)}
                       className="px-2.5 py-1 rounded-lg bg-[#a855f7]/12 border border-[#a855f7]/35 text-[#e9d5ff] hover:bg-[#a855f7]/22 cursor-pointer"
                     >
-                      Grammar: {tag}
+                      {formatGrammarTagLabel(tag)}
                     </button>
                   ))}
                   {calibration.newTargetKanji.slice(0, 5).map((ch) => (
@@ -913,27 +950,35 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
                           type="button"
                           disabled={Boolean(currentQState)}
                           onClick={() => handlePickMcq(oi)}
-                          className={`w-full text-left rounded-xl border p-3.5 text-sm font-[var(--font-jp)] transition-colors cursor-pointer ${
+                          className={`w-full text-left rounded-xl border p-3.5 text-sm font-[var(--font-jp)] transition-colors flex items-start justify-between gap-2 ${
                             !currentQState
-                              ? 'bg-[#111116] hover:bg-[#1a1a22] border-white/[0.10] text-white'
+                              ? 'bg-[#111116] hover:bg-[#1a1a22] border-white/[0.10] text-white cursor-pointer'
                               : isRight
-                                ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-100'
+                                ? 'bg-emerald-500/20 border-emerald-400/80 text-emerald-50 ring-1 ring-emerald-400/40'
                                 : picked
-                                  ? 'bg-rose-500/15 border-rose-400/60 text-rose-100'
-                                  : 'bg-[#0b0b0f] border-white/[0.06] text-[#64748b]'
+                                  ? 'bg-rose-500/20 border-rose-400/80 text-rose-50 ring-1 ring-rose-400/40'
+                                  : 'bg-[#09090c] border-white/[0.06] text-[#64748b] opacity-70'
                           }`}
                           lang="ja"
                         >
-                          <div>{sanitizeLivingCopy(optJp)}</div>
-                          {showFurigana && currentQuestion.optionsReading?.[oi] && (
-                            <div className="text-[11px] text-[#a5b4fc] mt-0.5">
-                              {currentQuestion.optionsReading[oi]}
-                            </div>
+                          <div className="min-w-0">
+                            <div>{sanitizeLivingCopy(optJp)}</div>
+                            {showFurigana && currentQuestion.optionsReading?.[oi] && (
+                              <div className="text-[11px] text-[#a5b4fc] mt-0.5">
+                                {currentQuestion.optionsReading[oi]}
+                              </div>
+                            )}
+                            {showEnglish && currentQuestion.optionsEn?.[oi] && (
+                              <div className="text-xs font-sans text-[#94a3b8] mt-0.5">
+                                {currentQuestion.optionsEn[oi]}
+                              </div>
+                            )}
+                          </div>
+                          {currentQState && isRight && (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
                           )}
-                          {showEnglish && currentQuestion.optionsEn?.[oi] && (
-                            <div className="text-xs font-sans text-[#94a3b8] mt-0.5">
-                              {currentQuestion.optionsEn[oi]}
-                            </div>
+                          {currentQState && picked && !isRight && (
+                            <X className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
                           )}
                         </button>
                       );
@@ -945,8 +990,14 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
                       value={typedQDraft}
                       disabled={Boolean(currentQState)}
                       onChange={(e) => setTypedQDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+                          e.preventDefault();
+                          handleSubmitTypedQuestion();
+                        }
+                      }}
                       rows={2}
-                      placeholder="日本語で短く答えてみよう..."
+                      placeholder="日本語で短く答えてみよう... (Enter で確認)"
                       className="w-full rounded-xl bg-[#050507] border border-white/[0.14] px-3 py-2.5 text-sm font-[var(--font-jp)] text-white placeholder:text-[#64748b] focus:border-[#38bdf8] outline-none"
                       lang="ja"
                     />
@@ -1000,7 +1051,23 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
                     <p className="text-[#cbd5e1] leading-relaxed">
                       {sanitizeLivingCopy(currentQState.feedbackEn)}
                     </p>
-                    <div className="flex items-center justify-between pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                      {!currentQState.correct && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQAnswers((prev) => {
+                              const next = { ...prev };
+                              delete next[currentQuestion.id];
+                              return next;
+                            });
+                            setTypedQDraft('');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.16] text-white text-xs font-medium cursor-pointer"
+                        >
+                          Try again
+                        </button>
+                      )}
                       {qIdx < encounter.questions.length - 1 ? (
                         <button
                           type="button"
@@ -1158,6 +1225,7 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

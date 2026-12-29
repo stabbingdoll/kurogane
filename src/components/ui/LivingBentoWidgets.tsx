@@ -492,7 +492,7 @@ export function RetentionSemicircleGauge({
           <svg
             viewBox="0 0 208 112"
             width="100%"
-            height="auto"
+            style={{ width: '100%', height: 'auto', display: 'block' }}
             role="img"
             aria-label={`${title}: ${Math.round(clamped)}%`}
           >

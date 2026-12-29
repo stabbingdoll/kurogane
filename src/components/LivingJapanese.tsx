@@ -5,6 +5,7 @@ import { useLeaveExercise } from './ui/LeaveExerciseDialog';
 import { applyHiraganaModifier } from '../utils/japanese';
 import { instructions, allRoutes as routes, senses, type Route } from '../data/livingPlans';
 import { IMMERSION_SNIPPETS } from '../data/livingImmersionData';
+import { ALL_IMMERSION_ENCOUNTERS } from '../data/livingImmersionAcademy';
 import { labels, modelParts, modelText, progressFor, prompt, recommend,
   interval, formatRecallInterval, focusKanji, getGrammarCoachingCue, getTopGrammarWeaknesses,
   recordLiving, recordCompletedBuildDrill, noteAid, resumeLesson, skill, steps, type Step, type Submission } from '../engine/livingJapanese';
@@ -171,7 +172,7 @@ function Journal({save,update,accentHex}:{save:PlayerSaveData;update:Props['upda
   const topWeaknesses = getTopGrammarWeaknesses(save, 6);
 
   // 6-Axis Can-do Proficiency Portfolio (honest Practice provenance)
-  const immersionItems = IMMERSION_SNIPPETS.map((s) => save.living?.items[`${s.id}/immersion`]);
+  const immersionItems = ALL_IMMERSION_ENCOUNTERS.map((s) => save.living?.items[`${s.id}/immersion`]);
   const immersionDone = immersionItems.filter((i) => i?.complete).length;
   const immersionSolo = immersionItems.filter((i) => i?.lastIndependent).length;
   const grammarQuizzesDone = Object.keys(save.living?.grammar?.quizzes ?? {}).length;
@@ -204,10 +205,10 @@ function Journal({save,update,accentHex}:{save:PlayerSaveData;update:Props['upda
     }),
     {
       title: 'Immersion & Grammar Lab',
-      subtitle: `${immersionDone}/${IMMERSION_SNIPPETS.length} snippets · ${grammarQuizzesDone} quizzes · ${grammarPuzzlesDone} sandboxes`,
+      subtitle: `${immersionDone}/${ALL_IMMERSION_ENCOUNTERS.length} encounters · ${grammarQuizzesDone} quizzes · ${grammarPuzzlesDone} sandboxes`,
       explored: immersionDone + grammarQuizzesDone + grammarPuzzlesDone,
       unaided: immersionSolo + grammarQuizzesDone + grammarPuzzlesDone,
-      total: IMMERSION_SNIPPETS.length + PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length,
+      total: ALL_IMMERSION_ENCOUNTERS.length + PARTICLE_LESSONS.length + SANDBOX_PUZZLES.length,
       attempts: immersionItems.reduce((n, s) => n + (s?.attempts ?? 0), 0) + grammarQuizzesDone + grammarPuzzlesDone,
     },
   ];
@@ -749,8 +750,11 @@ function Journal({save,update,accentHex}:{save:PlayerSaveData;update:Props['upda
                     ? 'Recall · ' + wordBank.get(event.itemId)?.word
                     : event.activity === 'immersion'
                       ? 'Immersion · ' +
-                        (IMMERSION_SNIPPETS.find((s) => event.itemId === s.id + '/immersion')
-                          ?.title ?? 'Snippet')
+                        (ALL_IMMERSION_ENCOUNTERS.find((s) => event.itemId === s.id + '/immersion')
+                          ?.title ??
+                          IMMERSION_SNIPPETS.find((s) => event.itemId === s.id + '/immersion')
+                            ?.title ??
+                          'Encounter')
                       : find(event.itemId.split('/')[0]).title + ' · ' + labels[event.activity]}
                   <small>
                     {stamp(event.timestamp)} · Try {event.attemptCount}
@@ -3389,7 +3393,7 @@ export function LivingJapanese({
     const p = progressFor(save, r, now);
     return p.next === 'return' && p.ready;
   });
-  const immersionReadCount = IMMERSION_SNIPPETS.filter(
+  const immersionReadCount = ALL_IMMERSION_ENCOUNTERS.filter(
     s => save.living?.items[`${s.id}/immersion`]?.complete
   ).length;
   const focusCount = save.living?.focus?.length ?? 0;
@@ -3496,7 +3500,7 @@ export function LivingJapanese({
         <Newspaper size={14} />
         <span>i+1 Feed</span>
         <strong>
-          <OdometerCounter value={immersionReadCount} suffix={`/${IMMERSION_SNIPPETS.length}`} />
+          <OdometerCounter value={immersionReadCount} suffix={`/${ALL_IMMERSION_ENCOUNTERS.length}`} />
         </strong>
       </button>
       <button type="button" className="lj-tele-pill" onClick={() => setView('index')}>

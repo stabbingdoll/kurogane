@@ -1,5 +1,6 @@
 import { requirements, trialSize } from '../../engine/masteryCareer';
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Award,
@@ -105,7 +106,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
   const mutedText = isLight ? 'text-slate-500' : 'text-[#a1a1aa]';
   const dividerBorder = isLight ? 'border-slate-200' : 'border-white/[0.08]';
 
-  return (
+  return createPortal(
     <div
       data-testid="telemetry-command-modal"
       role="dialog"
@@ -1016,6 +1017,7 @@ export const TelemetryCommandModal: React.FC<TelemetryCommandModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

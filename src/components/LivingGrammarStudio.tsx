@@ -286,7 +286,7 @@ const STUDIO_SCOPED_CSS = `
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
-  padding-top: 78px;
+  padding-top: 42px;
   padding-bottom: 6px;
   align-items: end;
 }
@@ -297,10 +297,15 @@ const STUDIO_SCOPED_CSS = `
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-items: start;
+  padding-bottom: 92px;
+}
+
+.lj-gs-workspace.is-forge-wide {
+  grid-template-columns: minmax(0, 1fr) !important;
 }
 
 @media (min-width: 1120px) {
-  .lj-gs-workspace {
+  .lj-gs-workspace:not(.is-forge-wide) {
     grid-template-columns: minmax(0, 65fr) minmax(320px, 35fr);
   }
 }
@@ -1378,8 +1383,8 @@ export function LivingGrammarStudio({
         data-testid="grammar-lab-tabs"
       />
 
-      {/* 65/35 Desktop Studio Workspace: Active Lab (Left) + Live AI.RI Grammar Sensei & Telemetry (Right) */}
-      <div className="lj-gs-workspace">
+      {/* 65/35 Desktop Studio Workspace (Expands to full width on Conjugation Forge for wide tables!) */}
+      <div className={`lj-gs-workspace${tab === 'forge' ? ' is-forge-wide' : ''}`}>
         <div className="lj-gs-main-col">
           {/* LAB 2: PARTICLE x VERB LAB */}
           {tab === 'contrast' && (
