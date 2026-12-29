@@ -24,7 +24,6 @@ import type {
   SavedRescueSentenceV1,
 } from '../types/rescueWorkshop';
 import { containsKanji, katakanaToHiragana } from '../utils/japanese';
-import { checkRescueSentenceDifficulty } from './rescueDifficulty';
 
 /**
  * Validates that a reading contains ONLY kana (plus standard Japanese punctuation/prolonged marks).
@@ -472,8 +471,6 @@ export function saveRescueSentenceVariant(
   // their revisions still normalize and restore through their own paths.
   const span = findGeneratedRescueTargetSpan(cleanJp, recipe);
   if (!span) throw new Error(`Sentence must retain 「${recipe.vocabSurface}」.`);
-  const difficultyError = checkRescueSentenceDifficulty(cleanJp, span, recipe);
-  if (difficultyError) throw new Error(difficultyError);
 
   const record: SavedRescueSentenceV1 = {
     id,

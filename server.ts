@@ -40,7 +40,6 @@ import { JpTtsServerEngine } from './src/server/jpTtsServer';
 import { normalizeRescueRecipe } from './src/engine/rescueCollectionEngine';
 import {
   getRescueRecipeGuidance,
-  requestCalibratedRescueContent,
   type RescueCalibrationReview,
 } from './src/engine/rescueDifficulty';
 import {
@@ -2206,22 +2205,18 @@ async function startServer() {
     for (const model of candidates) {
       if (signal.aborted) return null;
       try {
-        const result = await requestCalibratedRescueContent(async (correction) => {
-          const response = await ai.models.generateContent({
-            model,
-            contents,
-            config: {
-              systemInstruction: correction
-                ? [systemInstruction, 'One correction attempt. Keep the original level and locked recipe.', correction].join('\n')
-                : systemInstruction,
-              abortSignal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-              responseMimeType: 'application/json',
-              temperature: correction ? 0.45 : temperature,
-              maxOutputTokens,
-            },
-          });
-          return response.text ?? '';
-        }, review, signal);
+        const response = await ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            abortSignal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+            responseMimeType: 'application/json',
+            temperature,
+            maxOutputTokens,
+          },
+        });
+        const result = review(response.text ?? '');
         // A response that misses the recipe is separate from a provider outage.
         AIRI_MODEL_ROUTER.markSuccess(model);
         return { ...result, modelLabel: formatAiriModelLabel(model) };
@@ -2264,15 +2259,11 @@ async function startServer() {
     options: NonNullable<Parameters<typeof validateGeneratedWorkshopSentence>[2]>,
     instruction: string
   ): RescueCalibrationReview<GeneratedWorkshopSentencePayload | null> => {
-    let difficultyError: string | undefined;
-    const value = validateGeneratedWorkshopSentence(parseWorkshopResponse(responseText).sentence, recipe, {
-      ...options,
-      onDifficultyFailure: (message) => { difficultyError = message; },
-    });
+    const value = validateGeneratedWorkshopSentence(parseWorkshopResponse(responseText).sentence, recipe, options);
     return {
       value,
       complete: value !== null,
-      feedback: [`Could not generate a sentence matching the locked Lv.${recipe.difficulty} recipe.`, difficultyError, instruction]
+      feedback: ['Could not generate a sentence matching the selected word and response format.', instruction]
         .filter(Boolean).join(' '),
     };
   };
@@ -2387,7 +2378,7 @@ async function startServer() {
             ? '- This target vocabulary is KANA-ONLY: keep it written in kana naturally and return constituentReadings: [].'
             : '- Provide accurate constituentReadings for every kanji character inside vocabSurface, accurately distinguishing "on" (on\'yomi), "kun" (kun\'yomi), and "irregular" (jukujikun/ateji/contextual). NEVER mislabel an irregular or kun reading as on.',
         '- Use natural Japanese punctuation such as 、。？！ and quotation marks where appropriate. Keep Japanese text free of internal ASCII spaces.',
-        '- Prefer natural Japanese aspect (e.g. 待っている / 待ってる for ongoing waiting, not awkward bare dictionary form) when translating progressive English; keep exact kanji/stem intact.',
+        '- Choose natural Japanese aspect to match the intended meaning; keep the exact target word and its natural inflection.',
         '- fullHiragana MUST be pure hiragana + Japanese punctuation (ZERO kanji, ZERO romaji).',
         '- usageLabels MUST be [] for ordinary unmarked Japanese. ONLY include labels like "Casual slang", "Keigo / Formal", "Literary", or "Specialized" when genuinely applicable.',
         '- contextNote: 1 short sentence explaining where/when this expression naturally occurs.',
@@ -2437,7 +2428,6 @@ async function startServer() {
         maxOutputTokens: maxTokens,
         review: (responseText) => {
           const raw = parseWorkshopResponse(responseText).sentences;
-          const difficultyErrors = new Set<string>();
           if (Array.isArray(raw)) {
             for (const item of raw) {
               if (accepted.length >= count) break;
@@ -2448,9 +2438,7 @@ async function startServer() {
                 if (accepted.filter((entry) => entry.targetIndex === index).length >= allocated) continue;
               }
               const target = isMultiTarget ? normalizedTargets[index] : null;
-              const valid = validateGeneratedWorkshopSentence(item, target ? { ...recipe, ...target } : recipe, {
-                onDifficultyFailure: (message) => difficultyErrors.add(message),
-              });
+              const valid = validateGeneratedWorkshopSentence(item, target ? { ...recipe, ...target } : recipe);
               if (!valid) continue;
               const sentenceKey = workshopSentenceKey(valid.sentenceJp);
               if (used.has(sentenceKey) || avoid.has(sentenceKey)) continue;
@@ -2471,9 +2459,8 @@ async function startServer() {
             value: [...accepted],
             complete: accepted.length === count,
             feedback: [
-              `Could not fill the Lv.${difficulty} recipe. Missing: ${missing}.`,
-              ...difficultyErrors,
-              'Return valid JSON and supply the missing distinct sentences at the same level, with the exact target, sense, and reading.',
+              `Gemini returned fewer usable sentences than requested. Missing: ${missing}.`,
+              'Use the exact target, intended meaning and reading in the response.',
               accepted.length ? `Already accepted, avoid repeating: ${accepted.map((entry) => entry.sentenceJp).join(' ')}` : '',
             ].filter(Boolean).join(' '),
           };
@@ -2491,7 +2478,7 @@ async function startServer() {
           modelLabel: result.modelLabel,
           lockedRecipe: recipe,
           ...(isMultiTarget ? { targets: normalizedTargets } : {}),
-          ...(result.complete ? {} : { warning: `Only ${result.value.length} of ${count} requested sentences passed the Lv.${difficulty} recipe checks.` }),
+          ...(result.complete ? {} : { warning: `Only ${result.value.length} of ${count} requested sentences were returned.` }),
         });
       }
     } catch {
@@ -2531,9 +2518,8 @@ async function startServer() {
       const sysInstruction = [
         'You are AI.RI (白神 アイリ / 愛理), Kurogane Kanji\'s precision Japanese sentence architect.',
         direction === 'simpler'
-          ? 'Write a distinct variant with lighter phrasing, vocabulary or grammar within the same level.'
-          : 'Write a distinct variant with richer phrasing, vocabulary or grammar within the same level.',
-        'If only a variation outside the requested level or settings is possible, return {"sentence":null}.',
+          ? 'Write a distinct, naturally simpler version. Aim for the chosen level but return the best simpler variation even if it falls outside that range.'
+          : 'Write a distinct, naturally more challenging version without forced jargon or padding. Aim for the chosen level but return the best variant even if outside that range.',
         `Preserve the exact target word "${vocabSurface}" with intended meaning "${intendedMeaning}"${vocabReading ? ` and dictionary reading "${vocabReading}"` : ''}.`,
         ...getRescueRecipeGuidance(recipe),
         feedbackNote,
@@ -2563,7 +2549,7 @@ async function startServer() {
           responseText,
           recipe,
           { differentFrom: currentJp },
-          'Supply a distinct variant that preserves the target and reading, while staying within this level.'
+          'Supply a distinct variant that preserves the target and reading.'
         ),
       });
       if (!clientAbort.signal.aborted && !res.writableEnded) {

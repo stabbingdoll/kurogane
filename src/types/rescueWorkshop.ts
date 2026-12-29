@@ -180,7 +180,7 @@ export const RESCUE_WORKSHOP_DIFFICULTY_SPECS: Record<
     accentHex: '#34d399',
     summary: 'One short clause with a basic predicate and kana around the target word.',
     grammarDirective:
-      'Lv.1: Short, memorable single-clause Japanese. Write the words around the exact target in hiragana or ordinary katakana. Use familiar particles and a simple predicate.',
+      'Lv.1: Very accessible, short, memorable Japanese. Prefer one simple thought with elementary grammar, familiar particles and kana around the exact target word. Use ordinary katakana for loanwords. Let the target word be the focus.',
   },
   2: {
     level: 2,
@@ -189,7 +189,7 @@ export const RESCUE_WORKSHOP_DIFFICULTY_SPECS: Record<
     accentHex: '#38bdf8',
     summary: 'Natural everyday spoken Japanese with common supporting kanji and simple grammar.',
     grammarDirective:
-      'Lv.2: Natural everyday spoken Japanese with common supporting kanji (e.g. 今日, 見る, 行く, 時間, 人) and straightforward single-clause or lightly linked grammar.',
+      'Lv.2: Natural everyday spoken Japanese with familiar vocabulary, common supporting kanji and straightforward grammar.',
   },
   3: {
     level: 3,
@@ -199,7 +199,7 @@ export const RESCUE_WORKSHOP_DIFFICULTY_SPECS: Record<
     summary:
       'Authentic conversational Japanese with natural contractions, particles, and casual phrasing where appropriate.',
     grammarDirective:
-      'Lv.3: Authentic conversational Japanese with natural contractions (e.g. ちゃう, てる, んだ when appropriate), realistic particle usage, and natural casual phrasing where fitting for the word and register.',
+      'Lv.3: Authentic everyday conversational Japanese with broader vocabulary, more varied grammar and casual phrasing or contractions when they naturally fit the word and register.',
   },
   4: {
     level: 4,
@@ -208,7 +208,7 @@ export const RESCUE_WORKSHOP_DIFFICULTY_SPECS: Record<
     accentHex: '#f59e0b',
     summary: 'Richer multi-clause Japanese, varied constructions and contexts.',
     grammarDirective:
-      'Lv.4: Richer multi-clause Japanese combining modifiers, subordinate clauses, conditionals, reasons, or nuanced aspectual endings across varied real-world contexts.',
+      'Lv.4: Richer Japanese in varied real-world contexts, including conversations, work, media and written communication. Develop ideas with more nuanced vocabulary and grammar, including multiple clauses when they serve the meaning.',
   },
   5: {
     level: 5,
@@ -218,7 +218,7 @@ export const RESCUE_WORKSHOP_DIFFICULTY_SPECS: Record<
     summary:
       'Complex native Japanese with nuanced meanings, sophisticated syntax, and greater kanji density where natural.',
     grammarDirective:
-      'Lv.5: Complex native Japanese with nuanced meanings, sophisticated syntax, idiomatic phrasing, and greater kanji density where natural for native prose, commentary, or high-level speech.',
+      'Lv.5: Sophisticated, authentic native Japanese with nuanced meanings, idiomatic phrasing and advanced vocabulary or syntax when appropriate. Higher kanji density is welcome when natural, never an end in itself.',
   },
 };
 
