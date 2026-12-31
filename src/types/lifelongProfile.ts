@@ -616,7 +616,7 @@ export type ActiveLaunchTarget =
   | { kind: 'fude_dojo'; stage?: number; focusChar?: string }
   | { kind: 'mode3'; stage?: number; focusChar?: string }
   | { kind: 'specialized'; focusChars?: string[] }
-  | { kind: 'living'; routeId?: string; snippetId?: string; tab?: 'stories' | 'grammar' | 'immersion' | 'index' }
+  | { kind: 'living'; routeId?: string; snippetId?: string; tab?: 'stories' | 'grammar' | 'immersion' | 'index' | 'senses' }
   | { kind: 'field_archive'; tab?: 'collection' | 'intake' | 'study' };
 
 export interface DailyCommissionRecord {

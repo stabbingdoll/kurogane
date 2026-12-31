@@ -4,7 +4,7 @@
 //   RANK I   · Foundations              (Starlight, Sakura, Aurora)
 //   RANK II  · Fluency & Precision      (Solaris, Redshift, Tsukiyomi, Hibiki)
 //   RANK III · Active Skills & Recovery (Mercury, Eclipse, Sumi)
-//   RANK IV  · Advanced Mastery         (Quasar, Singularity, Kotodama)
+//   RANK IV  · Advanced Mastery         (Quasar, Singularity, Aether)
 //   RANK V   · The Pinnacle             (Celestial · 極)
 //
 // Zero color overlap. Strictly pure TS with zero CSS/DOM dependencies.
@@ -198,16 +198,9 @@ const AURORA_MESH = [
   '#065f46', '#047857', '#0f766e', '#10b981', '#34d399', '#a7f3d0',
 ];
 
-// 4. Solaris Fiery Molten Orange (deep burnt volcanic orange — NOT pale yellow!)
-const SOLARIS_MESH = [
-  '#2b0802', '#3d0d03', '#2e0902', '#1c0501', '#380b03', '#4f1204',
-  '#631904', '#360c03', '#140401', '#210702', '#7a2006', '#a82e08',
-  '#9e2c07', '#3b0f03', '#0f0301', '#4d1404', '#cc3f0c', '#ea580c',
-  '#7d2206', '#260802', '#120401', '#2e0b02', '#f97316', '#fb923c',
-  '#b83609', '#4a1404', '#1a0602', '#6b1f06', '#ff6b1a', '#ff8c38',
-  '#e04a0f', '#8c2807', '#421103', '#bd3c0a', '#ff7b29', '#ffb057',
-  '#c93d0b', '#e85212', '#ff6e21', '#ff8f40', '#ffaa5c', '#ffd08a',
-];
+// 4. Solaris — Legacy orange mesh retired; Solaris now expresses purely via the VGPU Flare Rim
+// over pitch-dark obsidian void (or untouched underlying stacked Auras).
+const SOLARIS_MESH = Array.from({ length: 42 }, () => '#06060a');
 
 // 5. Redshift Cosmic Ruby Crimson (exact Screenshot #4 blood-obsidian-to-ruby!)
 const REDSHIFT_MESH = [
@@ -220,16 +213,9 @@ const REDSHIFT_MESH = [
   '#c10b5f', '#920245', '#ab054f', '#910041', '#650226', '#c01240',
 ];
 
-// 6. Mercury — Physical Brushed Platinum / Liquid Chrome (Cool Silver-Titanium Steel, ZERO yellow!)
-const MERCURY_MESH = [
-  '#141820', '#1d2330', '#2a3242', '#1f2633', '#151a24', '#10141c',
-  '#232a38', '#3c4659', '#64728a', '#445066', '#212836', '#161b24',
-  '#394457', '#7b8aa6', '#c2cfdf', '#8d9cb5', '#343e50', '#1d2330',
-  '#202736', '#4c5970', '#9aa9c2', '#e4ecf5', '#76859e', '#293242',
-  '#171c26', '#2c3547', '#677791', '#b4c2d6', '#d8e3f0', '#5a6880',
-  '#2b3445', '#526078', '#8998b0', '#cdd9e8', '#eff5fc', '#95a5bd',
-  '#181e29', '#313c4f', '#5d6c85', '#96a5bd', '#c7d4e6', '#e2ebf5',
-];
+// 6. Mercury — Deprecated Canvas2D brushed-steel mesh removed; Mercury renders exclusively
+// via the WebGL2 Reflective Metal Plate shader (MercuryReflectivePlateCanvas).
+const MERCURY_MESH = Array.from({ length: 42 }, () => '#06060a');
 
 // 7. Eclipse — Matte Pitch-Black Ceramic Obsidian with Razor-Thin 24K Gold Horizon (BLACK & GOLD, not yellow!)
 const ECLIPSE_MESH = [
@@ -286,15 +272,15 @@ const TSUKIYOMI_MESH = [
   '#0d1136', '#1e2770', '#3d4cbd', '#6366f1', '#a5f3fc', '#eef2ff',
 ];
 
-// 9B. Kotodama — Mother-of-Pearl Opalescent Jade & Ivory Spirit Light (Zero-English-Crutch Immersion!)
-const KOTODAMA_MESH = [
-  '#061c1d', '#092629', '#0d3336', '#0b2b2e', '#072022', '#051718',
-  '#0c3033', '#13474a', '#1b6366', '#165254', '#0e3638', '#082224',
-  '#144d50', '#1f7073', '#2dd4bf', '#5eead4', '#1d696b', '#0d3436',
-  '#103d40', '#1c6366', '#38d9c4', '#99f6e4', '#fef9c3', '#23787a',
-  '#0b2c2e', '#195759', '#2ec4b6', '#7cf2e2', '#fef3c7', '#2b8a85',
-  '#124042', '#247573', '#49decb', '#a7f3d0', '#fffbeb', '#fde68a',
-  '#092426', '#164d4e', '#26948c', '#5eead4', '#fef9c3', '#ffffff',
+// 9B. Aether — Optical Crystalline Depth (rendered via WebGL2 refraction & dispersion; neutral obsidian mesh so stacked Auras remain pure!)
+const AETHER_MESH = [
+  '#05060a', '#06070c', '#070910', '#06080e', '#05070b', '#040509',
+  '#06080d', '#070a12', '#090d17', '#080c15', '#060910', '#05060a',
+  '#070a12', '#090e1a', '#0b1222', '#0a101e', '#080c16', '#06080e',
+  '#060910', '#080d18', '#0a1222', '#09101e', '#070c16', '#05080f',
+  '#05070d', '#070b14', '#090f1c', '#080d19', '#060a13', '#05070c',
+  '#06080e', '#070b15', '#090f1d', '#080e1a', '#060a14', '#05070d',
+  '#05060a', '#06080f', '#080c16', '#070a13', '#05080f', '#04060a',
 ];
 
 // 5C. Hibiki — Acoustic Obsidian-Teal -> Resonant Aqua-Cyan -> Champagne-Gold Overtones (42 distinct hex colors)
@@ -375,8 +361,8 @@ export const CONDENSED_ESSENCES: Record<EssenceId, EssenceDefinition> = {
     primaryHex: '#f97316',
     secondaryHex: '#ffd08a',
     glowHex: '#ea580c',
-    signatureFxName: 'Solar Corona Shockwaves',
-    signatureFxDesc: 'Expanding fiery-orange solar corona rings & white-hot plasma bloom.',
+    signatureFxName: 'VGPU Volumetric Flare Rim',
+    signatureFxDesc: 'Pointer-tracked 48-step blue-noise ray-walk perimeter flare with customizable per-tier tint, spread & speed.',
     studioMesh: SOLARIS_MESH,
   },
   redshift: {
@@ -433,9 +419,9 @@ export const CONDENSED_ESSENCES: Record<EssenceId, EssenceDefinition> = {
     primaryHex: '#cbd5e1',
     secondaryHex: '#ffffff',
     glowHex: '#94a3b8',
-    signatureFxName: 'Reflective Physical Metallic Card',
+    signatureFxName: 'WebGL2 Reflective Chrome Plate',
     signatureFxDesc:
-      'Cursor-reactive brushed titanium grain, sweeping real specular reflections & embossed chrome bevel.',
+      'Real-time WebGL2 reflective metallic plate with sculpted chamfer bevel, liquid warp, brushed grain & pointer-tracked specular glare.',
     studioMesh: MERCURY_MESH,
   },
   eclipse: {
@@ -495,25 +481,25 @@ export const CONDENSED_ESSENCES: Record<EssenceId, EssenceDefinition> = {
     primaryHex: '#c084fc',
     secondaryHex: '#fbbf24',
     glowHex: '#7e22ce',
-    signatureFxName: 'Gravitational Accretion Ring + Void',
+    signatureFxName: 'VGPU Ray-Marched Black Hole',
     signatureFxDesc:
-      'Deep event-horizon core surrounded by a tilted luminous accretion disk & orbiting light streaks.',
+      'Real Schwarzschild gravitational lensing, Doppler-beamed accretion disk, lensed starfield & 3-mip HDR bloom.',
     studioMesh: SINGULARITY_MESH,
   },
   kotodama: {
     id: 'kotodama',
     rank: 4,
-    name: 'Kotodama',
-    jpName: '言霊',
-    colorTag: 'Opalescent Pearl',
+    name: 'Aether',
+    jpName: '蒼晶',
+    colorTag: 'Crystalline Depth',
     earnConcept: 'Zero-English-crutch immersion: all meanings, all Hiragana readings & real Japanese words proved',
-    primaryHex: '#2dd4bf',
-    secondaryHex: '#fef9c3',
-    glowHex: '#5eead4',
-    signatureFxName: 'Mother-of-Pearl Sheen + Spirit Embers',
+    primaryHex: '#7dd3fc',
+    secondaryHex: '#e0e7ff',
+    glowHex: '#38bdf8',
+    signatureFxName: 'Crystalline Depth · Optical Refraction & Dispersion',
     signatureFxDesc:
-      'Tilt-reactive pearlescent ivory-jade light refraction with ascending spirit motes.',
-    studioMesh: KOTODAMA_MESH,
+      'Suspended precision-cut crystal planes at layered depths with 3D tilt parallax, Snell refraction, 6-band chromatic dispersion & Fresnel edge gleam.',
+    studioMesh: AETHER_MESH,
   },
 
   // RANK V — SOVEREIGN ENDGAME
@@ -647,7 +633,7 @@ export const MULTI_AURA_PRESETS: MultiAuraPreset[] = [
   { id: 'quasar_rgb', label: 'Rank IV · Quasar RGB Glitch (T5)', char: '周', tiers: { quasar: 5 } },
   { id: 'tsukiyomi_lunar', label: 'Rank II · Tsukiyomi Lunar かな (T5)', char: '月', tiers: { tsukiyomi: 5 } },
   { id: 'hibiki_resonance', label: 'Rank II · Hibiki Acoustic Resonance 「響」 (T5)', char: '響', tiers: { hibiki: 5 } },
-  { id: 'kotodama_pearl', label: 'Rank IV · Kotodama Immersion Pearl (T5)', char: '言', tiers: { kotodama: 5 } },
+  { id: 'kotodama_pearl', label: 'Rank IV · Aether Crystalline Depth (T5)', char: '晶', tiers: { kotodama: 5 } },
   {
     id: 'metal_crimson',
     label: 'Hybrid: Mercury T4 + Redshift T5',
@@ -737,19 +723,46 @@ function sampleMeshBilinear(mesh: RGB[], nx: number, ny: number): RGB {
   return mixRgb(mixRgb(c00, c10, fx), mixRgb(c01, c11, fx), fy);
 }
 
+export interface AuraMeshTintOverride {
+  rgb: RGB; // 0..255
+  strength: number; // 0..1
+}
+
+function applyLuminancePreservingTint(base: RGB, tint: RGB, strength: number): RGB {
+  if (strength <= 0.001) return base;
+  const lum = (0.299 * base[0] + 0.587 * base[1] + 0.114 * base[2]) / 255;
+  const tMax = Math.max(1, tint[0], tint[1], tint[2]);
+  // Preserve dark shadows & bright highlights while adopting the chosen hue
+  const tinted: RGB = [
+    Math.min(255, (tint[0] / tMax) * lum * 255 * 1.18 + lum * lum * 45),
+    Math.min(255, (tint[1] / tMax) * lum * 255 * 1.18 + lum * lum * 45),
+    Math.min(255, (tint[2] / tMax) * lum * 255 * 1.18 + lum * lum * 45),
+  ];
+  return mixRgb(base, tinted, Math.max(0, Math.min(1, strength)));
+}
+
 export function buildPerTierStudioGrid(params: {
   tierLevels: Record<EssenceId, number>;
   vibrancy: number;
   blendSpread: number;
   phase: number;
+  colorTintOverrides?: Partial<Record<EssenceId, AuraMeshTintOverride>>;
+  disabledIds?: Partial<Record<EssenceId, boolean>>;
 }): RGB[] {
-  const { tierLevels, vibrancy, blendSpread, phase } = params;
+  const { tierLevels, vibrancy, blendSpread, phase, colorTintOverrides, disabledIds } = params;
   const baseVoid: RGB = [6, 6, 10];
 
-  const active = CONDENSED_ESSENCE_ORDER.map((id) => ({
-    id,
-    lvl: Math.max(0, Math.min(5, tierLevels[id] ?? 0)),
-  })).filter((x) => x.lvl > 0.01);
+  // Solaris (VGPU Flare Rim), Mercury (WebGL2 Reflective Plate), and Aether/kotodama
+  // (WebGL2 Crystalline Depth refraction/dispersion) render via dedicated WebGL2 layers,
+  // so none of them tint or wash out the base Canvas2D B-spline mesh behind stacked Auras.
+  const active = CONDENSED_ESSENCE_ORDER.filter(
+    (id) => id !== 'solaris' && id !== 'mercury' && id !== 'kotodama' && !disabledIds?.[id]
+  )
+    .map((id) => ({
+      id,
+      lvl: Math.max(0, Math.min(5, tierLevels[id] ?? 0)),
+    }))
+    .filter((x) => x.lvl > 0.01);
 
   if (active.length === 0) {
     return Array.from({ length: 42 }, () => baseVoid);
@@ -788,7 +801,10 @@ export function buildPerTierStudioGrid(params: {
 
       let colRgb: RGB;
       if (active.length === 1) {
-        colRgb = sampleMeshBilinear(PARSED_STUDIO_MESHES[active[0].id], driftX, driftY);
+        const onlyId = active[0].id;
+        const rawSample = sampleMeshBilinear(PARSED_STUDIO_MESHES[onlyId], driftX, driftY);
+        const ov = colorTintOverrides?.[onlyId];
+        colRgb = ov ? applyLuminancePreservingTint(rawSample, ov.rgb, ov.strength) : rawSample;
       } else {
         let wSum = 0;
         let r = 0;
@@ -811,7 +827,11 @@ export function buildPerTierStudioGrid(params: {
           const dist = Math.hypot(nx - px, ny - py);
           const tierWeight = Math.pow(item.lvl / 5, 1.35) * hierarchyMeshMult;
           const w = tierWeight * Math.exp(-dist * sharpness * 1.9);
-          const sample = sampleMeshBilinear(PARSED_STUDIO_MESHES[item.id], driftX, driftY);
+          const rawSample = sampleMeshBilinear(PARSED_STUDIO_MESHES[item.id], driftX, driftY);
+          const ov = colorTintOverrides?.[item.id];
+          const sample = ov
+            ? applyLuminancePreservingTint(rawSample, ov.rgb, ov.strength)
+            : rawSample;
           r += sample[0] * w;
           g += sample[1] * w;
           b += sample[2] * w;

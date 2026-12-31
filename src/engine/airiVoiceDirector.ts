@@ -609,18 +609,26 @@ export function buildAiriChoiceSpokenLine(params: {
   nextCombo?: number;
   isComeback?: boolean;
   seed?: number;
+  /** Suppress speaking the kanji reading aloud (prevents leaking upcoming active-recall targets). */
+  suppressReading?: boolean;
+  /** When partially locking a Hiragana multi-choice board, speak ONLY the clicked locked reading. */
+  lockedReadingOnly?: string;
 }): { text: string; emotion: AiriVoiceEmotion; voisonaPresetId: BuiltinVoiSonaPresetId } {
   const seed = Math.abs(params.seed ?? 0);
   const isCorrect = params.outcome === 'correct' || params.outcome === 'partial';
-  const jpWord = params.currentKanji
-    ? resolveSpokenJapaneseForChoice({
-        choice: params.choice,
-        currentKanji: params.currentKanji,
-        isCorrect,
-      })
-    : /[\u3040-\u30ff\u4e00-\u9faf]/.test(params.choice)
-      ? params.choice.trim()
-      : null;
+  const jpWord = params.suppressReading
+    ? null
+    : params.lockedReadingOnly
+      ? params.lockedReadingOnly.trim()
+      : params.currentKanji
+        ? resolveSpokenJapaneseForChoice({
+            choice: params.choice,
+            currentKanji: params.currentKanji,
+            isCorrect,
+          })
+        : /[\u3040-\u30ff\u4e00-\u9faf]/.test(params.choice)
+          ? params.choice.trim()
+          : null;
 
   if (params.outcome === 'correct') {
     const combo = params.nextCombo ?? 0;

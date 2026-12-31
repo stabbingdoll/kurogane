@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   BookOpen,
   Bug,
-  ChevronDown,
-  ChevronUp,
   Crosshair,
   Database,
   Download,
@@ -62,6 +61,8 @@ import {
   NeonKatakanaTopBanner,
 } from '../ui/NeonKatakanaSandbox';
 import { AuraEvolutionSandbox } from '../ui/AuraEvolutionSandbox';
+import { LiquidGlassSandbox } from '../ui/LiquidGlassSandbox';
+import { SolarisMockSandbox } from '../ui/SolarisMockSandbox';
 import { SoundLabPanel } from '../ui/SoundLabPanel';
 import { WarpCarouselSandbox } from '../ui/WarpCarouselSandbox';
 import {
@@ -131,7 +132,14 @@ export function OgProfile2Hub({
   const [confirmReset, setConfirmReset] = useState(false);
   const [devOnlyOpen, setDevOnlyOpen] = useState(false);
   const [devTab, setDevTab] = useState<
-    'evolution' | 'warp' | 'sound' | 'buttons' | 'banner' | 'profiles'
+    | 'evolution'
+    | 'solaris_mock'
+    | 'glass_refract'
+    | 'warp'
+    | 'sound'
+    | 'buttons'
+    | 'banner'
+    | 'profiles'
   >('evolution');
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [telemetryTab, setTelemetryTab] = useState<TelemetryModalTab | null>(null);
@@ -154,6 +162,27 @@ export function OgProfile2Hub({
       setDevOnlyOpen(false);
     }
   }, [devUnlocked, devOnlyOpen]);
+
+  // Always land cleanly at the top when switching between the Hub and the dedicated Dev page
+  useEffect(() => {
+    if (devUnlocked && devOnlyOpen) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [devUnlocked, devOnlyOpen]);
+
+  // Allow Escape to exit the dedicated Dev page when not typing in an input
+  useEffect(() => {
+    if (!devUnlocked || !devOnlyOpen || pinModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const tag = (document.activeElement?.tagName ?? '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      playSound('modalClose');
+      setDevOnlyOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [devUnlocked, devOnlyOpen, pinModalOpen]);
 
   const triggerSingleBurst = (st: StageNumber) => {
     burstSeqRef.current += 1;
@@ -188,6 +217,12 @@ export function OgProfile2Hub({
     }
     playSound(devOnlyOpen ? 'modalClose' : 'modalOpen');
     setDevOnlyOpen((open) => !open);
+  };
+
+  const handleCloseDevPage = () => {
+    playSound('modalClose');
+    setDevOnlyOpen(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const { active: strugglingKanji, savedCount: savedRescueSentenceCount, unlocked: specializedUnlocked } = useMemo(
@@ -264,6 +299,224 @@ export function OgProfile2Hub({
     e.target.value = '';
   };
 
+  // DEDICATED FULL-PAGE DEV ONLY VAULT (PIN: 1101) — separate screen, never crowds the main Hub
+  if (devUnlocked && devOnlyOpen) {
+    return (
+      <div
+        data-testid="profile2-dev-only-panel"
+        className={`min-h-screen w-full ${
+          isLight ? 'bg-slate-50 text-slate-900' : 'bg-[#030305] text-white'
+        }`}
+      >
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-28 space-y-5 animate-fade-up">
+          {/* Dedicated Top Header Bar */}
+          <header
+            className={`flex flex-wrap items-center justify-between gap-3 pb-4 border-b ${
+              isLight ? 'border-slate-200' : 'border-white/[0.1]'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                data-testid="dev-page-back-btn"
+                data-sfx="custom"
+                onClick={handleCloseDevPage}
+                className={`squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border text-xs font-medium cursor-pointer transition-colors ${
+                  isLight
+                    ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
+                    : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.14] text-[#e4e4e7] hover:text-white'
+                }`}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Hub</span>
+              </button>
+
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg border border-[#38bdf8]/40 bg-[#0284c7]/15 flex items-center justify-center">
+                  <Terminal className="w-4 h-4 text-[#38bdf8]" />
+                </span>
+                <div>
+                  <div className="text-sm font-semibold tracking-tight">
+                    Dev Only Vault
+                  </div>
+                  <div className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-[#8994a9]'}`}>
+                    Aura &amp; Flare Studio, UI Effects, Sandboxes &amp; Profiles · Press Esc to return
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => updateEffectsRuntime({ pickMode: true })}
+                className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-xs text-[#e4e4e7] hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                <Crosshair className="w-3.5 h-3.5 text-[#38bdf8]" />
+                Inspect Box / Button
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-glow-tuner-btn"
+                onClick={() => openEffectsEditor('glow')}
+                className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-xs text-[#e4e4e7] hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#dd7bbb]" />
+                Tune Glow Border
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-flame-tuner-btn"
+                onClick={() => openEffectsEditor('flame')}
+                className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-xs text-[#e4e4e7] hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                <Flame className="w-3.5 h-3.5 text-[#ffaa81]" />
+                Tune Hover Light
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-shader-tuner-btn"
+                onClick={() => openEffectsEditor('shader')}
+                className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-xs text-[#e4e4e7] hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Tune Shader Burst
+              </button>
+
+              <button
+                type="button"
+                data-sfx="custom"
+                onClick={() => {
+                  playSound('modalClose');
+                  setDevOnlyOpen(false);
+                  updateEffectsRuntime({ editorOpen: false, pickMode: false });
+                  lockDevMode();
+                }}
+                className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 border bg-[#f43f5e]/10 hover:bg-[#f43f5e]/20 border-[#f43f5e]/30 text-xs text-[#fda4af] whitespace-nowrap cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                Lock Vault
+              </button>
+            </div>
+          </header>
+
+          {/* DEV ONLY WORKSPACE TABS */}
+          <div
+            role="tablist"
+            aria-label="Dev Only tools"
+            className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-[8px] border ${
+              isLight ? 'bg-slate-100 border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
+            }`}
+          >
+            {(
+              [
+                { id: 'evolution', label: 'Aura Evolution Card' },
+                { id: 'solaris_mock', label: 'Aura & Flare Studio' },
+                { id: 'glass_refract', label: 'Glass Refract' },
+                { id: 'warp', label: '3D Warp Sandbox' },
+                { id: 'sound', label: 'Sound Lab (50)' },
+                { id: 'buttons', label: 'Button Sandbox' },
+                { id: 'banner', label: 'Neon Banner' },
+                { id: 'profiles', label: 'UI Profiles' },
+              ] as const
+            ).map((tab) => {
+              const active = devTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`dev-tab-${tab.id}`}
+                  data-sfx="custom"
+                  onClick={() => {
+                    playSound('uiClick');
+                    setDevTab(tab.id);
+                  }}
+                  className={`px-3 py-1.5 rounded-[6px] text-xs font-medium cursor-pointer transition-all ${
+                    active
+                      ? isLight
+                        ? 'bg-slate-900 text-white font-semibold shadow-sm'
+                        : 'bg-white text-black font-semibold shadow-sm'
+                      : isLight
+                        ? 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
+                        : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {devTab === 'evolution' && <AuraEvolutionSandbox />}
+
+          {devTab === 'solaris_mock' && <SolarisMockSandbox />}
+
+          {devTab === 'glass_refract' && <LiquidGlassSandbox />}
+
+          {devTab === 'warp' && (
+            <WarpCarouselSandbox
+              save={save}
+              onInspectKanji={(char) => onOpenCodex(char)}
+            />
+          )}
+
+          {devTab === 'sound' && <SoundLabPanel />}
+
+          {devTab === 'buttons' && <Profile2ButtonSandbox />}
+
+          {devTab === 'banner' && <NeonKatakanaBottomEditor />}
+
+          {devTab === 'profiles' && (
+            <div className="space-y-3">
+              <div
+                className={`rounded-[8px] border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                  isLight ? 'bg-white border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
+                }`}
+              >
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8994a9]">
+                    UI Skin Profiles &amp; Checkpoints
+                  </div>
+                  <div className="text-xs font-semibold text-white mt-0.5">
+                    Switch active UI profile or jump into any saved Black Shader snapshot
+                  </div>
+                </div>
+                <SkinSwitcherBar activeSkin={activeSkin} onSelectSkin={onSelectSkin} />
+              </div>
+
+              <div
+                className={`rounded-[8px] border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                  isLight ? 'bg-white border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
+                }`}
+              >
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8994a9]">
+                    Legacy Archive · Deprecated Mode 2
+                  </div>
+                  <div className="text-xs text-[#9aa5ba] mt-0.5">
+                    Retired prototype mode preserved strictly for historical save inspection. Excluded from active proficiency.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenMode2Workspace('play')}
+                  className="px-3 py-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08] text-xs font-mono text-[#a1a1aa] hover:text-white cursor-pointer"
+                >
+                  Inspect Legacy Mode 2
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="og-profile-2-hub"
@@ -278,6 +531,7 @@ export function OgProfile2Hub({
         onOpenCodex={onOpenCodex}
         onOpenAuraShowcase={onOpenAuraShowcase}
         onOpenSessionHistory={onOpenSessionHistory}
+        onOpenDevPage={handleDevOnlyClick}
       />
 
       {/* INTERACTIVE CYBERPUNK TELEMETRY COMMAND STRIP */}
@@ -849,34 +1103,6 @@ export function OgProfile2Hub({
             </button>
           )}
 
-          <button
-            type="button"
-            data-testid="toggle-dev-only-btn"
-            data-sfx="custom"
-            aria-expanded={devUnlocked && devOnlyOpen}
-            onClick={handleDevOnlyClick}
-            className={`squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border whitespace-nowrap cursor-pointer transition-colors ${
-              devUnlocked && devOnlyOpen
-                ? isLight
-                  ? 'bg-sky-50 border-sky-400 text-sky-900 font-semibold'
-                  : 'bg-[#0284c7]/20 border-[#38bdf8]/45 text-white font-semibold'
-                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-[#a7b2c6] hover:text-white'
-            }`}
-          >
-            {devUnlocked ? (
-              <Terminal className="w-3.5 h-3.5 text-[#38bdf8]" />
-            ) : (
-              <Lock className="w-3.5 h-3.5 text-[#38bdf8]" />
-            )}
-            <span>Dev Only</span>
-            {devUnlocked &&
-              (devOnlyOpen ? (
-                <ChevronUp className="w-3.5 h-3.5 opacity-80" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 opacity-80" />
-              ))}
-          </button>
-
           {onOpenFeedback && (
             <button
               type="button"
@@ -961,205 +1187,6 @@ export function OgProfile2Hub({
           )}
         </div>
       </footer>
-
-      {/* PASSWORD-LOCKED DEV ONLY LAB (PIN: 1101) — Houses UI Profiles, Tuners & All Sandboxes */}
-      {devUnlocked && devOnlyOpen && (
-        <section
-          data-testid="profile2-dev-only-panel"
-          className={`mt-6 rounded-[10px] border border-dashed p-4 sm:p-5 space-y-5 animate-fade-up ${
-            isLight
-              ? 'border-slate-300 bg-slate-50/80'
-              : 'border-white/[0.16] bg-white/[0.02]'
-          }`}
-        >
-          <div
-            className={`flex flex-wrap items-center justify-between gap-3 pb-3 border-b ${
-              isLight ? 'border-slate-200' : 'border-white/[0.08]'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-[#38bdf8]" />
-              <div>
-                <div className="text-xs font-semibold text-white">
-                  Dev Only Vault · Profiles, UI Effects Studio &amp; Sandboxes
-                </div>
-                <div className="text-[11px] text-[#8994a9]">
-                  Unlocked for this session — lock anytime to hide dev controls &amp; floating UI editor.
-                </div>
-              </div>
-            </div>
-
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => updateEffectsRuntime({ pickMode: true })}
-                className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-xs text-[#e4e4e7] hover:text-white whitespace-nowrap cursor-pointer"
-              >
-                <Crosshair className="w-3.5 h-3.5 text-[#38bdf8]" />
-                Inspect Box / Button
-              </button>
-
-              <button
-                type="button"
-                data-testid="open-glow-tuner-btn"
-                onClick={() => openEffectsEditor('glow')}
-                className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-xs text-[#e4e4e7] hover:text-white whitespace-nowrap cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#dd7bbb]" />
-                Tune Glow Border
-              </button>
-
-              <button
-                type="button"
-                data-testid="open-flame-tuner-btn"
-                onClick={() => openEffectsEditor('flame')}
-                className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-xs text-[#e4e4e7] hover:text-white whitespace-nowrap cursor-pointer"
-              >
-                <Flame className="w-3.5 h-3.5 text-[#ffaa81]" />
-                Tune Hover Light
-              </button>
-
-              <button
-                type="button"
-                data-testid="open-shader-tuner-btn"
-                onClick={() => openEffectsEditor('shader')}
-                className="squircle-btn inline-flex items-center gap-1.5 px-3 py-1.5 border bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.12] text-xs text-[#e4e4e7] hover:text-white whitespace-nowrap cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                Tune Shader Burst
-              </button>
-
-              <button
-                type="button"
-                data-sfx="custom"
-                onClick={() => {
-                  playSound('modalClose');
-                  setDevOnlyOpen(false);
-                  updateEffectsRuntime({ editorOpen: false, pickMode: false });
-                  lockDevMode();
-                }}
-                className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 border bg-[#f43f5e]/10 hover:bg-[#f43f5e]/20 border-[#f43f5e]/30 text-xs text-[#fda4af] whitespace-nowrap cursor-pointer"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                Lock Vault
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDevOnlyOpen(false)}
-                className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 border bg-white/[0.04] hover:bg-white/[0.10] border-white/[0.10] text-xs text-[#a1a1aa] hover:text-white whitespace-nowrap cursor-pointer"
-              >
-                <ChevronUp className="w-3.5 h-3.5" />
-                Hide
-              </button>
-            </div>
-          </div>
-
-          {/* DEV ONLY WORKSPACE TABS */}
-          <div
-            role="tablist"
-            aria-label="Dev Only tools"
-            className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-[8px] border ${
-              isLight ? 'bg-slate-100 border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
-            }`}
-          >
-            {(
-              [
-                { id: 'evolution', label: 'Aura Evolution Card' },
-                { id: 'warp', label: '3D Warp Sandbox' },
-                { id: 'sound', label: 'Sound Lab (50)' },
-                { id: 'buttons', label: 'Button Sandbox' },
-                { id: 'banner', label: 'Neon Banner' },
-                { id: 'profiles', label: 'UI Profiles' },
-              ] as const
-            ).map((tab) => {
-              const active = devTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`dev-tab-${tab.id}`}
-                  data-sfx="custom"
-                  onClick={() => {
-                    playSound('uiClick');
-                    setDevTab(tab.id);
-                  }}
-                  className={`px-3 py-1.5 rounded-[6px] text-xs font-medium cursor-pointer transition-all ${
-                    active
-                      ? isLight
-                        ? 'bg-slate-900 text-white font-semibold shadow-sm'
-                        : 'bg-white text-black font-semibold shadow-sm'
-                      : isLight
-                        ? 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
-                        : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.06]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {devTab === 'evolution' && <AuraEvolutionSandbox />}
-
-          {devTab === 'warp' && (
-            <WarpCarouselSandbox
-              save={save}
-              onInspectKanji={(char) => onOpenCodex(char)}
-            />
-          )}
-
-          {devTab === 'sound' && <SoundLabPanel />}
-
-          {devTab === 'buttons' && <Profile2ButtonSandbox />}
-
-          {devTab === 'banner' && <NeonKatakanaBottomEditor />}
-
-          {devTab === 'profiles' && (
-            <div className="space-y-3">
-              <div
-                className={`rounded-[8px] border p-4 flex flex-wrap items-center justify-between gap-3 ${
-                  isLight ? 'bg-white border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
-                }`}
-              >
-                <div>
-                  <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8994a9]">
-                    UI Skin Profiles &amp; Checkpoints
-                  </div>
-                  <div className="text-xs font-semibold text-white mt-0.5">
-                    Switch active UI profile or jump into any saved Black Shader snapshot
-                  </div>
-                </div>
-                <SkinSwitcherBar activeSkin={activeSkin} onSelectSkin={onSelectSkin} />
-              </div>
-
-              <div
-                className={`rounded-[8px] border p-4 flex flex-wrap items-center justify-between gap-3 ${
-                  isLight ? 'bg-white border-slate-200' : 'bg-[#08080b] border-white/[0.09]'
-                }`}
-              >
-                <div>
-                  <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8994a9]">
-                    Legacy Archive · Deprecated Mode 2
-                  </div>
-                  <div className="text-xs text-[#9aa5ba] mt-0.5">
-                    Retired prototype mode preserved strictly for historical save inspection. Excluded from active proficiency.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenMode2Workspace('play')}
-                  className="px-3 py-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08] text-xs font-mono text-[#a1a1aa] hover:text-white cursor-pointer"
-                >
-                  Inspect Legacy Mode 2
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-      )}
 
       {/* DEV ONLY 4-DIGIT PIN VAULT MODAL (Passcode: 1101) */}
       {pinModalOpen && (

@@ -25,15 +25,41 @@ export type StrokeEvalStatus =
   | 'too_short'
   | 'wrong_shape';
 
+export interface StrokeFiveMetrics {
+  /** 0..100: length coverage & endpoint reach (rejects middle-half/truncated strokes). */
+  coverage: number;
+  /** 0..100: curve/hook/tangent fidelity (banded DTW + 6-seg tangent + curvature sagitta). */
+  shape: number;
+  /** 0..100: placement accuracy relative to grid or conservative glyph-consistent offset. */
+  placement: number;
+  /** 0..100: bounding proportion relative to glyph reference. */
+  proportions: number;
+  /** 0..100: stroke-order accuracy across remaining strokes. */
+  order: number;
+}
+
+export interface WholeKanjiEvaluation {
+  overallScore: number;
+  meanStrokeScore: number;
+  minStrokeScore: number;
+  fiveMetrics: StrokeFiveMetrics;
+  weakestMetric: keyof StrokeFiveMetrics;
+  coachingTip: string;
+  passedBlindExam: boolean;
+  isFlawlessBlind: boolean;
+}
+
 export interface StrokeEvaluationResult {
   accepted: boolean;
   status: StrokeEvalStatus;
-  /** 0..100 geometric accuracy score (0 when rejected) */
+  /** 0..100 geometric accuracy score (0 when rejected; zero artificial floor). */
   accuracy: number;
   /** Expected 1-based stroke number */
   expectedStrokeNum: number;
   /** If out of order, the 1-based stroke number the user actually drew */
   matchedLaterStrokeNum?: number;
+  /** Five-metric breakdown for this stroke. */
+  fiveMetrics?: StrokeFiveMetrics;
   /** Crisp, immediate coaching feedback */
   feedback: string;
 }
@@ -511,17 +537,56 @@ function centroidAlignedDistance(a: StrokePoint[], b: StrokePoint[]): number {
   return sum / n;
 }
 
-function segmentDirectionAlignment(a: StrokePoint[], b: StrokePoint[]): {
+function bandedDtwDistance(a: StrokePoint[], b: StrokePoint[], band = 4): number {
+  const n = Math.min(a.length, b.length);
+  if (n === 0) return 999;
+  const INF = 1e9;
+  const dp: number[][] = Array.from({ length: n + 1 }, () => Array(n + 1).fill(INF));
+  dp[0][0] = 0;
+  for (let i = 1; i <= n; i++) {
+    const jStart = Math.max(1, i - band);
+    const jEnd = Math.min(n, i + band);
+    for (let j = jStart; j <= jEnd; j++) {
+      const cost = Math.hypot(a[i - 1].x - b[j - 1].x, a[i - 1].y - b[j - 1].y);
+      dp[i][j] = cost + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+    }
+  }
+  return dp[n][n] / n;
+}
+
+function signedMaxSagitta(pts: StrokePoint[]): number {
+  const n = pts.length;
+  if (n < 3) return 0;
+  const x0 = pts[0].x;
+  const y0 = pts[0].y;
+  const dx = pts[n - 1].x - x0;
+  const dy = pts[n - 1].y - y0;
+  const chord = Math.hypot(dx, dy);
+  if (chord < 1) return 0;
+  let best = 0;
+  for (let i = 1; i < n - 1; i++) {
+    const signed = ((pts[i].x - x0) * dy - (pts[i].y - y0) * dx) / chord;
+    if (Math.abs(signed) > Math.abs(best)) best = signed;
+  }
+  return best;
+}
+
+function segmentDirectionAlignment(
+  a: StrokePoint[],
+  b: StrokePoint[],
+  chunks = 6
+): {
   overallCos: number;
   quarterAvgCos: number;
+  minChunkCos: number;
 } {
   const n = Math.min(a.length, b.length);
-  if (n < 2) return { overallCos: 1, quarterAvgCos: 1 };
+  if (n < 2) return { overallCos: 1, quarterAvgCos: 1, minChunkCos: 1 };
 
   const cosBetween = (ax: number, ay: number, bx: number, by: number): number => {
     const la = Math.hypot(ax, ay);
     const lb = Math.hypot(bx, by);
-    if (la < 0.5 || lb < 0.5) return 0;
+    if (la < 0.35 || lb < 0.35) return 0;
     return (ax * bx + ay * by) / (la * lb);
   };
 
@@ -532,27 +597,52 @@ function segmentDirectionAlignment(a: StrokePoint[], b: StrokePoint[]): {
     b[n - 1].y - b[0].y
   );
 
-  // Quarter-segment alignment accurately catches hooks (hane) and corners (ore) like 口 or 乙!
-  const chunks = 4;
   let sum = 0;
   let valid = 0;
+  let minChunkCos = 1;
   for (let c = 0; c < chunks; c++) {
     const i0 = Math.floor((c / chunks) * (n - 1));
     const i1 = Math.floor(((c + 1) / chunks) * (n - 1));
     if (i1 <= i0) continue;
-    sum += cosBetween(
+    const val = cosBetween(
       a[i1].x - a[i0].x,
       a[i1].y - a[i0].y,
       b[i1].x - b[i0].x,
       b[i1].y - b[i0].y
     );
+    sum += val;
+    if (val < minChunkCos) minChunkCos = val;
     valid++;
   }
 
   return {
     overallCos,
     quarterAvgCos: valid > 0 ? sum / valid : overallCos,
+    minChunkCos: valid > 0 ? minChunkCos : overallCos,
   };
+}
+
+function estimateGlobalOffset(
+  priorUserStrokes: readonly StrokePoint[][] | undefined,
+  priorRefStrokes: readonly StrokePoint[][] | undefined
+): { dx: number; dy: number } {
+  if (!priorUserStrokes?.length || !priorRefStrokes?.length) return { dx: 0, dy: 0 };
+  const count = Math.min(priorUserStrokes.length, priorRefStrokes.length);
+  let sumDx = 0;
+  let sumDy = 0;
+  for (let i = 0; i < count; i++) {
+    const cu = computeCentroid(priorUserStrokes[i]);
+    const cr = computeCentroid(priorRefStrokes[i]);
+    sumDx += cu.x - cr.x;
+    sumDy += cu.y - cr.y;
+  }
+  const dx = Math.max(-8, Math.min(8, sumDx / count));
+  const dy = Math.max(-8, Math.min(8, sumDy / count));
+  return { dx, dy };
+}
+
+function clamp100(v: number): number {
+  return Math.max(0, Math.min(100, Math.round(v)));
 }
 
 interface SingleStrokeFit {
@@ -561,6 +651,7 @@ interface SingleStrokeFit {
   isTooShort: boolean;
   accuracy: number;
   blendedDist: number;
+  fiveMetrics: StrokeFiveMetrics;
 }
 
 function scoreSingleStrokeFit(
@@ -568,43 +659,73 @@ function scoreSingleStrokeFit(
   userLen: number,
   refResampled: StrokePoint[],
   refLen: number,
-  strictness: StrokeStrictness
+  strictness: StrokeStrictness,
+  globalOffset: { dx: number; dy: number } = { dx: 0, dy: 0 }
 ): SingleStrokeFit {
+  // Blind exam is ALWAYS at least as strict as guided practice (§J)
   const isBlind = strictness === 'blind' || strictness === 'start_dot';
   const isGuided = strictness === 'guided';
+  const zeroMetrics: StrokeFiveMetrics = {
+    coverage: 0,
+    shape: 0,
+    placement: 0,
+    proportions: 0,
+    order: 0,
+  };
 
-  // Tiny dot (ten 丶) handling — e.g. 水, 火, 心, 主, 玉
+  // Shift user points conservatively by consistent whole-kanji drift (max ±8 units)
+  const shiftedUser =
+    Math.abs(globalOffset.dx) > 0.25 || Math.abs(globalOffset.dy) > 0.25
+      ? userResampled.map((p) => ({ x: p.x - globalOffset.dx, y: p.y - globalOffset.dy }))
+      : userResampled;
+
+  // Tiny dot (ten 丶) handling — require minimum real length & direction check so 0-len taps and reversals fail!
   if (refLen < 14) {
+    const minDotLen = Math.max(0.6, refLen * 0.58);
+    if (userLen < minDotLen) {
+      return { passed: false, isBackwards: false, isTooShort: true, accuracy: 0, blendedDist: 999, fiveMetrics: zeroMetrics };
+    }
     const cUser = computeCentroid(userResampled);
     const cRef = computeCentroid(refResampled);
     const cDist = Math.hypot(cUser.x - cRef.x, cUser.y - cRef.y);
-    const maxCDist = isBlind ? 29 : isGuided ? 23 : 25;
-    const maxLen = Math.max(30, refLen * 3.1);
-    const passed = cDist <= maxCDist && userLen <= maxLen;
-    const accuracy = passed ? Math.max(68, Math.min(100, Math.round(100 - cDist * 1.15))) : 0;
+    const maxCDist = isBlind ? 14 : isGuided ? 17 : 16;
+    const maxLen = Math.max(18, refLen * 2.2);
+    const dir = segmentDirectionAlignment(userResampled, refResampled, 2);
+    const backwardsDot = refLen >= 5 && dir.overallCos < -0.35;
+    if (backwardsDot) {
+      return { passed: false, isBackwards: true, isTooShort: false, accuracy: 0, blendedDist: cDist, fiveMetrics: zeroMetrics };
+    }
+    const lenRatio = userLen / Math.max(1, refLen);
+    const coverage = clamp100(100 - Math.abs(1 - lenRatio) * 55);
+    const placement = clamp100(100 - cDist * 4.2);
+    const shape = clamp100(85 + Math.min(15, dir.overallCos * 15));
+    const passed = cDist <= maxCDist && userLen <= maxLen && (refLen < 5 || dir.overallCos >= -0.15);
+    const rawAcc = Math.round(placement * 0.55 + coverage * 0.25 + shape * 0.2);
     return {
       passed,
       isBackwards: false,
       isTooShort: false,
-      accuracy,
+      accuracy: passed ? Math.max(0, Math.min(100, rawAcc)) : 0,
       blendedDist: cDist,
+      fiveMetrics: { coverage, shape, placement, proportions: coverage, order: 100 },
     };
   }
 
-  // Reject tiny accidental clicks on real strokes (slightly gentler on short strokes)
-  const minLenRatio = refLen < 22 ? 0.3 : isBlind ? 0.33 : 0.36;
-  if (userLen < Math.max(6, refLen * minLenRatio)) {
+  // Coverage check: reject truncated / middle-half strokes cleanly (§J: 50% length MUST fail!)
+  const lenRatio = userLen / Math.max(1, refLen);
+  const minLenRatio = isBlind ? 0.68 : isGuided ? 0.60 : 0.64;
+  if (userLen < Math.max(8, refLen * minLenRatio)) {
     return {
       passed: false,
       isBackwards: false,
       isTooShort: true,
       accuracy: 0,
       blendedDist: 999,
+      fiveMetrics: { ...zeroMetrics, coverage: clamp100(lenRatio * 100) },
     };
   }
 
-  // Reject giant wild scribbles
-  const maxLenRatio = isBlind ? 2.4 : 2.25;
+  const maxLenRatio = isBlind ? 1.55 : isGuided ? 1.75 : 1.65;
   if (userLen > refLen * maxLenRatio) {
     return {
       passed: false,
@@ -612,65 +733,102 @@ function scoreSingleStrokeFit(
       isTooShort: false,
       accuracy: 0,
       blendedDist: 999,
+      fiveMetrics: zeroMetrics,
     };
   }
 
   const fwdDist = meanPointDistance(userResampled, refResampled);
+  const shiftedDist = meanPointDistance(shiftedUser, refResampled);
+  const dtwDist = bandedDtwDistance(shiftedUser, refResampled, 4);
   const revRef = [...refResampled].reverse();
   const revDist = meanPointDistance(userResampled, revRef);
   const shapeDist = centroidAlignedDistance(userResampled, refResampled);
   const revShapeDist = centroidAlignedDistance(userResampled, revRef);
-  const { overallCos, quarterAvgCos } = segmentDirectionAlignment(userResampled, refResampled);
+  const { overallCos, quarterAvgCos, minChunkCos } = segmentDirectionAlignment(
+    userResampled,
+    refResampled,
+    6
+  );
 
-  // Start & end anchor check
+  // Curvature / sagitta check: catches straight chords replacing curved strokes!
   const n = userResampled.length;
-  const startDist = Math.hypot(
-    userResampled[0].x - refResampled[0].x,
-    userResampled[0].y - refResampled[0].y
+  const refChord = Math.hypot(
+    refResampled[n - 1].x - refResampled[0].x,
+    refResampled[n - 1].y - refResampled[0].y
   );
-  const endDist = Math.hypot(
-    userResampled[n - 1].x - refResampled[n - 1].x,
-    userResampled[n - 1].y - refResampled[n - 1].y
+  const refChordRatio = refChord / Math.max(1, refLen);
+  const refSag = signedMaxSagitta(refResampled);
+  const userSag = signedMaxSagitta(userResampled);
+  const sagDiff = Math.abs(userSag - refSag);
+  const isSignificantlyCurved = refChordRatio < 0.88 && Math.abs(refSag) >= 4.0;
+  const sagPenalty = isSignificantlyCurved ? Math.max(0, (sagDiff - 2.4) * 5.2) : Math.max(0, (sagDiff - 4.5) * 2.5);
+
+  // Start & end anchor placement check (raw grid AND conservatively shifted)
+  const startDist = Math.min(
+    Math.hypot(userResampled[0].x - refResampled[0].x, userResampled[0].y - refResampled[0].y),
+    Math.hypot(shiftedUser[0].x - refResampled[0].x, shiftedUser[0].y - refResampled[0].y)
+  );
+  const endDist = Math.min(
+    Math.hypot(userResampled[n - 1].x - refResampled[n - 1].x, userResampled[n - 1].y - refResampled[n - 1].y),
+    Math.hypot(shiftedUser[n - 1].x - refResampled[n - 1].x, shiftedUser[n - 1].y - refResampled[n - 1].y)
   );
 
-  // Detect backwards stroke clearly!
+  // Detect backwards stroke clearly
   const clearlyBackwards =
     (quarterAvgCos < -0.25 && revShapeDist < shapeDist * 0.85) ||
     (overallCos < -0.45 && revDist < fwdDist * 0.82);
 
   if (clearlyBackwards) {
-    // Only report "backwards" if the reversed stroke would actually have been close!
-    const revBlended = isBlind ? revDist * 0.5 + revShapeDist * 0.5 : revDist * 0.72 + revShapeDist * 0.28;
-    if (revBlended <= (isBlind ? 26 : 21)) {
+    const revBlended = revDist * 0.65 + revShapeDist * 0.35;
+    if (revBlended <= 20) {
       return {
         passed: false,
         isBackwards: true,
         isTooShort: false,
         accuracy: 0,
         blendedDist: fwdDist,
+        fiveMetrics: zeroMetrics,
       };
     }
   }
 
-  // Blend absolute grid accuracy + centroid-aligned curve shape
+  // Absolute placement carries real weight so shifting 12+ units right fails without consistent whole-glyph shift!
+  const effectivePosDist = Math.min(fwdDist, shiftedDist);
   const blendedDist = isBlind
-    ? fwdDist * 0.52 + shapeDist * 0.48
-    : isGuided
-      ? fwdDist * 0.64 + shapeDist * 0.36
-      : fwdDist * 0.6 + shapeDist * 0.4;
+    ? effectivePosDist * 0.56 + shapeDist * 0.24 + dtwDist * 0.20
+    : effectivePosDist * 0.48 + shapeDist * 0.30 + dtwDist * 0.22;
 
-  const maxBlended = isBlind ? 24.0 : isGuided ? 22.8 : 23.0;
-  const maxAnchor = isBlind ? 35 : isGuided ? 33 : 33;
-  const minQuarterCos = isBlind ? 0.25 : 0.24;
+  const maxBlended = isBlind ? 10.5 : isGuided ? 13.5 : 12.2;
+  const maxAnchor = isBlind ? 15.5 : isGuided ? 19.5 : 17.5;
+  const minAvgCos = isBlind ? 0.62 : 0.52;
+  const minSegCos = isBlind ? 0.15 : -0.05;
+  const maxSagFail = isBlind ? 4.8 : 6.4;
 
+  const coverageScore = clamp100(
+    100 - Math.abs(1 - lenRatio) * 85 - Math.max(0, startDist + endDist - 8) * 1.4
+  );
+  const shapeScore = clamp100(
+    100 - shapeDist * 3.8 - dtwDist * 1.6 - Math.max(0, 0.94 - quarterAvgCos) * 48 - sagPenalty
+  );
+  const placementScore = clamp100(100 - effectivePosDist * 4.8 - Math.max(0, Math.max(startDist, endDist) - 5) * 1.8);
+  const proportionsScore = clamp100(100 - Math.abs(1 - lenRatio) * 110);
+
+  const curveFail = isSignificantlyCurved && sagDiff > maxSagFail;
   const passed =
     blendedDist <= maxBlended &&
     startDist <= maxAnchor &&
     endDist <= maxAnchor &&
-    quarterAvgCos >= minQuarterCos;
+    quarterAvgCos >= minAvgCos &&
+    minChunkCos >= minSegCos &&
+    !curveFail;
 
-  const rawAcc = 100 - blendedDist * 1.45 - Math.max(0, 0.9 - quarterAvgCos) * 28;
-  const accuracy = passed ? Math.max(62, Math.min(100, Math.round(rawAcc))) : 0;
+  // Honest weighted score with ZERO artificial minimum floor!
+  const rawAcc =
+    coverageScore * 0.24 +
+    shapeScore * 0.34 +
+    placementScore * 0.28 +
+    proportionsScore * 0.14;
+  const accuracy = passed ? clamp100(rawAcc) : 0;
 
   return {
     passed,
@@ -678,20 +836,105 @@ function scoreSingleStrokeFit(
     isTooShort: false,
     accuracy,
     blendedDist,
+    fiveMetrics: {
+      coverage: coverageScore,
+      shape: shapeScore,
+      placement: placementScore,
+      proportions: proportionsScore,
+      order: 100,
+    },
+  };
+}
+
+/** Computes whole-kanji 5-metric evaluation from the player's actual accepted ink strokes. */
+export function evaluateWholeKanjiDrawing(params: {
+  acceptedUserStrokes: readonly StrokePoint[][];
+  kanjiPaths: readonly string[];
+  strokeMetrics: readonly StrokeFiveMetrics[];
+  strokeAccuracies: readonly number[];
+  mistakes: number;
+}): WholeKanjiEvaluation {
+  const { strokeMetrics, strokeAccuracies, mistakes } = params;
+  const count = Math.max(1, strokeAccuracies.length);
+  const meanStrokeScore = Math.round(
+    strokeAccuracies.reduce((s, v) => s + v, 0) / count
+  );
+  const minStrokeScore =
+    strokeAccuracies.length > 0 ? Math.min(...strokeAccuracies) : 0;
+
+  const avgOf = (k: keyof StrokeFiveMetrics): number => {
+    if (strokeMetrics.length === 0) return 0;
+    return Math.round(
+      strokeMetrics.reduce((s, m) => s + m[k], 0) / strokeMetrics.length
+    );
+  };
+  const orderPenalty = mistakes * 12;
+  const fiveMetrics: StrokeFiveMetrics = {
+    coverage: avgOf('coverage'),
+    shape: avgOf('shape'),
+    placement: avgOf('placement'),
+    proportions: avgOf('proportions'),
+    order: clamp100(100 - orderPenalty),
+  };
+
+  const overallScore = clamp100(
+    fiveMetrics.coverage * 0.20 +
+      fiveMetrics.shape * 0.28 +
+      fiveMetrics.placement * 0.24 +
+      fiveMetrics.proportions * 0.13 +
+      fiveMetrics.order * 0.15
+  );
+
+  const metricKeys: (keyof StrokeFiveMetrics)[] = [
+    'coverage',
+    'shape',
+    'placement',
+    'proportions',
+    'order',
+  ];
+  let weakestMetric: keyof StrokeFiveMetrics = 'shape';
+  for (const k of metricKeys) {
+    if (fiveMetrics[k] < fiveMetrics[weakestMetric]) weakestMetric = k;
+  }
+
+  const tips: Record<keyof StrokeFiveMetrics, string> = {
+    coverage: 'Extend each stroke cleanly to its full start and end points.',
+    shape: 'Follow the curve and hook angles closely instead of flattening strokes.',
+    placement: 'Anchor each stroke tighter inside the four-quadrant grid.',
+    proportions: 'Balance stroke lengths so radicals keep natural proportion.',
+    order: 'Lock standard top-to-bottom, left-to-right stroke order before speed.',
+  };
+
+  const passedBlindExam =
+    mistakes < 3 && overallScore >= 72 && minStrokeScore >= 50;
+  const isFlawlessBlind =
+    mistakes === 0 && overallScore >= 88 && minStrokeScore >= 72;
+
+  return {
+    overallScore,
+    meanStrokeScore,
+    minStrokeScore,
+    fiveMetrics,
+    weakestMetric,
+    coachingTip: tips[weakestMetric],
+    passedBlindExam,
+    isFlawlessBlind,
   };
 }
 
 /**
  * Evaluates a user's drawn stroke (in 109x109 KanjiVG coordinates) against the kanji's
- * authentic Japanese stroke order! Catches backwards strokes AND out-of-order strokes cleanly.
+ * authentic Japanese stroke order! Checks ALL remaining strokes for out-of-order matches
+ * before accepting a loose expected-stroke match, and rejects truncated/flattened geometry.
  */
 export function evaluateDrawnStroke(params: {
   userPoints: StrokePoint[];
   kanjiPaths: string[];
   expectedIndex: number;
   strictness?: StrokeStrictness;
+  priorAcceptedStrokes?: readonly StrokePoint[][];
 }): StrokeEvaluationResult {
-  const { userPoints, kanjiPaths, expectedIndex, strictness = 'guided' } = params;
+  const { userPoints, kanjiPaths, expectedIndex, strictness = 'guided', priorAcceptedStrokes } = params;
   const expectedStrokeNum = expectedIndex + 1;
   const expectedPath = kanjiPaths[expectedIndex];
 
@@ -710,13 +953,54 @@ export function evaluateDrawnStroke(params: {
   const refResampled = sampleKanjiVgStroke(expectedPath, 32);
   const refLen = polylineLength(refResampled);
 
+  const priorRefs =
+    priorAcceptedStrokes && priorAcceptedStrokes.length > 0
+      ? kanjiPaths.slice(0, priorAcceptedStrokes.length).map((d) => sampleKanjiVgStroke(d, 32))
+      : undefined;
+  const globalOffset = estimateGlobalOffset(priorAcceptedStrokes, priorRefs);
+
   const primaryFit = scoreSingleStrokeFit(
     userResampled,
     userLen,
     refResampled,
     refLen,
-    strictness
+    strictness,
+    globalOffset
   );
+
+  // §J: Check ALL remaining strokes j !== expectedIndex BEFORE accepting a loose match on expectedIndex!
+  let bestLaterIdx = -1;
+  let bestLaterDist = Infinity;
+  for (let j = expectedIndex + 1; j < kanjiPaths.length; j++) {
+    const laterRef = sampleKanjiVgStroke(kanjiPaths[j], 32);
+    const laterLen = polylineLength(laterRef);
+    const laterFit = scoreSingleStrokeFit(
+      userResampled,
+      userLen,
+      laterRef,
+      laterLen,
+      strictness,
+      globalOffset
+    );
+    if (laterFit.passed && laterFit.blendedDist < bestLaterDist) {
+      bestLaterDist = laterFit.blendedDist;
+      bestLaterIdx = j;
+    }
+  }
+
+  if (
+    bestLaterIdx >= 0 &&
+    (!primaryFit.passed || bestLaterDist + 1.8 < primaryFit.blendedDist)
+  ) {
+    return {
+      accepted: false,
+      status: 'wrong_order',
+      accuracy: 0,
+      expectedStrokeNum,
+      matchedLaterStrokeNum: bestLaterIdx + 1,
+      feedback: `Out of order: that was stroke #${bestLaterIdx + 1}. Draw stroke #${expectedStrokeNum} first.`,
+    };
+  }
 
   if (primaryFit.passed) {
     const praise =
@@ -728,6 +1012,7 @@ export function evaluateDrawnStroke(params: {
       status: 'accepted',
       accuracy: primaryFit.accuracy,
       expectedStrokeNum,
+      fiveMetrics: primaryFit.fiveMetrics,
       feedback: praise,
     };
   }
@@ -738,31 +1023,7 @@ export function evaluateDrawnStroke(params: {
       status: 'backwards',
       accuracy: 0,
       expectedStrokeNum,
-      feedback: `Backwards direction on stroke #${expectedStrokeNum}. Follow the glowing guide from its start point.`,
-    };
-  }
-
-  // Check if the user accurately drew a LATER stroke out of order!
-  let bestLaterIdx = -1;
-  let bestLaterDist = Infinity;
-  for (let j = expectedIndex + 1; j < kanjiPaths.length; j++) {
-    const laterRef = sampleKanjiVgStroke(kanjiPaths[j], 32);
-    const laterLen = polylineLength(laterRef);
-    const laterFit = scoreSingleStrokeFit(userResampled, userLen, laterRef, laterLen, 'ghost');
-    if (laterFit.passed && laterFit.blendedDist < bestLaterDist) {
-      bestLaterDist = laterFit.blendedDist;
-      bestLaterIdx = j;
-    }
-  }
-
-  if (bestLaterIdx >= 0) {
-    return {
-      accepted: false,
-      status: 'wrong_order',
-      accuracy: 0,
-      expectedStrokeNum,
-      matchedLaterStrokeNum: bestLaterIdx + 1,
-      feedback: `Out of order: that was stroke #${bestLaterIdx + 1}. Draw stroke #${expectedStrokeNum} first.`,
+      feedback: `Backwards direction on stroke #${expectedStrokeNum}. Follow the start point carefully.`,
     };
   }
 
@@ -781,6 +1042,6 @@ export function evaluateDrawnStroke(params: {
     status: 'wrong_shape',
     accuracy: 0,
     expectedStrokeNum,
-    feedback: `Stroke #${expectedStrokeNum} missed the target path. Watch the guide pulse and try again.`,
+    feedback: `Stroke #${expectedStrokeNum} missed the target geometry or placement. Try again.`,
   };
 }

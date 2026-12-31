@@ -93,14 +93,14 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
       { label: 'Mode 1 · English Track', kind: 'mode1', modeHint: 'english', detail: 'Clean meaning recognition builds core semantic coverage.' },
       { label: 'Rescue · Meaning Check', kind: 'rescue', detail: 'Contextual meaning verification strengthens core senses.' },
     ],
-    mathematicalDriver: 'Common Meaning Coverage x Distinct Days x Elapsed Span x Recall Readiness',
-    antiCheatGuard: 'Requires real clean meaning solves and attainable common meaning coverage; T5 needs 365d span, distributed days, 90% recall and Viterbi S4+.',
+    mathematicalDriver: 'Common Meaning Coverage x Distinct Days x Individual Pace Span x Recall Readiness',
+    antiCheatGuard: 'Requires real clean meaning solves and attainable common meaning coverage; T5 needs 45d distributed span, 88% recall and Viterbi S4+ (higher stakes accelerate evidence).',
     tierMilestones: [
       'Recognize the main meaning cleanly at least once',
-      '3+ clean recalls across 2+ days, 50%+ common meanings, recall >= 65%',
-      'All common meanings covered, 5+ cleans, 3+ days, span >= 14d or 4+ days, recall >= 78%',
-      'All common meanings, 8+ cleans, 5+ days, span >= 90d, recall >= 85%',
-      'All common meanings, 12+ cleans, 8+ days, span >= 365d, recall >= 90%, Viterbi S4+',
+      '3+ weighted cleans across 2+ days, 50%+ common meanings, recall >= 65%',
+      'All common meanings covered, 5+ weighted cleans, 3+ days, span >= 7d or 4+ days, recall >= 75%',
+      'All common meanings, 8+ weighted cleans, 5+ days, span >= 21d, recall >= 82%',
+      'All common meanings, 12+ weighted cleans, 8+ days, span >= 45d, recall >= 88%, Viterbi S4+',
     ],
     prestigeWeightPerTier: 10,
   },
@@ -118,11 +118,11 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     mathematicalDriver: 'Active Contextual Vocabulary Breadth (Contexts x Attainable Words x Senses x Span)',
     antiCheatGuard: 'Driven strictly by active modes (Rescue, Living, Field Archive). Legacy Mode 2 stats never drive new progression.',
     tierMilestones: [
-      'Understand this kanji in 1 active Japanese context',
-      '3+ contexts with distinct words or senses',
-      'Attainable core words across 5+ contexts (span >= 14d or 3+ days)',
-      'Expanded vocabulary across 8+ contexts and 5+ days over 90d+',
-      'Sustained contextual fluency across 12+ contexts and 8+ days over 365d+',
+      'Understand this kanji in 1 active Japanese context (score >= 1.0)',
+      '3+ contexts (score >= 2.5) with distinct words or senses',
+      'Attainable core words across 5+ contexts (score >= 4.5, span >= 7d or 3+ days)',
+      'Expanded vocabulary across 8+ contexts (score >= 7.5) and 5+ days over 21d+',
+      'Sustained contextual fluency across 12+ contexts (score >= 11.0) and 8+ days over 45d+',
     ],
     prestigeWeightPerTier: 10,
   },
@@ -141,9 +141,9 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     tierMilestones: [
       '2+ fast clean solves at or under task par (<= 1.00x)',
       '5+ fast cleans across 2+ days with typical pace <= 0.95x',
-      '9+ fast cleans across 4+ days, typical pace <= 0.85x, span >= 14d',
-      '14+ fast cleans across 6+ days, typical pace <= 0.75x, span >= 90d',
-      '20+ fast cleans across 10+ days, typical pace <= 0.68x, span >= 365d',
+      '9+ fast cleans across 4+ days, typical pace <= 0.85x, span >= 7d',
+      '14+ fast cleans across 6+ days, typical pace <= 0.75x, span >= 28d',
+      '20+ fast cleans across 10+ days, typical pace <= 0.68x, span >= 60d',
     ],
     prestigeWeightPerTier: 10,
   },
@@ -162,11 +162,11 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     mathematicalDriver: 'Independent Multi-Day Accuracy & Reliability (Speed Irrelevant)',
     antiCheatGuard: 'Same-day repeats cannot advance tiers; requires independent clean ratio across distinct study days.',
     tierMilestones: [
-      '3+ independent cleans across 2+ days with >= 75% accuracy',
-      '6+ cleans across 4+ days, >= 82% accuracy, span >= 7d',
-      '10+ cleans across 7+ days, >= 86% accuracy, span >= 21d',
-      '16+ cleans across 12+ days, >= 90% accuracy, span >= 90d',
-      '24+ cleans across 18+ days, >= 92% accuracy, span >= 365d',
+      '3+ weighted independent cleans across 2+ days with >= 75% accuracy',
+      '6+ weighted cleans across 4+ days, >= 82% accuracy, span >= 7d',
+      '10+ weighted cleans across 7+ days, >= 86% accuracy, span >= 21d',
+      '16+ weighted cleans across 12+ days, >= 90% accuracy, span >= 45d',
+      '24+ weighted cleans across 18+ days, >= 92% accuracy, span >= 90d',
     ],
     prestigeWeightPerTier: 18,
   },
@@ -186,9 +186,9 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     tierMilestones: [
       'Clear 1+ genuine challenge (score >= 1.2)',
       '3+ challenge clears (score >= 4.2) across 2+ days',
-      '6+ clears (score >= 9.0), 2+ challenge kinds, span >= 14d',
-      '10+ clears (score >= 15.5), 5+ days, span >= 90d, acc >= 80%',
-      '16+ clears (score >= 25.0), 8+ days, span >= 365d, acc >= 85%',
+      '6+ clears (score >= 9.0), 2+ challenge kinds, span >= 7d or 3+ days',
+      '10+ clears (score >= 15.5), 5+ days, span >= 21d, acc >= 80%',
+      '16+ clears (score >= 25.0), 8+ days, span >= 45d, acc >= 85%',
     ],
     prestigeWeightPerTier: 18,
   },
@@ -206,11 +206,11 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     mathematicalDriver: 'Common Reading Coverage x Attainable Vocab Words x Unfamiliar Reading Transfer',
     antiCheatGuard: 'English-only recognition never awakens Tsukiyomi; T3+ requires unfamiliar reading transfer.',
     tierMilestones: [
-      'Prove 1+ common reading or real vocab reading',
-      '50%+ common readings (or 2+) plus attainable vocab word proof',
-      'All common readings, core vocab words, 1+ unfamiliar pass (span >= 14d or 3+ days)',
-      'All common readings, deeper vocab, 3+ unfamiliar passes, span >= 90d',
-      'All common readings, full vocab breadth, 5+ unfamiliar passes, span >= 365d',
+      'Prove 1+ common reading or real vocab reading (score >= 0.95)',
+      '50%+ common readings (or 2+), attainable vocab word proof, score >= 2.0',
+      'All common readings, core vocab words, 1+ unfamiliar pass (span >= 7d or 3+ days)',
+      'All common readings, deeper vocab, 3+ unfamiliar passes, span >= 21d',
+      'All common readings, full vocab breadth, 5+ unfamiliar passes, span >= 45d',
     ],
     prestigeWeightPerTier: 20,
   },
@@ -230,9 +230,9 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     tierMilestones: [
       '1+ clean audio-first solve on isolated spoken vocabulary or higher',
       '2+ short spoken lines across 2+ distinct contexts',
-      '2+ unfamiliar spoken sentences, 4+ contexts (span >= 14d or 3+ days)',
-      '3+ rich speech clears across 6+ contexts and 5+ days over 90d+',
-      '5+ rich speech clears across 8+ contexts and 8+ days over 365d+',
+      '2+ unfamiliar spoken sentences, 4+ contexts (span >= 7d or 3+ days)',
+      '3+ rich speech clears across 6+ contexts and 5+ days over 28d+',
+      '5+ rich speech clears across 8+ contexts and 8+ days over 60d+',
     ],
     prestigeWeightPerTier: 20,
   },
@@ -253,10 +253,10 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     antiCheatGuard: 'Multiple-choice recognition alone never unlocks Mercury; requires typed production.',
     tierMilestones: [
       'Type 1+ target word or reading cleanly from memory',
-      '3+ typed cleans with distinct targets (or 2+ days)',
-      '6+ typed cleans across attainable targets (span >= 14d or 3+ days)',
-      '10+ typed cleans across core targets and 5+ days over 90d+',
-      '15+ typed cleans across full target range and 8+ days over 365d+',
+      '3+ weighted typed cleans with distinct targets (or 2+ days)',
+      '6+ weighted typed cleans across attainable targets (span >= 7d or 3+ days)',
+      '10+ weighted typed cleans across core targets and 5+ days over 21d+',
+      '15+ weighted typed cleans across full target range and 8+ days over 45d+',
     ],
     prestigeWeightPerTier: 30,
   },
@@ -274,10 +274,10 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     antiCheatGuard: 'Clean Rescue without prior verified struggle NEVER awards Eclipse.',
     tierMilestones: [
       'Recover cleanly once after a real recorded struggle (fail streak 0)',
-      '3+ post-struggle clean recalls across 2+ days (fail streak 0)',
-      '5+ post-struggle cleans across 4+ days (span >= 14d, fail streak 0)',
-      '8+ post-struggle cleans across 5+ days (span >= 90d, fail streak 0)',
-      '12+ post-struggle cleans across 8+ days (span >= 365d, fail streak 0)',
+      '3+ weighted post-struggle recalls across 2+ days (fail streak 0)',
+      '5+ weighted post-struggle cleans across 4+ days (span/gap >= 14d, fail streak 0)',
+      '8+ weighted post-struggle cleans across 5+ days (span >= 30d, gap >= 7d, fail streak 0)',
+      '12+ weighted post-struggle cleans across 8+ days (span >= 60d, gap >= 14d, fail streak 0)',
     ],
     prestigeWeightPerTier: 30,
   },
@@ -295,9 +295,9 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     tierMilestones: [
       'Pass 1+ blind handwriting exam with zero guides',
       '2+ passes (>= 80% best) or 1+ flawless blind pass (>= 86%)',
-      'Both meaning and kana blind prompts, 3+ passes (>= 84%, span >= 14d or 3+ days)',
-      'Dual-prompt, 5+ passes, 2+ flawless (>= 88%), span >= 90d',
-      'Dual-prompt, 7+ passes, 3+ flawless (>= 92%), span >= 365d',
+      'Both meaning and kana blind prompts, 3+ passes (>= 84%, span >= 7d or 3+ days)',
+      'Dual-prompt, 5+ passes, 2+ flawless (>= 88%), span >= 21d',
+      'Dual-prompt, 7+ passes, 3+ flawless (>= 92%), span >= 45d',
     ],
     prestigeWeightPerTier: 32,
   },
@@ -318,9 +318,9 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     tierMilestones: [
       'Prove 2+ distinct skill channels cleanly',
       '3+ skill channels and 1+ unfamiliar transfer',
-      '4+ skill channels and 3+ unfamiliar transfers (span >= 14d or 3+ days)',
-      '5+ skill channels, 6+ unfamiliar transfers, span >= 90d, H <= 1.35b',
-      '6+ channels (or 5+ with Kiwami), 10+ unfamiliar, span >= 365d, H <= 1.15b',
+      '4+ skill channels and 3+ unfamiliar transfers (span >= 7d or 3+ days)',
+      '5+ skill channels, 6+ unfamiliar transfers, span >= 28d, H <= 1.35b',
+      '6+ channels (or 5+ with Kiwami), 10+ unfamiliar, span >= 60d, H <= 1.15b',
     ],
     prestigeWeightPerTier: 46,
   },
@@ -352,18 +352,18 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
     centralQuestion: 'Can I understand this kanji directly through Japanese without English?',
     plainIdentity: 'Japanese-first comprehension using Japanese clues, sentences, and nuance with English hidden.',
     practiceSources: [
-      { label: 'Living Routes · No Translation', kind: 'living', modeHint: 'routes', detail: 'Complete dialogue steps with English hidden to grow Kotodama.' },
+      { label: 'Living Routes · No Translation', kind: 'living', modeHint: 'routes', detail: 'Complete dialogue steps with English hidden to grow Aether.' },
       { label: 'Living Immersion · Raw JP', kind: 'living', modeHint: 'immersion', detail: 'Read and answer comprehension checks with furigana/English off.' },
-      { label: 'Rescue Japanese-Only Clue', kind: 'rescue', detail: 'Clean Japanese-only clue solves count toward Kotodama.' },
+      { label: 'Rescue Japanese-Only Clue', kind: 'rescue', detail: 'Clean Japanese-only clue solves count toward Aether.' },
     ],
     mathematicalDriver: 'Japanese-First Comprehension Without English Crutches',
-    antiCheatGuard: 'Bare kana reading alone never unlocks Kotodama; requires genuine JP-only clue/sentence/nuance comprehension.',
+    antiCheatGuard: 'Bare kana reading alone never unlocks Aether; requires genuine JP-only clue/sentence/nuance comprehension.',
     tierMilestones: [
       '1+ clean Japanese-only clue or sentence comprehension check',
       '2+ JP-only checks (sentence or 2+ clues) across 2+ contexts',
-      '2+ JP-only sentences across 3+ contexts with common readings proved (span >= 14d or 3+ days)',
-      '2+ nuance checks across 5+ JP-only contexts and 5+ days over 90d+',
-      '4+ nuance checks across 8+ JP-only contexts and 8+ days over 365d+',
+      '2+ JP-only sentences across 3+ contexts with common readings proved (span >= 7d or 3+ days)',
+      '2+ nuance checks across 5+ JP-only contexts and 5+ days over 28d+',
+      '4+ nuance checks across 8+ JP-only contexts and 8+ days over 60d+',
     ],
     prestigeWeightPerTier: 48,
   },
@@ -380,13 +380,13 @@ export const AURA3_CLASS_SPECS: Record<EssenceId, Aura3ClassSpec> = {
       { label: 'Balanced 6-Pillar Portfolio', kind: 'living', modeHint: 'routes', detail: 'Grow all six pillars steadily; Eclipse failure history is never required.' },
     ],
     mathematicalDriver: '6-Pillar Synthesis + Kiwami Trial + Year-Long Span (Eclipse NEVER Mandatory)',
-    antiCheatGuard: 'Pillars: meaning, reading, context, production (Mercury/Sumi), comprehension (Kotodama/Hibiki), transfer/retention.',
+    antiCheatGuard: 'Pillars: meaning, reading, context, production (Mercury/Sumi), comprehension (Aether/Hibiki), transfer/retention.',
     tierMilestones: [
       'Kiwami >= 75 (or mastered) and 3+ of 6 pillars at T1+',
       'Kiwami >= 84, meaning/reading/context T2+, 4+ pillars T2+, transfer T2+',
       'Kiwami >= 88, 5+ pillars T2+, 3+ pillars T3+, retention T2+',
-      'Kiwami >= 92, all 6 pillars T3+, retention T3+, span >= 90d, Viterbi S4+',
-      'Kiwami >= 95, all 6 pillars T4+ (3+ at T5), retention T4+, span >= 365d, Viterbi S5, H <= 1.20b',
+      'Kiwami >= 92, all 6 pillars T3+, retention T3+, span >= 45d, Viterbi S4+',
+      'Kiwami >= 95, all 6 pillars T4+ (3+ at T5), retention T4+, span >= 120d, Viterbi S5, H <= 1.20b',
     ],
     prestigeWeightPerTier: 75,
   },
@@ -459,6 +459,10 @@ function ratioPct(value: number, floor: number, ceil: number): number {
 function spanDaysBetween(firstAt: number, lastAt: number, maxGapDays = 0): number {
   const raw = firstAt > 0 && lastAt > firstAt ? (lastAt - firstAt) / DAY_MS : 0;
   return Math.max(raw, maxGapDays);
+}
+
+function effectiveScore(rawCount: number, weighted?: number): number {
+  return typeof weighted === 'number' && weighted > 0 ? weighted : rawCount;
 }
 
 function shortDate(ts: number): string {
@@ -803,45 +807,47 @@ export function evaluateKanjiAura3(params: {
   >;
 
   // =========================================================================
-  // 1. RANK I · STARLIGHT (Meaning, catalog-aware common target, no forced gap)
+  // 1. RANK I · STARLIGHT (Meaning, individually paced, weighted evidence)
   // =========================================================================
   {
     const cleans = ev.meaning.cleanCount;
+    const eff = effectiveScore(cleans, ev.meaning.weightedScore);
     const days = ev.meaning.distinctDayCount;
     const span = spanDaysBetween(ev.meaning.firstCleanAt, ev.meaning.lastCleanAt, ev.meaning.maxGapDays);
     const rPct = resolveAuraReadinessPct('starlight', p, nowMs, fallbackR);
     const coreCov = knownMeaningsSet.size >= commonMeaningTarget && knownMeaningsSet.size > 0;
 
     let t: EvolutionTier = 0;
-    if (cleans >= 1 && knownMeaningsSet.size >= 1) t = 1;
-    if (t >= 1 && cleans >= 3 && days >= 2 && meaningCoverageRatio >= 0.5 && rPct >= 65) t = 2;
-    if (t >= 2 && coreCov && cleans >= 5 && days >= 3 && (span >= 14 || days >= 4) && rPct >= 78) t = 3;
-    if (t >= 3 && coreCov && cleans >= 8 && days >= 5 && span >= 90 && rPct >= 85) t = 4;
-    if (t >= 4 && coreCov && cleans >= 12 && days >= 8 && span >= 365 && rPct >= 90 && qStar >= 4) t = 5;
+    if (eff >= 1 && knownMeaningsSet.size >= 1) t = 1;
+    if (t >= 1 && eff >= 3 && days >= 2 && meaningCoverageRatio >= 0.5 && rPct >= 65) t = 2;
+    if (t >= 2 && coreCov && eff >= 5 && days >= 3 && (span >= 7 || days >= 4) && rPct >= 75) t = 3;
+    if (t >= 3 && coreCov && eff >= 8 && days >= 5 && span >= 21 && rPct >= 82) t = 4;
+    if (t >= 4 && coreCov && eff >= 12 && days >= 8 && span >= 45 && rPct >= 88 && qStar >= 4) t = 5;
 
     const cleanGoals = [1, 3, 5, 8, 12];
     const nextPct =
-      t === 5 ? 100 : ratioPct(cleans, t === 0 ? 0 : cleanGoals[t - 1], cleanGoals[t]);
+      t === 5 ? 100 : ratioPct(eff, t === 0 ? 0 : cleanGoals[t - 1], cleanGoals[t]);
 
     liveTiers.starlight = t;
     rawMeta.starlight = {
       overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
       nextTierProgressPct: nextPct,
       retentionSpanDays: span,
-      formulaSummary: `Meanings ${knownMeaningsSet.size}/${commonMeaningTarget} core (${totalMeanings} total) · Cleans=${cleans} (${days}d) · Span=${span.toFixed(1)}d · Recall=${rPct}%`,
+      formulaSummary: `Meanings ${knownMeaningsSet.size}/${commonMeaningTarget} core (${totalMeanings} total) · Score=${eff.toFixed(1)} (${cleans}x, ${days}d) · Span=${span.toFixed(1)}d · Recall=${rPct}%`,
       evidenceBullets: [
         `Meanings recalled: ${knownMeaningsSet.size} of ${commonMeaningTarget} core target`,
-        `Clean meaning solves: ${cleans} across ${days} active day(s)`,
+        `Weighted meaning score: ${eff.toFixed(1)} (${cleans} clean solves across ${days} day(s))`,
         `Elapsed span: ${Math.round(span)} day(s) · Recall readiness: ${rPct}%`,
       ],
     };
   }
 
   // =========================================================================
-  // 2. RANK I · SAKURA (Contextual Vocab, active modes ONLY, catalog-aware)
+  // 2. RANK I · SAKURA (Contextual Vocab, active modes ONLY, weighted)
   // =========================================================================
   {
     const contexts = ev.context.contextIds.length;
+    const eff = effectiveScore(ev.context.cleanCount, ev.context.weightedScore);
     const words = ev.context.wordKeys.length;
     const senses = ev.context.senseKeys.length;
     const days = ev.context.distinctDayCount;
@@ -853,24 +859,24 @@ export function evaluateKanjiAura3(params: {
     const wT5 = Math.min(5, availableLexiconWords);
 
     let t: EvolutionTier = 0;
-    if (contexts >= 1) t = 1;
-    if (t >= 1 && contexts >= 3 && (words >= wT2 || senses >= 2)) t = 2;
-    if (t >= 2 && words >= wT3 && contexts >= 5 && (span >= 14 || days >= 3)) t = 3;
-    if (t >= 3 && words >= wT4 && contexts >= 8 && days >= 5 && span >= 90) t = 4;
-    if (t >= 4 && words >= wT5 && contexts >= 12 && days >= 8 && span >= 365) t = 5;
+    if (contexts >= 1 && eff >= 1) t = 1;
+    if (t >= 1 && contexts >= 3 && eff >= 2.5 && (words >= wT2 || senses >= 2)) t = 2;
+    if (t >= 2 && words >= wT3 && contexts >= 5 && eff >= 4.5 && (span >= 7 || days >= 3)) t = 3;
+    if (t >= 3 && words >= wT4 && contexts >= 8 && eff >= 7.5 && days >= 5 && span >= 21) t = 4;
+    if (t >= 4 && words >= wT5 && contexts >= 12 && eff >= 11 && days >= 8 && span >= 45) t = 5;
 
     const ctxGoals = [1, 3, 5, 8, 12];
     const nextPct =
-      t === 5 ? 100 : ratioPct(contexts, t === 0 ? 0 : ctxGoals[t - 1], ctxGoals[t]);
+      t === 5 ? 100 : ratioPct(Math.min(contexts, eff), t === 0 ? 0 : ctxGoals[t - 1], ctxGoals[t]);
 
     liveTiers.sakura = t;
     rawMeta.sakura = {
       overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
       nextTierProgressPct: nextPct,
       retentionSpanDays: span,
-      formulaSummary: `Active Contexts=${contexts} · Words=${words}/${availableLexiconWords} · Senses=${senses} · Days=${days} · Span=${span.toFixed(1)}d`,
+      formulaSummary: `Active Contexts=${contexts} · Score=${eff.toFixed(1)} · Words=${words}/${availableLexiconWords} · Senses=${senses} · Days=${days} · Span=${span.toFixed(1)}d`,
       evidenceBullets: [
-        `Active contexts solved: ${contexts} (Rescue, Living, Field Archive)`,
+        `Active contexts solved: ${contexts} (weighted ${eff.toFixed(1)}; Rescue, Living, Field Archive)`,
         `Distinct words: ${words} · Distinct senses: ${senses}`,
         `Observed span: ${Math.round(span)} day(s) across ${days} day(s)`,
       ],
@@ -923,9 +929,9 @@ export function evaluateKanjiAura3(params: {
     let t: EvolutionTier = 0;
     if (fastCleans >= 2 && typicalPace <= 1.0) t = 1;
     if (t >= 1 && fastCleans >= 5 && typicalPace <= 0.95 && fastDays >= 2) t = 2;
-    if (t >= 2 && fastCleans >= 9 && typicalPace <= 0.85 && fastDays >= 4 && span >= 14) t = 3;
-    if (t >= 3 && fastCleans >= 14 && typicalPace <= 0.75 && fastDays >= 6 && span >= 90) t = 4;
-    if (t >= 4 && fastCleans >= 20 && typicalPace <= 0.68 && fastDays >= 10 && span >= 365) t = 5;
+    if (t >= 2 && fastCleans >= 9 && typicalPace <= 0.85 && fastDays >= 4 && span >= 7) t = 3;
+    if (t >= 3 && fastCleans >= 14 && typicalPace <= 0.75 && fastDays >= 6 && span >= 28) t = 4;
+    if (t >= 4 && fastCleans >= 20 && typicalPace <= 0.68 && fastDays >= 10 && span >= 60) t = 5;
 
     const fastGoals = [2, 5, 9, 14, 20];
     const nextPct =
@@ -952,33 +958,34 @@ export function evaluateKanjiAura3(params: {
   }
 
   // =========================================================================
-  // 4. RANK II · SOLARIS (Reliable Accuracy, speed irrelevant, no forced gap)
+  // 4. RANK II · SOLARIS (Reliable Accuracy, speed irrelevant, weighted)
   // =========================================================================
   {
     const cleans = ev.solaris.independentCleanCount;
+    const eff = effectiveScore(cleans, ev.solaris.weightedScore);
     const attempts = ev.solaris.independentAttemptCount;
     const acc = attempts > 0 ? cleans / attempts : 0;
     const days = ev.solaris.distinctDayCount;
     const span = spanDaysBetween(ev.solaris.firstCleanAt, ev.solaris.lastCleanAt, ev.solaris.maxGapDays);
 
     let t: EvolutionTier = 0;
-    if (cleans >= 3 && days >= 2 && acc >= 0.75) t = 1;
-    if (t >= 1 && cleans >= 6 && days >= 4 && acc >= 0.82 && span >= 7) t = 2;
-    if (t >= 2 && cleans >= 10 && days >= 7 && acc >= 0.86 && span >= 21) t = 3;
-    if (t >= 3 && cleans >= 16 && days >= 12 && acc >= 0.9 && span >= 90) t = 4;
-    if (t >= 4 && cleans >= 24 && days >= 18 && acc >= 0.92 && span >= 365) t = 5;
+    if (eff >= 3 && days >= 2 && acc >= 0.75) t = 1;
+    if (t >= 1 && eff >= 6 && days >= 4 && acc >= 0.82 && span >= 7) t = 2;
+    if (t >= 2 && eff >= 10 && days >= 7 && acc >= 0.86 && span >= 21) t = 3;
+    if (t >= 3 && eff >= 16 && days >= 12 && acc >= 0.9 && span >= 45) t = 4;
+    if (t >= 4 && eff >= 24 && days >= 18 && acc >= 0.92 && span >= 90) t = 5;
 
     const goals = [3, 6, 10, 16, 24];
-    const nextPct = t === 5 ? 100 : ratioPct(cleans, t === 0 ? 0 : goals[t - 1], goals[t]);
+    const nextPct = t === 5 ? 100 : ratioPct(eff, t === 0 ? 0 : goals[t - 1], goals[t]);
 
     liveTiers.solaris = t;
     rawMeta.solaris = {
       overallPct: Math.min(100, t * 20 + Math.round(nextPct * 0.2)),
       nextTierProgressPct: nextPct,
       retentionSpanDays: span,
-      formulaSummary: `Independent=${cleans}/${attempts} (${Math.round(acc * 100)}%) · Days=${days} · Span=${span.toFixed(1)}d`,
+      formulaSummary: `Independent=${cleans}/${attempts} (${Math.round(acc * 100)}%, score ${eff.toFixed(1)}) · Days=${days} · Span=${span.toFixed(1)}d`,
       evidenceBullets: [
-        `Independent accuracy: ${Math.round(acc * 100)}% (${cleans} of ${attempts})`,
+        `Independent accuracy: ${Math.round(acc * 100)}% (${cleans} of ${attempts}, weighted ${eff.toFixed(1)})`,
         `Consistent across ${days} distinct study day(s)`,
         `Elapsed reliability span: ${Math.round(span)} day(s)`,
       ],
@@ -1000,9 +1007,9 @@ export function evaluateKanjiAura3(params: {
     let t: EvolutionTier = 0;
     if (clears >= 1 && score >= 1.2) t = 1;
     if (t >= 1 && clears >= 3 && score >= 4.2 && days >= 2) t = 2;
-    if (t >= 2 && clears >= 6 && score >= 9.0 && kinds >= 2 && (span >= 14 || days >= 3)) t = 3;
-    if (t >= 3 && clears >= 10 && score >= 15.5 && days >= 5 && span >= 90 && acc >= 0.8) t = 4;
-    if (t >= 4 && clears >= 16 && score >= 25.0 && days >= 8 && span >= 365 && acc >= 0.85) t = 5;
+    if (t >= 2 && clears >= 6 && score >= 9.0 && kinds >= 2 && (span >= 7 || days >= 3)) t = 3;
+    if (t >= 3 && clears >= 10 && score >= 15.5 && days >= 5 && span >= 21 && acc >= 0.8) t = 4;
+    if (t >= 4 && clears >= 16 && score >= 25.0 && days >= 8 && span >= 45 && acc >= 0.85) t = 5;
 
     const scoreGoals = [1.2, 4.2, 9.0, 15.5, 25.0];
     const nextPct =
@@ -1039,17 +1046,20 @@ export function evaluateKanjiAura3(params: {
     const span = spanDaysBetween(ev.reading.firstCleanAt, ev.reading.lastCleanAt, ev.reading.maxGapDays);
     const coreReadingsProved = canonicalProved >= commonReadingTarget && knownKanaSet.size > 0;
 
+    const eff = effectiveScore(ev.reading.cleanCount, ev.reading.weightedScore);
+    const hasSeedReading =
+      (p?.masteredReadings?.length ?? 0) > 0 || (p?.typedReadings?.length ?? 0) > 0;
     const vT2 = Math.min(1, availableLexiconWords);
     const vT3 = Math.min(2, availableLexiconWords);
     const vT4 = Math.min(3, availableLexiconWords);
     const vT5 = Math.min(4, availableLexiconWords);
 
     let t: EvolutionTier = 0;
-    if (canonicalProved >= 1 || vocabWords >= 1) t = 1;
-    if (t >= 1 && (readingCoverageRatio >= 0.5 || canonicalProved >= 2) && vocabWords >= vT2) t = 2;
-    if (t >= 2 && coreReadingsProved && vocabWords >= vT3 && unfamiliar >= 1 && (span >= 14 || days >= 3)) t = 3;
-    if (t >= 3 && coreReadingsProved && vocabWords >= vT4 && unfamiliar >= 3 && days >= 5 && span >= 90) t = 4;
-    if (t >= 4 && coreReadingsProved && vocabWords >= vT5 && unfamiliar >= 5 && days >= 8 && span >= 365) t = 5;
+    if ((canonicalProved >= 1 || vocabWords >= 1) && (eff >= 0.95 || hasSeedReading)) t = 1;
+    if (t >= 1 && (readingCoverageRatio >= 0.5 || canonicalProved >= 2) && vocabWords >= vT2 && (eff >= 2.0 || hasSeedReading)) t = 2;
+    if (t >= 2 && coreReadingsProved && vocabWords >= vT3 && unfamiliar >= 1 && (span >= 7 || days >= 3)) t = 3;
+    if (t >= 3 && coreReadingsProved && vocabWords >= vT4 && unfamiliar >= 3 && days >= 5 && span >= 21) t = 4;
+    if (t >= 4 && coreReadingsProved && vocabWords >= vT5 && unfamiliar >= 5 && days >= 8 && span >= 45) t = 5;
 
     const nextPct =
       t === 5
@@ -1091,12 +1101,13 @@ export function evaluateKanjiAura3(params: {
     const days = hb.distinctDayCount;
     const span = spanDaysBetween(hb.firstCleanAt, hb.lastCleanAt, hb.maxGapDays);
 
+    const eff = effectiveScore(isolatedPlus, hb.weightedScore);
     let t: EvolutionTier = 0;
-    if (isolatedPlus >= 1) t = 1;
-    if (t >= 1 && shortLinePlus >= 2 && contexts >= 2) t = 2;
-    if (t >= 2 && unfamiliarPlus >= 2 && contexts >= 4 && (span >= 14 || days >= 3)) t = 3;
-    if (t >= 3 && richSpeech >= 3 && contexts >= 6 && days >= 5 && span >= 90) t = 4;
-    if (t >= 4 && richSpeech >= 5 && contexts >= 8 && days >= 8 && span >= 365) t = 5;
+    if (isolatedPlus >= 1 && eff >= 1) t = 1;
+    if (t >= 1 && shortLinePlus >= 2 && contexts >= 2 && eff >= 2) t = 2;
+    if (t >= 2 && unfamiliarPlus >= 2 && contexts >= 4 && (span >= 7 || days >= 3)) t = 3;
+    if (t >= 3 && richSpeech >= 3 && contexts >= 6 && days >= 5 && span >= 28) t = 4;
+    if (t >= 4 && richSpeech >= 5 && contexts >= 8 && days >= 8 && span >= 60) t = 5;
 
     const ctxGoals = [1, 2, 4, 6, 8];
     const nextPct =
@@ -1124,6 +1135,7 @@ export function evaluateKanjiAura3(params: {
   // =========================================================================
   {
     const typed = ev.mercury.cleanCount;
+    const eff = effectiveScore(typed, ev.mercury.weightedScore);
     const targets = ev.mercury.targetKeys.length;
     const days = ev.mercury.distinctDayCount;
     const span = spanDaysBetween(ev.mercury.firstCleanAt, ev.mercury.lastCleanAt, ev.mercury.maxGapDays);
@@ -1134,14 +1146,14 @@ export function evaluateKanjiAura3(params: {
     const tgtT5 = Math.min(5, availableLexiconWords);
 
     let t: EvolutionTier = 0;
-    if (typed >= 1) t = 1;
-    if (t >= 1 && typed >= 3 && (targets >= tgtT2 || days >= 2)) t = 2;
-    if (t >= 2 && typed >= 6 && targets >= tgtT3 && (span >= 14 || days >= 3)) t = 3;
-    if (t >= 3 && typed >= 10 && targets >= tgtT4 && days >= 5 && span >= 90) t = 4;
-    if (t >= 4 && typed >= 15 && targets >= tgtT5 && days >= 8 && span >= 365) t = 5;
+    if (eff >= 1) t = 1;
+    if (t >= 1 && eff >= 3 && (targets >= tgtT2 || days >= 2)) t = 2;
+    if (t >= 2 && eff >= 6 && targets >= tgtT3 && (span >= 7 || days >= 3)) t = 3;
+    if (t >= 3 && eff >= 10 && targets >= tgtT4 && days >= 5 && span >= 21) t = 4;
+    if (t >= 4 && eff >= 15 && targets >= tgtT5 && days >= 8 && span >= 45) t = 5;
 
     const goals = [1, 3, 6, 10, 15];
-    const nextPct = t === 5 ? 100 : ratioPct(typed, t === 0 ? 0 : goals[t - 1], goals[t]);
+    const nextPct = t === 5 ? 100 : ratioPct(eff, t === 0 ? 0 : goals[t - 1], goals[t]);
 
     liveTiers.mercury = t;
     rawMeta.mercury = {
@@ -1167,6 +1179,7 @@ export function evaluateKanjiAura3(params: {
     const ec = ev.eclipse;
     const verified = ec.verifiedStruggleOrigin === true;
     const cleans = ec.postStruggleCleanCount;
+    const eff = effectiveScore(cleans, ec.weightedScore);
     const days = ec.postStruggleDistinctDayCount;
     const failStreak = ec.activeFailStreak;
     const span = spanDaysBetween(
@@ -1177,18 +1190,18 @@ export function evaluateKanjiAura3(params: {
     const gap = ec.postStruggleMaxGapDays;
 
     let t: EvolutionTier = 0;
-    if (verified && cleans >= 1 && failStreak === 0) t = 1;
-    if (t >= 1 && cleans >= 3 && days >= 2 && failStreak === 0) t = 2;
-    if (t >= 2 && cleans >= 5 && days >= 4 && (span >= 14 || gap >= 14) && failStreak === 0) t = 3;
-    if (t >= 3 && cleans >= 8 && days >= 5 && span >= 90 && failStreak === 0) t = 4;
-    if (t >= 4 && cleans >= 12 && days >= 8 && span >= 365 && failStreak === 0) t = 5;
+    if (verified && eff >= 1 && failStreak === 0) t = 1;
+    if (t >= 1 && eff >= 3 && days >= 2 && failStreak === 0) t = 2;
+    if (t >= 2 && eff >= 5 && days >= 4 && (span >= 14 || gap >= 14) && failStreak === 0) t = 3;
+    if (t >= 3 && eff >= 8 && days >= 5 && span >= 30 && gap >= 7 && failStreak === 0) t = 4;
+    if (t >= 4 && eff >= 12 && days >= 8 && span >= 60 && gap >= 14 && failStreak === 0) t = 5;
 
     const goals = [1, 3, 5, 8, 12];
     const nextPct = !verified
       ? 0
       : t === 5
         ? 100
-        : ratioPct(cleans, t === 0 ? 0 : goals[t - 1], goals[t]);
+        : ratioPct(eff, t === 0 ? 0 : goals[t - 1], goals[t]);
 
     const originLabel = ec.struggleModeOrigin || 'unknown';
     const struggleDate = shortDate(ec.struggleFirstAt);
@@ -1225,12 +1238,13 @@ export function evaluateKanjiAura3(params: {
     const days = sm.distinctDayCount;
     const span = spanDaysBetween(sm.firstPassAt, sm.lastPassAt, sm.maxGapDays);
 
+    const eff = effectiveScore(passes, sm.weightedScore);
     let t: EvolutionTier = 0;
-    if (passes >= 1) t = 1;
+    if (passes >= 1 && eff >= 1) t = 1;
     if (t >= 1 && ((passes >= 2 && bestAcc >= 80) || (flawless >= 1 && bestAcc >= 86))) t = 2;
-    if (t >= 2 && dualPrompt && passes >= 3 && bestAcc >= 84 && (span >= 14 || days >= 3)) t = 3;
-    if (t >= 3 && dualPrompt && passes >= 5 && flawless >= 2 && bestAcc >= 88 && days >= 5 && span >= 90) t = 4;
-    if (t >= 4 && dualPrompt && passes >= 7 && flawless >= 3 && bestAcc >= 92 && days >= 8 && span >= 365) t = 5;
+    if (t >= 2 && dualPrompt && passes >= 3 && bestAcc >= 84 && (span >= 7 || days >= 3)) t = 3;
+    if (t >= 3 && dualPrompt && passes >= 5 && flawless >= 2 && bestAcc >= 88 && days >= 5 && span >= 21) t = 4;
+    if (t >= 4 && dualPrompt && passes >= 7 && flawless >= 3 && bestAcc >= 92 && days >= 8 && span >= 45) t = 5;
 
     const goals = [1, 2, 3, 5, 7];
     const nextPct = t === 5 ? 100 : ratioPct(passes, t === 0 ? 0 : goals[t - 1], goals[t]);
@@ -1269,14 +1283,14 @@ export function evaluateKanjiAura3(params: {
     let t: EvolutionTier = 0;
     if (skills >= 2) t = 1;
     if (t >= 1 && skills >= 3 && unfamiliar >= 1) t = 2;
-    if (t >= 2 && skills >= 4 && unfamiliar >= 3 && (span >= 14 || days >= 3)) t = 3;
-    if (t >= 3 && skills >= 5 && unfamiliar >= 6 && days >= 5 && span >= 90 && entropyH <= 1.35) t = 4;
+    if (t >= 2 && skills >= 4 && unfamiliar >= 3 && (span >= 7 || days >= 3)) t = 3;
+    if (t >= 3 && skills >= 5 && unfamiliar >= 6 && days >= 5 && span >= 28 && entropyH <= 1.35) t = 4;
     if (
       t >= 4 &&
       (skills >= 6 || (skills >= 5 && kiwamiCleared)) &&
       unfamiliar >= 10 &&
       days >= 8 &&
-      span >= 365 &&
+      span >= 60 &&
       entropyH <= 1.15
     ) {
       t = 5;
@@ -1361,12 +1375,13 @@ export function evaluateKanjiAura3(params: {
       kt.canonicalReadingsProved || (canonicalProved >= commonReadingTarget && knownKanaSet.size > 0);
     const span = spanDaysBetween(kt.firstCleanAt, kt.lastCleanAt, kt.maxGapDays);
 
+    const eff = effectiveScore(kt.jpOnlyCleanCount, kt.weightedScore);
     let t: EvolutionTier = 0;
-    if (clueCleans >= 1 || sentenceCleans >= 1) t = 1;
-    if (t >= 1 && (sentenceCleans >= 1 || clueCleans >= 2) && contexts >= 2) t = 2;
-    if (t >= 2 && sentenceCleans >= 2 && contexts >= 3 && allReadingsProved && (span >= 14 || days >= 3)) t = 3;
-    if (t >= 3 && nuanceCleans >= 2 && contexts >= 5 && days >= 5 && span >= 90) t = 4;
-    if (t >= 4 && nuanceCleans >= 4 && contexts >= 8 && days >= 8 && span >= 365) t = 5;
+    if ((clueCleans >= 1 || sentenceCleans >= 1) && eff >= 1) t = 1;
+    if (t >= 1 && (sentenceCleans >= 1 || clueCleans >= 2) && contexts >= 2 && eff >= 2) t = 2;
+    if (t >= 2 && sentenceCleans >= 2 && contexts >= 3 && allReadingsProved && (span >= 7 || days >= 3)) t = 3;
+    if (t >= 3 && nuanceCleans >= 2 && contexts >= 5 && days >= 5 && span >= 28) t = 4;
+    if (t >= 4 && nuanceCleans >= 4 && contexts >= 8 && days >= 8 && span >= 60) t = 5;
 
     const goals = [1, 2, 3, 5, 8];
     const nextPct =
@@ -1442,7 +1457,7 @@ export function evaluateKanjiAura3(params: {
       kiwamiScore >= 92 &&
       allAtLeast(areasT4, 3) &&
       retention >= 3 &&
-      overallSpan >= 90 &&
+      overallSpan >= 45 &&
       qStar >= 4
     ) {
       t = 4;
@@ -1453,7 +1468,7 @@ export function evaluateKanjiAura3(params: {
       allAtLeast(areasT4, 4) &&
       countAtLeast(areasT4, 5) >= 3 &&
       retention >= 4 &&
-      overallSpan >= 365 &&
+      overallSpan >= 120 &&
       qStar >= 5 &&
       entropyH <= 1.2
     ) {

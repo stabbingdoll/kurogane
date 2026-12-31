@@ -608,6 +608,8 @@ interface AiriCompanionProps {
   nextPromptLabel?: string;
   maxHints?: number;
   hintsAllowed?: boolean;
+  /** True during round-first Active Recall typing when hints are paused to prove independent recall. */
+  activeRecallMode?: boolean;
   canRequestHint?: boolean;
   onRequestHint?: () => void;
   canEliminateNoise?: boolean;
@@ -664,6 +666,7 @@ export function AiriCompanion({
   nextPromptLabel = 'Ask AI.RI',
   maxHints = AIRI_MAX_COACHING_STEPS,
   hintsAllowed = true,
+  activeRecallMode = false,
   canRequestHint = false,
   onRequestHint,
   canEliminateNoise = false,
@@ -1770,12 +1773,20 @@ export function AiriCompanion({
                 </>
               ) : (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono border border-[#fb7185]/35 bg-[#fb7185]/10 text-[#fda4af]">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono border ${
+                      activeRecallMode
+                        ? 'border-[#f5d076]/40 bg-[#f5d076]/12 text-[#fef3c7]'
+                        : 'border-[#fb7185]/35 bg-[#fb7185]/10 text-[#fda4af]'
+                    }`}
+                  >
                     <Lock className="w-3 h-3" />
-                    Hard Crucible · Lumen Shop Locked
+                    {activeRecallMode
+                      ? 'Active Recall · Hints Paused'
+                      : 'Hard Crucible · Lumen Shop Locked'}
                   </span>
                   <span className="text-[10px] font-mono text-[#8f99ad]">
-                    Instant offline telemetry active
+                    {activeRecallMode ? 'Independent memory check' : 'Instant offline telemetry active'}
                   </span>
                 </div>
               )}

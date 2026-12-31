@@ -181,9 +181,14 @@ export function evaluateMode1PsychometricRound(params: {
   difficulty: Mode1SessionDifficulty;
   partialMatchedCount?: number;
   totalTargetCount?: number;
+  /** Optional typing-specific par override (used on Active Recall rounds instead of MCQ Hick-Hyman par). */
+  parMsOverride?: number;
 }): Mode1PsychometricEvaluation {
   const maxAttempts = getMode1MaxAttempts(params.difficulty);
-  const parMs = computeMode1ParMs(params.choiceCount);
+  const parMs =
+    typeof params.parMsOverride === 'number' && params.parMsOverride > 0
+      ? Math.round(params.parMsOverride)
+      : computeMode1ParMs(params.choiceCount);
   const safeElapsed = Math.max(350, Math.min(60000, Math.round(params.elapsedMs || parMs)));
   const paceRatio = Number((safeElapsed / Math.max(1, parMs)).toFixed(2));
   const choiceMultiplier = computeMode1ChoiceMultiplier(

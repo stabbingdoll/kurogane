@@ -454,8 +454,8 @@ export function KanjiCodexModal({
                       reading={selectedReadings[0] || ''}
                       tiers={selectedAura2.tiers}
                       tuning={cardTuning}
-                      width={236}
-                      height={296}
+                      width={280}
+                      height={350}
                     />
                   </div>
                 )}
@@ -1867,13 +1867,13 @@ export function KanjiCodexModal({
                               meaning={k.meaning}
                               tiers={a2.tiers}
                               tuning={cardTuning}
-                              width={96}
-                              height={120}
+                              width={118}
+                              height={148}
                               compact
                             />
                           ) : (
                             <div
-                              className="w-[96px] h-[120px] rounded-[10px] bg-[#06060a] border border-white/[0.16] group-hover:border-white/40 flex flex-col items-center justify-center relative transition-colors"
+                              className="w-[118px] h-[148px] rounded-[10px] bg-[#06060a] border border-white/[0.16] group-hover:border-white/40 flex flex-col items-center justify-center relative transition-colors"
                               style={{ boxShadow: '0 8px 20px -10px rgba(0,0,0,0.75)' }}
                             >
                               <span className="absolute top-1.5 left-2 text-[9px] font-mono text-white/35">

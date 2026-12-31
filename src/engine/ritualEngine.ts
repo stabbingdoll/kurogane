@@ -40,6 +40,7 @@ import {
   resolveActiveKanjiStability,
 } from './learningLedger';
 import { getTopGrammarWeaknesses, modelText, recommend } from './livingJapanese';
+import { evaluateLearnerImmersionReadiness } from './livingImmersion';
 import { collectUnifiedRescueCandidates } from './specializedSmartEngine';
 
 export interface DailyCommissionItem {
@@ -287,9 +288,14 @@ export function evaluateDailyRituals(
   const struggling = collectUnifiedRescueCandidates(ALL_KANJI, save, [], Infinity, nowMs);
   const topTraps = getTopGrammarWeaknesses(save, 3);
   const nextRoute = recommend(save, nowMs) ?? allRoutes[0];
+  const immersionReadiness = evaluateLearnerImmersionReadiness(save);
   const nextSnippet =
+    (immersionReadiness.recommendedEncounterId
+      ? IMMERSION_SNIPPETS.find((s) => s.id === immersionReadiness.recommendedEncounterId)
+      : undefined) ??
     IMMERSION_SNIPPETS.find((s) => !save.living?.items[`${s.id}/immersion`]?.complete) ??
     IMMERSION_SNIPPETS[0];
+  const beginnerVocabMode = !immersionReadiness.readyForImmersion;
 
   // Count active kanji due/fading (< 88% retrievability or seen < 3 times)
   let dueKanjiCount = 0;
@@ -383,18 +389,26 @@ export function evaluateDailyRituals(
     },
     {
       id: 'immersion_harvest',
-      title: 'Immersion & Harvest',
-      jpLabel: '没入と採集',
-      description: `Read ${targets.immersion} i+1 Immersion snippet${targets.immersion > 1 ? 's' : ''} or harvest & review real words in Field Archive.`,
-      rationale: nextSnippet
-        ? `Next unread i+1: ${nextSnippet.title}`
-        : 'Connects kanji study to real contemporary Japanese text',
+      title: beginnerVocabMode ? 'Contextual Vocabulary' : 'Immersion & Harvest',
+      jpLabel: beginnerVocabMode ? '文脈語彙' : '没入と採集',
+      description: beginnerVocabMode
+        ? `Study ${targets.immersion} Contextual Vocabulary word sense${targets.immersion > 1 ? 's' : ''} in Living Japanese or review Field Archive cards.`
+        : `Read ${targets.immersion} ${immersionReadiness.recommendedBand} Immersion encounter${targets.immersion > 1 ? 's' : ''} or harvest & review real words in Field Archive.`,
+      rationale: beginnerVocabMode
+        ? immersionReadiness.reason
+        : immersionReadiness.recommendedEncounterTitle
+          ? `Recommended (${immersionReadiness.recommendedBand}): ${immersionReadiness.recommendedEncounterTitle}`
+          : nextSnippet
+            ? `Next unread i+1: ${nextSnippet.title}`
+            : 'Connects kanji study to real contemporary Japanese text',
       current: Math.min(targets.immersion, immersionProgress),
       target: targets.immersion,
       completed: immersionProgress >= targets.immersion,
       accentHex: '#c084fc',
-      launchTarget: { kind: 'living', snippetId: nextSnippet?.id, tab: 'immersion' },
-      launchLabel: 'Open i+1 Immersion',
+      launchTarget: beginnerVocabMode
+        ? { kind: 'living', tab: 'senses' }
+        : { kind: 'living', snippetId: immersionReadiness.recommendedEncounterId ?? nextSnippet?.id, tab: 'immersion' },
+      launchLabel: beginnerVocabMode ? 'Open Sense Studio' : 'Open i+1 Immersion',
     },
   ];
 

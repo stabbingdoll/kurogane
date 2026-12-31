@@ -596,8 +596,22 @@ export function FieldArchiveStudio({
   function handleSubmitRating(rating: FieldArchiveRating) {
     if (!activeStudyEntry) return;
     const elapsed = Date.now() - studyStartedAt;
+    const readingPassedFirstTry = readingChecked === 'ok' && readingAttempts === 0;
+    const contextPassedFirstTry = contextCheck === 'ok';
+    const revealedBeforeAnswer = contextCheck === 'peek' || (contextRevealed && contextCheck !== 'ok');
+    const hadMistakeBeforeRating = readingAttempts > 0 || readingChecked === 'miss' || contextCheck === 'miss';
+    const selfRatedOnly = !readingPassedFirstTry && !contextPassedFirstTry;
     playSound(rating === 'again' ? 'wrong' : rating === 'easy' ? 'perfect' : 'correct');
-    update((prev) => recordFieldArchiveReview(prev, activeStudyEntry.id, rating, elapsed, Date.now()));
+    update((prev) =>
+      recordFieldArchiveReview(prev, activeStudyEntry.id, rating, elapsed, Date.now(), {
+        readingPassedFirstTry,
+        contextPassedFirstTry,
+        revealedBeforeAnswer,
+        hadMistakeBeforeRating,
+        selfRatedOnly,
+        typedInput: readingDraft.trim().length > 0 || contextDraft.trim().length > 0,
+      })
+    );
     setReviewedCountThisRun((c) => c + 1);
     setRunKanjiSynced((prev) => [...new Set([...prev, ...activeStudyEntry.kanjiChars])]);
 

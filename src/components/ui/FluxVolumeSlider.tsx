@@ -182,9 +182,10 @@ export function FluxVolumeSlider({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onDoubleClick={() =>
-          onDoubleClickReset ? onDoubleClickReset() : onChange(unityMark ?? 100)
-        }
+        onDoubleClick={() => {
+          if (onDoubleClickReset) onDoubleClickReset();
+          else if (unityMark !== undefined) onChange(unityMark);
+        }}
         onKeyDown={handleKeyDown}
       >
         {unityPct !== null && (

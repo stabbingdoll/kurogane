@@ -24,5 +24,18 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist"]
+  "exclude": [
+    "dist",
+    "src/vendor/nextjs-flare/index.tsx",
+    "src/vendor/nextjs-flare/renderer.ts",
+    "src/vendor/nextjs-flare/pipeline.ts",
+    "src/vendor/nextjs-flare/logo-raster.ts",
+    "src/vendor/optimized-black-hole/index.tsx",
+    "src/vendor/optimized-black-hole/renderer.ts",
+    "src/vendor/optimized-black-hole/pipeline.ts",
+    "src/vendor/optimized-black-hole/settings.ts",
+    "src/vendor/optimized-black-hole/noise-volume.mjs",
+    "src/vendor/react-bits/ReflectiveCard.reference.tsx",
+    "src/vendor/maxime-heckel/RefractionDispersion.reference.ts"
+  ]
 }

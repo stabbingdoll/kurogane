@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Eye, EyeOff, Play, RotateCcw, Sparkles, Undo2 } from 'lucide-react';
 import {
   evaluateDrawnStroke,
+  evaluateWholeKanjiDrawing,
   getCachedKanjiStrokes,
   KANJIVG_VIEWBOX_SIZE,
   loadKanjiVgStrokeMap,
@@ -11,10 +12,29 @@ import {
   saveStrokeGuidePreference,
   STROKE_GUIDE_CHANGE_EVENT,
   StrokeEvaluationResult,
+  StrokeFiveMetrics,
   StrokePoint,
   StrokeStrictness,
+  WholeKanjiEvaluation,
 } from '../engine/kanjiStrokeEngine';
 import { playSound } from '../engine/soundEngine';
+
+function userPointsToSvgPath(pts: readonly StrokePoint[]): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) {
+    const p = pts[0];
+    return `M ${p.x.toFixed(1)} ${p.y.toFixed(1)} L ${(p.x + 0.1).toFixed(1)} ${p.y.toFixed(1)}`;
+  }
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const midX = (pts[i].x + pts[i + 1].x) / 2;
+    const midY = (pts[i].y + pts[i + 1].y) / 2;
+    d += ` Q ${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)} ${midX.toFixed(1)} ${midY.toFixed(1)}`;
+  }
+  const last = pts[pts.length - 1];
+  d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+  return d;
+}
 
 export interface StrokeCompletionSummary {
   kanjiChar: string;
@@ -25,6 +45,7 @@ export interface StrokeCompletionSummary {
   wrongOrderCount: number;
   usedGhost: boolean;
   strictness: StrokeStrictness;
+  wholeEval?: WholeKanjiEvaluation;
 }
 
 export interface StrokeEventFeedback {
@@ -111,9 +132,13 @@ export function StrokePracticePad({
     () => !getCachedKanjiStrokes(kanjiChar)
   );
 
-  // Verification progress state
+  // Verification progress state (retains player's ACTUAL drawn ink!)
   const [completedCount, setCompletedCount] = useState<number>(0);
   const [strokeAccuracies, setStrokeAccuracies] = useState<number[]>([]);
+  const [strokeMetricsList, setStrokeMetricsList] = useState<StrokeFiveMetrics[]>([]);
+  const [acceptedUserStrokes, setAcceptedUserStrokes] = useState<StrokePoint[][]>([]);
+  const [compareRef, setCompareRef] = useState<boolean>(false);
+  const [lastWholeEval, setLastWholeEval] = useState<WholeKanjiEvaluation | null>(null);
   const [mistakes, setMistakes] = useState<number>(0);
   const [backwardsCount, setBackwardsCount] = useState<number>(0);
   const [wrongOrderCount, setWrongOrderCount] = useState<number>(0);
@@ -228,6 +253,10 @@ export function StrokePracticePad({
     setRejectedFlashStroke(null);
     setCompletedCount(0);
     setStrokeAccuracies([]);
+    setAcceptedUserStrokes([]);
+    setStrokeMetricsList([]);
+    setLastWholeEval(null);
+    setCompareRef(false);
     setMistakes(0);
     setBackwardsCount(0);
     setWrongOrderCount(0);
@@ -475,6 +504,7 @@ export function StrokePracticePad({
       kanjiPaths,
       expectedIndex: completedCount,
       strictness: examMode ? 'blind' : showGuide ? 'guided' : 'blind',
+      priorAcceptedStrokes: acceptedUserStrokes,
     });
 
     onStrokeEvaluatedRef.current?.({
@@ -490,31 +520,50 @@ export function StrokePracticePad({
     if (evalRes.accepted) {
       const nextCount = completedCount + 1;
       const nextAccList = [...strokeAccuracies, evalRes.accuracy];
-      const nextAvg = Math.round(
-        nextAccList.reduce((sum, v) => sum + v, 0) / nextAccList.length
-      );
+      const nextUserStrokes = [...acceptedUserStrokes, finished];
+      const nextMetricsList = [
+        ...strokeMetricsList,
+        evalRes.fiveMetrics ?? {
+          coverage: evalRes.accuracy,
+          shape: evalRes.accuracy,
+          placement: evalRes.accuracy,
+          proportions: evalRes.accuracy,
+          order: 100,
+        },
+      ];
       setCompletedCount(nextCount);
       setStrokeAccuracies(nextAccList);
+      setAcceptedUserStrokes(nextUserStrokes);
+      setStrokeMetricsList(nextMetricsList);
       setConsecutiveMissesOnStroke(0);
       setRejectedFlashStroke(null);
 
       if (nextCount >= sampledStrokes.length) {
-        playSound('perfect', { combo: 2 });
+        const wholeEval = evaluateWholeKanjiDrawing({
+          acceptedUserStrokes: nextUserStrokes,
+          kanjiPaths,
+          strokeMetrics: nextMetricsList,
+          strokeAccuracies: nextAccList,
+          mistakes,
+        });
+        setLastWholeEval(wholeEval);
+        playSound(wholeEval.overallScore >= 85 ? 'perfect' : 'correct', { combo: 2 });
         setFeedbackBanner({
           tone: 'complete',
-          text: `Complete 「${kanjiChar}」 · ${nextAvg}% accuracy · ${mistakes === 0 ? 'Flawless order' : `${mistakes} correction${mistakes === 1 ? '' : 's'}`}`,
+          text: `Complete 「${kanjiChar}」 · ${wholeEval.overallScore}% (${wholeEval.coachingTip})`,
         });
         if (!completedFired) {
           setCompletedFired(true);
           onCompleteRef.current?.({
             kanjiChar,
             strokeCount: sampledStrokes.length,
-            avgAccuracy: nextAvg,
+            avgAccuracy: wholeEval.overallScore,
             mistakes,
             backwardsCount,
             wrongOrderCount,
             usedGhost: everUsedGhost,
             strictness: showGuide ? effectiveStrictness : 'blind',
+            wholeEval,
           });
         }
       } else {
@@ -558,6 +607,9 @@ export function StrokePracticePad({
       if (completedCount === 0) return;
       setCompletedCount((c) => Math.max(0, c - 1));
       setStrokeAccuracies((prev) => prev.slice(0, -1));
+      setAcceptedUserStrokes((prev) => prev.slice(0, -1));
+      setStrokeMetricsList((prev) => prev.slice(0, -1));
+      setLastWholeEval(null);
       setConsecutiveMissesOnStroke(0);
       setCompletedFired(false);
       setFeedbackBanner(null);
@@ -569,6 +621,10 @@ export function StrokePracticePad({
   const handleClear = () => {
     setCompletedCount(0);
     setStrokeAccuracies([]);
+    setAcceptedUserStrokes([]);
+    setStrokeMetricsList([]);
+    setLastWholeEval(null);
+    setCompareRef(false);
     setMistakes(0);
     setBackwardsCount(0);
     setWrongOrderCount(0);
@@ -753,30 +809,52 @@ export function StrokePracticePad({
                 );
               })}
 
-            {/* Completed Verified Calligraphic Ink Strokes (with subtle Aura glow!) */}
+            {/* Optional Reference Overlay when Compare Reference is toggled ON */}
+            {kanjiPaths &&
+              compareRef &&
+              isComplete &&
+              kanjiPaths.map((d, idx) => (
+                <path
+                  key={`cmp-ref-${idx}`}
+                  d={d}
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeOpacity={0.38}
+                  strokeWidth={3.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray="2.5 2.5"
+                />
+              ))}
+
+            {/* Completed Player ACTUAL Drawn Ink Strokes (never replaced with KanjiVG!) */}
             {kanjiPaths &&
               animMode !== 'all' &&
-              kanjiPaths.slice(0, completedCount).map((d, idx) => (
-                <g key={`done-${idx}`}>
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={auraAccentHex}
-                    strokeOpacity={isComplete ? 0.55 : 0.28}
-                    strokeWidth={7.2}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={isComplete ? '#ffffff' : '#f5f0e8'}
-                    strokeWidth={4.4}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </g>
-              ))}
+              acceptedUserStrokes.slice(0, completedCount).map((pts, idx) => {
+                const userD = userPointsToSvgPath(pts);
+                if (!userD) return null;
+                return (
+                  <g key={`done-${idx}`}>
+                    <path
+                      d={userD}
+                      fill="none"
+                      stroke={auraAccentHex}
+                      strokeOpacity={isComplete ? 0.55 : 0.28}
+                      strokeWidth={6.8}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d={userD}
+                      fill="none"
+                      stroke={isComplete ? '#ffffff' : '#f5f0e8'}
+                      strokeWidth={4.1}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                );
+              })}
 
             {/* Animated Playback Strokes (▶ Play Order OR Single-Stroke Coaching Auto-Replay) */}
             {kanjiPaths &&
@@ -946,6 +1024,37 @@ export function StrokePracticePad({
         </div>
       )}
 
+      {/* Five-Metric Breakdown Pills (after completion) */}
+      {isComplete && lastWholeEval && (
+        <div
+          data-testid="stroke-five-metrics"
+          className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-mono"
+        >
+          {(
+            [
+              ['COV', lastWholeEval.fiveMetrics.coverage],
+              ['SHP', lastWholeEval.fiveMetrics.shape],
+              ['POS', lastWholeEval.fiveMetrics.placement],
+              ['PRP', lastWholeEval.fiveMetrics.proportions],
+              ['ORD', lastWholeEval.fiveMetrics.order],
+            ] as const
+          ).map(([lbl, val]) => (
+            <span
+              key={lbl}
+              className={`px-1.5 py-0.5 rounded border tabular-nums ${
+                val >= 85
+                  ? 'bg-[#052e16]/70 border-[#34d399]/35 text-[#6ee7b7]'
+                  : val >= 68
+                    ? 'bg-white/[0.04] border-white/[0.12] text-[#cbd5e1]'
+                    : 'bg-[#2a0c14]/75 border-[#fb7185]/40 text-[#fda4af]'
+              }`}
+            >
+              {lbl} {val}
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* Stroke Counter & Calligraphy Controls */}
       <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
         <div className="font-mono tabular-nums text-[#b5bfd3]">
@@ -961,8 +1070,32 @@ export function StrokePracticePad({
             {shownCount}
           </span>{' '}
           / {effectiveTotalStrokes}
-          {isComplete && <span className="ml-1.5 text-[#68e6b0]">· Verified</span>}
+          {isComplete && (
+            <span className="ml-1.5 text-[#68e6b0]">
+              · {lastWholeEval ? `${lastWholeEval.overallScore}%` : 'Verified'}
+            </span>
+          )}
         </div>
+
+        {isComplete && kanjiPaths && kanjiPaths.length > 0 && (
+          <button
+            type="button"
+            data-testid="stroke-pad-compare-ref-toggle"
+            aria-pressed={compareRef}
+            onClick={() => {
+              playSound('uiClick');
+              setCompareRef((v) => !v);
+            }}
+            className={`squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 border whitespace-nowrap cursor-pointer transition-colors ${
+              compareRef
+                ? 'bg-[#38bdf8]/20 border-[#38bdf8]/50 text-[#7dd3fc]'
+                : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/12 text-[#d5dce8]'
+            }`}
+          >
+            {compareRef ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+            Compare Ref
+          </button>
+        )}
 
         {!examMode && (
           <div className="flex flex-wrap items-center justify-center gap-1.5">

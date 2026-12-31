@@ -139,6 +139,7 @@ import {
   MasteryXpBreakdown,
   Mode1AnswerTrack,
   Mode2WordMemory,
+  PlayerSaveData,
   RoundResultItem,
   SavedAiriNote,
   SessionRecord,
@@ -175,6 +176,41 @@ import {
 } from '../engine/airiVoiceDirector';
 import { GoldenTypingBar } from './GoldenTypingBar';
 import {
+  computeMode1SessionStakes,
+  resolveMode1RoundEvidenceWeight,
+  type SessionStakesProfile,
+} from '../engine/lumenStakesEngine';
+import {
+  buildReadingMatchedExamples,
+  computeTypingParMs,
+  planMode1QuestionFormat,
+  planMode1SessionFormats,
+  type PlannedMode1Round,
+} from '../engine/mode1ActiveRecall';
+
+function createMode1SeededRng(seed: number): () => number {
+  let state = (seed >>> 0) || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashMode1PreviewSeed(parts: Array<string | number | boolean>): number {
+  let h = 2166136261;
+  for (const p of parts) {
+    const s = String(p);
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+  }
+  return h >>> 0;
+}
+import type { Mode1ActiveRecallTarget } from '../types/kanji';
+import {
   AiriBoughtHintsTray,
   AiriCompanion,
   type AiriBoughtHintEntry,
@@ -203,6 +239,8 @@ interface Mode1ArenaProps {
   unlockedCrucibleBadges?: string[];
   survivalClears?: number;
   mode2WordMemory?: Record<string, Mode2WordMemory>;
+  fieldArchive?: PlayerSaveData['fieldArchive'];
+  living?: PlayerSaveData['living'];
   livingFocusChars?: string[];
   airiMemory?: AiriMemoryProfile;
   savedAiriNotes?: SavedAiriNote[];
@@ -254,6 +292,10 @@ interface Mode1ArenaProps {
     missedTargets?: string[];
     masteredHiraganaWordKeys?: string[];
     studied?: boolean;
+    difficulty?: 'guided' | 'adaptive' | 'hard';
+    isSurvivalMode?: boolean;
+    evidenceWeight?: number;
+    attemptId?: string;
   }) => void;
   onForgeTriggered: (char: string) => void;
   onForgeEntry: (params: {
@@ -262,6 +304,23 @@ interface Mode1ArenaProps {
     canonicalId: string;
     xpAwarded: number;
     isPerfectScript: boolean;
+    elapsedMs?: number;
+    isFuzzyOrAssisted?: boolean;
+  }) => void;
+  /** K1: Records one authoritative round-first Active Recall typing attempt. */
+  onActiveRecallOutcome?: (params: {
+    target: Mode1ActiveRecallTarget;
+    clean: boolean;
+    gaveUp?: boolean;
+    hadTypoBeforeSuccess?: boolean;
+    wrongAttempts: number;
+    elapsedMs: number;
+    difficulty?: 'guided' | 'adaptive' | 'hard';
+    isSurvivalMode?: boolean;
+    evidenceWeight?: number;
+    resolvedTargetId?: string;
+    resolvedForm?: string;
+    attemptId?: string;
   }) => void;
   onRecordWritingOutcome?: (params: {
     char: string;
@@ -305,6 +364,8 @@ export function Mode1Arena({
   unlockedCrucibleBadges = [],
   survivalClears = 0,
   mode2WordMemory,
+  fieldArchive,
+  living,
   livingFocusChars,
   airiMemory,
   savedAiriNotes = [],
@@ -319,6 +380,7 @@ export function Mode1Arena({
   onRecordAnswer,
   onForgeTriggered,
   onForgeEntry,
+  onActiveRecallOutcome,
   onRecordWritingOutcome,
   onFinishSession,
   onBack,
@@ -501,7 +563,9 @@ export function Mode1Arena({
 
   const adjustInsightPoints = (delta: number, label: string) => {
     if (delta === 0) return;
-    const cap = sessionMaxBankRef.current || 60;
+    if (config.difficulty === 'hard' || sessionBudget.shopLocked) return;
+    const cap = sessionMaxBankRef.current;
+    if (cap <= 0) return;
     const nextVal = Math.max(0, Math.min(cap, insightPointsRef.current + delta));
     insightPointsRef.current = nextVal;
     setInsightPoints(nextVal);
@@ -669,24 +733,64 @@ export function Mode1Arena({
   const parMs = computeMode1ParMs(effectiveChoiceCount);
   const choiceMult = computeMode1ChoiceMultiplier(effectiveChoiceCount, stageMeta.mode1ChoiceCount);
 
-  // Preview adaptive Lumen budget for the Setup Screen (reacts smoothly to EVERY pre-game knob!)
-  const setupPreviewBudget = useMemo(() => {
+  // Deterministic pre-session queue + planned round formats + unified Stakes Profile
+  // Locked at launch so Setup Preview and Realized Gameplay agree 1-for-1!
+  const previewNowRef = useRef<number>(Date.now());
+  const setupPreviewBundle = useMemo(() => {
+    const seed = hashMode1PreviewSeed([
+      activeStage,
+      activeAct,
+      roundCounter,
+      config.roundCount,
+      config.difficulty,
+      config.choiceDensity,
+      config.focusMode,
+      config.answerTrack,
+      config.selectAllEnabled,
+      isSurvivalMode,
+    ]);
+    const seededRng = createMode1SeededRng(seed);
     const sampleQueue = buildMode1SmartQueue(
       stagePool,
       progressMap,
       config,
-      Date.now(),
-      Math.random,
+      previewNowRef.current,
+      seededRng,
       livingFocusChars
     );
-    return computeAdaptiveSessionBudget(sampleQueue, progressMap, isSurvivalMode, {
+    const plannedRounds = planMode1SessionFormats({
+      queue: sampleQueue,
+      progressMap,
+      answerTrack: config.answerTrack,
+      difficulty: config.difficulty,
+      selectAllEnabled: config.selectAllEnabled,
+      choiceCount: effectiveChoiceCount,
+      nowMs: previewNowRef.current,
+    });
+    const stakes = computeMode1SessionStakes({
+      queue: sampleQueue,
+      progressMap,
       difficulty: config.difficulty,
       choiceCount: effectiveChoiceCount,
       stage: activeStage,
       selectAllEnabled: config.selectAllEnabled,
       answerTrack: config.answerTrack,
+      isSurvivalMode,
+      plannedFormats: plannedRounds.map((r) => ({
+        promptType: r.promptType,
+        format: r.format,
+        targetKey: r.activeRecallTarget?.targetId,
+      })),
+      nowMs: previewNowRef.current,
     });
-  }, [stagePool, progressMap, config, isSurvivalMode, effectiveChoiceCount, activeStage, livingFocusChars]);
+    return { queue: sampleQueue, plannedRounds, stakes };
+  }, [stagePool, progressMap, config, isSurvivalMode, effectiveChoiceCount, activeStage, activeAct, roundCounter, livingFocusChars]);
+
+  const setupPreviewStakes: SessionStakesProfile = setupPreviewBundle.stakes;
+  const setupPreviewBudget = setupPreviewStakes.budget;
+  const [lockedPlannedRounds, setLockedPlannedRounds] = useState<PlannedMode1Round[]>([]);
+  const [lockedSessionStakes, setLockedSessionStakes] = useState<SessionStakesProfile | null>(null);
+  const activeRecallCountRef = useRef<number>(0);
 
   // Smart Guided Setup Recommendation ("Recommended For You") computed from real user history!
   const recommendedPlan = useMemo(
@@ -730,25 +834,76 @@ export function Mode1Arena({
   const launchWithConfig = (launchCfg: Mode1SessionConfig, launchSurvival: boolean) => {
     playSound('stageSelect');
     const launchChoiceCount = resolveMode1ChoiceCount(activeStage, launchCfg.choiceDensity);
-    const smartQueue = buildMode1SmartQueue(
-      stagePool,
-      progressMap,
-      launchCfg,
-      Date.now(),
-      Math.random,
-      livingFocusChars
-    );
-    const budget = computeAdaptiveSessionBudget(smartQueue, progressMap, launchSurvival, {
-      difficulty: launchCfg.difficulty,
-      choiceCount: launchChoiceCount,
-      stage: activeStage,
-      selectAllEnabled: launchCfg.selectAllEnabled,
-      answerTrack: launchCfg.answerTrack,
-    });
+    const launchNow = Date.now();
+    const matchesCurrentPreview =
+      launchSurvival === isSurvivalMode &&
+      launchCfg.roundCount === config.roundCount &&
+      launchCfg.difficulty === config.difficulty &&
+      launchCfg.choiceDensity === config.choiceDensity &&
+      launchCfg.focusMode === config.focusMode &&
+      launchCfg.answerTrack === config.answerTrack &&
+      launchCfg.selectAllEnabled === config.selectAllEnabled;
+
+    const smartQueue = matchesCurrentPreview
+      ? setupPreviewBundle.queue
+      : buildMode1SmartQueue(
+          stagePool,
+          progressMap,
+          launchCfg,
+          launchNow,
+          createMode1SeededRng(
+            hashMode1PreviewSeed([
+              activeStage,
+              activeAct,
+              roundCounter,
+              launchCfg.roundCount,
+              launchCfg.difficulty,
+              launchCfg.choiceDensity,
+              launchCfg.focusMode,
+              launchCfg.answerTrack,
+              launchCfg.selectAllEnabled,
+              launchSurvival,
+            ])
+          ),
+          livingFocusChars
+        );
+    const plannedRounds = matchesCurrentPreview
+      ? setupPreviewBundle.plannedRounds
+      : planMode1SessionFormats({
+          queue: smartQueue,
+          progressMap,
+          answerTrack: launchCfg.answerTrack,
+          difficulty: launchCfg.difficulty,
+          selectAllEnabled: launchCfg.selectAllEnabled,
+          choiceCount: launchChoiceCount,
+          nowMs: launchNow,
+        });
+    const stakes = matchesCurrentPreview
+      ? setupPreviewBundle.stakes
+      : computeMode1SessionStakes({
+          queue: smartQueue,
+          progressMap,
+          difficulty: launchCfg.difficulty,
+          choiceCount: launchChoiceCount,
+          stage: activeStage,
+          selectAllEnabled: launchCfg.selectAllEnabled,
+          answerTrack: launchCfg.answerTrack,
+          isSurvivalMode: launchSurvival,
+          plannedFormats: plannedRounds.map((r) => ({
+            promptType: r.promptType,
+            format: r.format,
+            targetKey: r.activeRecallTarget?.targetId,
+          })),
+          nowMs: launchNow,
+        });
+    const budget = stakes.budget;
     setConfig(launchCfg);
     saveMode1SessionPrefs(launchCfg);
     setIsSurvivalMode(launchSurvival);
     setActiveQueue(smartQueue);
+    setLockedPlannedRounds(plannedRounds);
+    setLockedSessionStakes(stakes);
+    activeRecallCountRef.current = 0;
     setSessionBudget(budget);
     sessionMaxBankRef.current = budget.maxBankCap;
     insightPointsRef.current = budget.startingPoints;
@@ -807,35 +962,78 @@ export function Mode1Arena({
     [currentKanji, currentProgress]
   );
 
-  // Freeze each card's question on card index so options never shift on resolve
+  // Freeze each card's question on card index so options never shift on resolve.
+  // Uses the locked pre-session plan (so Setup Preview & realized session formats agree 1-for-1!)
   const question = useMemo(() => {
     if (phase !== 'playing' || !currentKanji) return null;
     const progressSnap = progressMapRef.current[currentKanji.char];
-    const promptType = resolveCardPromptType({
-      track: config.answerTrack,
-      kanji: currentKanji,
-      progress: progressSnap,
-      questionIndex: index,
-    });
+    const lockedSlot =
+      lockedPlannedRounds[index]?.char === currentKanji.char
+        ? lockedPlannedRounds[index]
+        : undefined;
+    const promptType =
+      lockedSlot?.promptType ??
+      resolveCardPromptType({
+        track: config.answerTrack,
+        kanji: currentKanji,
+        progress: progressSnap,
+        questionIndex: index,
+      });
+    const planned = lockedSlot
+      ? {
+          variant: lockedSlot.variant,
+          activeRecallTarget: lockedSlot.activeRecallTarget,
+        }
+      : planMode1QuestionFormat({
+          kanji: currentKanji,
+          progress: progressSnap,
+          promptType,
+          answerTrack: config.answerTrack,
+          difficulty: config.difficulty,
+          selectAllEnabled: config.selectAllEnabled,
+          questionIndex: index,
+          totalRounds: activeQueue.length,
+          activeRecallCountSoFar: activeRecallCountRef.current,
+          choiceCount: effectiveChoiceCount,
+        });
+    if (planned.variant === 'active-recall' && planned.activeRecallTarget) {
+      if (!lockedSlot) activeRecallCountRef.current += 1;
+      const attemptId = `m1_ar_${currentKanji.char}_${index}_${roundCounter}`;
+      return {
+        kanji: currentKanji,
+        variant: 'active-recall' as const,
+        promptType,
+        targetMeanings: [planned.activeRecallTarget.expectedCanonical],
+        choices: [],
+        activeRecallTarget: planned.activeRecallTarget,
+        attemptId,
+      };
+    }
     const forceVariant = !config.selectAllEnabled
       ? ('single' as const)
-      : config.difficulty === 'hard' && index % 3 === 1
+      : planned.variant === 'select-all'
         ? ('select-all' as const)
-        : undefined;
-    return buildMode1Question({
-      target: currentKanji,
-      stagePool,
-      allPool: ALL_KANJI,
-      choiceCount: effectiveChoiceCount,
-      progress: progressSnap,
-      questionIndex: index,
-      forceVariant,
-      promptType,
-    });
+        : ('single' as const);
+    return {
+      ...buildMode1Question({
+        target: currentKanji,
+        stagePool,
+        allPool: ALL_KANJI,
+        choiceCount: effectiveChoiceCount,
+        progress: progressSnap,
+        questionIndex: index,
+        forceVariant,
+        promptType,
+      }),
+      attemptId: `m1_mcq_${currentKanji.char}_${index}_${roundCounter}`,
+    };
   }, [
     phase,
     currentKanji,
     index,
+    activeQueue.length,
+    lockedPlannedRounds,
+    roundCounter,
     stagePool,
     effectiveChoiceCount,
     config.selectAllEnabled,
@@ -892,6 +1090,12 @@ export function Mode1Arena({
   }, [phase, currentKanji, currentAura2]);
 
   const choices = question?.choices ?? [];
+  const isActiveRecallRound =
+    question?.variant === 'active-recall' && Boolean(question?.activeRecallTarget);
+  const activeParMs =
+    isActiveRecallRound && question?.activeRecallTarget
+      ? computeTypingParMs(question.activeRecallTarget)
+      : parMs;
   const isSelectAll = question?.variant === 'select-all';
   const isHiraganaPrompt = question?.promptType === 'hiragana';
   const hiraganaChoiceMeta = question?.hiraganaChoiceMeta;
@@ -926,6 +1130,7 @@ export function Mode1Arena({
   const attemptsLeft = Math.max(0, maxAttempts - wrongAttemptCount);
   const hasAttemptedOnce = wrongAttemptCount > 0 || lockedCorrectMulti.length > 0;
   const hintsAllowed = config.difficulty !== 'hard';
+  const effectiveHintsAllowed = hintsAllowed && !isActiveRecallRound;
   const giveUpUnlocked = config.difficulty === 'guided' || hasAttemptedOnce;
   const activeWrongRemainingCount = choices.filter(
     (c) =>
@@ -933,22 +1138,22 @@ export function Mode1Arena({
       !wrongChoices.includes(c) &&
       !airiEliminatedChoices.includes(c)
   ).length;
-  const canEliminateNoise = !resolved && hintsAllowed && activeWrongRemainingCount >= 1;
+  const canEliminateNoise = !resolved && effectiveHintsAllowed && activeWrongRemainingCount >= 1;
   const isUnseenCard = !currentProgress || currentProgress.seenCount === 0;
   const isFirstHiraganaCard = isHiraganaPrompt && (currentProgress?.readingSeenCount ?? 0) === 0;
   const freeFirstClueAvailable =
     !resolved &&
-    hintsAllowed &&
+    effectiveHintsAllowed &&
     (isUnseenCard || isFirstHiraganaCard) &&
     (actionUseCounts.sense_map ?? 0) === 0;
   const canStudyFirst =
     !resolved &&
-    hintsAllowed &&
+    effectiveHintsAllowed &&
     !isSurvivalMode &&
     Boolean(currentKanji) &&
     !studiedInSessionChars.includes(currentKanji.char) &&
     (isUnseenCard || isFirstHiraganaCard || insightPoints <= 6);
-  const canTraceCharge = !resolved && hintsAllowed && !traceChargedOnCard && Boolean(currentKanji);
+  const canTraceCharge = !resolved && effectiveHintsAllowed && !traceChargedOnCard && Boolean(currentKanji);
 
   const buildAiriContext = (overrides?: Partial<AiriCardContext>): AiriCardContext | null => {
     if (!currentKanji) return null;
@@ -956,6 +1161,9 @@ export function Mode1Arena({
       kanji: currentKanji,
       progress: progressMapRef.current[currentKanji.char],
       promptType: question?.promptType ?? 'english',
+      questionVariant: question?.variant,
+      activeRecallTarget: question?.activeRecallTarget,
+      shopLocked: !effectiveHintsAllowed,
       hiraganaChoiceMeta: question?.hiraganaChoiceMeta,
       choices,
       targetMeanings,
@@ -1001,10 +1209,14 @@ export function Mode1Arena({
     if (phase !== 'playing' || !currentKanji || !question) return;
     clearHesitationTimer();
     cancelInFlightGeminiHint({ refundIfPending: false });
+    const cardIsActiveRecall = question.variant === 'active-recall' && Boolean(question.activeRecallTarget);
     const ctx: AiriCardContext = {
       kanji: currentKanji,
       progress: progressMapRef.current[currentKanji.char],
       promptType: question.promptType ?? 'english',
+      questionVariant: question.variant,
+      activeRecallTarget: question.activeRecallTarget,
+      shopLocked: !hintsAllowed || cardIsActiveRecall,
       hiraganaChoiceMeta: question.hiraganaChoiceMeta,
       choices: question.choices,
       targetMeanings: question.targetMeanings,
@@ -1041,7 +1253,7 @@ export function Mode1Arena({
         tag: `Iron Crucible · ${SURVIVAL_STARTING_LIVES} Lives`,
         enBody: `Iron Crucible active with ${SURVIVAL_STARTING_LIVES} hearts and ${insightPointsRef.current} ${LUMEN_CURRENCY_NAME} (${sessionBudget.calibrationLabel}). Every wrong tap cracks a heart; four clean solves mend one back. ${opening.enBody}`,
       };
-    } else if (index > 0) {
+    } else if (index > 0 && !cardIsActiveRecall && hintsAllowed) {
       const pointRemark = buildAiriPointAwarenessRemark(buildPointContext(), 'card_open');
       if (pointRemark) {
         opening = {
@@ -1228,7 +1440,7 @@ export function Mode1Arena({
    * - Upgraded Gemini Hint stays reusable, forwarding prior hints + remaining targets for fresh angles
    */
   const handleBuyShopAction = (actionId: AiriShopActionId) => {
-    if (resolved || !hintsAllowed || !currentKanji) return;
+    if (resolved || !effectiveHintsAllowed || !currentKanji) return;
     const spec = AIRI_SHOP_ACTIONS[actionId];
     const prevUses = actionUseCounts[actionId] ?? 0;
     const isFreeFirst = actionId === 'sense_map' && freeFirstClueAvailable && prevUses === 0;
@@ -2218,6 +2430,8 @@ export function Mode1Arena({
     lost: boolean;
     gaveUp: boolean;
     partialMatchedMeanings?: string[];
+    elapsedMsOverride?: number;
+    parMsOverride?: number;
   }) => {
     if (!currentKanji || !question || questionFinalized.current) return;
     // Multiple controls can submit before React renders the resolved state.
@@ -2226,7 +2440,10 @@ export function Mode1Arena({
     hesitationFiredRef.current = true;
     cancelInFlightGeminiHint({ refundIfPending: true, reasonLabel: 'Hint Refund' });
 
-    const elapsedMs = Math.max(350, Date.now() - questionStartRef.current);
+    const elapsedMs =
+      typeof params.elapsedMsOverride === 'number' && params.elapsedMsOverride > 0
+        ? Math.max(350, Math.round(params.elapsedMsOverride))
+        : Math.max(350, Date.now() - questionStartRef.current);
     const prevProgress = progressMap[currentKanji.char];
     const wasAcquainted = isKanjiAcquainted(prevProgress);
 
@@ -2248,6 +2465,7 @@ export function Mode1Arena({
       difficulty: config.difficulty,
       partialMatchedCount: isPartialCandidate ? matchedMeanings.length : undefined,
       totalTargetCount: isPartialCandidate ? targetMeanings.length : undefined,
+      parMsOverride: params.parMsOverride,
     });
 
     const isPartialCredit = Boolean(evaluation.partialCredit);
@@ -2449,42 +2667,48 @@ export function Mode1Arena({
         );
       });
 
-    onRecordAnswer({
-      char: currentKanji.char,
-      score: evaluation.totalScore,
-      wrongAttempts: recordedWrongAttempts,
-      hintsUsed: params.hintsUsed,
-      skipped: evaluation.lost,
-      lost: evaluation.lost,
-      gaveUp: evaluation.lost && evaluation.gaveUp,
-      paceRatio: evaluation.paceRatio,
-      elapsedMs,
-      choiceCount: effectiveChoiceCount,
-      isHardCrucible: config.difficulty === 'hard',
-      hasConfuserOnBoard,
-      xpEarned: xpBreakdown.totalXp,
-      testedMeanings: testedForXp,
-      promptType: cardPromptType,
-      lockedCorrectTargets: lockedTargetsFinal,
-      missedTargets: missedTargetsFinal,
-      masteredHiraganaWordKeys,
-      studied: studiedInSessionChars.includes(currentKanji.char),
-    });
+    // K1: active-recall rounds already persist one authoritative Aura 3.0 + Ledger event via onActiveRecallOutcome!
+    if (question.variant !== 'active-recall') {
+      const roundFormat = question.variant === 'select-all' ? 'select-all' : 'single';
+      const lockedRoundWeight =
+        lockedSessionStakes?.roundWeights?.[index] ??
+        resolveMode1RoundEvidenceWeight({
+          difficulty: config.difficulty,
+          choiceCount: effectiveChoiceCount,
+          isSurvivalMode,
+          answerTrack: config.answerTrack,
+          format: roundFormat,
+        });
+      onRecordAnswer({
+        char: currentKanji.char,
+        score: evaluation.totalScore,
+        wrongAttempts: recordedWrongAttempts,
+        hintsUsed: params.hintsUsed,
+        skipped: evaluation.lost,
+        lost: evaluation.lost,
+        gaveUp: evaluation.lost && evaluation.gaveUp,
+        paceRatio: evaluation.paceRatio,
+        elapsedMs,
+        choiceCount: effectiveChoiceCount,
+        isHardCrucible: config.difficulty === 'hard',
+        hasConfuserOnBoard,
+        xpEarned: xpBreakdown.totalXp,
+        testedMeanings: testedForXp,
+        promptType: cardPromptType,
+        lockedCorrectTargets: lockedTargetsFinal,
+        missedTargets: missedTargetsFinal,
+        masteredHiraganaWordKeys,
+        studied: studiedInSessionChars.includes(currentKanji.char),
+        difficulty: config.difficulty,
+        isSurvivalMode,
+        evidenceWeight: lockedRoundWeight,
+        attemptId: question.attemptId,
+      });
+    }
 
-    // Golden Active Recall Forge triggers on clean zero-hint first-guess solves
-    const assistedPractice = params.hintsUsed > 0 || studiedInSessionChars.includes(currentKanji.char);
-    const forgePrediction = predictGoldenForgeTrigger({
-      kanji: currentKanji,
-      progress: prevProgress,
-      wrongAttempts: recordedWrongAttempts,
-      hintsUsed: assistedPractice ? Math.max(1, params.hintsUsed) : 0,
-      usedIDontKnow: params.idontKnow || isPartialCredit,
-      skipped: evaluation.lost || isPartialCredit,
-      roundCounter,
-      triggersInThisRound: forgeTriggersInRound,
-      cardIndexInRound: index,
-      totalCardsInRound: activeQueue.length,
-    });
+    // K1: Round-first Active Recall consumes its own round (zero post-finalize bonus Forge popup!).
+    // Legacy bonus Forge only runs if explicitly NOT in active-recall mode (kept disabled on active-recall).
+    const forgePrediction = { shouldTrigger: false };
 
     // Push-Your-Luck Adaptive Solve Payout & Momentum Tracking:
     // - Clean hintless solve advances Momentum (1.0x -> 2.0x)
@@ -2495,6 +2719,7 @@ export function Mode1Arena({
       prevProgress.seenCount <= 1 ||
       currentDiag.status === 'failing' ||
       currentDiag.status === 'shaky';
+    const assistedPractice = params.hintsUsed > 0 || studiedInSessionChars.includes(currentKanji.char);
     const nextHintlessStreak =
       evaluation.lost || isPartialCredit || params.wrongAttempts > 0
         ? 0
@@ -2599,15 +2824,17 @@ export function Mode1Arena({
         isHardDifficulty: config.difficulty === 'hard',
         forgeOpened: forgePrediction.shouldTrigger,
       });
-      const resolvePointRemark = buildAiriPointAwarenessRemark(
-        buildPointContext({ hintlessStreak: nextHintlessStreak }),
-        'card_resolved',
-        {
-          wasBoldRecall: solveReward.wasBoldRecall,
-          wasGritRecovery: solveReward.wasGritRecovery,
-          lost: evaluation.lost,
-        }
-      );
+      const resolvePointRemark = hintsAllowed
+        ? buildAiriPointAwarenessRemark(
+            buildPointContext({ hintlessStreak: nextHintlessStreak }),
+            'card_resolved',
+            {
+              wasBoldRecall: solveReward.wasBoldRecall,
+              wasGritRecovery: solveReward.wasGritRecovery,
+              lost: evaluation.lost,
+            }
+          )
+        : null;
       const extraClosing = [
         survivalHeartNote.trim(),
         !survivalHeartNote ? resolvePointRemark : null,
@@ -2667,13 +2894,13 @@ export function Mode1Arena({
         promptType: cardPromptType,
         testedMeanings: cardPromptType === 'english' ? question.targetMeanings : undefined,
         testedReadings: cardPromptType === 'hiragana' ? question.targetMeanings : undefined,
-        forgeXpEarned: 0,
-        forgeEntriesCount: 0,
+        forgeXpEarned: question.variant === 'active-recall' && !evaluation.lost ? xpBreakdown.totalXp : 0,
+        forgeEntriesCount: question.variant === 'active-recall' && !evaluation.lost ? 1 : 0,
       },
     ]);
   };
 
-  const handleForgeAccepted = (entry: ForgeAcceptedEntry) => {
+  const handleForgeAccepted = (entry: ForgeAcceptedEntry, elapsedMs?: number) => {
     if (!currentKanji) return;
     onForgeEntry({
       char: currentKanji.char,
@@ -2681,6 +2908,8 @@ export function Mode1Arena({
       canonicalId: entry.canonicalId,
       xpAwarded: entry.xpAwarded,
       isPerfectScript: entry.scriptTier !== 'fuzzy_close',
+      elapsedMs,
+      isFuzzyOrAssisted: entry.scriptTier === 'fuzzy_close',
     });
 
     setForgeSessionXp((prev) => prev + entry.xpAwarded);
@@ -2738,7 +2967,7 @@ export function Mode1Arena({
       const nextLocked = [...lockedCorrectMulti, choice];
       setLockedCorrectMulti(nextLocked);
 
-      // All valid meanings found -> speak REAL Japanese reading + happy approval/streak & resolve cleanly!
+      // All valid meanings found -> speak REAL Japanese reading (suppressed on active-recall rounds so zero leakage!)
       if (nextLocked.length >= targetMeanings.length) {
         const nextCombo = wrongChoices.length === 0 ? liveCombo + 1 : 0;
         const isComeback = lossStreakRef.current >= 2;
@@ -2749,6 +2978,7 @@ export function Mode1Arena({
           nextCombo,
           isComeback,
           seed: index + liveCombo,
+          suppressReading: question?.variant === 'active-recall',
         });
         speakAiriVoice(spoken.text, {
           emotion: spoken.emotion,
@@ -2765,13 +2995,14 @@ export function Mode1Arena({
         return;
       }
 
-      // Multi-meaning board still has 1+ valid meanings remaining -> speak REAL Japanese reading, lock green & react!
+      // Multi-meaning board still has 1+ valid meanings remaining -> speak ONLY the locked reading on Hiragana boards!
       playSound('choiceSelect');
       const partialSpoken = buildAiriChoiceSpokenLine({
         choice,
         currentKanji,
         outcome: 'partial',
         seed: index + nextLocked.length,
+        lockedReadingOnly: question?.promptType === 'hiragana' ? choice : undefined,
       });
       speakAiriVoice(partialSpoken.text, {
         emotion: partialSpoken.emotion,
@@ -3897,11 +4128,67 @@ export function Mode1Arena({
               </button>
             </div>
 
+            {/* Unified Pre-Session Stakes & Difficulty Preview (§E) */}
+            <div
+              data-testid="mode1-stakes-preview"
+              className="rounded-[12px] bg-[#07090f] border border-[#38bdf8]/30 px-4 py-3 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-[0.12em]">
+                <span className="text-[#7dd3fc] font-semibold">
+                  Stakes Preview · {setupPreviewStakes.stakesBand.toUpperCase()}
+                </span>
+                <span className="text-[#fde68a]">
+                  Aura Evidence {setupPreviewStakes.stakesMultiplier.toFixed(2)}×
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                <div className="rounded-[10px] bg-black/50 border border-white/[0.07] px-3 py-2">
+                  <div className="text-[10px] font-mono uppercase text-[#8f99ad]">Expected Difficulty</div>
+                  <div className="text-sm font-semibold text-white mt-0.5 capitalize">
+                    {setupPreviewStakes.expectedDifficultyBand}
+                  </div>
+                  <div className="text-[11px] text-[#9aa5ba] tabular-nums">
+                    Est. {Math.round(setupPreviewStakes.expectedAccuracyPct)}% ({setupPreviewStakes.expectedAccuracyRange[0]}–{setupPreviewStakes.expectedAccuracyRange[1]}%) · {setupPreviewStakes.confidenceLabel}
+                  </div>
+                </div>
+                <div className="rounded-[10px] bg-black/50 border border-white/[0.07] px-3 py-2">
+                  <div className="text-[10px] font-mono uppercase text-[#8f99ad]">Lumen Rating</div>
+                  <div className="text-sm font-semibold text-[#bae6fd] mt-0.5 capitalize">
+                    {setupPreviewStakes.lumenRatingBand} pressure
+                  </div>
+                  <div className="text-[11px] text-[#9aa5ba] tabular-nums">
+                    {setupPreviewBudget.shopLocked
+                      ? 'Hint Shop locked (Hard)'
+                      : `${setupPreviewBudget.startingPoints} start · ${setupPreviewBudget.maxBankCap} cap`}
+                  </div>
+                </div>
+                <div className="rounded-[10px] bg-black/50 border border-white/[0.07] px-3 py-2">
+                  <div className="text-[10px] font-mono uppercase text-[#8f99ad]">Aura Potential</div>
+                  <div className="text-sm font-semibold text-[#f5d076] mt-0.5">
+                    {setupPreviewStakes.auraPotentialSummary.label}
+                  </div>
+                  <div className="text-[11px] text-[#9aa5ba]">
+                    {setupPreviewStakes.auraPotentialSummary.rateLabel}
+                  </div>
+                </div>
+              </div>
+              <div className="text-[11px] text-[#a5b0c4] space-y-1">
+                <div>
+                  <strong className="text-[#7dd3fc]">Calibration ({setupPreviewBudget.factorSummary}):</strong>{' '}
+                  {setupPreviewBudget.calibrationNote}
+                </div>
+                {setupPreviewStakes.factorBullets[2] && (
+                  <div data-testid="setup-planned-formats-line" className="text-[#f5d076] font-mono text-[10.5px]">
+                    Planned formats: {setupPreviewStakes.factorBullets[2]}
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* Adaptive Lumen Calibration Explanation + Unlocked Crucible Badges Strip */}
-            <div className="rounded-[10px] bg-black/40 border border-white/[0.08] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="rounded-[10px] bg-black/40 border border-white/[0.08] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <span className="text-[#a5b0c4]">
-                <strong className="text-[#7dd3fc]">AI.RI {LUMEN_CURRENCY_NAME} Calibration ({setupPreviewBudget.factorSummary}):</strong>{' '}
-                {setupPreviewBudget.calibrationNote}
+                Locked on launch: settings &amp; stakes govern rewards for this entire session.
               </span>
               {unlockedCrucibleBadges.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -4204,8 +4491,8 @@ export function Mode1Arena({
                   tiers={currentAura2.tiers}
                   tuning={cardTuning}
                   upgradeBurstKey={cardBurstKey}
-                  width={220}
-                  height={274}
+                  width={268}
+                  height={334}
                 />
               )}
             </div>
@@ -4214,9 +4501,9 @@ export function Mode1Arena({
             <div className="text-[11px] text-[#7c869b] mt-2 flex items-center gap-2 flex-wrap justify-center">
               <span>Rank #{currentKanji.freqRank}</span>
               <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 font-mono">
+              <span className="inline-flex items-center gap-1 font-mono" data-testid="mode1-par-display">
                 <Timer className="w-3 h-3" />
-                Par {(parMs / 1000).toFixed(1)}s
+                Par {(activeParMs / 1000).toFixed(1)}s
               </span>
               {currentAura2 && currentAura2.activeAuraCount > 0 ? (
                 <span className="font-mono text-[#cbd5e1]">
@@ -4357,6 +4644,11 @@ export function Mode1Arena({
 
                   {!resolved.evaluation.lost && !studiedInSessionChars.includes(currentKanji.char) && (
                     <div className="flex flex-wrap items-center gap-1 mt-1" data-testid="mode1-aura-contribution">
+                      {question?.variant === 'active-recall' && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#f5d076]/16 border border-[#f5d076]/40 text-[9.5px] font-mono text-[#fef3c7]">
+                          Mercury · Recall
+                        </span>
+                      )}
                       {question?.promptType === 'hiragana' ? (
                         <span className="px-1.5 py-0.5 rounded bg-[#a78bfa]/14 border border-[#a78bfa]/35 text-[9.5px] font-mono text-[#ddd6fe]">
                           Tsukiyomi · Reading
@@ -4511,13 +4803,51 @@ export function Mode1Arena({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {currentKanji.examples.map((ex, eIdx) => (
+                  <div
+                    data-testid="mode1-reading-matched-examples"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                  >
+                    {buildReadingMatchedExamples({
+                      kanji: currentKanji,
+                      missedTargets: isHiraganaPrompt
+                        ? targetMeanings.filter((t) => !lockedCorrectMulti.includes(t) && (resolved.evaluation.partialCredit || resolved.evaluation.lost))
+                        : undefined,
+                      lockedTargets: isHiraganaPrompt ? lockedCorrectMulti : undefined,
+                      save: {
+                        fieldArchive,
+                        living,
+                      },
+                      maxCount: 4,
+                    }).map((ex, eIdx) => (
                       <div
-                        key={eIdx}
-                        className="relative min-w-0 rounded-[12px] bg-[#07070b] border border-white/[0.08] px-3 py-2 text-xs"
+                        key={`${ex.word}-${eIdx}`}
+                        className={`relative min-w-0 rounded-[12px] bg-[#07070b] border px-3 py-2 text-xs ${
+                          ex.source === 'missed'
+                            ? 'border-[#f59e0b]/45'
+                            : ex.source === 'locked'
+                              ? 'border-[#34d399]/35'
+                              : 'border-white/[0.08]'
+                        }`}
                       >
                         <GlowingEffect targetId="mode1-example-word" targetLabel="Mode 1 · Example Word" />
+                        <div className="flex items-center justify-between gap-2 mb-0.5">
+                          <span
+                            className={`text-[9.5px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                              ex.source === 'missed'
+                                ? 'bg-[#f59e0b]/20 text-[#fde68a]'
+                                : ex.source === 'locked'
+                                  ? 'bg-[#34d399]/18 text-[#6ee7b7]'
+                                  : 'bg-white/[0.06] text-[#9aa5ba]'
+                            }`}
+                          >
+                            {ex.tagLabel}
+                          </span>
+                          {ex.targetPronunciation && (
+                            <span className="text-[10px] font-mono text-[#7dd3fc]" lang="ja">
+                              「{ex.targetPronunciation}」
+                            </span>
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                           <span className="inline-flex items-center gap-1.5 text-sm font-[var(--font-jp)] font-semibold text-white" lang="ja">
                             <InteractiveLexiconToken
@@ -4645,7 +4975,24 @@ export function Mode1Arena({
             <GlowingEffect targetId="mode1-choices-panel" targetLabel="Mode 1 · Choices Panel" />
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
               <div>
-                {isSelectAll ? (
+                {isActiveRecallRound ? (
+                  <>
+                    <div
+                      data-testid="active-recall-header-badge"
+                      className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f5d076] mb-0.5"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Active Recall · Independent Typing</span>
+                    </div>
+                    <h2 className="font-[var(--font-display)] text-base sm:text-lg font-medium text-white">
+                      {question?.activeRecallTarget?.kind === 'meaning'
+                        ? `Type an English meaning of 「${currentKanji.char}」 from memory`
+                        : question?.activeRecallTarget?.kind === 'word'
+                          ? `Type the Japanese word using 「${currentKanji.char}」 from memory`
+                          : `Type the Japanese reading of 「${currentKanji.char}」 from memory`}
+                    </h2>
+                  </>
+                ) : isSelectAll ? (
                   <>
                     <div
                       data-testid="select-all-badge"
@@ -4685,6 +5032,108 @@ export function Mode1Arena({
               )}
             </div>
 
+            {question?.variant === 'active-recall' && question.activeRecallTarget && resolved ? (
+              <div
+                data-testid="active-recall-resolved-summary"
+                className="rounded-[16px] bg-[#0a0c13] border border-[#f5d076]/30 p-4 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-[0.12em] text-[#f5d076]">
+                  <span>
+                    {question.activeRecallTarget.kind === 'meaning'
+                      ? 'Tested Meaning'
+                      : question.activeRecallTarget.kind === 'word'
+                        ? 'Tested Word'
+                        : question.activeRecallTarget.readingKind === 'on'
+                          ? "Tested On'yomi"
+                          : "Tested Kun'yomi"}
+                  </span>
+                  <span className="text-[#94a3b8]">
+                    Typing Par {(activeParMs / 1000).toFixed(1)}s
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <span
+                    className="text-xl font-semibold text-white"
+                    style={{ fontFamily: 'var(--font-jp)' }}
+                  >
+                    {lockedCorrectMulti[0] ?? question.activeRecallTarget.expectedCanonical}
+                  </span>
+                  {question.activeRecallTarget.exampleWord && (
+                    <span
+                      className="text-sm text-[#cbd5e1]"
+                      style={{ fontFamily: 'var(--font-jp)' }}
+                      lang="ja"
+                    >
+                      ({question.activeRecallTarget.exampleWord}
+                      {question.activeRecallTarget.exampleReading
+                        ? ` · ${question.activeRecallTarget.exampleReading}`
+                        : ''}
+                      )
+                    </span>
+                  )}
+                  <span className="text-xs text-[#94a3b8]">
+                    {question.activeRecallTarget.meaningGloss}
+                  </span>
+                </div>
+              </div>
+            ) : question?.variant === 'active-recall' && question.activeRecallTarget && !resolved ? (
+              <GoldenTypingBar
+                mode="active_recall"
+                kanji={currentKanji}
+                progress={currentProgress}
+                dailyStreak={Math.max(1, dailyStreak)}
+                activeRecallTarget={question.activeRecallTarget}
+                onActiveRecallComplete={(outcome) => {
+                  const lockedTypingWeight =
+                    lockedSessionStakes?.roundWeights?.[index] ??
+                    resolveMode1RoundEvidenceWeight({
+                      difficulty: config.difficulty,
+                      choiceCount: effectiveChoiceCount,
+                      isSurvivalMode,
+                      answerTrack: config.answerTrack,
+                      format: 'active_recall',
+                    });
+                  const resolvedForm =
+                    outcome.evalResult?.resolvedForm ??
+                    outcome.evalResult?.matchedForm ??
+                    question.activeRecallTarget!.expectedCanonical;
+                  onActiveRecallOutcome?.({
+                    target: question.activeRecallTarget!,
+                    clean: outcome.clean,
+                    gaveUp: outcome.gaveUp,
+                    hadTypoBeforeSuccess: outcome.hadTypoBeforeSuccess,
+                    wrongAttempts: outcome.wrongAttempts,
+                    elapsedMs: outcome.elapsedMs,
+                    difficulty: config.difficulty,
+                    isSurvivalMode,
+                    evidenceWeight: lockedTypingWeight,
+                    resolvedTargetId: outcome.evalResult?.resolvedTargetId,
+                    resolvedForm,
+                    attemptId: question.attemptId,
+                  });
+                  const parTarget = computeTypingParMs(question.activeRecallTarget!);
+                  const isClean =
+                    outcome.clean &&
+                    !outcome.gaveUp &&
+                    !outcome.hadTypoBeforeSuccess &&
+                    outcome.wrongAttempts === 0;
+                  setLockedCorrectMulti(outcome.clean ? [resolvedForm] : []);
+                  finalizeQuestion({
+                    wrongAttempts: outcome.wrongAttempts,
+                    hintsUsed: outcome.hadTypoBeforeSuccess ? 1 : 0,
+                    idontKnow: outcome.gaveUp,
+                    lost: !outcome.clean || outcome.gaveUp,
+                    gaveUp: outcome.gaveUp,
+                    partialMatchedMeanings: outcome.clean ? [resolvedForm] : [],
+                    elapsedMsOverride: outcome.elapsedMs,
+                    parMsOverride: parTarget,
+                  });
+                  if (isClean && outcome.elapsedMs <= parTarget) {
+                    playSound('perfect');
+                  }
+                }}
+              />
+            ) : (
             <div
               className={`grid grid-cols-1 ${
                 choices.length >= 16 ? 'sm:grid-cols-2 xl:grid-cols-3' : 'sm:grid-cols-2'
@@ -4797,6 +5246,7 @@ export function Mode1Arena({
                 );
               })}
             </div>
+            )}
 
             {/* Live Single-Choice Status Strip for Multi-Meaning Rounds (Zero Multi-Select!) */}
             {isSelectAll && !resolved && (
@@ -4866,8 +5316,8 @@ export function Mode1Arena({
               </div>
             )}
 
-            {/* Psychometric Pretesting Assist Bar (Mandatory First Try Before Give Up!) */}
-            {!resolved && (
+            {/* Psychometric Pretesting Assist Bar (Hidden on Active Recall typing since GoldenTypingBar owns Check / I don't know) */}
+            {!resolved && !isActiveRecallRound && (
               <div className="mt-4 pt-4 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-2.5">
                 {giveUpUnlocked ? (
                   <button
@@ -4903,7 +5353,7 @@ export function Mode1Arena({
                 )}
 
                 <div className="flex items-center gap-2">
-                  {hintsAllowed ? (
+                  {effectiveHintsAllowed ? (
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-[#38bdf8]/10 border border-[#38bdf8]/35 text-[#bae6fd]">
                       <LumenIcon className="w-3.5 h-3.5" />
                       <span>{insightPoints} {LUMEN_CURRENCY_NAME} ready in AI.RI Shop ↓</span>
@@ -5206,7 +5656,8 @@ export function Mode1Arena({
               thinking={airiThinking}
               reactionNonce={airiNonce}
               knowledgeBadge={currentKnowledge?.knowledgeBadge}
-              hintsAllowed={hintsAllowed}
+              hintsAllowed={effectiveHintsAllowed}
+              activeRecallMode={isActiveRecallRound}
               attemptsLeft={attemptsLeft}
               hasAttemptedOnce={hasAttemptedOnce}
               resolved={Boolean(resolved)}

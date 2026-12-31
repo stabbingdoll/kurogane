@@ -617,8 +617,8 @@ export function Mode3Arena({
                 tiers={evaluateLiveKanjiAura2(currentKanji.char, progressMap[currentKanji.char]).tiers}
                 tuning={loadAura2CardTuning()}
                 upgradeBurstKey={evaluation.masteryEarned ? index + 1 : 0}
-                width={216}
-                height={270}
+                width={264}
+                height={330}
               />
             </div>
             <div className="flex items-center gap-2 text-lg font-[var(--font-display)] font-semibold text-white">

@@ -1146,6 +1146,8 @@ export function recordImmersion(
     elapsedMs: number;
     tapLookupCount?: number;
     readingDiagnostics?: Partial<LedgerReadingDiagnostics>;
+    /** When inline question reducer already recorded authoritative kanji Aura 3.0 evidence, skip duplicate sync here. */
+    skipKanjiAuraSync?: boolean;
   }
 ): PlayerSaveData {
   const snippet = IMMERSION_SNIPPETS.find((s) => s.id === snippetId);
@@ -1212,6 +1214,7 @@ export function recordImmersion(
       playbackSpeed: sub.playbackSpeed,
       usedFurigana: sub.usedFurigana,
       usedTranslation: sub.usedTranslation,
+      skipKanjiAuraSync: sub.skipKanjiAuraSync,
     }
   );
 }
@@ -1277,6 +1280,7 @@ function syncLivingToExistingProgress(
     typedTargetKey?: string;
     audioFirst?: boolean;
     hibikiLevel?: 'short_line' | 'unfamiliar_sentence' | 'rich_speech';
+    attemptId?: string;
   }
 ): Record<string, KanjiProgress> {
   const targets = opts.chars.filter((ch) => Object.hasOwn(save.progress, ch));
@@ -1346,6 +1350,7 @@ function syncLivingToExistingProgress(
     }
 
     // Aura 3.0 evidence update (strictly scoped to constituent kanji already in save.progress)
+    const sharedAttemptId = opts.attemptId ?? `liv:${opts.contextId ?? opts.activity}:${opts.now}`;
     let nextAura3 = prev.aura3
       ? normalizeAura3Evidence(prev.aura3)
       : ensureBootstrappedAura3(ch, prev, opts.now);
@@ -1360,6 +1365,7 @@ function syncLivingToExistingProgress(
         isUnfamiliar: opts.isUnfamiliar,
         paceRatio,
         elapsedDays,
+        attemptId: sharedAttemptId,
       });
       if (opts.correct && opts.isJpOnly) {
         nextAura3 = recordAura3LivingEvidence(nextAura3, {
@@ -1370,6 +1376,7 @@ function syncLivingToExistingProgress(
           isSentence: true,
           paceRatio,
           elapsedDays,
+          attemptId: sharedAttemptId,
         });
       }
     } else {
@@ -1388,6 +1395,7 @@ function syncLivingToExistingProgress(
         typedTargetKey: opts.typedTargetKey,
         paceRatio,
         elapsedDays,
+        attemptId: sharedAttemptId,
       });
       if (opts.correct && opts.activity === 'immersion' && opts.audioFirst && opts.hibikiLevel) {
         nextAura3 = recordAura3ListeningEvidence(nextAura3, {
@@ -1400,6 +1408,7 @@ function syncLivingToExistingProgress(
           isUnfamiliar: true,
           paceRatio,
           elapsedDays,
+          attemptId: sharedAttemptId,
         });
       }
     }
@@ -1437,7 +1446,7 @@ function syncLivingToExistingProgress(
 // Both activities use one serial, one award per stable ID and the same bounded journal.
 function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:EvidenceEvent['activity'],
   verdict:ReturnType<typeof evaluateLine>['verdict'],choice?:0|1,current?:string,lastPractice=0,
-  meta?:{ route?: Route; note?: string; readingDiagnostics?: LedgerReadingDiagnostics; typedInput?: boolean; heardAudio?: boolean; audioFirst?: boolean; playbackSpeed?: number; usedFurigana?: boolean; usedTranslation?: boolean }):PlayerSaveData {
+  meta?:{ route?: Route; note?: string; readingDiagnostics?: LedgerReadingDiagnostics; typedInput?: boolean; heardAudio?: boolean; audioFirst?: boolean; playbackSpeed?: number; usedFurigana?: boolean; usedTranslation?: boolean; skipKanjiAuraSync?: boolean }):PlayerSaveData {
   const record=save.living??blank();
   const {id}=sub;
   const old=record.items[itemId];
@@ -1542,7 +1551,7 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
       const isAdvancedContext = routeTier >= 3 || step === 'transfer';
       const isUnfamiliar = step === 'transfer' || step === 'return';
       const hibikiLevel: 'short_line' | 'unfamiliar_sentence' | 'rich_speech' | undefined =
-        step === 'listen' && !aids.includes('transcript') && meta.heardAudio !== false
+        step === 'listen' && !aids.includes('transcript') && meta.heardAudio === true
           ? routeTier >= 3
             ? routeTier >= 4
               ? 'rich_speech'
@@ -1579,7 +1588,7 @@ function applyEvidence(save:PlayerSaveData,sub:Attempt,itemId:string,step:Eviden
           isJpOnly: !aids.includes('translation'),
         });
       }
-    } else if (step === 'immersion') {
+    } else if (step === 'immersion' && !meta?.skipKanjiAuraSync) {
       const snId = itemId.replace(/\/immersion$/, '');
       const snippet = IMMERSION_SNIPPETS.find((s) => s.id === snId);
       if (snippet) {
@@ -2127,8 +2136,20 @@ export function recordImmersionQuestionOutcome(
       params.heardAudio === true &&
       !params.transcriptRevealedBeforeAnswer
   );
-  const isJpOnly = !params.usedEnglish;
-  const isAssisted = Boolean(params.usedEnglish || params.transcriptRevealedBeforeAnswer);
+  // §I: An audio-first response with NO confirmed playback and hidden transcript is assisted/unverified,
+  // NEVER independent reading, comprehension, or listening.
+  const isUnverifiedNoAudioGuess = Boolean(
+    params.audioFirst &&
+      params.heardAudio !== true &&
+      !params.transcriptRevealedBeforeAnswer
+  );
+  const isJpOnly = !params.usedEnglish && !isUnverifiedNoAudioGuess;
+  const isAssisted = Boolean(
+    params.usedEnglish ||
+      params.transcriptRevealedBeforeAnswer ||
+      isUnverifiedNoAudioGuess
+  );
+  const sharedAttemptId = `immq:${key}:${now}`;
   const alreadyMasteredOnce = (prev?.cleanPasses ?? 0) > 0;
   const cls = classifyLivingItemAttempt({
     correct: params.correct,
@@ -2221,6 +2242,7 @@ export function recordImmersionQuestionOutcome(
             contextId: `immq:${key}`,
             isUnfamiliar: false,
             paceRatio,
+            attemptId: sharedAttemptId,
           });
         } else {
           nextAura3 = recordAura3LivingEvidence(nextAura3, {
@@ -2235,10 +2257,13 @@ export function recordImmersionQuestionOutcome(
             isAdvancedContext: isNuanceKind,
             isUnfamiliar: false,
             paceRatio,
+            attemptId: sharedAttemptId,
           });
         }
       } else {
         if (isAudioConfirmed) {
+          // Confirmed audio-first with transcript veiled: credit Hibiki listening + spoken context
+          // using the SAME sharedAttemptId so Solaris, Singularity, and Eclipse count strictly ONCE!
           const level =
             (params.playbackSpeed ?? 1) >= 1.1 || isNuanceKind
               ? 'rich_speech'
@@ -2252,6 +2277,7 @@ export function recordImmersionQuestionOutcome(
             contextId: `immq:${key}`,
             isUnfamiliar: cls.isFirstTimeCompletion,
             paceRatio,
+            attemptId: sharedAttemptId,
           });
         }
         nextAura3 = recordAura3LivingEvidence(nextAura3, {
@@ -2260,13 +2286,14 @@ export function recordImmersionQuestionOutcome(
           usedHint: false,
           contextId: `immq:${key}`,
           wordKey: params.assessedWords?.[0],
-          isJpOnly,
+          isJpOnly: isJpOnly && !isAudioConfirmed,
           isSentence: true,
-          isNuance: isNuanceKind && !params.usedFurigana,
+          isNuance: isNuanceKind && !params.usedFurigana && !isAudioConfirmed,
           isAdvancedContext: isNuanceKind,
           isUnfamiliar: cls.isFirstTimeCompletion,
           typedTargetKey: params.typedInput ? key : undefined,
           paceRatio,
+          attemptId: sharedAttemptId,
         });
       }
       const updatedP: KanjiProgress = { ...prevP, aura3: nextAura3 };

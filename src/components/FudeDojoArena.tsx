@@ -560,7 +560,9 @@ export function FudeDojoArena({
         if (examResult) return;
         const p = progressMap[currentKanji.char];
         const isFirstGrad = !isKanjiWritingGraduated(p);
-        const passed = summary.mistakes < EXAM_STRIKE_LIMIT;
+        const passed = summary.wholeEval
+          ? summary.wholeEval.passedBlindExam
+          : summary.mistakes < EXAM_STRIKE_LIMIT && summary.avgAccuracy >= 72;
 
         const evalCard = evaluateFudeDojoCard({
           dojoMode: 'blind_exam',
@@ -1601,8 +1603,8 @@ export function FudeDojoArena({
                     tiers={currentAura2.tiers}
                     tuning={cardTuning}
                     upgradeBurstKey={auraBurstKey}
-                    width={214}
-                    height={268}
+                    width={256}
+                    height={320}
                   />
 
                   <div className="w-full text-center space-y-1">

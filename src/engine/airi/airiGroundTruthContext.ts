@@ -12,8 +12,10 @@ import {
   AiriUserBehaviorProfile,
   KanjiEntry,
   KanjiProgress,
+  Mode1ActiveRecallTarget,
   Mode1HiraganaTarget,
   Mode1QuestionPromptType,
+  Mode1QuestionVariant,
   Mode2WordMemory,
   SessionRecord,
 } from '../../types/kanji';
@@ -76,6 +78,12 @@ export interface AiriGroundTruthContext {
   progress: KanjiProgress | undefined;
   /** Whether this board tests English meanings or Japanese Hiragana readings/words */
   promptType: Mode1QuestionPromptType;
+  /** Current round interaction format ('single' | 'select-all' | 'active-recall') */
+  questionVariant?: Mode1QuestionVariant;
+  /** Active Recall target specification when questionVariant === 'active-recall' */
+  activeRecallTarget?: Mode1ActiveRecallTarget;
+  /** True whenever the Lumen hint shop is locked/paused (Hard mode OR Active Recall typing) */
+  shopLocked?: boolean;
   /** Rich per-tile metadata when promptType === 'hiragana' */
   hiraganaChoiceMeta?: Record<string, Mode1HiraganaTarget>;
   /** Granular Reading-vs-Meaning & Single-Version Blindspot profile */
@@ -270,6 +278,9 @@ export interface BuildGroundTruthParams {
   kanji: KanjiEntry;
   progress: KanjiProgress | undefined;
   promptType?: Mode1QuestionPromptType;
+  questionVariant?: Mode1QuestionVariant;
+  activeRecallTarget?: Mode1ActiveRecallTarget;
+  shopLocked?: boolean;
   hiraganaChoiceMeta?: Record<string, Mode1HiraganaTarget>;
   choices: string[];
   targetMeanings: string[];
@@ -362,9 +373,18 @@ export function buildAiriGroundTruthContext(
     .trim();
   const spokenRomaji = spokenKana ? kanaToRomaji(spokenKana) : '';
 
+  const extraRecallSpoilers: string[] = [];
+  if (params.questionVariant === 'active-recall' && params.activeRecallTarget) {
+    const t = params.activeRecallTarget;
+    extraRecallSpoilers.push(t.expectedCanonical, ...(t.acceptedKana ?? []), ...(t.acceptedExact ?? []));
+    if (t.kind === 'word' && t.exampleWord) extraRecallSpoilers.push(t.exampleWord);
+  }
+  const spoilerTargets = Array.from(
+    new Set([...(remainingTargets.length > 0 ? remainingTargets : activeTargets), ...extraRecallSpoilers])
+  );
   const spoilerFilter = buildActiveSpoilerFilter(
     params.kanji,
-    remainingTargets.length > 0 ? remainingTargets : activeTargets,
+    spoilerTargets,
     lockedTargets,
     promptType
   );
@@ -430,6 +450,9 @@ export function buildAiriGroundTruthContext(
     kanji: params.kanji,
     progress: params.progress,
     promptType,
+    questionVariant: params.questionVariant,
+    activeRecallTarget: params.activeRecallTarget,
+    shopLocked: params.shopLocked,
     hiraganaChoiceMeta: params.hiraganaChoiceMeta,
     facetProfile,
     aura3Summary,

@@ -57,10 +57,13 @@ export interface Aura3MeaningEvidence {
   lastCleanAt: number;
   maxGapDays: number;
   masteredKeys: string[];
+  /** Optional stakes-weighted effective clean score (defaults to cleanCount for legacy saves). */
+  weightedScore?: number;
 }
 
 export interface Aura3ContextEvidence {
   cleanCount: number;
+  weightedScore?: number;
   contextIds: string[];
   wordKeys: string[];
   senseKeys: string[];
@@ -80,6 +83,7 @@ export interface Aura3PaceEvidence {
 export interface Aura3SolarisEvidence {
   independentCleanCount: number;
   independentAttemptCount: number;
+  weightedScore?: number;
   distinctDayCount: number;
   lastDay: string;
   firstCleanAt: number;
@@ -103,6 +107,7 @@ export interface Aura3ChallengeEvidence {
 
 export interface Aura3ReadingEvidence {
   cleanCount: number;
+  weightedScore?: number;
   canonicalKeys: string[];
   vocabWordKeys: string[];
   unfamiliarCleanCount: number;
@@ -115,6 +120,7 @@ export interface Aura3ReadingEvidence {
 
 export interface Aura3HibikiEvidence {
   cleanCount: number;
+  weightedScore?: number;
   isolatedCleanCount: number;
   shortLineCleanCount: number;
   unfamiliarSentenceCleanCount: number;
@@ -129,6 +135,7 @@ export interface Aura3HibikiEvidence {
 
 export interface Aura3MercuryEvidence {
   cleanCount: number;
+  weightedScore?: number;
   targetKeys: string[];
   distinctDayCount: number;
   lastDay: string;
@@ -145,6 +152,7 @@ export interface Aura3EclipseEvidence {
   activeFailStreak: number;
   relapseCount: number;
   postStruggleCleanCount: number;
+  weightedScore?: number;
   postStruggleDistinctDayCount: number;
   postStruggleLastDay: string;
   postStruggleFirstRecoveryAt: number;
@@ -154,6 +162,7 @@ export interface Aura3EclipseEvidence {
 
 export interface Aura3SumiEvidence {
   blindPassCount: number;
+  weightedScore?: number;
   blindAttemptCount: number;
   flawlessPassCount: number;
   meaningPassCount: number;
@@ -169,6 +178,7 @@ export interface Aura3SumiEvidence {
 export interface Aura3QuasarEvidence {
   channels: AuraSkillChannel[];
   unfamiliarTransferCount: number;
+  weightedScore?: number;
   distinctDayCount: number;
   lastDay: string;
   firstCleanAt: number;
@@ -193,6 +203,7 @@ export interface Aura3SingularityEvidence {
 
 export interface Aura3KotodamaEvidence {
   jpOnlyCleanCount: number;
+  weightedScore?: number;
   clueCleanCount: number;
   sentenceCleanCount: number;
   nuanceCleanCount: number;
@@ -223,6 +234,8 @@ export interface KanjiAura3EvidenceV1 {
   bootstrappedFromLegacy?: boolean;
   firstVerifiedCleanAt: number;
   lastVerifiedCleanAt: number;
+  /** Capped ring of processed attemptIds preventing duplicate Solaris/recovery/Singularity counts. */
+  recentAttemptIds?: string[];
   meaning: Aura3MeaningEvidence;
   context: Aura3ContextEvidence;
   pace: Aura3PaceEvidence;

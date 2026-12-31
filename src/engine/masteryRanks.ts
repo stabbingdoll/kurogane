@@ -620,7 +620,7 @@ export function computeMasteryTelemetrySnapshot(save: PlayerSaveData): MasteryTe
     sumi: '墨',
     quasar: '❖',
     singularity: '◎',
-    kotodama: '言',
+    kotodama: '◇',
     celestial: '極',
   };
 

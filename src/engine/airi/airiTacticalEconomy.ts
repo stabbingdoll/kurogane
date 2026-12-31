@@ -1,4 +1,5 @@
 import { evaluateLiveKanjiAura2 } from '../aura2Engine';
+import { computeCalibratedLumenBudget } from '../lumenStakesEngine';
 import { evaluateMode1KanjiPsychometrics } from '../mode1SmartEngine';
 import { KanjiEntry, KanjiProgress } from '../../types/kanji';
 
@@ -259,6 +260,7 @@ export interface AdaptiveSessionBudget {
   calibrationLabel: string;
   calibrationNote: string;
   factorSummary: string;
+  shopLocked?: boolean;
 }
 
 const STAGE_LUMEN_WEIGHTS: Record<number, number> = {
@@ -294,125 +296,39 @@ export function computeAdaptiveSessionBudget(
     answerTrack?: 'english' | 'hiragana' | 'dual';
   }
 ): AdaptiveSessionBudget {
-  let freshCount = 0;
-  let shakyCount = 0;
-  let steadyCount = 0;
-  let masteredCount = 0;
-
-  const difficulty = opts?.difficulty ?? 'adaptive';
-  const choiceCount = Math.max(4, opts?.choiceCount ?? 6);
-  const stage = opts?.stage ?? queue[0]?.stage ?? 1;
-  const selectAllEnabled = opts?.selectAllEnabled ?? true;
-  const answerTrack = opts?.answerTrack ?? 'dual';
-
-  let masteryWeightSum = 0;
-
-  for (const k of queue) {
-    const p = progressMap[k.char];
-    const isUnseenOnTrack =
-      !p ||
-      p.seenCount === 0 ||
-      (answerTrack === 'hiragana' && (p.readingSeenCount ?? 0) === 0);
-    if (isUnseenOnTrack) {
-      freshCount++;
-      masteryWeightSum += 1.85;
-      continue;
-    }
-    const diag = evaluateMode1KanjiPsychometrics(p);
-    const aura = evaluateLiveKanjiAura2(k.char, p);
-    const vitIdx = aura.viterbi.currentState;
-    if (diag.status === 'failing' || vitIdx <= 0) {
-      shakyCount++;
-      masteryWeightSum += 1.55;
-    } else if (diag.status === 'shaky' || vitIdx === 1) {
-      shakyCount++;
-      masteryWeightSum += 1.3;
-    } else if (vitIdx >= 4 && diag.posteriorRecall >= 0.85 && p.seenCount >= 4) {
-      masteredCount++;
-      masteryWeightSum += 0.55;
-    } else {
-      steadyCount++;
-      masteryWeightSum += 0.95;
-    }
-  }
-
-  // Learning-First Generous Reserve Curve:
-  // Ensures fresh/unseen & Hiragana immersion sessions start with ample Lumen (~24-38 ◆ for 10 rounds)
-  // so learners can actively use hints and Study Sparks instead of hitting 0 ◆ and blind-guessing!
-  const baseReserve = 8.0 + Math.pow(Math.max(1, masteryWeightSum), 0.84) * 1.48;
-
-  // Shannon Choice Density factor (6 opts -> 1.00, 10 -> 1.12, 12 -> 1.17, 16 -> 1.24)
-  const shannonRatio = Math.log2(choiceCount) / Math.log2(6);
-  const densityMult = 1 + 0.44 * Math.max(0, shannonRatio - 1);
-
-  const stageMult = STAGE_LUMEN_WEIGHTS[stage] ?? 1.0;
-  const diffMult = difficulty === 'guided' ? 1.25 : difficulty === 'hard' ? 0.72 : 1.0;
-  const selectAllMult = selectAllEnabled ? 1.12 : 1.0;
-  const trackMult = answerTrack === 'hiragana' ? 1.22 : answerTrack === 'dual' ? 1.14 : 1.0;
-  const survivalMult = isSurvivalMode ? 0.86 : 1.0;
-
-  const rawStarting =
-    baseReserve * stageMult * densityMult * diffMult * selectAllMult * trackMult * survivalMult;
-
-  const minFloor = isSurvivalMode ? 12 : 14;
-  const dynamicCeiling = Math.round(28 + queue.length * 2.4);
-  const startingPoints = Math.max(minFloor, Math.min(dynamicCeiling, Math.round(rawStarting)));
-  const maxBankCap = Math.max(40, Math.round(startingPoints * 2.1 + queue.length * 1.2));
-
-  const total = Math.max(1, queue.length);
-  const freshRatio = (freshCount + shakyCount) / total;
-  const masteredRatio = masteredCount / total;
-
-  let calibrationLabel = 'Balanced Reserve';
-  let calibrationNote =
-    'Mixed familiarity queue. Push hintless to build Momentum up to 2.0x, or spend Lumen as insurance.';
-  if (freshRatio >= 0.65) {
-    calibrationLabel = 'Early-Learning Support';
-    calibrationNote = `${freshCount} unseen and ${shakyCount} shaky kanji across ${queue.length} rounds. Generous reserve, FREE first-contact clues, 0 ◆ miss risk on new kanji, and Study-First re-queueing.`;
-  } else if (masteredRatio >= 0.5) {
-    calibrationLabel = 'Retention Pressure';
-    calibrationNote = `${masteredCount} proven kanji across ${queue.length} rounds. Lean Lumen reserve with sharper stakes; hintless streaks climb to 2.0x.`;
-  }
-
-  if (isSurvivalMode) {
-    calibrationLabel = `Crucible · ${calibrationLabel}`;
-  }
-
-  const stageLabels = ['Stage I', 'Stage II', 'Stage III', 'Stage IV', 'Stage V', 'Stage VI', '★ Frontier'];
-  const factorSummary = `${queue.length}r · ${stageLabels[Math.max(0, Math.min(6, stage - 1))]} · ${choiceCount} opts${
-    selectAllEnabled ? ' · Multi-Sense' : ''
-  }${isSurvivalMode ? ' · Crucible' : ''}`;
-
+  const calibrated = computeCalibratedLumenBudget(queue, progressMap, isSurvivalMode, opts);
   return {
-    startingPoints,
-    maxBankCap,
-    freshCount,
-    shakyCount,
-    steadyCount,
-    masteredCount,
-    calibrationLabel,
-    calibrationNote,
-    factorSummary,
+    startingPoints: calibrated.startingPoints,
+    maxBankCap: calibrated.maxBankCap,
+    freshCount: calibrated.freshCount,
+    shakyCount: calibrated.shakyCount,
+    steadyCount: calibrated.steadyCount,
+    masteredCount: calibrated.masteredCount,
+    calibrationLabel: calibrated.calibrationLabel,
+    calibrationNote: calibrated.calibrationNote,
+    factorSummary: calibrated.factorSummary,
+    shopLocked: calibrated.shopLocked,
   };
 }
 
 /**
- * Push-Your-Luck Risk Momentum Multiplier:
- * Consecutive hintless clean solves escalate payouts (1.0x -> 1.25x -> 1.5x -> 1.75x -> 2.0x).
- * Buying a hint locks/preserves your current multiplier (buying insurance) without advancing it;
+ * Push-Your-Luck Risk Momentum Multiplier (calibrated bounded curve):
+ * Consecutive hintless clean solves escalate payouts gently (1.0x -> 1.125x -> 1.25x -> 1.375x -> 1.5x).
+ * Buying a hint locks/preserves your current multiplier without advancing it;
  * missing resets momentum back to 1.0x.
  */
 export function computePushYourLuckMultiplier(hintlessStreak: number): number {
   const s = Math.max(0, Math.floor(hintlessStreak));
-  return Number(Math.min(2.0, 1 + s * 0.25).toFixed(2));
+  return Number(Math.min(1.5, 1 + s * 0.125).toFixed(3));
 }
 
 /**
- * Smart Adaptive Wrong-Choice Deduction (meaningful risk without discouraging active learning):
- * - Scales by FSRS/Bayesian mastery, Viterbi state, choice density, difficulty, and Survival stakes.
- * - Unseen/shaky kanji stay gentle (-1 pt) so learners never fear guessing.
- * - Mastered kanji carry sharper precision accountability (-2 to -3 pts, -4 in Survival).
- * - High-density 12/16-choice grids soften developing-kanji miss cost by 1 pt to reward exploration.
+ * Calibrated Wrong-Choice Deduction (real risk without soft-locking newcomers):
+ * - Unseen / first-encounter Hiragana kanji: 0 ◆ (1 ◆ in Survival if balance > 4).
+ * - Low-Lumen protection: 0 ◆ when balance <= 2 (non-Survival).
+ * - Shaky kanji: 0 ◆ non-Survival, -1 ◆ Survival.
+ * - Developing kanji: -1 ◆ (-2 ◆ Survival).
+ * - Proven kanji: -2 ◆ (-3 ◆ Survival), -1 ◆ on Guided.
  */
 export function computeWrongChoicePointPenalty(
   progress: KanjiProgress | undefined,
@@ -425,21 +341,23 @@ export function computeWrongChoicePointPenalty(
     isFirstHiraganaEncounter?: boolean;
   }
 ): { penalty: number; reason: string } {
-  const choiceCount = opts?.choiceCount ?? 6;
   const difficulty = opts?.difficulty ?? 'adaptive';
   const attemptIdx = opts?.wrongAttemptIndex ?? 0;
-  const currentPts = opts?.currentPoints ?? 20;
-  const isDenseGrid = choiceCount >= 12;
+  const currentPts = opts?.currentPoints ?? 10;
 
-  // Never punish unseen kanji, first-time Hiragana encounters, or low-Lumen learners (<= 6 ◆)!
+  if (difficulty === 'hard') {
+    return { penalty: 0, reason: 'Shop locked in Hard mode' };
+  }
+
+  // Never punish unseen kanji or first-time Hiragana encounters
   if (!progress || progress.seenCount <= 1 || opts?.isFirstHiraganaEncounter) {
     return {
-      penalty: isSurvivalMode && attemptIdx === 0 && currentPts > 6 ? 1 : 0,
+      penalty: isSurvivalMode && attemptIdx === 0 && currentPts > 4 ? 1 : 0,
       reason: 'Learning-safe first encounter (0 ◆ penalty)',
     };
   }
 
-  if (currentPts <= 6 && !isSurvivalMode) {
+  if (currentPts <= 2 && !isSurvivalMode) {
     return {
       penalty: 0,
       reason: 'Low-Lumen protection active (0 ◆ penalty)',
@@ -454,7 +372,7 @@ export function computeWrongChoicePointPenalty(
     };
   }
 
-  if (diag.posteriorRecall >= 0.85 && progress.seenCount >= 4) {
+  if (diag.posteriorRecall >= 0.82 && progress.seenCount >= 4) {
     const base = isSurvivalMode ? 3 : difficulty === 'guided' ? 1 : 2;
     const adjusted = attemptIdx >= 1 ? Math.max(1, base - 1) : base;
     return {
@@ -463,30 +381,32 @@ export function computeWrongChoicePointPenalty(
     };
   }
 
-  const developingBase = isSurvivalMode ? 2 : isDenseGrid || difficulty === 'guided' ? 1 : 1;
+  const developingBase = isSurvivalMode ? 2 : 1;
   return {
     penalty: developingBase,
-    reason: isDenseGrid ? 'High-density adaptive stake' : 'Standard adaptive stake',
+    reason: isSurvivalMode ? 'Crucible adaptive stake' : 'Standard adaptive stake',
   };
 }
 
 /**
- * Escalating multi-meaning / multi-reading lock rewards (+2 -> +2) so working through
- * multi-target boards feels energizing and actively refills your Lumen reserve!
+ * Calibrated multi-target partial lock reward (+1 ◆ max once per card).
  */
 export function computePartialLockPointReward(
   lockedCount: number,
   totalTargets: number
 ): number {
   if (totalTargets <= 1) return 0;
-  return lockedCount >= 2 ? 2 : 2;
+  return lockedCount === 1 ? 1 : 0;
 }
 
 /**
- * Push-Your-Luck Adaptive Solve Payout:
- * - Clean hintless solves scale with Risk Momentum (1.0x -> 2.0x), density, speed par, and Hiragana bonus.
- * - Coached solves STILL return +2 ◆ so learning unknown kanji stays self-sustaining!
- * - Prevents soft-locks with a +3 ◆ Grit Floor when running low.
+ * Calibrated Push-Your-Luck Solve Payout:
+ * - Clean hintless solves return +1..+3 ◆ (with bounded 1.0x..1.5x momentum).
+ * - Coached solves (hints bought) return 0 ◆ on Adaptive (+1 ◆ Guided only when balance <= 4)
+ *   so buying hints carries a genuine opportunity cost!
+ * - 1-miss Grit recovery returns 0 ◆ on Adaptive/proven (+1 ◆ Guided unseen/low only),
+ *   eliminating the baseline 100% miss-gain inflation.
+ * - Low-Lumen Grit Floor: total loss at balance <= 2 grants +2 ◆ Recovery Spark (non-Hard).
  */
 export function computeCardSolvePointReward(params: {
   wrongAttempts: number;
@@ -503,6 +423,7 @@ export function computeCardSolvePointReward(params: {
   isEarlyOrShaky?: boolean;
   isHiraganaPrompt?: boolean;
   currentPoints?: number;
+  difficulty?: 'guided' | 'adaptive' | 'hard';
 }): {
   earned: number;
   label: string;
@@ -510,90 +431,105 @@ export function computeCardSolvePointReward(params: {
   wasBoldRecall: boolean;
   wasGritRecovery: boolean;
 } {
+  const difficulty = params.difficulty ?? 'adaptive';
+  if (difficulty === 'hard') {
+    return { earned: 0, label: '', momentumMult: 1.0, wasBoldRecall: false, wasGritRecovery: false };
+  }
+
   const hintsUsed = params.hintsUsed ?? 0;
   const choiceCount = params.choiceCount ?? 6;
   const currentPts = params.currentPoints ?? 10;
   const momentumMult = computePushYourLuckMultiplier(params.hintlessStreak ?? 0);
 
   if (params.lost) {
-    if (currentPts <= 6) {
+    if (currentPts <= 2) {
       return {
-        earned: 3,
-        label: '+3 ◆ Recovery Spark',
+        earned: 2,
+        label: '+2 ◆ Recovery Spark',
         momentumMult: 1.0,
         wasBoldRecall: false,
         wasGritRecovery: false,
       };
     }
-    return {
-      earned: 0,
-      label: '',
-      momentumMult: 1.0,
-      wasBoldRecall: false,
-      wasGritRecovery: false,
-    };
+    return { earned: 0, label: '', momentumMult: 1.0, wasBoldRecall: false, wasGritRecovery: false };
   }
 
   if (params.partialCredit) {
-    const partialEarned = currentPts <= 6 ? 3 : 2;
+    const partialEarned = currentPts <= 2 ? 1 : 0;
     return {
       earned: partialEarned,
-      label: `+${partialEarned} ◆ Partial`,
+      label: partialEarned > 0 ? '+1 ◆ Partial' : '',
       momentumMult: 1.0,
       wasBoldRecall: false,
       wasGritRecovery: false,
     };
   }
 
-  // Grit Recovery Rebate: recovered cleanly after 1 miss!
+  // Recovered after 1 miss: zero free windfall on Adaptive/proven!
   if (params.wrongAttempts === 1) {
-    const gritBase = params.isEarlyOrShaky || params.isMultiMeaning || params.isHiraganaPrompt ? 3 : 2;
+    const grit =
+      difficulty === 'guided' && (params.isEarlyOrShaky || currentPts <= 4)
+        ? 1
+        : currentPts <= 1
+          ? 1
+          : 0;
     return {
-      earned: gritBase,
-      label: `+${gritBase} ◆ Grit`,
+      earned: grit,
+      label: grit > 0 ? `+${grit} ◆ Grit` : '',
       momentumMult: 1.0,
       wasBoldRecall: false,
       wasGritRecovery: true,
     };
   }
 
-  // 3rd-try salvage
+  // 3rd-try salvage: safety spark only when nearly empty
   if (params.wrongAttempts >= 2) {
-    const salvage = currentPts <= 6 ? 3 : 2;
+    const salvage = currentPts <= 1 ? 1 : 0;
     return {
       earned: salvage,
-      label: `+${salvage} ◆ Salvage`,
+      label: salvage > 0 ? '+1 ◆ Salvage' : '',
       momentumMult: 1.0,
       wasBoldRecall: false,
       wasGritRecovery: true,
     };
   }
 
-  // Clean 0-miss solve!
-  let base = hintsUsed === 0 ? 2.5 : 2.0;
-  if (params.isMultiMeaning) base += 0.75;
-  if (params.isHiraganaPrompt) base += 0.75;
-  if (choiceCount >= 12) base += 0.4;
-  if (typeof params.paceRatio === 'number' && params.paceRatio <= 1.0) base += 0.4;
+  // Assisted clean solve (hints bought): real opportunity cost!
+  if (hintsUsed > 0) {
+    const coached = difficulty === 'guided' && currentPts <= 4 ? 1 : 0;
+    return {
+      earned: coached,
+      label: coached > 0 ? '+1 ◆ Assisted' : '',
+      momentumMult: Math.max(1.0, momentumMult - 0.125),
+      wasBoldRecall: false,
+      wasGritRecovery: false,
+    };
+  }
 
-  const wasBoldRecall = hintsUsed === 0 && Boolean(params.isEarlyOrShaky);
-  if (wasBoldRecall) base += 0.75;
+  // Clean hintless first-try solve (+1..+3 ◆)
+  let base = 1.2;
+  if (params.isMultiMeaning) base += 0.35;
+  if (params.isHiraganaPrompt) base += 0.3;
+  if (choiceCount >= 12) base += 0.25;
+  if (typeof params.paceRatio === 'number' && params.paceRatio <= 1.0) base += 0.2;
 
-  const effectiveMult = hintsUsed === 0 ? momentumMult : Math.max(1.0, momentumMult - 0.25);
-  const earned = Math.max(2, Math.min(8, Math.round(base * effectiveMult)));
+  const wasBoldRecall = Boolean(params.isEarlyOrShaky);
+  if (wasBoldRecall) base += 0.35;
 
+  const earned = Math.max(1, Math.min(3, Math.round(base * momentumMult)));
+  const multStr = momentumMult.toFixed(2).replace(/\.00$/, '');
   const tag = wasBoldRecall
-    ? `+${earned} ◆ Bold (${effectiveMult.toFixed(2).replace(/\.00$/, '')}x)`
+    ? `+${earned} ◆ Bold (${multStr}x)`
     : params.isHiraganaPrompt
-      ? `+${earned} ◆ かな (${effectiveMult.toFixed(2).replace(/\.00$/, '')}x)`
-      : effectiveMult > 1.0
-        ? `+${earned} ◆ (${effectiveMult.toFixed(2).replace(/\.00$/, '')}x)`
+      ? `+${earned} ◆ かな (${multStr}x)`
+      : momentumMult > 1.0
+        ? `+${earned} ◆ (${multStr}x)`
         : `+${earned} ◆ Solve`;
 
   return {
     earned,
     label: tag,
-    momentumMult: effectiveMult,
+    momentumMult,
     wasBoldRecall,
     wasGritRecovery: false,
   };

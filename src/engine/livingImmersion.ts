@@ -92,13 +92,88 @@ export function lookupImmersionWord(surface: string): Word | undefined {
 export function isKanjiFamiliarToLearner(save: PlayerSaveData, ch: string): boolean {
   const p = save.progress[ch];
   if (!p) return false;
+  // Strictly active recall evidence only (zero passive seenCount / legacy Mode 2!)
   return Boolean(
     p.mastered ||
-      p.seenCount > 0 ||
-      p.mode2Attempts > 0 ||
-      (p.readingSeenCount ?? 0) > 0 ||
-      (p.writingSeenCount ?? 0) > 0
+      (p.correctCount ?? 0) >= 1 ||
+      (p.readingCorrectCount ?? 0) >= 1 ||
+      (p.writingCleanSolves ?? 0) >= 1 ||
+      (p.masteredMeanings?.length ?? 0) > 0 ||
+      (p.masteredReadings?.length ?? 0) > 0
   );
+}
+
+export interface LearnerImmersionReadiness {
+  readyForImmersion: boolean;
+  activeKanjiCount: number;
+  learnedWordCount: number;
+  grammarMasteredCount: number;
+  completedRoutesCount: number;
+  recommendedBand: ImmersionLearningBand;
+  recommendedEncounterId?: string;
+  recommendedEncounterTitle?: string;
+  reason: string;
+}
+
+/**
+ * Evaluates whether the learner is genuinely ready for i+1 Immersion daily commissions
+ * using active kanji recall, learned vocabulary, mastered grammar, and route history
+ * across all 122 encounters (never passive exposure or deprecated Mode 2).
+ */
+export function evaluateLearnerImmersionReadiness(
+  save: PlayerSaveData
+): LearnerImmersionReadiness {
+  let activeKanjiCount = 0;
+  for (const ch of Object.keys(save.progress ?? {})) {
+    if (isKanjiFamiliarToLearner(save, ch)) activeKanjiCount += 1;
+  }
+  const learnedWordCount = Object.values(save.living?.learnedWords ?? {}).filter(Boolean).length;
+  const completedRoutesCount = Object.entries(save.living?.items ?? {}).filter(
+    ([id, item]) => id.endsWith('/transfer') && item.lastIndependent > 0
+  ).length;
+  const grammarMasteredCount =
+    Object.keys(save.living?.grammar?.quizzes ?? {}).length +
+    Object.keys(save.living?.grammar?.puzzles ?? {}).length +
+    (save.living?.grammar?.conjugation?.cleanItemIds?.length ?? 0);
+
+  const readyForImmersion =
+    (activeKanjiCount >= 12 && (learnedWordCount >= 6 || completedRoutesCount >= 2 || grammarMasteredCount >= 2)) ||
+    completedRoutesCount >= 3 ||
+    learnedWordCount >= 15;
+
+  const recommendedBand: ImmersionLearningBand =
+    activeKanjiCount >= 150 && completedRoutesCount >= 12
+      ? 'Media independence'
+      : activeKanjiCount >= 60 && completedRoutesCount >= 6
+        ? 'Social fluency'
+        : activeKanjiCount >= 25 && completedRoutesCount >= 3
+          ? 'Daily independence'
+          : 'Foundation';
+
+  const candidates = getCalibratedImmersionFeed(save, {
+    band: recommendedBand,
+    sort: 'unread',
+  });
+  const pick =
+    candidates.find((c) => !c.completed && c.knownPct >= 45) ??
+    candidates.find((c) => !c.completed) ??
+    getCalibratedImmersionFeed(save, { sort: 'i_plus_one' })[0];
+
+  const reason = readyForImmersion
+    ? `${activeKanjiCount} active kanji · ${learnedWordCount} learned words · ${completedRoutesCount} routes`
+    : `Early foundation (${activeKanjiCount}/12 active kanji, ${learnedWordCount}/6 words): build Contextual Vocabulary before daily i+1 immersion`;
+
+  return {
+    readyForImmersion,
+    activeKanjiCount,
+    learnedWordCount,
+    grammarMasteredCount,
+    completedRoutesCount,
+    recommendedBand,
+    recommendedEncounterId: pick?.snippet.id,
+    recommendedEncounterTitle: pick?.snippet.title,
+    reason,
+  };
 }
 
 function defaultBandForSnippet(snippet: ImmersionSnippet): ImmersionLearningBand {

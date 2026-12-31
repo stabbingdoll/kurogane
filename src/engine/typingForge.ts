@@ -1,4 +1,5 @@
 import { getLexiconForKanji } from '../data/lexiconIndex';
+import { buildConjugationVocabularyIndex, conjugateLexeme, type ConjugationLexeme } from './japaneseConjugator';
 import { KanjiEntry, KanjiProgress, LexiconEntry } from '../types/kanji';
 import {
   cleanReading,
@@ -90,9 +91,8 @@ export function predictGoldenForgeTrigger(input: ForgePredictionInput): ForgePre
     if (p.correctCount >= 2) readiness += 16;
     if (p.streak >= 2) readiness += 12;
     if (avg >= 82) readiness += 12;
-    if (p.mode2Correct >= 1) readiness += 10;
 
-    // Novelty bias: prefer kanji that still have undiscovered words/readings
+    // Novelty bias: prefer kanji that still have undiscovered words/readings (ZERO deprecated Mode 2!)
     const untypedWords = lexiconWords.filter((w) => !p.typedWordIds.includes(w.id)).length;
     const untypedReadings = validReadings.filter((r) => !p.typedReadings.includes(r)).length;
     if (untypedWords >= 2) readiness += 12;
@@ -173,6 +173,33 @@ export interface ForgeEvaluationResult {
   accepted: boolean;
   errorReason?: string;
   entry?: ForgeAcceptedEntry;
+  /** §K: Honest typo coaching suggestion WITHOUT silently auto-accepting a different word/reading. */
+  suggestedForm?: string;
+  suggestedMeaning?: string;
+  /** §K: Disambiguation candidates for genuine homophones/homographs (e.g. 一回 vs 一階, 十分). */
+  ambiguousCandidates?: Array<{ id: string; word: string; reading: string; meaning: string }>;
+}
+
+let cachedForgeConjBySurface: Map<string, ConjugationLexeme[]> | null = null;
+function lookupInflectedLemma(kanjiChar: string, surface: string): ConjugationLexeme | null {
+  if (!cachedForgeConjBySurface) {
+    cachedForgeConjBySurface = new Map();
+    for (const lex of buildConjugationVocabularyIndex()) {
+      const forms = Object.values(conjugateLexeme(lex));
+      for (const f of forms) {
+        if (!f.surface) continue;
+        const list = cachedForgeConjBySurface.get(f.surface);
+        if (list) {
+          if (!list.some((x) => x.surface === lex.surface)) list.push(lex);
+        } else {
+          cachedForgeConjBySurface.set(f.surface, [lex]);
+        }
+      }
+    }
+  }
+  const hits = cachedForgeConjBySurface.get(surface);
+  if (!hits || hits.length === 0) return null;
+  return hits.find((h) => h.surface.includes(kanjiChar)) ?? null;
 }
 
 function normalizeForComparison(raw: string): {
@@ -200,14 +227,17 @@ function normalizeForComparison(raw: string): {
 function isExactReadingMatch(
   inputHira: string,
   inputRom: string,
-  targetHira: string
+  targetHira: string,
+  isExplicitKana = false
 ): boolean {
   if (!inputHira && !inputRom) return false;
   if (inputHira === targetHira) return true;
+  // §K: NEVER use romaji equality to treat distinct explicit kana (e.g. みづ vs みず) as exact!
+  if (isExplicitKana) return false;
   const targetRomExpand = stripRomajiMacrons(kanaToRomaji(targetHira), true);
   const targetRomShort = stripRomajiMacrons(kanaToRomaji(targetHira), false);
   if (inputRom && (inputRom === targetRomExpand || inputRom === targetRomShort)) return true;
-  // Also tolerate ou <-> oo long vowel variations in hiragana/romaji
+  // Also tolerate ou <-> oo long vowel variations in romaji only
   if (inputHira.replace(/おお/g, 'おう') === targetHira.replace(/おお/g, 'おう')) return true;
   return false;
 }
@@ -299,9 +329,22 @@ export function evaluateForgeSubmission(params: {
       };
     }
 
-    const exactWord = lexiconWords.find(
+    const exactMatches = lexiconWords.filter(
       (w) => w.word === norm.trimmed || katakanaToHiragana(w.word) === katakanaToHiragana(norm.trimmed)
     );
+    if (exactMatches.length > 1) {
+      return {
+        accepted: false,
+        errorReason: `「${norm.trimmed}」 has multiple readings/senses. Select which one you meant:`,
+        ambiguousCandidates: exactMatches.slice(0, 4).map((w) => ({
+          id: w.id,
+          word: w.word,
+          reading: w.reading,
+          meaning: w.meaning,
+        })),
+      };
+    }
+    const exactWord = exactMatches[0];
     if (exactWord) {
       if (sessionWordSet.has(exactWord.id)) {
         return { accepted: false, errorReason: `「${exactWord.word}」 is already logged this round — try another word!` };
@@ -325,7 +368,29 @@ export function evaluateForgeSubmission(params: {
       };
     }
 
-    // Check close kanji/okurigana typo against lexicon words containing this kanji
+    // §K: Recognize legitimate inflected verb/adjective forms (e.g. 食べた -> 食べる, 行った -> 行く)!
+    const inflected = lookupInflectedLemma(params.kanji.char, norm.trimmed);
+    if (inflected) {
+      const lemmaLex = lexiconWords.find((w) => w.word === inflected.surface);
+      if (lemmaLex && !sessionWordSet.has(lemmaLex.id) && !wordsFull) {
+        const isFirst = !prevWordIds.has(lemmaLex.id);
+        return {
+          accepted: true,
+          entry: {
+            kind: 'word',
+            canonicalId: lemmaLex.id,
+            displayText: `${norm.trimmed} (${lemmaLex.word})`,
+            reading: lemmaLex.reading,
+            meaning: `${lemmaLex.meaning} [inflected from ${lemmaLex.word}]`,
+            scriptTier: 'kanji_native',
+            isFirstDiscovery: isFirst,
+            xpAwarded: computePayout('word', 'kanji_native', isFirst),
+          },
+        };
+      }
+    }
+
+    // §K: NEVER silently auto-accept fuzzy kanji mismatches — offer honest suggestion instead!
     let bestFuzzyKanji: { entry: LexiconEntry; dist: number } | null = null;
     for (const w of lexiconWords) {
       if (sessionWordSet.has(w.id)) continue;
@@ -337,36 +402,45 @@ export function evaluateForgeSubmission(params: {
       }
     }
     if (bestFuzzyKanji && !wordsFull) {
-      const isFirst = !prevWordIds.has(bestFuzzyKanji.entry.id);
       return {
-        accepted: true,
-        entry: {
-          kind: 'word',
-          canonicalId: bestFuzzyKanji.entry.id,
-          displayText: bestFuzzyKanji.entry.word,
-          reading: bestFuzzyKanji.entry.reading,
-          meaning: bestFuzzyKanji.entry.meaning,
-          scriptTier: 'fuzzy_close',
-          isFirstDiscovery: isFirst,
-          fuzzyCorrection: bestFuzzyKanji.entry.word,
-          xpAwarded: computePayout('word', 'fuzzy_close', isFirst),
-        },
+        accepted: false,
+        errorReason: `「${norm.trimmed}」 was not matched. Did you mean 「${bestFuzzyKanji.entry.word}」 (${bestFuzzyKanji.entry.meaning})? Retype to confirm.`,
+        suggestedForm: bestFuzzyKanji.entry.word,
+        suggestedMeaning: bestFuzzyKanji.entry.meaning,
       };
     }
 
     return {
       accepted: false,
-      errorReason: `「${norm.trimmed}」 wasn't found in the 5,000+ lexicon for 「${params.kanji.char}」. Try another compound or reading!`,
+      errorReason: `「${norm.trimmed}」 wasn't found in the lexicon for 「${params.kanji.char}」. Try another compound or reading!`,
     };
   }
 
-  // --- PRIORITY 2: Exact Multi-Character Word Match in Kana / Romaji (prefer words over bare readings when distinct) ---
+  // --- PRIORITY 2: Exact Multi-Character Word Match in Kana / Romaji (strict script separation!) ---
+  const isExplicitKana = norm.pureKana && !norm.hasLatin;
   const matchingWordsExact = lexiconWords.filter((w) =>
-    isExactReadingMatch(norm.asHiragana, norm.asRomajiTight, w.reading)
+    isExactReadingMatch(norm.asHiragana, norm.asRomajiTight, w.reading, isExplicitKana)
   );
   const matchingReadingExact = acceptedReadings.find((r) =>
-    isExactReadingMatch(norm.asHiragana, norm.asRomajiTight, r)
+    isExactReadingMatch(norm.asHiragana, norm.asRomajiTight, r, isExplicitKana)
   );
+
+  // If multiple distinct lexicon words share this exact kana reading (e.g. いっかい -> 一回 / 一階), surface disambiguation!
+  const distinctMultiMatches = matchingWordsExact.filter(
+    (w) => (w.word.length >= 2 || w.kanjiChars.length >= 2) && !sessionWordSet.has(w.id)
+  );
+  if (distinctMultiMatches.length > 1 && !matchingReadingExact) {
+    return {
+      accepted: false,
+      errorReason: `「${norm.asHiragana}」 matches multiple words. Pick which word you meant:`,
+      ambiguousCandidates: distinctMultiMatches.slice(0, 4).map((w) => ({
+        id: w.id,
+        word: w.word,
+        reading: w.reading,
+        meaning: w.meaning,
+      })),
+    };
+  }
 
   // Decide whether input is a compound word or a bare reading:
   // If it matches a multi-kanji or okurigana lexicon word AND doesn't clash with an unfilled bare reading (or readings are full), credit as a word!
@@ -440,34 +514,24 @@ export function evaluateForgeSubmission(params: {
     };
   }
 
-  // --- PRIORITY 4: Forgiving Fuzzy Match (close spelling within 1-2 edits for partial bonus!) ---
+  // --- PRIORITY 4: Honest Typo Suggestion (NEVER silently auto-accept unrelated words!) ---
   if (!wordsFull) {
     let bestWordFuzzy: { entry: LexiconEntry; dist: number } | null = null;
     for (const w of lexiconWords) {
       if (sessionWordSet.has(w.id) || w.reading.length < 3) continue;
-      const maxAllowed = w.reading.length >= 5 ? 2 : 1;
       const dist = getFuzzyDistance(norm.asHiragana, norm.asRomajiTight, w.reading);
-      if (dist >= 1 && dist <= maxAllowed) {
+      if (dist === 1) {
         if (!bestWordFuzzy || dist < bestWordFuzzy.dist) {
           bestWordFuzzy = { entry: w, dist };
         }
       }
     }
     if (bestWordFuzzy) {
-      const isFirst = !prevWordIds.has(bestWordFuzzy.entry.id);
       return {
-        accepted: true,
-        entry: {
-          kind: 'word',
-          canonicalId: bestWordFuzzy.entry.id,
-          displayText: bestWordFuzzy.entry.word,
-          reading: bestWordFuzzy.entry.reading,
-          meaning: bestWordFuzzy.entry.meaning,
-          scriptTier: 'fuzzy_close',
-          isFirstDiscovery: isFirst,
-          fuzzyCorrection: `${bestWordFuzzy.entry.reading} (${kanaToRomaji(bestWordFuzzy.entry.reading)})`,
-          xpAwarded: computePayout('word', 'fuzzy_close', isFirst),
-        },
+        accepted: false,
+        errorReason: `Not an exact match. Did you mean ${bestWordFuzzy.entry.word} (${bestWordFuzzy.entry.reading}: ${bestWordFuzzy.entry.meaning})? Retype the exact spelling to confirm.`,
+        suggestedForm: bestWordFuzzy.entry.reading,
+        suggestedMeaning: bestWordFuzzy.entry.meaning,
       };
     }
   }
@@ -476,28 +540,18 @@ export function evaluateForgeSubmission(params: {
     let bestReadingFuzzy: { reading: string; dist: number } | null = null;
     for (const r of acceptedReadings) {
       if (sessionReadingSet.has(r) || r.length < 2) continue;
-      const maxAllowed = r.length >= 4 ? 2 : 1;
       const dist = getFuzzyDistance(norm.asHiragana, norm.asRomajiTight, r);
-      if (dist >= 1 && dist <= maxAllowed) {
+      if (dist === 1) {
         if (!bestReadingFuzzy || dist < bestReadingFuzzy.dist) {
           bestReadingFuzzy = { reading: r, dist };
         }
       }
     }
     if (bestReadingFuzzy) {
-      const isFirst = !prevReadings.has(bestReadingFuzzy.reading);
       return {
-        accepted: true,
-        entry: {
-          kind: 'reading',
-          canonicalId: bestReadingFuzzy.reading,
-          displayText: bestReadingFuzzy.reading,
-          reading: bestReadingFuzzy.reading,
-          scriptTier: 'fuzzy_close',
-          isFirstDiscovery: isFirst,
-          fuzzyCorrection: `${bestReadingFuzzy.reading} (${kanaToRomaji(bestReadingFuzzy.reading)})`,
-          xpAwarded: computePayout('reading', 'fuzzy_close', isFirst),
-        },
+        accepted: false,
+        errorReason: `Close spelling! Did you mean 「${bestReadingFuzzy.reading}」 (${kanaToRomaji(bestReadingFuzzy.reading)})? Retype the exact spelling to confirm.`,
+        suggestedForm: bestReadingFuzzy.reading,
       };
     }
   }

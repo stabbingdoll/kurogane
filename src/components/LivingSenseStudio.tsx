@@ -758,8 +758,8 @@ export const LivingSenseStudio: React.FC<LivingSenseStudioProps> = ({
                             Redshift · Contrast
                           </span>
                         )}
-                        <span className="px-1.5 py-0.5 rounded bg-[#34d399]/12 border border-[#34d399]/35 text-[#a7f3d0]">
-                          Kotodama · JP Context
+                        <span className="px-1.5 py-0.5 rounded bg-[#38bdf8]/12 border border-[#38bdf8]/35 text-[#bae6fd]">
+                          Aether · JP Context
                         </span>
                       </div>
                     )}

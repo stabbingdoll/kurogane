@@ -12,6 +12,7 @@ import {
   Save,
   Sparkles,
   Sun,
+  Terminal,
   X,
 } from 'lucide-react';
 import { FluxVolumeSlider } from './FluxVolumeSlider';
@@ -283,6 +284,7 @@ export interface NeonKatakanaTopBannerProps {
   onOpenCodex?: (focusChar?: string | null) => void;
   onOpenAuraShowcase?: () => void;
   onOpenSessionHistory?: () => void;
+  onOpenDevPage?: () => void;
 }
 
 /**
@@ -300,6 +302,7 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
   onOpenCodex,
   onOpenAuraShowcase,
   onOpenSessionHistory,
+  onOpenDevPage,
 }) => {
   const { resolvedTheme } = useColorMode();
   const devUnlocked = useDevModeUnlocked();
@@ -522,6 +525,33 @@ export const NeonKatakanaTopBanner: React.FC<NeonKatakanaTopBannerProps> = ({
         </button>
         <DisplayTweakerToggle popoverDirection="down" popoverAlign="right" variant="icon" />
         <SoundToggle />
+        {onOpenDevPage && (
+          <button
+            type="button"
+            data-testid="toggle-dev-only-btn"
+            data-sfx="custom"
+            aria-label={devUnlocked ? 'Open Dev Only Vault' : 'Unlock Dev Only Vault'}
+            title={devUnlocked ? 'Dev Only Vault (>_)' : 'Dev Only Vault (PIN Required)'}
+            onClick={onOpenDevPage}
+            className={`relative inline-flex items-center justify-center w-8 h-8 rounded-full border backdrop-blur-md transition-colors cursor-pointer ${
+              devUnlocked
+                ? isLight
+                  ? 'bg-sky-50/95 hover:bg-sky-100 border-sky-400 text-sky-900 shadow-sm'
+                  : 'bg-[#0284c7]/25 hover:bg-[#0284c7]/40 border-[#38bdf8]/55 text-[#7dd3fc] hover:text-white shadow-lg'
+                : isLight
+                  ? 'bg-white/90 hover:bg-white border-slate-300/90 text-slate-800 shadow-sm'
+                  : 'bg-black/70 hover:bg-black/90 border-white/20 text-[#e4e4e7] hover:text-white shadow-lg'
+            }`}
+          >
+            <Terminal className="w-3.5 h-3.5" />
+            {devUnlocked && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#38bdf8] border border-black"
+              />
+            )}
+          </button>
+        )}
         <ThemeModeToggle compact />
       </div>
 

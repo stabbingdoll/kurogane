@@ -129,7 +129,45 @@ export interface KanjiEntry {
   examples: [KanjiWordExample, KanjiWordExample];
 }
 
-export type Mode1QuestionVariant = 'single' | 'select-all';
+export type Mode1QuestionVariant = 'single' | 'select-all' | 'active-recall';
+
+export interface Mode1TargetHistoryEntry {
+  targetId: string;
+  kind: 'meaning' | 'reading' | 'word';
+  attempts: number;
+  recognitionPasses: number;
+  independentRecallPasses: number;
+  misses: number;
+  lastSeenAt: number;
+  lastCleanAt: number;
+  ewmaPaceRatio?: number;
+}
+
+export interface Mode1ActiveRecallTarget {
+  targetId: string;
+  kanjiChar: string;
+  kind: 'reading' | 'word' | 'meaning';
+  /** Narrow, unambiguous prompt cue shown from the start of the round (never reveals answer!). */
+  cuePrimary: string;
+  cueSublabel?: string;
+  /** Authoritative canonical expected response. */
+  expectedCanonical: string;
+  /** Exact normalized acceptable alternatives within this single intended target. */
+  acceptedExact: string[];
+  acceptedKana?: string[];
+  acceptedKanji?: string[];
+  readingKind?: 'kun' | 'on' | 'word';
+  /** Optional bare stem for kun'yomi with okurigana so typing stem alone triggers clear coaching (never clean pass). */
+  kunStem?: string;
+  /** Optional already-proven English senses excluded when a secondary meaning target asks for another sense. */
+  excludedMeanings?: string[];
+  meaningGloss: string;
+  exampleWord?: string;
+  exampleReading?: string;
+  exampleEnglish?: string;
+  /** 0.1..1.0 explicit target-level intrinsic difficulty prior. */
+  intrinsicDifficulty: number;
+}
 
 export type Mode1AnswerTrack = 'english' | 'hiragana' | 'dual';
 
@@ -166,6 +204,10 @@ export interface Mode1Question {
   choices: string[];
   /** Rich metadata for every tile when promptType === 'hiragana' (keyed by tile string) */
   hiraganaChoiceMeta?: Record<string, Mode1HiraganaTarget>;
+  /** Populated when variant === 'active-recall' (K1 round-first single targeted typing). */
+  activeRecallTarget?: Mode1ActiveRecallTarget;
+  /** Stable per-round attempt identifier shared across UI, AI.RI, Aura 3.0 & Ledger. */
+  attemptId?: string;
 }
 
 export interface SentenceToken {
@@ -466,6 +508,8 @@ export interface KanjiProgress {
   livingVocabIndependent?: number;
   /** Aura 3.0 bounded per-kanji evidence, legacy snapshots, and monotonic peak tiers */
   aura3?: import('./aura3').KanjiAura3EvidenceV1;
+  /** K1: Per-target (sense/reading/word) recognition vs independent active-recall history */
+  targetHistory?: Record<string, Mode1TargetHistoryEntry>;
   /** Phase 0 v2.2: Per-facet last exposure timestamp & forward-compatible unknown fields */
   lastExposedByFacet?: Record<string, number>;
   unknownExtensions?: Record<string, unknown>;

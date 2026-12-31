@@ -168,9 +168,23 @@ export function getCanonicalKanjiReadings(kanji: KanjiEntry): Mode1HiraganaTarge
 
     const stem = normalizeKanaTile(readingStem(raw));
     const match = findMatchingWordForReading(kanji, hira, stem, 'kun', lexicon);
+    // Never guess kun reading meaning by array index (`kanji.allMeanings[i]`): use verified word gloss first!
+    const CURATED_KUN_GLOSSES: Record<string, string> = {
+      '生:いきる': 'to live',
+      '生:うまれる': 'to be born',
+      '生:うむ': 'to give birth to',
+      '生:なま': 'raw / fresh',
+      '生:はえる': 'to grow / sprout',
+      '回:まわる': 'to turn / go around',
+      '回:まわす': 'to spin / pass around',
+      '水:みず': 'water',
+      '毎:ごと': 'every / each',
+      '用:もち': 'to use / employ (用いる)',
+      '用:もちいる': 'to use / employ',
+    };
     const meaningGloss =
+      CURATED_KUN_GLOSSES[`${kanji.char}:${hira}`] ??
       match.exactStandalone?.meaning ??
-      kanji.allMeanings[i] ??
       kanji.meaning;
 
     out.push({

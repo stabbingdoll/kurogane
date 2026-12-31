@@ -7,6 +7,8 @@ import {
   AiriSessionKanjiHighlight,
   GameMode,
   KanjiProgress,
+  Mode1ActiveRecallTarget,
+  Mode1TargetHistoryEntry,
   Mode2AttemptSnapshot,
   Mode2WordMemory,
   PlayerSaveData,
@@ -57,6 +59,13 @@ import {
 } from './mode2Psychometrics';
 import { updateMode1KanjiPsychometrics } from './mode1SmartEngine';
 import { recordClock } from './retrieval';
+import { resolveEvidenceQualityWeight } from './lumenStakesEngine';
+import {
+  buildKanjiAssociationTargets,
+  computeTypingParMs,
+  normKana,
+  normMeaning,
+} from './mode1ActiveRecall';
 import { restoreFieldArchive } from './fieldArchiveEngine';
 import { restoreLiving } from './livingJapanese';
 import { decodeKanjiViterbi, type CognitiveObservation } from './viterbiCognitiveEngine';
@@ -737,6 +746,41 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
     ...(raw.aura3 && typeof raw.aura3 === 'object'
       ? { aura3: normalizeAura3Evidence(raw.aura3) }
       : {}),
+    ...(raw.targetHistory && typeof raw.targetHistory === 'object'
+      ? {
+          targetHistory: (() => {
+            const out: Record<string, Mode1TargetHistoryEntry> = {};
+            for (const [k, v] of Object.entries(raw.targetHistory)) {
+              if (!v || typeof v !== 'object') continue;
+              const entry = v as Partial<Mode1TargetHistoryEntry>;
+              const kind =
+                entry.kind === 'meaning' || entry.kind === 'reading' || entry.kind === 'word'
+                  ? entry.kind
+                  : 'meaning';
+              out[k] = {
+                targetId: typeof entry.targetId === 'string' && entry.targetId ? entry.targetId : k,
+                kind,
+                attempts: typeof entry.attempts === 'number' && entry.attempts >= 0 ? Math.floor(entry.attempts) : 0,
+                recognitionPasses:
+                  typeof entry.recognitionPasses === 'number' && entry.recognitionPasses >= 0
+                    ? Math.floor(entry.recognitionPasses)
+                    : 0,
+                independentRecallPasses:
+                  typeof entry.independentRecallPasses === 'number' && entry.independentRecallPasses >= 0
+                    ? Math.floor(entry.independentRecallPasses)
+                    : 0,
+                misses: typeof entry.misses === 'number' && entry.misses >= 0 ? Math.floor(entry.misses) : 0,
+                lastSeenAt: typeof entry.lastSeenAt === 'number' && entry.lastSeenAt >= 0 ? entry.lastSeenAt : 0,
+                lastCleanAt: typeof entry.lastCleanAt === 'number' && entry.lastCleanAt >= 0 ? entry.lastCleanAt : 0,
+                ...(typeof entry.ewmaPaceRatio === 'number' && Number.isFinite(entry.ewmaPaceRatio) && entry.ewmaPaceRatio > 0
+                  ? { ewmaPaceRatio: entry.ewmaPaceRatio }
+                  : {}),
+              };
+            }
+            return out;
+          })(),
+        }
+      : {}),
     ...(raw.lastExposedByFacet && typeof raw.lastExposedByFacet === 'object'
       ? { lastExposedByFacet: { ...raw.lastExposedByFacet } }
       : {}),
@@ -1169,6 +1213,31 @@ export function encodeLocalSave(data: PlayerSaveData): string {
     if (boundary) values.push(boundary);
     return values;
   }
+  const packTargetHistory = (raw: unknown): PackedRow | undefined => {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const entries = Object.entries(raw as Record<string, Mode1TargetHistoryEntry>);
+    if (entries.length === 0) return undefined;
+    const tuples: PackedRow = [];
+    for (const [key, e] of entries) {
+      if (!e || typeof e !== 'object') continue;
+      const kindCode = e.kind === 'reading' ? 1 : e.kind === 'word' ? 2 : 0;
+      const t: PackedRow = [
+        key,
+        kindCode,
+        e.attempts || 0,
+        e.recognitionPasses || 0,
+        e.independentRecallPasses || 0,
+        e.misses || 0,
+        e.lastSeenAt || 0,
+        e.lastCleanAt || 0,
+      ];
+      if (typeof e.ewmaPaceRatio === 'number' && e.ewmaPaceRatio > 0) {
+        t.push(e.ewmaPaceRatio);
+      }
+      tuples.push(t);
+    }
+    return tuples.length > 0 ? tuples : undefined;
+  };
   function pack(item: object, defaults: object = {}): PackedRow {
     const row: PackedRow = [];
     for (const [key, value] of Object.entries(item)) {
@@ -1180,6 +1249,13 @@ export function encodeLocalSave(data: PlayerSaveData): string {
         if (!packedA3) continue;
         if (!ids.has(key)) ids.set(key, fields.push(key) - 1);
         row.push(ids.get(key), packedA3);
+        continue;
+      }
+      if (key === 'targetHistory') {
+        const packedTh = packTargetHistory(value);
+        if (!packedTh) continue;
+        if (!ids.has(key)) ids.set(key, fields.push(key) - 1);
+        row.push(ids.get(key), packedTh);
         continue;
       }
       if (!ids.has(key)) ids.set(key, fields.push(key) - 1);
@@ -1325,6 +1401,27 @@ export function decodeLocalSave(raw: string, requireProgress = false): PlayerSav
         ...(boundary ? {boundary} : {}) };
     }
     if (!Array.isArray(fields) || !rows || typeof rows !== 'object' || Array.isArray(rows)) throw new Error('Invalid progress table');
+    const unpackTargetHistory = (raw: unknown): unknown => {
+      if (!Array.isArray(raw)) return raw;
+      const out: Record<string, Mode1TargetHistoryEntry> = {};
+      for (const tup of raw) {
+        if (!Array.isArray(tup) || tup.length < 8) continue;
+        const [id, kindCode, attempts, rec, ind, misses, lastSeenAt, lastCleanAt, ewma] = tup;
+        if (typeof id !== 'string' || !id) continue;
+        out[id] = {
+          targetId: id,
+          kind: kindCode === 1 ? 'reading' : kindCode === 2 ? 'word' : 'meaning',
+          attempts: typeof attempts === 'number' ? attempts : 0,
+          recognitionPasses: typeof rec === 'number' ? rec : 0,
+          independentRecallPasses: typeof ind === 'number' ? ind : 0,
+          misses: typeof misses === 'number' ? misses : 0,
+          lastSeenAt: typeof lastSeenAt === 'number' ? lastSeenAt : 0,
+          lastCleanAt: typeof lastCleanAt === 'number' ? lastCleanAt : 0,
+          ...(typeof ewma === 'number' && ewma > 0 ? { ewmaPaceRatio: ewma } : {}),
+        };
+      }
+      return out;
+    };
     function unpack(row: PackedRow): Record<string, unknown> {
       if (!Array.isArray(row) || row.length % 2) throw new Error('Incomplete progress row');
       const item: Record<string, unknown> = Object.create(null);
@@ -1337,7 +1434,9 @@ export function decodeLocalSave(raw: string, requireProgress = false): PlayerSav
             ? (value as PackedRow[]).map(unpackObservation)
             : key === 'aura3'
               ? unpackAura3(value)
-              : value;
+              : key === 'targetHistory'
+                ? unpackTargetHistory(value)
+                : value;
       }
       return { ...item };
     }
@@ -1420,12 +1519,19 @@ export function applyMode1Outcome(
     missedTargets?: string[];
     masteredHiraganaWordKeys?: string[];
     studied?: boolean;
+    difficulty?: 'guided' | 'adaptive' | 'hard';
+    isSurvivalMode?: boolean;
+    evidenceWeight?: number;
+    attemptId?: string;
     nowMs?: number;
   }
 ): PlayerSaveData {
   const now = params.nowMs ?? Date.now();
   const today = getLocalDateKey(now);
   const prev = normalizeKanjiProgress(params.char, save.progress[params.char]);
+  if (params.attemptId && prev.aura3?.recentAttemptIds?.includes(params.attemptId)) {
+    return save;
+  }
   const isLost = Boolean(params.lost || params.gaveUp || params.skipped);
   const isGaveUp = Boolean(params.gaveUp || params.skipped);
   const solved = !isLost;
@@ -1570,6 +1676,19 @@ export function applyMode1Outcome(
     mode1PrevClock?.tested && now >= mode1PrevClock.tested
       ? (now - mode1PrevClock.tested) / 86_400_000
       : undefined;
+  const resolvedMode1Weight =
+    typeof params.evidenceWeight === 'number' && Number.isFinite(params.evidenceWeight)
+      ? params.evidenceWeight
+      : resolveEvidenceQualityWeight({
+          mode: 'mode1',
+          difficulty: params.difficulty ?? (params.isHardCrucible ? 'hard' : 'adaptive'),
+          choiceCount: params.choiceCount ?? 8,
+          isSurvivalMode: params.isSurvivalMode,
+          isSelectAll: (params.lockedCorrectTargets?.length ?? 0) >= 2,
+          isIndependent: isNoAidClean,
+          isAssisted: params.hintsUsed > 0 || Boolean(params.studied),
+        }).weight;
+
   const mode1BaseAura3 = getAura3Base(params.char, prev, now);
   const mode1Ev = params.studied
     ? prev.aura3
@@ -1590,7 +1709,106 @@ export function applyMode1Outcome(
             ? params.masteredHiraganaWordKeys[0]
             : undefined,
         elapsedDays: mode1ElapsedDays,
+        evidenceWeight: resolvedMode1Weight,
+        attemptId: params.attemptId,
       });
+
+  // Update target-specific recognition history (`recognitionPasses` / `misses` / `lastSeenAt` / `lastCleanAt`).
+  // Strictly increments `recognitionPasses` (NEVER `independentRecallPasses`!) so MCQ recognition is
+  // never conflated with independent active recall production.
+  const nextTargetHistory: Record<string, Mode1TargetHistoryEntry> = {
+    ...(prev.targetHistory ?? {}),
+  };
+  if (!params.studied) {
+    const kanjiEntry = KANJI_BY_CHAR[params.char];
+    const knownTargets = kanjiEntry ? buildKanjiAssociationTargets(kanjiEntry) : [];
+    const resolveTargetMeta = (
+      rawKey: string
+    ): { targetId: string; kind: 'meaning' | 'reading' | 'word' } | null => {
+      if (isHiraganaPrompt) {
+        const cleanK = normKana(rawKey);
+        if (!cleanK) return null;
+        const readingMatch = knownTargets.find(
+          (t) => t.kind === 'reading' && normKana(t.expectedCanonical) === cleanK
+        );
+        if (readingMatch) return { targetId: readingMatch.targetId, kind: 'reading' };
+        const wordMatch = knownTargets.find(
+          (t) =>
+            t.kind === 'word' &&
+            (t.expectedCanonical === rawKey.trim() || normKana(t.exampleReading ?? '') === cleanK)
+        );
+        if (wordMatch) return { targetId: wordMatch.targetId, kind: 'word' };
+        return { targetId: `${params.char}:reading:${cleanK}`, kind: 'reading' };
+      }
+      const cleanM = normMeaning(rawKey);
+      if (!cleanM) return null;
+      return { targetId: `${params.char}:meaning:${cleanM}`, kind: 'meaning' };
+    };
+
+    const bumpTargetHistory = (
+      meta: { targetId: string; kind: 'meaning' | 'reading' | 'word' },
+      wasCleanRecognition: boolean,
+      wasMissed: boolean
+    ) => {
+      const existing: Mode1TargetHistoryEntry = nextTargetHistory[meta.targetId] ?? {
+        targetId: meta.targetId,
+        kind: meta.kind,
+        attempts: 0,
+        recognitionPasses: 0,
+        independentRecallPasses: 0,
+        misses: 0,
+        lastSeenAt: 0,
+        lastCleanAt: 0,
+      };
+      const paceSample =
+        typeof params.paceRatio === 'number' && params.paceRatio > 0
+          ? Number(Math.max(0.35, Math.min(3.0, params.paceRatio)).toFixed(2))
+          : undefined;
+      nextTargetHistory[meta.targetId] = {
+        ...existing,
+        attempts: existing.attempts + 1,
+        recognitionPasses: existing.recognitionPasses + (wasCleanRecognition ? 1 : 0),
+        misses: existing.misses + (wasMissed ? 1 : 0),
+        lastSeenAt: now,
+        lastCleanAt: wasCleanRecognition ? now : existing.lastCleanAt,
+        ewmaPaceRatio:
+          paceSample !== undefined
+            ? existing.ewmaPaceRatio && existing.ewmaPaceRatio > 0
+              ? Number((existing.ewmaPaceRatio * 0.65 + paceSample * 0.35).toFixed(2))
+              : paceSample
+            : existing.ewmaPaceRatio,
+      };
+    };
+
+    const touchedTargetIds = new Set<string>();
+    if (canLock) {
+      for (const rawKey of lockedList) {
+        const meta = resolveTargetMeta(rawKey);
+        if (!meta || touchedTargetIds.has(meta.targetId)) continue;
+        touchedTargetIds.add(meta.targetId);
+        bumpTargetHistory(meta, true, false);
+      }
+      if (isHiraganaPrompt && params.masteredHiraganaWordKeys) {
+        for (const wKey of params.masteredHiraganaWordKeys) {
+          const wordMeta = knownTargets.find(
+            (t) =>
+              t.kind === 'word' &&
+              (t.expectedCanonical === wKey.trim() || normKana(t.exampleReading ?? '') === normKana(wKey))
+          );
+          if (wordMeta && !touchedTargetIds.has(wordMeta.targetId)) {
+            touchedTargetIds.add(wordMeta.targetId);
+            bumpTargetHistory({ targetId: wordMeta.targetId, kind: 'word' }, true, false);
+          }
+        }
+      }
+    }
+    for (const rawKey of missedList) {
+      const meta = resolveTargetMeta(rawKey);
+      if (!meta || touchedTargetIds.has(meta.targetId)) continue;
+      touchedTargetIds.add(meta.targetId);
+      bumpTargetHistory(meta, false, true);
+    }
+  }
 
   const updated: KanjiProgress = {
     ...prev,
@@ -1614,6 +1832,7 @@ export function applyMode1Outcome(
     masteredReadings,
     missedReadings,
     masteredHiraganaWords,
+    targetHistory: nextTargetHistory,
     readingSeenCount: (prev.readingSeenCount ?? 0) + (isHiraganaPrompt ? 1 : 0),
     readingCorrectCount: (prev.readingCorrectCount ?? 0) + (isHiraganaPrompt && solved ? 1 : 0),
     readingWrongCount:
@@ -1781,34 +2000,45 @@ export function applyForgeEntryOutcome(
     canonicalId: string;
     xpAwarded: number;
     isPerfectScript: boolean;
+    /** Actual elapsed typing time in ms (never fabricates 4200ms when provided). */
+    elapsedMs?: number;
+    /** True when the entry required fuzzy correction / suggestion confirmation. */
+    isFuzzyOrAssisted?: boolean;
+    attemptId?: string;
     nowMs?: number;
   }
 ): PlayerSaveData {
   const now = params.nowMs ?? Date.now();
   const prev = normalizeKanjiProgress(params.char, save.progress[params.char]);
+  const isCleanExact = params.isPerfectScript && !params.isFuzzyOrAssisted;
+  const realElapsedMs =
+    typeof params.elapsedMs === 'number' && Number.isFinite(params.elapsedMs) && params.elapsedMs > 0
+      ? Math.round(params.elapsedMs)
+      : 4200;
 
+  // §K: Fuzzy/assisted entries NEVER mark readings or unrelated words as mastered/typed!
   const typedReadings =
-    params.kind === 'reading' && !prev.typedReadings.includes(params.canonicalId)
+    isCleanExact && params.kind === 'reading' && !prev.typedReadings.includes(params.canonicalId)
       ? [...prev.typedReadings, params.canonicalId]
       : prev.typedReadings;
 
   const masteredReadings =
-    params.kind === 'reading' && !(prev.masteredReadings ?? []).includes(params.canonicalId)
+    isCleanExact && params.kind === 'reading' && !(prev.masteredReadings ?? []).includes(params.canonicalId)
       ? [...(prev.masteredReadings ?? []), params.canonicalId]
       : (prev.masteredReadings ?? []);
 
   const missedReadings =
-    params.kind === 'reading'
+    isCleanExact && params.kind === 'reading'
       ? (prev.missedReadings ?? []).filter((r) => r.trim() !== params.canonicalId.trim())
       : (prev.missedReadings ?? []);
 
   const typedWordIds =
-    params.kind === 'word' && !prev.typedWordIds.includes(params.canonicalId)
+    isCleanExact && params.kind === 'word' && !prev.typedWordIds.includes(params.canonicalId)
       ? [...prev.typedWordIds, params.canonicalId]
       : prev.typedWordIds;
 
   const discoveredWordIds =
-    params.kind === 'word' && !save.discoveredWordIds.includes(params.canonicalId)
+    isCleanExact && params.kind === 'word' && !save.discoveredWordIds.includes(params.canonicalId)
       ? [...save.discoveredWordIds, params.canonicalId]
       : save.discoveredWordIds;
 
@@ -1823,13 +2053,21 @@ export function applyForgeEntryOutcome(
     now
   );
 
+  const forgeW = resolveEvidenceQualityWeight({
+    mode: 'mode1_typing',
+    isIndependent: isCleanExact,
+    isAssisted: !isCleanExact,
+  });
+
   const forgeEv = recordAura3ForgeEvidence(getAura3Base(params.char, prev, now), {
     timestamp: now,
-    clean: params.isPerfectScript,
+    clean: isCleanExact,
     targetKey: params.canonicalId,
     readingKey: params.kind === 'reading' ? params.canonicalId : undefined,
     wordKey: params.kind === 'word' ? params.canonicalId : undefined,
-    paceRatio: params.isPerfectScript ? 0.78 : 1.05,
+    paceRatio: isCleanExact ? 0.78 : 1.05,
+    evidenceWeight: forgeW.weight,
+    attemptId: params.attemptId,
   });
 
   const updated: KanjiProgress = {
@@ -1839,17 +2077,17 @@ export function applyForgeEntryOutcome(
     typedWordIds,
     masteredReadings,
     missedReadings,
-    forgePerfectEntries: prev.forgePerfectEntries + (params.isPerfectScript ? 1 : 0),
+    forgePerfectEntries: prev.forgePerfectEntries + (isCleanExact ? 1 : 0),
     lastForgeRound: save.roundCounter,
     lastForgeAt: now,
     viterbiHistory: appendViterbiObs(prev, {
       timestamp: now,
       mode: 'typebar',
-      correct: true,
-      wrongAttempts: params.isPerfectScript ? 0 : 1,
+      correct: isCleanExact,
+      wrongAttempts: isCleanExact ? 0 : 1,
       lost: false,
-      usedHint: false,
-      paceRatio: params.isPerfectScript ? 0.78 : 1.05,
+      usedHint: !isCleanExact,
+      paceRatio: isCleanExact ? 0.78 : 1.05,
       choiceCount: 64,
       stabilityDaysSnapshot: prev.mode1FsrsStabilityDays,
     }),
@@ -1858,7 +2096,7 @@ export function applyForgeEntryOutcome(
 
   const nextSave: PlayerSaveData = {
     ...save,
-    career: observe(save, params.char, now, { production: params.isPerfectScript }),
+    career: observe(save, params.char, now, { production: isCleanExact }),
     totalXp: save.totalXp + xpDelta,
     dailyStreak,
     lastActiveDate: activeDate,
@@ -1868,7 +2106,7 @@ export function applyForgeEntryOutcome(
       [params.char]: updated,
     },
   };
-  const engaged = computeEngagedActiveMs({ rawElapsedMs: 4200, modality: 'typed_kana' });
+  const engaged = computeEngagedActiveMs({ rawElapsedMs: realElapsedMs, modality: 'typed_kana' });
   const primary = params.kind === 'word' && params.canonicalId ? wordUri(params.canonicalId) : kanjiUri(params.char);
   return attachLedgerDrafts(nextSave, {
     sessionId: `forge_${Math.floor(now / 1_800_000)}`,
@@ -1878,18 +2116,256 @@ export function applyForgeEntryOutcome(
     arena: 'mode1_golden_recall',
     contentRevision: 1,
     modality: 'typed_kana',
-    tier: 'E3_PRODUCTION',
-    outcome: 'clean',
-    wrongAttempts: 0,
-    aidsUsed: [],
+    tier: isCleanExact ? 'E3_PRODUCTION' : 'E1_SCAFFOLDED',
+    outcome: isCleanExact ? 'clean' : 'recovered',
+    wrongAttempts: isCleanExact ? 0 : 1,
+    aidsUsed: isCleanExact ? [] : ['fuzzy_suggestion'],
     primaryUri: primary,
     skillUris: [primary, kanjiUri(params.char)],
     facets: [
-      { facet: 'reading', uri: kanjiUri(params.char) },
-      { facet: 'vocabulary', uri: primary },
+      { facet: params.kind === 'reading' ? 'reading' : 'vocabulary', uri: primary },
     ],
     activeMs: engaged.activeMs,
-    elapsedMs: 4200,
+    elapsedMs: realElapsedMs,
+    timingProvenance: engaged.timingProvenance,
+  });
+}
+
+/**
+ * K1: Records one authoritative round-first Mode 1 Active Recall typing attempt.
+ * Consumes one ordinary round, tracks target-specific history, uses typing-specific par,
+ * and logs exactly ONE Aura 3.0 + Ledger event (zero post-choice duplication!).
+ */
+export function applyActiveRecallOutcome(
+  save: PlayerSaveData,
+  params: {
+    target: Mode1ActiveRecallTarget;
+    clean: boolean;
+    gaveUp?: boolean;
+    hadTypoBeforeSuccess?: boolean;
+    wrongAttempts: number;
+    elapsedMs: number;
+    difficulty?: 'guided' | 'adaptive' | 'hard';
+    isSurvivalMode?: boolean;
+    /** Optional locked session stakes evidence weight (synced to Setup Preview!). */
+    evidenceWeight?: number;
+    /** Authoritative resolved target ID actually answered (e.g. "生:meaning:live" if user typed "live"). */
+    resolvedTargetId?: string;
+    /** Authoritative canonical form actually answered (preserves typed sense identity!). */
+    resolvedForm?: string;
+    attemptId?: string;
+    nowMs?: number;
+  }
+): PlayerSaveData {
+  const now = params.nowMs ?? Date.now();
+  const { target } = params;
+  const prev = normalizeKanjiProgress(target.kanjiChar, save.progress[target.kanjiChar]);
+
+  // Strict idempotency guard: replaying the exact same attemptId must never double XP,
+  // targetHistory counts, FSRS updates, Mercury evidence, or ledger events!
+  if (params.attemptId && prev.aura3?.recentAttemptIds?.includes(params.attemptId)) {
+    return save;
+  }
+
+  const parMs = computeTypingParMs(target);
+  const realElapsed = Math.max(400, Math.min(120_000, Math.round(params.elapsedMs || parMs)));
+  const paceRatio = Number(Math.max(0.35, Math.min(3.0, realElapsed / parMs)).toFixed(2));
+  const isCleanIndependent = Boolean(
+    params.clean && !params.gaveUp && !params.hadTypoBeforeSuccess && params.wrongAttempts === 0
+  );
+  const isRecovered = Boolean(params.clean && !isCleanIndependent);
+  const isLost = Boolean(!params.clean || params.gaveUp);
+
+  const effectiveTargetId =
+    isCleanIndependent && params.resolvedTargetId ? params.resolvedTargetId : target.targetId;
+  const effectiveForm =
+    isCleanIndependent && params.resolvedForm ? params.resolvedForm : target.expectedCanonical;
+
+  const facet: 'reading' | 'meaning' = target.kind === 'meaning' ? 'meaning' : 'reading';
+  const prevClock = prev.retrievalV1?.[facet];
+  const elapsedDays =
+    prevClock?.tested && now >= prevClock.tested
+      ? (now - prevClock.tested) / 86_400_000
+      : undefined;
+
+  const psychoNext = updateMode1KanjiPsychometrics({
+    nowMs: now,
+    facet,
+    prev,
+    wrongAttempts: params.wrongAttempts,
+    lost: isLost,
+    gaveUp: Boolean(params.gaveUp),
+    hintsUsed: isRecovered ? 1 : 0,
+    paceRatio,
+  });
+
+  const prevHist = prev.targetHistory ?? {};
+  const prevEntry: Mode1TargetHistoryEntry = prevHist[effectiveTargetId] ?? {
+    targetId: effectiveTargetId,
+    kind: target.kind,
+    attempts: 0,
+    recognitionPasses: 0,
+    independentRecallPasses: 0,
+    misses: 0,
+    lastSeenAt: 0,
+    lastCleanAt: 0,
+  };
+  const nextEntry: Mode1TargetHistoryEntry = {
+    ...prevEntry,
+    attempts: prevEntry.attempts + 1,
+    independentRecallPasses: prevEntry.independentRecallPasses + (isCleanIndependent ? 1 : 0),
+    misses: prevEntry.misses + (!params.clean || params.wrongAttempts > 0 ? 1 : 0),
+    lastSeenAt: now,
+    lastCleanAt: isCleanIndependent ? now : prevEntry.lastCleanAt,
+    ewmaPaceRatio:
+      prevEntry.ewmaPaceRatio && prevEntry.ewmaPaceRatio > 0
+        ? Number((prevEntry.ewmaPaceRatio * 0.65 + paceRatio * 0.35).toFixed(2))
+        : paceRatio,
+  };
+
+  const fallbackW = resolveEvidenceQualityWeight({
+    mode: 'mode1_typing',
+    difficulty: params.difficulty ?? 'adaptive',
+    isSurvivalMode: params.isSurvivalMode,
+    isIndependent: isCleanIndependent,
+    isAssisted: isRecovered,
+  });
+  const effectiveWeight = isCleanIndependent
+    ? typeof params.evidenceWeight === 'number' && Number.isFinite(params.evidenceWeight)
+      ? params.evidenceWeight
+      : fallbackW.weight
+    : 0;
+
+  const baseAura = getAura3Base(target.kanjiChar, prev, now);
+  const nextAuraEv = isCleanIndependent
+    ? recordAura3ForgeEvidence(baseAura, {
+        timestamp: now,
+        clean: true,
+        targetKey: effectiveTargetId,
+        readingKey: target.kind === 'reading' ? effectiveForm : undefined,
+        wordKey: target.kind === 'word' ? effectiveForm : undefined,
+        paceRatio,
+        elapsedDays,
+        evidenceWeight: effectiveWeight,
+        attemptId: params.attemptId,
+      })
+    : recordAura3Mode1Evidence(baseAura, {
+        timestamp: now,
+        promptType: target.kind === 'meaning' ? 'english' : 'hiragana',
+        clean: false,
+        usedHint: isRecovered,
+        lost: isLost,
+        wrongAttempts: Math.max(params.wrongAttempts, params.clean ? 0 : 1),
+        choiceCount: 64,
+        paceRatio,
+        elapsedDays,
+        evidenceWeight: 0,
+        attemptId: params.attemptId,
+      });
+
+  const typedReadings =
+    isCleanIndependent && target.kind === 'reading' && !prev.typedReadings.includes(effectiveForm)
+      ? [...prev.typedReadings, effectiveForm]
+      : prev.typedReadings;
+  const masteredReadings =
+    isCleanIndependent && target.kind === 'reading' && !(prev.masteredReadings ?? []).includes(effectiveForm)
+      ? [...(prev.masteredReadings ?? []), effectiveForm]
+      : (prev.masteredReadings ?? []);
+  const typedWordIds =
+    isCleanIndependent && target.kind === 'word' && !prev.typedWordIds.includes(effectiveForm)
+      ? [...prev.typedWordIds, effectiveForm]
+      : prev.typedWordIds;
+  const masteredHiraganaWords =
+    isCleanIndependent && target.kind === 'word' && !(prev.masteredHiraganaWords ?? []).includes(effectiveForm)
+      ? [...(prev.masteredHiraganaWords ?? []), effectiveForm]
+      : (prev.masteredHiraganaWords ?? []);
+  const masteredMeaningsLower = new Set(prev.masteredMeanings.map((m) => m.toLowerCase().trim()));
+  const masteredMeanings =
+    isCleanIndependent &&
+    target.kind === 'meaning' &&
+    !masteredMeaningsLower.has(effectiveForm.toLowerCase().trim())
+      ? [...prev.masteredMeanings, effectiveForm]
+      : prev.masteredMeanings;
+
+  const xpDelta = isCleanIndependent
+    ? applyRankXpBonus(Math.round(80 * effectiveWeight), save, 'forge')
+    : isRecovered
+      ? applyRankXpBonus(20, save, 'forge')
+      : 0;
+  const { dailyStreak, activeDate } = computeNextDailyStreak(save.lastActiveDate, save.dailyStreak, now);
+
+  const updated: KanjiProgress = {
+    ...prev,
+    seenCount: prev.seenCount + 1,
+    correctCount: prev.correctCount + (isCleanIndependent ? 1 : 0),
+    wrongCount: prev.wrongCount + params.wrongAttempts,
+    skipCount: prev.skipCount + (params.gaveUp ? 1 : 0),
+    readingSeenCount: (prev.readingSeenCount ?? 0) + (facet === 'reading' ? 1 : 0),
+    readingCorrectCount: (prev.readingCorrectCount ?? 0) + (facet === 'reading' && isCleanIndependent ? 1 : 0),
+    readingWrongCount: (prev.readingWrongCount ?? 0) + (facet === 'reading' ? params.wrongAttempts : 0),
+    lastSeenAt: now,
+    kanjiXp: prev.kanjiXp + xpDelta,
+    typedReadings,
+    typedWordIds,
+    masteredReadings,
+    masteredHiraganaWords,
+    masteredMeanings,
+    forgePerfectEntries: prev.forgePerfectEntries + (isCleanIndependent ? 1 : 0),
+    targetHistory: { ...prevHist, [effectiveTargetId]: nextEntry },
+    mode1BetaAlpha: psychoNext.alpha,
+    mode1BetaBeta: psychoNext.beta,
+    mode1EwmaMisses: psychoNext.ewmaMisses,
+    mode1EwmaPaceRatio: psychoNext.ewmaPaceRatio,
+    retrievalV1: recordClock(prev, facet, now, psychoNext.stabilityDays, isCleanIndependent),
+    mode1FsrsStabilityDays: psychoNext.stabilityDays,
+    mode1FsrsDifficulty: psychoNext.difficulty,
+    viterbiHistory: appendViterbiObs(prev, {
+      timestamp: now,
+      mode: 'typebar',
+      correct: params.clean,
+      wrongAttempts: params.wrongAttempts,
+      lost: isLost,
+      usedHint: isRecovered,
+      paceRatio,
+      choiceCount: 64,
+      stabilityDaysSnapshot: prevClock?.stability ?? prev.mode1FsrsStabilityDays,
+    }),
+  };
+  updated.aura3 = finalizeAura3(target.kanjiChar, updated, nextAuraEv, now);
+
+  const nextSave: PlayerSaveData = {
+    ...save,
+    career: observe(save, target.kanjiChar, now, { production: isCleanIndependent, miss: !params.clean }),
+    totalXp: save.totalXp + xpDelta,
+    dailyStreak,
+    lastActiveDate: activeDate,
+    progress: { ...save.progress, [target.kanjiChar]: updated },
+  };
+  const engaged = computeEngagedActiveMs({ rawElapsedMs: realElapsed, modality: 'typed_kana' });
+  const primary = kanjiUri(target.kanjiChar);
+  return attachLedgerDrafts(nextSave, {
+    sessionId: `m1_recall_${Math.floor(now / 1_800_000)}`,
+    attemptIndexInSession: 1,
+    attemptNumberOnItem: nextEntry.attempts,
+    ts: now,
+    arena: 'mode1_golden_recall',
+    contentRevision: 1,
+    modality: 'typed_kana',
+    tier: isCleanIndependent ? 'E3_PRODUCTION' : isRecovered ? 'E1_SCAFFOLDED' : 'E2_RECOGNITION',
+    outcome: isCleanIndependent ? 'clean' : isRecovered ? 'recovered' : 'failed',
+    wrongAttempts: params.wrongAttempts,
+    aidsUsed: isRecovered ? ['typo_suggestion'] : [],
+    primaryUri: primary,
+    skillUris: [primary],
+    facets: [
+      {
+        facet: target.kind === 'meaning' ? 'vocabulary' : 'reading',
+        uri: primary,
+      },
+    ],
+    activeMs: engaged.activeMs,
+    elapsedMs: realElapsed,
+    parMs,
     timingProvenance: engaged.timingProvenance,
   });
 }
@@ -3627,11 +4103,11 @@ export function applyWritingDojoOutcome(
   const isBlindExam = sessionKind === 'blind_exam' && params.strictness === 'blind';
   const passedBlindExam = Boolean(
     isBlindExam &&
-      (params.examPassed !== undefined ? params.examPassed : safeMistakes <= 2 && cleanAccuracy >= 74)
+      (params.examPassed !== undefined ? params.examPassed : safeMistakes <= 2 && cleanAccuracy >= 72)
   );
   const failedBlindExam = isBlindExam && !passedBlindExam;
   const isCleanSolve = !failedBlindExam && Boolean(params.isClean || (safeMistakes === 0 && cleanAccuracy >= 76));
-  const isFlawlessBlindExam = passedBlindExam && safeMistakes === 0 && cleanAccuracy >= 82;
+  const isFlawlessBlindExam = passedBlindExam && safeMistakes === 0 && cleanAccuracy >= 88;
   const usedGuide = !isBlindExam;
 
   const { dailyStreak, activeDate } = computeNextDailyStreak(
@@ -3651,6 +4127,8 @@ export function applyWritingDojoOutcome(
     flawless: isFlawlessBlindExam,
     promptKind: params.examPromptType === 'hiragana' ? 'kana' : params.examPromptType === 'meaning' ? 'meaning' : undefined,
     accuracyPct: cleanAccuracy,
+    evidenceWeight: isBlindExam && passedBlindExam ? (isFlawlessBlindExam ? 1.55 : 1.35) : 0,
+    attemptId: `fude:${params.char}:${now}`,
   });
 
   const updated: KanjiProgress = {

@@ -474,7 +474,12 @@ export function classifyLedgerEventCommissionSlots(ev: LedgerEventV2): DailyComm
       ev.modality === 'free_response'
         ? 1
         : 0,
-    immersion: ev.arena === 'living_immersion' || ev.arena === 'field_archive' ? 1 : 0,
+    immersion:
+      ev.arena === 'living_immersion' ||
+      ev.arena === 'living_vocab' ||
+      ev.arena === 'field_archive'
+        ? 1
+        : 0,
   };
 }
 

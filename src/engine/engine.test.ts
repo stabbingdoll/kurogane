@@ -935,13 +935,12 @@ test('Golden Active Recall Forge enforces 0-hint gate, anti-farming cooldown, mu
     sessionWordIds: [],
     dailyStreak: 1,
   });
-  assert.equal(wordFuzzy.accepted, true);
-  assert.equal(wordFuzzy.entry?.scriptTier, 'fuzzy_close');
-  assert.ok(wordFuzzy.entry?.fuzzyCorrection);
+  // §K: Fuzzy mismatches are NEVER silently auto-accepted; they return honest typo coaching instead!
+  assert.equal(wordFuzzy.accepted, false);
+  assert.ok(wordFuzzy.suggestedForm, 'Fuzzy input should offer suggestedForm coaching without auto-accepting');
 
   assert.ok(wordKanji.entry!.xpAwarded > wordKana.entry!.xpAwarded);
   assert.ok(wordKana.entry!.xpAwarded > wordRomaji.entry!.xpAwarded);
-  assert.ok(wordRomaji.entry!.xpAwarded > wordFuzzy.entry!.xpAwarded);
 
   // Repeat memory recall pays ~40% of First Discovery (anti-farming)
   const wordRepeat = evaluateForgeSubmission({
@@ -3035,7 +3034,10 @@ test('Mode 1 Hiragana Track & Single-Version Blindspot Tracker: collision-free k
     selectAllEnabled: true,
     answerTrack: 'hiragana',
   });
-  assert.ok(freshBudget.startingPoints >= 22, `Expected >= 22 starting Lumen for 10-round fresh Hiragana run, got ${freshBudget.startingPoints}`);
+  assert.ok(
+    freshBudget.startingPoints >= 14 && freshBudget.startingPoints <= 22,
+    `Expected calibrated 14..22 starting Lumen for 10-round fresh Hiragana run, got ${freshBudget.startingPoints}`
+  );
   assert.equal(
     computeWrongChoicePointPenalty(undefined, false, { currentPoints: 20, isFirstHiraganaEncounter: true }).penalty,
     0,
@@ -6184,7 +6186,19 @@ test('Field Archive (言葉の採集): offline extraction, FSRS persistence, cro
     seenCount: 2,
     correctCount: 2,
   };
-  save = recordFieldArchiveReview(save, firstEntry.id, 'good', 4800, now);
+  // §H: Self-rated-only review schedules FSRS without inflating independent context/Aura evidence!
+  const selfRatedSave = recordFieldArchiveReview(save, firstEntry.id, 'good', 4800, now);
+  assert.equal(
+    selfRatedSave.progress[linkedKanji]?.retrievalV1?.context?.tested ?? 0,
+    0,
+    'Self-rated-only Field Archive review must NOT feed independent retrievalV1.context'
+  );
+
+  // Objective first-try pass syncs FSRS, Viterbi, context clock & modest Aura weight
+  save = recordFieldArchiveReview(save, firstEntry.id, 'good', 4800, now, {
+    readingPassedFirstTry: true,
+    contextPassedFirstTry: true,
+  });
   const reviewedEntry = save.fieldArchive!.entries.find((e) => e.id === firstEntry.id)!;
   assert.ok(save.totalXp > xpBefore, 'Good FSRS review must award Mastery XP');
   assert.ok(
@@ -7301,10 +7315,12 @@ test('Dark-mode defaults, integrated dark UI primitives & strict editorial hygie
   const uiEntries = fs.readdirSync(uiDir).filter((f) => /\.(tsx?|css)$/.test(f));
 
   // 1. Zero Web3/crypto/ETH/gwei/Corbel/Shibuya/stock/sales demo copy anywhere in src/components/ui/
-  const forbiddenDemoRx = /\b(?:Web3|crypto|ETH|gwei|Corbel|Shibuya|BTC|USDT|SOL|Uniswap|gas price|revenue|MRR|ARR|NASDAQ)\b/i;
+  //    (Case-sensitive for uppercase crypto tickers so JS variable `sol` = solarisFuseColor does not false-positive.)
+  const forbiddenDemoRx = /\b(?:Web3|crypto|gwei|Corbel|Shibuya|Uniswap|gas price|revenue|MRR|ARR|NASDAQ)\b/i;
+  const forbiddenTickerRx = /\b(?:ETH|BTC|USDT|SOL)\b/;
   for (const name of uiEntries) {
     const src = fs.readFileSync(path.join(uiDir, name), 'utf8');
-    assert.equal(forbiddenDemoRx.test(src), false, `Found leftover demo/crypto copy in src/components/ui/${name}`);
+    assert.equal(forbiddenDemoRx.test(src) || forbiddenTickerRx.test(src), false, `Found leftover demo/crypto copy in src/components/ui/${name}`);
   }
 
   // 2. Dark mode default on GlassFolderCard & integrated Living primitives

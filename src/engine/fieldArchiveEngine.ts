@@ -39,6 +39,7 @@ import {
   syncAura3PeakTiers,
 } from './aura3Evidence';
 import { evaluateLiveKanjiAura3 } from './aura2Engine';
+import { resolveEvidenceQualityWeight } from './lumenStakesEngine';
 
 export type FieldArchiveRegister =
   | 'news'
@@ -1215,18 +1216,43 @@ function appendFieldViterbiObs(
   return [{ ...existing[1], boundary: checkpoint }, ...existing.slice(2), obs];
 }
 
+export interface FieldArchiveObjectiveAttempt {
+  /** True only when learner answered correctly on first attempt without revealing/hints. */
+  readingPassedFirstTry?: boolean;
+  contextPassedFirstTry?: boolean;
+  /** True when learner clicked Peek / Reveal before submitting an objective answer. */
+  revealedBeforeAnswer?: boolean;
+  /** True when learner saw an incorrect attempt or hint during this card. */
+  hadMistakeBeforeRating?: boolean;
+  /** True when learner skipped testing and only picked a subjective FSRS rating. */
+  selfRatedOnly?: boolean;
+  typedInput?: boolean;
+}
+
+function canonicalFieldArchiveContextId(target: FieldArchiveEntry): string {
+  const normSentence = (target.exampleSentenceJp || target.sourceSentence || '')
+    .replace(/\s+/g, '')
+    .trim()
+    .slice(0, 48);
+  const normSurface = (target.surface || '').replace(/\s+/g, '').trim();
+  const normReading = katakanaToHiragana((target.reading || '').replace(/\s+/g, '').trim());
+  return `fa:${normSurface}|${normReading}|${normSentence}`;
+}
+
 /**
  * Records an FSRS-4.5 review for a Field Archive word AND syncs two-way with:
  *  - Kurogane Mastery XP + daily streak (anti-farming gated: XP only when due or after 10m cooldown!)
- *  - Per-kanji Viterbi HMM + FSRS context clock + Aura 2.0 ONLY for kanji already in `save.progress`
- *    (strictly prevents phantom `seenCount: 0` Mode 1 records, matching Living Japanese's integrity rule!)
+ *  - Per-kanji Viterbi HMM + FSRS context clock + Aura 3.0 ONLY for kanji already in `save.progress`
+ *    (strictly separates subjective FSRS ratings from objective mastery evidence: self-rated /
+ *     revealed reviews schedule FSRS honestly without inflating independent Auras!)
  */
 export function recordFieldArchiveReview(
   save: PlayerSaveData,
   entryId: string,
   rating: FieldArchiveRating,
   elapsedMs = 4500,
-  now = Date.now()
+  now = Date.now(),
+  objective?: FieldArchiveObjectiveAttempt
 ): PlayerSaveData {
   const existingRecord = save.fieldArchive;
   if (!existingRecord) return save;
@@ -1244,6 +1270,21 @@ export function recordFieldArchiveReview(
     prevSrs.lastReviewedAt === 0 || now - prevSrs.lastReviewedAt >= MIN_XP_COOLDOWN_MS;
   const grantCredit = isDueForCredit || (rating === 'again' && outsideSpamWindow);
 
+  // Separate objective test evidence from subjective FSRS self-rating (§H)
+  const revealed = Boolean(objective?.revealedBeforeAnswer);
+  const hadMistake = Boolean(objective?.hadMistakeBeforeRating);
+  const passedObjectiveReading = Boolean(
+    objective && objective.readingPassedFirstTry && !revealed && !hadMistake
+  );
+  const passedObjectiveContext = Boolean(
+    objective && objective.contextPassedFirstTry && !revealed && !hadMistake
+  );
+  const hasObjectivePass = Boolean(
+    isPass && !objective?.selfRatedOnly && (passedObjectiveReading || passedObjectiveContext)
+  );
+  const isAssistedOrSelfOnly = !hasObjectivePass;
+  const canonicalCtxId = canonicalFieldArchiveContextId(target);
+
   const nextSrs = computeFieldNextSrs(prevSrs, rating, now, desiredRetention);
 
   const updatedEntries = existingRecord.entries.map((e) =>
@@ -1251,7 +1292,9 @@ export function recordFieldArchiveReview(
   );
 
   // Award Mastery XP & update daily streak ONLY when genuinely due (prevents infinite XP farming!)
-  const baseXp = rating === 'easy' ? 14 : rating === 'good' ? 11 : rating === 'hard' ? 7 : 3;
+  const baseXp = hasObjectivePass
+    ? rating === 'easy' ? 12 : rating === 'good' ? 10 : 6
+    : rating === 'again' ? 2 : 4;
   const rankMult = getRankXpMultiplier(save);
   const gainedXp = grantCredit ? Math.max(2, Math.round(baseXp * rankMult)) : 0;
   const streak = grantCredit
@@ -1262,6 +1305,7 @@ export function recordFieldArchiveReview(
   const nextProgress: Record<string, KanjiProgress> = { ...save.progress };
   const clampedElapsed = Math.max(1000, Math.min(35_000, elapsedMs));
   const paceRatio = Number((clampedElapsed / 5200).toFixed(2));
+  const isSingleKanjiWord = target.kanjiChars.length === 1;
 
   if (grantCredit) {
     for (const ch of target.kanjiChars) {
@@ -1276,47 +1320,64 @@ export function recordFieldArchiveReview(
         : prevP.lastSeenAt
           ? Math.max(0, (now - prevP.lastSeenAt) / DAY_MS)
           : 0;
-      const proposedStab = isPass
-        ? Math.min(365, baseStab * (rating === 'easy' ? 1.7 : rating === 'good' ? 1.45 : 1.15) + 0.5)
-        : Math.max(0.5, baseStab * 0.62);
+      const proposedStab = isPass && hasObjectivePass
+        ? Math.min(365, baseStab * (rating === 'easy' ? 1.5 : rating === 'good' ? 1.3 : 1.1) + 0.35)
+        : isPass
+          ? baseStab
+          : Math.max(0.5, baseStab * 0.62);
       const nextCtxStability = Number(
         boundedStability(baseStab, proposedStab, elapsedDays, isPass).toFixed(2)
       );
-      const updatedV1 = recordClock(prevP, 'context', now, nextCtxStability, isPass);
+      const updatedV1 = hasObjectivePass || !isPass
+        ? recordClock(prevP, 'context', now, nextCtxStability, isPass)
+        : prevP.retrievalV1;
 
       const obs: CognitiveObservation = {
         timestamp: now,
         mode: 'living',
-        responseModality: 'self_graded_fsrs',
+        responseModality: hasObjectivePass ? 'typed_kana' : 'self_graded_fsrs',
         correct: isPass,
-        wrongAttempts: isPass ? 0 : 1,
+        wrongAttempts: isPass && !hadMistake ? 0 : 1,
         lost: !isPass,
-        usedHint: rating === 'hard',
+        usedHint: isAssistedOrSelfOnly || rating === 'hard',
         paceRatio,
         choiceCount: 0,
         stabilityDaysSnapshot: nextCtxStability,
       };
       const nextHistory = appendFieldViterbiObs(prevP, obs);
 
-      const faEv = recordAura3FieldArchiveEvidence(
-        prevP.aura3
-          ? normalizeAura3Evidence(prevP.aura3)
-          : ensureBootstrappedAura3(ch, prevP, now),
-        {
+      const baseEv = prevP.aura3
+        ? normalizeAura3Evidence(prevP.aura3)
+        : ensureBootstrappedAura3(ch, prevP, now);
+      const isRepeatCtx = baseEv.context.contextIds.includes(canonicalCtxId);
+      const resolvedW = resolveEvidenceQualityWeight({
+        mode: 'field_archive',
+        isIndependent: hasObjectivePass,
+        isAssisted: isAssistedOrSelfOnly,
+        isSelfRatedOnly: isAssistedOrSelfOnly,
+        isRepeatSameContext: isRepeatCtx,
+        isUnfamiliar: target.srs.reps === 0 && !isRepeatCtx,
+      });
+
+      const faEv = recordAura3FieldArchiveEvidence(baseEv, {
         timestamp: now,
-        clean: isPass,
-        contextId: `fa:${target.id}`,
+        clean: hasObjectivePass,
+        creditContext: passedObjectiveContext,
+        creditReading: passedObjectiveReading && isSingleKanjiWord,
+        contextId: canonicalCtxId,
         wordKey: target.surface,
         senseKey: target.meaning,
-        readingKey: target.reading,
-        isSentence: Boolean(target.sourceSentence),
-        isUnfamiliar: target.srs.reps === 0,
+        readingKey: isSingleKanjiWord ? target.reading : undefined,
+        isSentence: Boolean(target.sourceSentence) && passedObjectiveContext,
+        isUnfamiliar: target.srs.reps === 0 && !isRepeatCtx && hasObjectivePass,
         elapsedDays,
+        evidenceWeight: hasObjectivePass ? resolvedW.weight : 0,
+        attemptId: `fa:${entryId}:${now}`,
       });
       const updatedP: KanjiProgress = {
         ...prevP,
-        livingVocabIndependent: (prevP.livingVocabIndependent ?? 0) + (isPass ? 1 : 0),
-        ...(isPass && nextCtxStability > (prevP.mode2FsrsStabilityDays ?? 0)
+        livingVocabIndependent: (prevP.livingVocabIndependent ?? 0) + (hasObjectivePass ? 1 : 0),
+        ...(hasObjectivePass && nextCtxStability > (prevP.mode2FsrsStabilityDays ?? 0)
           ? { mode2FsrsStabilityDays: nextCtxStability }
           : {}),
         retrievalV1: updatedV1,
@@ -1362,12 +1423,32 @@ export function recordFieldArchiveReview(
     ts: now,
     arena: 'field_archive',
     contentRevision: 1,
-    modality: 'self_graded_fsrs',
-    tier: isDelayed ? 'E4_DELAYED_RECALL' : isPass ? 'E3_PRODUCTION' : 'E2_RECOGNITION',
-    outcome: isPass ? (prevSrs.lapses > 0 ? 'recovered' : 'clean') : 'failed',
+    modality: hasObjectivePass ? 'typed_kana' : 'self_graded_fsrs',
+    tier: !isPass
+      ? 'E2_RECOGNITION'
+      : isAssistedOrSelfOnly
+        ? revealed
+          ? 'E0_EXPOSURE'
+          : 'E1_SCAFFOLDED'
+        : isDelayed
+          ? 'E4_DELAYED_RECALL'
+          : 'E2_RECOGNITION',
+    outcome: !isPass
+      ? 'failed'
+      : isAssistedOrSelfOnly
+        ? revealed
+          ? 'exposed'
+          : 'assisted'
+        : hadMistake || prevSrs.lapses > 0
+          ? 'recovered'
+          : 'clean',
     fsrsRating: rating,
-    wrongAttempts: isPass ? 0 : 1,
-    aidsUsed: rating === 'hard' ? ['hesitation_hard'] : [],
+    wrongAttempts: isPass && !hadMistake ? 0 : 1,
+    aidsUsed: [
+      ...(rating === 'hard' ? ['hesitation_hard'] : []),
+      ...(revealed ? ['revealed_before_answer'] : []),
+      ...(isAssistedOrSelfOnly && !revealed ? ['self_rated_only'] : []),
+    ],
     primaryUri: fieldArchiveUri(target.id),
     skillUris: [fieldArchiveUri(target.id), ...target.kanjiChars.map((ch) => kanjiUri(ch))],
     facets: [

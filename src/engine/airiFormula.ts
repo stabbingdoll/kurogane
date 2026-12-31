@@ -12,8 +12,10 @@ import {
   GameMode,
   KanjiEntry,
   KanjiProgress,
+  Mode1ActiveRecallTarget,
   Mode1HiraganaTarget,
   Mode1QuestionPromptType,
+  Mode1QuestionVariant,
   Mode2WordMemory,
   SessionResultItem,
   SessionRecord,
@@ -514,6 +516,9 @@ export interface AiriCardContext {
   kanji: KanjiEntry;
   progress: KanjiProgress | undefined;
   promptType?: Mode1QuestionPromptType;
+  questionVariant?: Mode1QuestionVariant;
+  activeRecallTarget?: Mode1ActiveRecallTarget;
+  shopLocked?: boolean;
   hiraganaChoiceMeta?: Record<string, Mode1HiraganaTarget>;
   choices: string[];
   targetMeanings: string[];
@@ -540,6 +545,9 @@ function toGroundTruth(ctx: AiriCardContext): AiriGroundTruthContext {
     kanji: ctx.kanji,
     progress: ctx.progress,
     promptType: ctx.promptType,
+    questionVariant: ctx.questionVariant,
+    activeRecallTarget: ctx.activeRecallTarget,
+    shopLocked: ctx.shopLocked,
     hiraganaChoiceMeta: ctx.hiraganaChoiceMeta,
     choices: ctx.choices,
     targetMeanings: ctx.targetMeanings,

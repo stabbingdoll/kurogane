@@ -82,7 +82,7 @@ function minNonZero(a: number, b: number): number {
   return a > 0 ? a : b > 0 ? b : 0;
 }
 
-function addCappedUnique(list: readonly string[], item: string | undefined, cap = AURA3_SET_CAP): string[] {
+function addCappedUnique(list: readonly string[], item: string | undefined, cap: number = AURA3_SET_CAP): string[] {
   const cleaned = item ? item.trim() : '';
   if (!cleaned) return [...list];
   if (list.includes(cleaned)) return [...list];
@@ -90,7 +90,7 @@ function addCappedUnique(list: readonly string[], item: string | undefined, cap 
   return [...list, cleaned].sort();
 }
 
-function unionCappedStrings(a: readonly string[], b: readonly string[], cap = AURA3_SET_CAP): string[] {
+function unionCappedStrings(a: readonly string[], b: readonly string[], cap: number = AURA3_SET_CAP): string[] {
   const set = new Set<string>();
   for (const s of a) {
     const c = cleanStr(s);
@@ -110,7 +110,7 @@ function unionEnum<T extends string>(a: readonly T[], b: readonly T[], allowed: 
   return Array.from(set).sort() as T[];
 }
 
-function sanitizeStringArray(raw: unknown, cap = AURA3_SET_CAP): string[] {
+function sanitizeStringArray(raw: unknown, cap: number = AURA3_SET_CAP): string[] {
   if (!Array.isArray(raw)) return [];
   const set = new Set<string>();
   for (const item of raw) {
@@ -389,10 +389,13 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   e.bootstrappedFromLegacy = r.bootstrappedFromLegacy === true;
   e.firstVerifiedCleanAt = posInt(r.firstVerifiedCleanAt);
   e.lastVerifiedCleanAt = posInt(r.lastVerifiedCleanAt);
+  e.recentAttemptIds = sanitizeStringArray(r.recentAttemptIds, 48);
 
   const m = (r.meaning ?? {}) as Record<string, unknown>;
+  const mWeighted = posNum(m.weightedScore);
   e.meaning = {
     cleanCount: posInt(m.cleanCount),
+    ...(mWeighted > 0 ? { weightedScore: mWeighted } : {}),
     distinctDayCount: posInt(m.distinctDayCount),
     lastDay: cleanStr(m.lastDay),
     firstCleanAt: posInt(m.firstCleanAt),
@@ -402,8 +405,10 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   };
 
   const ctx = (r.context ?? {}) as Record<string, unknown>;
+  const ctxWeighted = posNum(ctx.weightedScore);
   e.context = {
     cleanCount: posInt(ctx.cleanCount),
+    ...(ctxWeighted > 0 ? { weightedScore: ctxWeighted } : {}),
     contextIds: sanitizeStringArray(ctx.contextIds),
     wordKeys: sanitizeStringArray(ctx.wordKeys),
     senseKeys: sanitizeStringArray(ctx.senseKeys),
@@ -428,9 +433,11 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   };
 
   const sol = (r.solaris ?? {}) as Record<string, unknown>;
+  const solWeighted = posNum(sol.weightedScore);
   e.solaris = {
     independentCleanCount: posInt(sol.independentCleanCount),
     independentAttemptCount: posInt(sol.independentAttemptCount),
+    ...(solWeighted > 0 ? { weightedScore: solWeighted } : {}),
     distinctDayCount: posInt(sol.distinctDayCount),
     lastDay: cleanStr(sol.lastDay),
     firstCleanAt: posInt(sol.firstCleanAt),
@@ -457,8 +464,10 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   };
 
   const rd = (r.reading ?? {}) as Record<string, unknown>;
+  const rdWeighted = posNum(rd.weightedScore);
   e.reading = {
     cleanCount: posInt(rd.cleanCount),
+    ...(rdWeighted > 0 ? { weightedScore: rdWeighted } : {}),
     canonicalKeys: sanitizeStringArray(rd.canonicalKeys),
     vocabWordKeys: sanitizeStringArray(rd.vocabWordKeys),
     unfamiliarCleanCount: posInt(rd.unfamiliarCleanCount),
@@ -470,8 +479,10 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   };
 
   const hb = (r.hibiki ?? {}) as Record<string, unknown>;
+  const hbWeighted = posNum(hb.weightedScore);
   e.hibiki = {
     cleanCount: posInt(hb.cleanCount),
+    ...(hbWeighted > 0 ? { weightedScore: hbWeighted } : {}),
     isolatedCleanCount: posInt(hb.isolatedCleanCount),
     shortLineCleanCount: posInt(hb.shortLineCleanCount),
     unfamiliarSentenceCleanCount: posInt(hb.unfamiliarSentenceCleanCount),
@@ -485,8 +496,10 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   };
 
   const mc = (r.mercury ?? {}) as Record<string, unknown>;
+  const mcWeighted = posNum(mc.weightedScore);
   e.mercury = {
     cleanCount: posInt(mc.cleanCount),
+    ...(mcWeighted > 0 ? { weightedScore: mcWeighted } : {}),
     targetKeys: sanitizeStringArray(mc.targetKeys),
     distinctDayCount: posInt(mc.distinctDayCount),
     lastDay: cleanStr(mc.lastDay),
@@ -496,6 +509,7 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   };
 
   const ec = (r.eclipse ?? {}) as Record<string, unknown>;
+  const ecWeighted = posNum(ec.weightedScore);
   const origin = cleanStr(ec.struggleModeOrigin);
   e.eclipse = {
     verifiedStruggleOrigin: ec.verifiedStruggleOrigin === true,
@@ -505,6 +519,7 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
     activeFailStreak: posInt(ec.activeFailStreak),
     relapseCount: posInt(ec.relapseCount),
     postStruggleCleanCount: posInt(ec.postStruggleCleanCount),
+    ...(ecWeighted > 0 ? { weightedScore: ecWeighted } : {}),
     postStruggleDistinctDayCount: posInt(ec.postStruggleDistinctDayCount),
     postStruggleLastDay: cleanStr(ec.postStruggleLastDay),
     postStruggleFirstRecoveryAt: posInt(ec.postStruggleFirstRecoveryAt),
@@ -513,8 +528,10 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   };
 
   const sm = (r.sumi ?? {}) as Record<string, unknown>;
+  const smWeighted = posNum(sm.weightedScore);
   e.sumi = {
     blindPassCount: posInt(sm.blindPassCount),
+    ...(smWeighted > 0 ? { weightedScore: smWeighted } : {}),
     blindAttemptCount: posInt(sm.blindAttemptCount),
     flawlessPassCount: posInt(sm.flawlessPassCount),
     meaningPassCount: posInt(sm.meaningPassCount),
@@ -528,12 +545,14 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   };
 
   const q = (r.quasar ?? {}) as Record<string, unknown>;
+  const qWeighted = posNum(q.weightedScore);
   const channels = Array.isArray(q.channels)
     ? unionEnum(q.channels as AuraSkillChannel[], [], VALID_SKILL_CHANNELS)
     : [];
   e.quasar = {
     channels,
     unfamiliarTransferCount: posInt(q.unfamiliarTransferCount),
+    ...(qWeighted > 0 ? { weightedScore: qWeighted } : {}),
     distinctDayCount: posInt(q.distinctDayCount),
     lastDay: cleanStr(q.lastDay),
     firstCleanAt: posInt(q.firstCleanAt),
@@ -557,8 +576,10 @@ export function normalizeAura3Evidence(raw: unknown): KanjiAura3EvidenceV1 {
   };
 
   const kt = (r.kotodama ?? {}) as Record<string, unknown>;
+  const ktWeighted = posNum(kt.weightedScore);
   e.kotodama = {
     jpOnlyCleanCount: posInt(kt.jpOnlyCleanCount),
+    ...(ktWeighted > 0 ? { weightedScore: ktWeighted } : {}),
     clueCleanCount: posInt(kt.clueCleanCount),
     sentenceCleanCount: posInt(kt.sentenceCleanCount),
     nuanceCleanCount: posInt(kt.nuanceCleanCount),
@@ -656,9 +677,19 @@ export function mergeAura3Evidence(
   out.bootstrappedFromLegacy = Boolean(a.bootstrappedFromLegacy || b.bootstrappedFromLegacy);
   out.firstVerifiedCleanAt = minNonZero(a.firstVerifiedCleanAt, b.firstVerifiedCleanAt);
   out.lastVerifiedCleanAt = Math.max(a.lastVerifiedCleanAt, b.lastVerifiedCleanAt);
+  const mergedAttemptIds = unionCappedStrings(a.recentAttemptIds ?? [], b.recentAttemptIds ?? [], 48);
+  if (mergedAttemptIds.length > 0) out.recentAttemptIds = mergedAttemptIds;
+
+  const mergeW = (countA: number, countB: number, wa?: number, wb?: number) => {
+    const effA = typeof wa === 'number' && wa > 0 ? wa : countA;
+    const effB = typeof wb === 'number' && wb > 0 ? wb : countB;
+    const mx = Math.max(effA, effB);
+    return mx > 0 && (wa !== undefined || wb !== undefined) ? { weightedScore: Number(mx.toFixed(3)) } : {};
+  };
 
   out.meaning = {
     cleanCount: Math.max(a.meaning.cleanCount, b.meaning.cleanCount),
+    ...mergeW(a.meaning.cleanCount, b.meaning.cleanCount, a.meaning.weightedScore, b.meaning.weightedScore),
     distinctDayCount: mergeDistinctDays(
       a.meaning.distinctDayCount,
       a.meaning.lastDay,
@@ -674,6 +705,7 @@ export function mergeAura3Evidence(
 
   out.context = {
     cleanCount: Math.max(a.context.cleanCount, b.context.cleanCount),
+    ...mergeW(a.context.cleanCount, b.context.cleanCount, a.context.weightedScore, b.context.weightedScore),
     contextIds: unionCappedStrings(a.context.contextIds, b.context.contextIds),
     wordKeys: unionCappedStrings(a.context.wordKeys, b.context.wordKeys),
     senseKeys: unionCappedStrings(a.context.senseKeys, b.context.senseKeys),
@@ -719,6 +751,7 @@ export function mergeAura3Evidence(
       a.solaris.independentAttemptCount,
       b.solaris.independentAttemptCount
     ),
+    ...mergeW(a.solaris.independentCleanCount, b.solaris.independentCleanCount, a.solaris.weightedScore, b.solaris.weightedScore),
     distinctDayCount: mergeDistinctDays(
       a.solaris.distinctDayCount,
       a.solaris.lastDay,
@@ -752,6 +785,7 @@ export function mergeAura3Evidence(
 
   out.reading = {
     cleanCount: Math.max(a.reading.cleanCount, b.reading.cleanCount),
+    ...mergeW(a.reading.cleanCount, b.reading.cleanCount, a.reading.weightedScore, b.reading.weightedScore),
     canonicalKeys: unionCappedStrings(a.reading.canonicalKeys, b.reading.canonicalKeys),
     vocabWordKeys: unionCappedStrings(a.reading.vocabWordKeys, b.reading.vocabWordKeys),
     unfamiliarCleanCount: Math.max(a.reading.unfamiliarCleanCount, b.reading.unfamiliarCleanCount),
@@ -769,6 +803,7 @@ export function mergeAura3Evidence(
 
   out.hibiki = {
     cleanCount: Math.max(a.hibiki.cleanCount, b.hibiki.cleanCount),
+    ...mergeW(a.hibiki.cleanCount, b.hibiki.cleanCount, a.hibiki.weightedScore, b.hibiki.weightedScore),
     isolatedCleanCount: Math.max(a.hibiki.isolatedCleanCount, b.hibiki.isolatedCleanCount),
     shortLineCleanCount: Math.max(a.hibiki.shortLineCleanCount, b.hibiki.shortLineCleanCount),
     unfamiliarSentenceCleanCount: Math.max(
@@ -791,6 +826,7 @@ export function mergeAura3Evidence(
 
   out.mercury = {
     cleanCount: Math.max(a.mercury.cleanCount, b.mercury.cleanCount),
+    ...mergeW(a.mercury.cleanCount, b.mercury.cleanCount, a.mercury.weightedScore, b.mercury.weightedScore),
     targetKeys: unionCappedStrings(a.mercury.targetKeys, b.mercury.targetKeys),
     distinctDayCount: mergeDistinctDays(
       a.mercury.distinctDayCount,
@@ -838,6 +874,7 @@ export function mergeAura3Evidence(
       a.eclipse.postStruggleCleanCount,
       b.eclipse.postStruggleCleanCount
     ),
+    ...mergeW(a.eclipse.postStruggleCleanCount, b.eclipse.postStruggleCleanCount, a.eclipse.weightedScore, b.eclipse.weightedScore),
     postStruggleDistinctDayCount: mergeDistinctDays(
       a.eclipse.postStruggleDistinctDayCount,
       a.eclipse.postStruggleLastDay,
@@ -864,6 +901,7 @@ export function mergeAura3Evidence(
 
   out.sumi = {
     blindPassCount: Math.max(a.sumi.blindPassCount, b.sumi.blindPassCount),
+    ...mergeW(a.sumi.blindPassCount, b.sumi.blindPassCount, a.sumi.weightedScore, b.sumi.weightedScore),
     blindAttemptCount: Math.max(a.sumi.blindAttemptCount, b.sumi.blindAttemptCount),
     flawlessPassCount: Math.max(a.sumi.flawlessPassCount, b.sumi.flawlessPassCount),
     meaningPassCount: Math.max(a.sumi.meaningPassCount, b.sumi.meaningPassCount),
@@ -887,6 +925,7 @@ export function mergeAura3Evidence(
       a.quasar.unfamiliarTransferCount,
       b.quasar.unfamiliarTransferCount
     ),
+    ...mergeW(a.quasar.unfamiliarTransferCount, b.quasar.unfamiliarTransferCount, a.quasar.weightedScore, b.quasar.weightedScore),
     distinctDayCount: mergeDistinctDays(
       a.quasar.distinctDayCount,
       a.quasar.lastDay,
@@ -915,6 +954,7 @@ export function mergeAura3Evidence(
 
   out.kotodama = {
     jpOnlyCleanCount: Math.max(a.kotodama.jpOnlyCleanCount, b.kotodama.jpOnlyCleanCount),
+    ...mergeW(a.kotodama.jpOnlyCleanCount, b.kotodama.jpOnlyCleanCount, a.kotodama.weightedScore, b.kotodama.weightedScore),
     clueCleanCount: Math.max(a.kotodama.clueCleanCount, b.kotodama.clueCleanCount),
     sentenceCleanCount: Math.max(a.kotodama.sentenceCleanCount, b.kotodama.sentenceCleanCount),
     nuanceCleanCount: Math.max(a.kotodama.nuanceCleanCount, b.kotodama.nuanceCleanCount),
@@ -1298,17 +1338,45 @@ function recordPace(
   ev.pace.buckets[category] = nextBucket;
 }
 
+function clampEvidenceWeight(raw?: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1.0;
+  return Math.max(0, Math.min(1.85, raw));
+}
+
+function addWeighted(prev: number | undefined, cleanCountBefore: number, weight: number): number {
+  const base = typeof prev === 'number' && prev > 0 ? prev : cleanCountBefore;
+  return Number((base + weight).toFixed(3));
+}
+
+function isAttemptSeen(ev: KanjiAura3EvidenceV1, attemptId?: string): boolean {
+  if (!attemptId) return false;
+  return Boolean(ev.recentAttemptIds?.includes(attemptId));
+}
+
+function markAttemptSeen(ev: KanjiAura3EvidenceV1, attemptId?: string): void {
+  if (!attemptId) return;
+  const list = ev.recentAttemptIds ?? [];
+  if (!list.includes(attemptId)) {
+    ev.recentAttemptIds = [...list, attemptId].slice(-48);
+  }
+}
+
 function recordSolaris(
   ev: KanjiAura3EvidenceV1,
   clean: boolean,
   independent: boolean,
   ts: number,
-  dayKey: string
+  dayKey: string,
+  evidenceWeight = 1.0,
+  attemptId?: string
 ): void {
   if (!independent) return;
+  if (attemptId && isAttemptSeen(ev, attemptId)) return;
   ev.solaris.independentAttemptCount += 1;
   if (clean) {
+    const prevClean = ev.solaris.independentCleanCount;
     ev.solaris.independentCleanCount += 1;
+    ev.solaris.weightedScore = addWeighted(ev.solaris.weightedScore, prevClean, evidenceWeight);
     ev.solaris.maxGapDays = updateGap(ev.solaris.lastCleanAt, ev.solaris.maxGapDays, ts);
     ev.solaris.firstCleanAt = minNonZero(ev.solaris.firstCleanAt, ts);
     ev.solaris.lastCleanAt = Math.max(ev.solaris.lastCleanAt, ts);
@@ -1353,13 +1421,16 @@ function recordChannel(
   channel: AuraSkillChannel,
   isUnfamiliar: boolean,
   ts: number,
-  dayKey: string
+  dayKey: string,
+  evidenceWeight = 1.0
 ): void {
   if (!ev.quasar.channels.includes(channel)) {
     ev.quasar.channels = [...ev.quasar.channels, channel].sort();
   }
   if (isUnfamiliar) {
+    const prev = ev.quasar.unfamiliarTransferCount;
     ev.quasar.unfamiliarTransferCount += 1;
+    ev.quasar.weightedScore = addWeighted(ev.quasar.weightedScore, prev, evidenceWeight);
   }
   ev.quasar.maxGapDays = updateGap(ev.quasar.lastCleanAt, ev.quasar.maxGapDays, ts);
   ev.quasar.firstCleanAt = minNonZero(ev.quasar.firstCleanAt, ts);
@@ -1373,8 +1444,10 @@ function recordDelayedRecall(
   ev: KanjiAura3EvidenceV1,
   clean: boolean,
   ts: number,
-  explicitElapsedDays?: number
+  explicitElapsedDays?: number,
+  attemptId?: string
 ): void {
+  if (attemptId && isAttemptSeen(ev, attemptId)) return;
   const prevLast = ev.singularity.lastTestedAt;
   const gapDays =
     typeof explicitElapsedDays === 'number' && Number.isFinite(explicitElapsedDays) && explicitElapsedDays >= 0
@@ -1427,11 +1500,16 @@ function recordEclipseStruggle(
 function recordEclipseRecovery(
   ev: KanjiAura3EvidenceV1,
   ts: number,
-  dayKey: string
+  dayKey: string,
+  evidenceWeight = 1.0,
+  attemptId?: string
 ): void {
+  if (attemptId && isAttemptSeen(ev, attemptId)) return;
   ev.eclipse.activeFailStreak = 0;
   if (!ev.eclipse.verifiedStruggleOrigin) return;
+  const prevClean = ev.eclipse.postStruggleCleanCount;
   ev.eclipse.postStruggleCleanCount += 1;
+  ev.eclipse.weightedScore = addWeighted(ev.eclipse.weightedScore, prevClean, evidenceWeight);
   ev.eclipse.postStruggleMaxGapDays = updateGap(
     ev.eclipse.postStruggleLastRecoveryAt,
     ev.eclipse.postStruggleMaxGapDays,
@@ -1452,9 +1530,12 @@ function recordMeaningClean(
   ev: KanjiAura3EvidenceV1,
   keys: readonly string[],
   ts: number,
-  dayKey: string
+  dayKey: string,
+  evidenceWeight = 1.0
 ): void {
+  const prevClean = ev.meaning.cleanCount;
   ev.meaning.cleanCount += 1;
+  ev.meaning.weightedScore = addWeighted(ev.meaning.weightedScore, prevClean, evidenceWeight);
   ev.meaning.maxGapDays = updateGap(ev.meaning.lastCleanAt, ev.meaning.maxGapDays, ts);
   ev.meaning.firstCleanAt = minNonZero(ev.meaning.firstCleanAt, ts);
   ev.meaning.lastCleanAt = Math.max(ev.meaning.lastCleanAt, ts);
@@ -1472,9 +1553,12 @@ function recordReadingClean(
   vocabWordKey: string | undefined,
   isUnfamiliar: boolean,
   ts: number,
-  dayKey: string
+  dayKey: string,
+  evidenceWeight = 1.0
 ): void {
+  const prevClean = ev.reading.cleanCount;
   ev.reading.cleanCount += 1;
+  ev.reading.weightedScore = addWeighted(ev.reading.weightedScore, prevClean, evidenceWeight);
   if (isUnfamiliar) ev.reading.unfamiliarCleanCount += 1;
   ev.reading.maxGapDays = updateGap(ev.reading.lastCleanAt, ev.reading.maxGapDays, ts);
   ev.reading.firstCleanAt = minNonZero(ev.reading.firstCleanAt, ts);
@@ -1495,9 +1579,12 @@ function recordHibikiClean(
   level: HibikiListeningLevel,
   contextId: string | undefined,
   ts: number,
-  dayKey: string
+  dayKey: string,
+  evidenceWeight = 1.0
 ): void {
+  const prevClean = ev.hibiki.cleanCount;
   ev.hibiki.cleanCount += 1;
+  ev.hibiki.weightedScore = addWeighted(ev.hibiki.weightedScore, prevClean, evidenceWeight);
   if (level === 'isolated_vocab') ev.hibiki.isolatedCleanCount += 1;
   else if (level === 'short_line') ev.hibiki.shortLineCleanCount += 1;
   else if (level === 'unfamiliar_sentence') ev.hibiki.unfamiliarSentenceCleanCount += 1;
@@ -1517,9 +1604,12 @@ function recordMercuryClean(
   ev: KanjiAura3EvidenceV1,
   targetKeys: readonly string[],
   ts: number,
-  dayKey: string
+  dayKey: string,
+  evidenceWeight = 1.0
 ): void {
+  const prevClean = ev.mercury.cleanCount;
   ev.mercury.cleanCount += 1;
+  ev.mercury.weightedScore = addWeighted(ev.mercury.weightedScore, prevClean, evidenceWeight);
   for (const k of targetKeys) {
     ev.mercury.targetKeys = addCappedUnique(ev.mercury.targetKeys, k);
   }
@@ -1553,6 +1643,10 @@ export interface RecordAura3Mode1Params {
   vocabWordKey?: string;
   elapsedDays?: number;
   challengeScore?: number;
+  /** Optional stakes/difficulty quality weight [0..1.85] (default 1.0). */
+  evidenceWeight?: number;
+  /** Optional shared attemptId preventing duplicate Solaris/recovery/Singularity counts. */
+  attemptId?: string;
 }
 
 export function recordAura3Mode1Evidence(
@@ -1560,15 +1654,19 @@ export function recordAura3Mode1Evidence(
   params: RecordAura3Mode1Params
 ): KanjiAura3EvidenceV1 {
   const ev = normalizeAura3Evidence(prev);
+  if (params.attemptId && isAttemptSeen(ev, params.attemptId)) {
+    return ev;
+  }
   const ts = params.timestamp ?? Date.now();
   const dayKey = toStudyDay(ts, params.tzMin, params.rolloverHour);
   const usedHint = Boolean(params.usedHint);
   const wrongAttempts = params.wrongAttempts ?? 0;
   const isClean = params.clean && !usedHint && !params.lost && wrongAttempts === 0;
   const independent = !usedHint;
+  const w = clampEvidenceWeight(params.evidenceWeight);
 
-  recordSolaris(ev, isClean, independent, ts, dayKey);
-  recordDelayedRecall(ev, isClean, ts, params.elapsedDays);
+  recordSolaris(ev, isClean, independent, ts, dayKey, w, params.attemptId);
+  recordDelayedRecall(ev, isClean, ts, params.elapsedDays, params.attemptId);
 
   if (!isClean) {
     if (params.lost || wrongAttempts >= 2) {
@@ -1584,16 +1682,17 @@ export function recordAura3Mode1Evidence(
           : 'dense_grid';
       recordChallenge(ev, kind, 0, false, ts, dayKey);
     }
+    markAttemptSeen(ev, params.attemptId);
     return ev;
   }
 
   touchGlobalClean(ev, ts);
-  recordEclipseRecovery(ev, ts, dayKey);
+  recordEclipseRecovery(ev, ts, dayKey, w, params.attemptId);
 
   if (params.promptType === 'english') {
-    recordMeaningClean(ev, params.testedKeys ?? [], ts, dayKey);
+    recordMeaningClean(ev, params.testedKeys ?? [], ts, dayKey, w);
     recordPace(ev, 'meaning_mcq', params.paceRatio, true, ts, dayKey);
-    recordChannel(ev, 'meaning', Boolean(params.isUnfamiliar), ts, dayKey);
+    recordChannel(ev, 'meaning', Boolean(params.isUnfamiliar), ts, dayKey, w);
   } else {
     recordReadingClean(
       ev,
@@ -1601,10 +1700,11 @@ export function recordAura3Mode1Evidence(
       params.vocabWordKey,
       Boolean(params.isUnfamiliar),
       ts,
-      dayKey
+      dayKey,
+      w
     );
     recordPace(ev, 'reading_mcq', params.paceRatio, true, ts, dayKey);
-    recordChannel(ev, 'reading', Boolean(params.isUnfamiliar), ts, dayKey);
+    recordChannel(ev, 'reading', Boolean(params.isUnfamiliar), ts, dayKey, w);
   }
 
   const isDense = (params.choiceCount ?? 0) >= 12;
@@ -1618,6 +1718,7 @@ export function recordAura3Mode1Evidence(
     recordChallenge(ev, 'dense_grid', params.challengeScore ?? shannonScore, true, ts, dayKey);
   }
 
+  markAttemptSeen(ev, params.attemptId);
   return ev;
 }
 
@@ -1632,6 +1733,8 @@ export interface RecordAura3ForgeParams {
   paceRatio?: number;
   isUnfamiliar?: boolean;
   elapsedDays?: number;
+  evidenceWeight?: number;
+  attemptId?: string;
 }
 
 export function recordAura3ForgeEvidence(
@@ -1639,20 +1742,27 @@ export function recordAura3ForgeEvidence(
   params: RecordAura3ForgeParams
 ): KanjiAura3EvidenceV1 {
   const ev = normalizeAura3Evidence(prev);
+  if (params.attemptId && isAttemptSeen(ev, params.attemptId)) {
+    return ev;
+  }
   const ts = params.timestamp ?? Date.now();
   const dayKey = toStudyDay(ts, params.tzMin, params.rolloverHour);
+  const w = clampEvidenceWeight(params.evidenceWeight);
 
-  recordSolaris(ev, params.clean, true, ts, dayKey);
-  recordDelayedRecall(ev, params.clean, ts, params.elapsedDays);
-  if (!params.clean) return ev;
+  recordSolaris(ev, params.clean, true, ts, dayKey, w, params.attemptId);
+  recordDelayedRecall(ev, params.clean, ts, params.elapsedDays, params.attemptId);
+  if (!params.clean) {
+    markAttemptSeen(ev, params.attemptId);
+    return ev;
+  }
 
   touchGlobalClean(ev, ts);
-  recordEclipseRecovery(ev, ts, dayKey);
+  recordEclipseRecovery(ev, ts, dayKey, w, params.attemptId);
 
-  const keys = [params.targetKey, params.readingKey, params.wordKey].filter(
-    (x): x is string => Boolean(x)
-  );
-  recordMercuryClean(ev, keys, ts, dayKey);
+  // Use ONE canonical logical target key per recall (never both logical ID and bare alias!)
+  const canonicalMercuryKey = params.targetKey ?? params.wordKey ?? params.readingKey;
+  const keys = canonicalMercuryKey ? [canonicalMercuryKey] : [];
+  recordMercuryClean(ev, keys, ts, dayKey, w);
   if (params.readingKey || params.wordKey) {
     if (params.readingKey) {
       ev.reading.canonicalKeys = addCappedUnique(ev.reading.canonicalKeys, params.readingKey);
@@ -1663,7 +1773,8 @@ export function recordAura3ForgeEvidence(
   }
 
   recordPace(ev, 'typed_production', params.paceRatio, true, ts, dayKey);
-  recordChannel(ev, 'typed_production', Boolean(params.isUnfamiliar), ts, dayKey);
+  recordChannel(ev, 'typed_production', Boolean(params.isUnfamiliar), ts, dayKey, w);
+  markAttemptSeen(ev, params.attemptId);
   return ev;
 }
 
@@ -1694,6 +1805,8 @@ export interface RecordAura3RescueParams {
   audioFirstLevel?: HibikiListeningLevel;
   audioFirstHeard?: boolean;
   audioFirstTranscriptHidden?: boolean;
+  evidenceWeight?: number;
+  attemptId?: string;
 }
 
 export function recordAura3RescueEvidence(
@@ -1706,6 +1819,7 @@ export function recordAura3RescueEvidence(
   const usedHint = Boolean(params.usedHint);
   const wrongAttempts = params.wrongAttempts ?? 0;
   const isClean = params.clean && !usedHint && !params.lost && wrongAttempts === 0;
+  const w = clampEvidenceWeight(params.evidenceWeight);
 
   if (params.hadPriorStruggle) {
     ev.eclipse.verifiedStruggleOrigin = true;
@@ -1716,8 +1830,8 @@ export function recordAura3RescueEvidence(
     ev.eclipse.struggleMissPeak = Math.max(ev.eclipse.struggleMissPeak, 1);
   }
 
-  recordSolaris(ev, isClean, !usedHint, ts, dayKey);
-  recordDelayedRecall(ev, isClean, ts, params.elapsedDays);
+  recordSolaris(ev, isClean, !usedHint, ts, dayKey, w, params.attemptId);
+  recordDelayedRecall(ev, isClean, ts, params.elapsedDays, params.attemptId);
 
   if (!isClean) {
     // Only record Eclipse struggle on genuine failure (lost, >= 2 wrong attempts, or failed with 0 recovered taps).
@@ -1743,12 +1857,13 @@ export function recordAura3RescueEvidence(
         dayKey
       );
     }
+    markAttemptSeen(ev, params.attemptId);
     return ev;
   }
 
   touchGlobalClean(ev, ts);
   // STRICT: Clean Rescue with NO prior struggle does NOT unlock Eclipse!
-  recordEclipseRecovery(ev, ts, dayKey);
+  recordEclipseRecovery(ev, ts, dayKey, w, params.attemptId);
 
   // P.S. #2: Capture novelty BEFORE mutating context/reading sets; increment unfamiliarTransferCount at most once.
   const isNovelContext = Boolean(params.contextId && !ev.context.contextIds.includes(params.contextId));
@@ -1766,7 +1881,9 @@ export function recordAura3RescueEvidence(
     return true;
   };
 
+  const prevCtxClean = ev.context.cleanCount;
   ev.context.cleanCount += 1;
+  ev.context.weightedScore = addWeighted(ev.context.weightedScore, prevCtxClean, w);
   if (params.contextId) ev.context.contextIds = addCappedUnique(ev.context.contextIds, params.contextId);
   if (params.wordKey) ev.context.wordKeys = addCappedUnique(ev.context.wordKeys, params.wordKey);
   if (params.senseKey) ev.context.senseKeys = addCappedUnique(ev.context.senseKeys, params.senseKey);
@@ -1778,16 +1895,16 @@ export function recordAura3RescueEvidence(
   ev.context.lastDay = day.lastDay;
 
   recordPace(ev, 'context_cloze', params.paceRatio, true, ts, dayKey);
-  recordChannel(ev, 'context', takeUnfamiliar(), ts, dayKey);
+  recordChannel(ev, 'context', takeUnfamiliar(), ts, dayKey, w);
 
   if (params.typedTargetKey) {
-    recordMercuryClean(ev, [params.typedTargetKey], ts, dayKey);
-    recordChannel(ev, 'typed_production', takeUnfamiliar(), ts, dayKey);
+    recordMercuryClean(ev, [params.typedTargetKey], ts, dayKey, w);
+    recordChannel(ev, 'typed_production', takeUnfamiliar(), ts, dayKey, w);
   }
 
   if (params.meaningTestedKeys && params.meaningTestedKeys.length > 0) {
-    recordMeaningClean(ev, params.meaningTestedKeys, ts, dayKey);
-    recordChannel(ev, 'meaning', takeUnfamiliar(), ts, dayKey);
+    recordMeaningClean(ev, params.meaningTestedKeys, ts, dayKey, w);
+    recordChannel(ev, 'meaning', takeUnfamiliar(), ts, dayKey, w);
   }
 
   if (params.readingTestedKeys && params.readingTestedKeys.length > 0) {
@@ -1797,12 +1914,13 @@ export function recordAura3RescueEvidence(
       params.wordKey,
       Boolean(canCountUnfamiliar || params.isHardReading),
       ts,
-      dayKey
+      dayKey,
+      w
     );
-    recordChannel(ev, 'reading', takeUnfamiliar(), ts, dayKey);
+    recordChannel(ev, 'reading', takeUnfamiliar(), ts, dayKey, w);
   } else if (params.isHardReading) {
-    recordReadingClean(ev, [], params.wordKey, true, ts, dayKey);
-    recordChannel(ev, 'reading', takeUnfamiliar(), ts, dayKey);
+    recordReadingClean(ev, [], params.wordKey, true, ts, dayKey, w);
+    recordChannel(ev, 'reading', takeUnfamiliar(), ts, dayKey, w);
   }
 
   if (
@@ -1810,8 +1928,8 @@ export function recordAura3RescueEvidence(
     params.audioFirstHeard === true &&
     params.audioFirstTranscriptHidden === true
   ) {
-    recordHibikiClean(ev, params.audioFirstLevel, params.contextId, ts, dayKey);
-    recordChannel(ev, 'listening', takeUnfamiliar(), ts, dayKey);
+    recordHibikiClean(ev, params.audioFirstLevel, params.contextId, ts, dayKey, w);
+    recordChannel(ev, 'listening', takeUnfamiliar(), ts, dayKey, w);
   }
 
   if (params.isHardReading) {
@@ -1821,7 +1939,9 @@ export function recordAura3RescueEvidence(
   }
 
   if (params.isJpOnly) {
+    const prevKt = ev.kotodama.jpOnlyCleanCount;
     ev.kotodama.jpOnlyCleanCount += 1;
+    ev.kotodama.weightedScore = addWeighted(ev.kotodama.weightedScore, prevKt, w);
     ev.kotodama.clueCleanCount += 1;
     if (params.contextId) {
       ev.kotodama.contextIds = addCappedUnique(ev.kotodama.contextIds, params.contextId);
@@ -1832,9 +1952,10 @@ export function recordAura3RescueEvidence(
     const kday = advanceDay(ev.kotodama.distinctDayCount, ev.kotodama.lastDay, dayKey);
     ev.kotodama.distinctDayCount = kday.distinctDayCount;
     ev.kotodama.lastDay = kday.lastDay;
-    recordChannel(ev, 'japanese_only', takeUnfamiliar(), ts, dayKey);
+    recordChannel(ev, 'japanese_only', takeUnfamiliar(), ts, dayKey, w);
   }
 
+  markAttemptSeen(ev, params.attemptId);
   return ev;
 }
 
@@ -1857,6 +1978,8 @@ export interface RecordAura3LivingParams {
   typedTargetKey?: string;
   paceRatio?: number;
   elapsedDays?: number;
+  evidenceWeight?: number;
+  attemptId?: string;
 }
 
 export function recordAura3LivingEvidence(
@@ -1867,18 +1990,20 @@ export function recordAura3LivingEvidence(
   const ts = params.timestamp ?? Date.now();
   const dayKey = toStudyDay(ts, params.tzMin, params.rolloverHour);
   const isClean = params.clean && !params.usedHint;
+  const w = clampEvidenceWeight(params.evidenceWeight);
 
-  recordSolaris(ev, isClean, !params.usedHint, ts, dayKey);
-  recordDelayedRecall(ev, isClean, ts, params.elapsedDays);
+  recordSolaris(ev, isClean, !params.usedHint, ts, dayKey, w, params.attemptId);
+  recordDelayedRecall(ev, isClean, ts, params.elapsedDays, params.attemptId);
 
   if (!isClean) {
     if (!params.clean) recordEclipseStruggle(ev, 'living', 1, ts);
     if (params.isAdvancedContext) recordChallenge(ev, 'advanced_context', 0, false, ts, dayKey);
+    markAttemptSeen(ev, params.attemptId);
     return ev;
   }
 
   touchGlobalClean(ev, ts);
-  recordEclipseRecovery(ev, ts, dayKey);
+  recordEclipseRecovery(ev, ts, dayKey, w, params.attemptId);
 
   // P.S. #2: Capture novelty BEFORE mutating context/word sets; increment unfamiliarTransferCount at most once.
   const isNovelContext = Boolean(params.contextId && !ev.context.contextIds.includes(params.contextId));
@@ -1892,7 +2017,9 @@ export function recordAura3LivingEvidence(
     return true;
   };
 
+  const prevCtxClean = ev.context.cleanCount;
   ev.context.cleanCount += 1;
+  ev.context.weightedScore = addWeighted(ev.context.weightedScore, prevCtxClean, w);
   if (params.contextId) ev.context.contextIds = addCappedUnique(ev.context.contextIds, params.contextId);
   if (params.wordKey) ev.context.wordKeys = addCappedUnique(ev.context.wordKeys, params.wordKey);
   if (params.senseKey) ev.context.senseKeys = addCappedUnique(ev.context.senseKeys, params.senseKey);
@@ -1904,7 +2031,7 @@ export function recordAura3LivingEvidence(
   ev.context.lastDay = cday.lastDay;
 
   recordPace(ev, 'context_cloze', params.paceRatio, true, ts, dayKey);
-  recordChannel(ev, 'context', takeUnfamiliar(), ts, dayKey);
+  recordChannel(ev, 'context', takeUnfamiliar(), ts, dayKey, w);
 
   if (params.readingKey || params.vocabWordKey) {
     recordReadingClean(
@@ -1913,14 +2040,15 @@ export function recordAura3LivingEvidence(
       params.vocabWordKey ?? params.wordKey,
       canCountUnfamiliar,
       ts,
-      dayKey
+      dayKey,
+      w
     );
-    recordChannel(ev, 'reading', takeUnfamiliar(), ts, dayKey);
+    recordChannel(ev, 'reading', takeUnfamiliar(), ts, dayKey, w);
   }
 
   if (params.typedTargetKey) {
-    recordMercuryClean(ev, [params.typedTargetKey], ts, dayKey);
-    recordChannel(ev, 'typed_production', takeUnfamiliar(), ts, dayKey);
+    recordMercuryClean(ev, [params.typedTargetKey], ts, dayKey, w);
+    recordChannel(ev, 'typed_production', takeUnfamiliar(), ts, dayKey, w);
   }
 
   if (params.isAdvancedContext) {
@@ -1928,7 +2056,9 @@ export function recordAura3LivingEvidence(
   }
 
   if (params.isJpOnly) {
+    const prevKt = ev.kotodama.jpOnlyCleanCount;
     ev.kotodama.jpOnlyCleanCount += 1;
+    ev.kotodama.weightedScore = addWeighted(ev.kotodama.weightedScore, prevKt, w);
     if (params.isSentence) ev.kotodama.sentenceCleanCount += 1;
     else ev.kotodama.clueCleanCount += 1;
     if (params.isNuance) ev.kotodama.nuanceCleanCount += 1;
@@ -1941,9 +2071,10 @@ export function recordAura3LivingEvidence(
     const kday = advanceDay(ev.kotodama.distinctDayCount, ev.kotodama.lastDay, dayKey);
     ev.kotodama.distinctDayCount = kday.distinctDayCount;
     ev.kotodama.lastDay = kday.lastDay;
-    recordChannel(ev, 'japanese_only', takeUnfamiliar(), ts, dayKey);
+    recordChannel(ev, 'japanese_only', takeUnfamiliar(), ts, dayKey, w);
   }
 
+  markAttemptSeen(ev, params.attemptId);
   return ev;
 }
 
@@ -1952,6 +2083,9 @@ export interface RecordAura3FieldArchiveParams {
   tzMin?: number;
   rolloverHour?: number;
   clean: boolean;
+  /** Strictly true ONLY when learner passed an objective test (never subjective self-rating alone). */
+  creditContext?: boolean;
+  creditReading?: boolean;
   contextId?: string;
   wordKey?: string;
   senseKey?: string;
@@ -1961,6 +2095,8 @@ export interface RecordAura3FieldArchiveParams {
   isNuance?: boolean;
   isUnfamiliar?: boolean;
   elapsedDays?: number;
+  evidenceWeight?: number;
+  attemptId?: string;
 }
 
 export function recordAura3FieldArchiveEvidence(
@@ -1970,47 +2106,74 @@ export function recordAura3FieldArchiveEvidence(
   const ev = normalizeAura3Evidence(prev);
   const ts = params.timestamp ?? Date.now();
   const dayKey = toStudyDay(ts, params.tzMin, params.rolloverHour);
-
-  recordSolaris(ev, params.clean, true, ts, dayKey);
-  recordDelayedRecall(ev, params.clean, ts, params.elapsedDays);
+  const w = params.evidenceWeight !== undefined ? clampEvidenceWeight(params.evidenceWeight) : 0.42;
 
   if (!params.clean) {
+    recordSolaris(ev, false, true, ts, dayKey, 0, params.attemptId);
+    recordDelayedRecall(ev, false, ts, params.elapsedDays, params.attemptId);
     recordEclipseStruggle(ev, 'field_archive', 1, ts);
+    markAttemptSeen(ev, params.attemptId);
     return ev;
   }
 
-  touchGlobalClean(ev, ts);
-  recordEclipseRecovery(ev, ts, dayKey);
-
-  ev.context.cleanCount += 1;
-  if (params.contextId) ev.context.contextIds = addCappedUnique(ev.context.contextIds, params.contextId);
-  if (params.wordKey) {
-    ev.context.wordKeys = addCappedUnique(ev.context.wordKeys, params.wordKey);
-    ev.reading.vocabWordKeys = addCappedUnique(ev.reading.vocabWordKeys, params.wordKey);
+  // Zero-weight (e.g., revealed / self-rated-only / repeated identical context): never inflate independent mastery!
+  if (w <= 0) {
+    recordDelayedRecall(ev, true, ts, params.elapsedDays, params.attemptId);
+    markAttemptSeen(ev, params.attemptId);
+    return ev;
   }
-  if (params.senseKey) ev.context.senseKeys = addCappedUnique(ev.context.senseKeys, params.senseKey);
-  ev.context.maxGapDays = updateGap(ev.context.lastCleanAt, ev.context.maxGapDays, ts);
-  ev.context.firstCleanAt = minNonZero(ev.context.firstCleanAt, ts);
-  ev.context.lastCleanAt = Math.max(ev.context.lastCleanAt, ts);
-  const cday = advanceDay(ev.context.distinctDayCount, ev.context.lastDay, dayKey);
-  ev.context.distinctDayCount = cday.distinctDayCount;
-  ev.context.lastDay = cday.lastDay;
 
-  if (params.readingKey) {
+  const doContext = params.creditContext !== false;
+  const doReading = params.creditReading !== false && Boolean(params.readingKey);
+
+  // Diminishing/zero credit on identical already-logged contextId (still tracks Singularity genuine delayed gap).
+  const isRepeatContext = Boolean(params.contextId && ev.context.contextIds.includes(params.contextId));
+  if (isRepeatContext) {
+    recordDelayedRecall(ev, true, ts, params.elapsedDays, params.attemptId);
+    markAttemptSeen(ev, params.attemptId);
+    return ev;
+  }
+
+  recordSolaris(ev, true, true, ts, dayKey, w, params.attemptId);
+  recordDelayedRecall(ev, true, ts, params.elapsedDays, params.attemptId);
+  touchGlobalClean(ev, ts);
+  recordEclipseRecovery(ev, ts, dayKey, w, params.attemptId);
+
+  if (doContext) {
+    const prevCtxClean = ev.context.cleanCount;
+    ev.context.cleanCount += 1;
+    ev.context.weightedScore = addWeighted(ev.context.weightedScore, prevCtxClean, w);
+    if (params.contextId) ev.context.contextIds = addCappedUnique(ev.context.contextIds, params.contextId);
+    if (params.wordKey) ev.context.wordKeys = addCappedUnique(ev.context.wordKeys, params.wordKey);
+    if (params.senseKey) ev.context.senseKeys = addCappedUnique(ev.context.senseKeys, params.senseKey);
+    ev.context.maxGapDays = updateGap(ev.context.lastCleanAt, ev.context.maxGapDays, ts);
+    ev.context.firstCleanAt = minNonZero(ev.context.firstCleanAt, ts);
+    ev.context.lastCleanAt = Math.max(ev.context.lastCleanAt, ts);
+    const cday = advanceDay(ev.context.distinctDayCount, ev.context.lastDay, dayKey);
+    ev.context.distinctDayCount = cday.distinctDayCount;
+    ev.context.lastDay = cday.lastDay;
+    recordChannel(ev, 'context', Boolean(params.isUnfamiliar), ts, dayKey, w);
+  }
+
+  if (doReading && params.readingKey) {
     recordReadingClean(
       ev,
       [params.readingKey],
       params.wordKey,
       Boolean(params.isUnfamiliar),
       ts,
-      dayKey
+      dayKey,
+      w
     );
+    if (!doContext) {
+      recordChannel(ev, 'reading', Boolean(params.isUnfamiliar), ts, dayKey, w);
+    }
   }
 
-  recordChannel(ev, 'context', Boolean(params.isUnfamiliar), ts, dayKey);
-
-  if (params.isJpOnly) {
+  if (params.isJpOnly && doContext) {
+    const prevKt = ev.kotodama.jpOnlyCleanCount;
     ev.kotodama.jpOnlyCleanCount += 1;
+    ev.kotodama.weightedScore = addWeighted(ev.kotodama.weightedScore, prevKt, w);
     if (params.isSentence) ev.kotodama.sentenceCleanCount += 1;
     else ev.kotodama.clueCleanCount += 1;
     if (params.isNuance) ev.kotodama.nuanceCleanCount += 1;
@@ -2023,9 +2186,10 @@ export function recordAura3FieldArchiveEvidence(
     const kday = advanceDay(ev.kotodama.distinctDayCount, ev.kotodama.lastDay, dayKey);
     ev.kotodama.distinctDayCount = kday.distinctDayCount;
     ev.kotodama.lastDay = kday.lastDay;
-    recordChannel(ev, 'japanese_only', Boolean(params.isUnfamiliar), ts, dayKey);
+    recordChannel(ev, 'japanese_only', Boolean(params.isUnfamiliar), ts, dayKey, w);
   }
 
+  markAttemptSeen(ev, params.attemptId);
   return ev;
 }
 
@@ -2040,6 +2204,8 @@ export interface RecordAura3FudeParams {
   promptKind?: 'meaning' | 'kana';
   accuracyPct?: number;
   elapsedDays?: number;
+  evidenceWeight?: number;
+  attemptId?: string;
 }
 
 export function recordAura3FudeEvidence(
@@ -2051,23 +2217,27 @@ export function recordAura3FudeEvidence(
 
   const ts = params.timestamp ?? Date.now();
   const dayKey = toStudyDay(ts, params.tzMin, params.rolloverHour);
+  const w = clampEvidenceWeight(params.evidenceWeight ?? (params.flawless ? 1.5 : 1.15));
   ev.sumi.blindAttemptCount += 1;
 
-  recordSolaris(ev, params.passed, true, ts, dayKey);
-  recordDelayedRecall(ev, params.passed, ts, params.elapsedDays);
+  recordSolaris(ev, params.passed, true, ts, dayKey, w, params.attemptId);
+  recordDelayedRecall(ev, params.passed, ts, params.elapsedDays, params.attemptId);
 
   if (!params.passed) {
     recordEclipseStruggle(ev, 'fude_blind', 1, ts);
     if (params.flawless) {
       recordChallenge(ev, 'blind_flawless', 0, false, ts, dayKey);
     }
+    markAttemptSeen(ev, params.attemptId);
     return ev;
   }
 
   touchGlobalClean(ev, ts);
-  recordEclipseRecovery(ev, ts, dayKey);
+  recordEclipseRecovery(ev, ts, dayKey, w, params.attemptId);
 
+  const prevPass = ev.sumi.blindPassCount;
   ev.sumi.blindPassCount += 1;
+  ev.sumi.weightedScore = addWeighted(ev.sumi.weightedScore, prevPass, w);
   if (params.flawless) {
     ev.sumi.flawlessPassCount += 1;
     recordChallenge(ev, 'blind_flawless', 1.8, true, ts, dayKey);
@@ -2084,7 +2254,8 @@ export function recordAura3FudeEvidence(
   ev.sumi.distinctDayCount = sday.distinctDayCount;
   ev.sumi.lastDay = sday.lastDay;
 
-  recordChannel(ev, 'handwriting', true, ts, dayKey);
+  recordChannel(ev, 'handwriting', true, ts, dayKey, w);
+  markAttemptSeen(ev, params.attemptId);
   return ev;
 }
 
@@ -2096,6 +2267,8 @@ export interface RecordAura3KiwamiParams {
   passed: boolean;
   mastered?: boolean;
   elapsedDays?: number;
+  evidenceWeight?: number;
+  attemptId?: string;
 }
 
 export function recordAura3KiwamiEvidence(
@@ -2106,20 +2279,22 @@ export function recordAura3KiwamiEvidence(
   const ts = params.timestamp ?? Date.now();
   const dayKey = toStudyDay(ts, params.tzMin, params.rolloverHour);
   const safeScore = Math.max(0, Math.min(100, Number.isFinite(params.score) ? params.score : 0));
+  const w = clampEvidenceWeight(params.evidenceWeight ?? (safeScore >= 90 ? 1.7 : 1.4));
 
   ev.kiwami.attemptCount += 1;
   ev.kiwami.bestScore = Math.max(ev.kiwami.bestScore, safeScore);
-  recordSolaris(ev, params.passed, true, ts, dayKey);
-  recordDelayedRecall(ev, params.passed, ts, params.elapsedDays);
+  recordSolaris(ev, params.passed, true, ts, dayKey, w, params.attemptId);
+  recordDelayedRecall(ev, params.passed, ts, params.elapsedDays, params.attemptId);
 
   if (!params.passed) {
     recordEclipseStruggle(ev, 'kiwami', 1, ts, { isSevereLoss: true });
     recordChallenge(ev, 'kiwami', 0, false, ts, dayKey);
+    markAttemptSeen(ev, params.attemptId);
     return ev;
   }
 
   touchGlobalClean(ev, ts);
-  recordEclipseRecovery(ev, ts, dayKey);
+  recordEclipseRecovery(ev, ts, dayKey, w, params.attemptId);
 
   ev.kiwami.passCount += 1;
   ev.kiwami.firstPassAt = minNonZero(ev.kiwami.firstPassAt, ts);
@@ -2130,8 +2305,9 @@ export function recordAura3KiwamiEvidence(
 
   ev.quasar.kiwamiCleared = true;
   recordChallenge(ev, 'kiwami', 2.4, true, ts, dayKey);
-  recordChannel(ev, 'meaning', false, ts, dayKey);
-  recordChannel(ev, 'reading', false, ts, dayKey);
+  recordChannel(ev, 'meaning', false, ts, dayKey, w);
+  recordChannel(ev, 'reading', false, ts, dayKey, w);
+  markAttemptSeen(ev, params.attemptId);
   return ev;
 }
 
@@ -2148,6 +2324,8 @@ export interface RecordAura3ListeningParams {
   isUnfamiliar?: boolean;
   paceRatio?: number;
   elapsedDays?: number;
+  evidenceWeight?: number;
+  attemptId?: string;
 }
 
 export function recordAura3ListeningEvidence(
@@ -2163,27 +2341,31 @@ export function recordAura3ListeningEvidence(
   const ts = params.timestamp ?? Date.now();
   const dayKey = toStudyDay(ts, params.tzMin, params.rolloverHour);
   const isClean = params.clean && !params.usedHint;
+  const w = clampEvidenceWeight(params.evidenceWeight);
 
-  recordSolaris(ev, isClean, !params.usedHint, ts, dayKey);
-  recordDelayedRecall(ev, isClean, ts, params.elapsedDays);
+  recordSolaris(ev, isClean, !params.usedHint, ts, dayKey, w, params.attemptId);
+  recordDelayedRecall(ev, isClean, ts, params.elapsedDays, params.attemptId);
 
   if (!isClean) {
     if (!params.clean) recordEclipseStruggle(ev, 'listening', 1, ts);
+    markAttemptSeen(ev, params.attemptId);
     return ev;
   }
 
   touchGlobalClean(ev, ts);
-  recordEclipseRecovery(ev, ts, dayKey);
+  recordEclipseRecovery(ev, ts, dayKey, w, params.attemptId);
 
-  recordHibikiClean(ev, params.level, params.contextId, ts, dayKey);
+  recordHibikiClean(ev, params.level, params.contextId, ts, dayKey, w);
   recordPace(ev, 'listening', params.paceRatio, true, ts, dayKey);
   recordChannel(
     ev,
     'listening',
     Boolean(params.isUnfamiliar || params.level === 'unfamiliar_sentence' || params.level === 'rich_speech'),
     ts,
-    dayKey
+    dayKey,
+    w
   );
 
+  markAttemptSeen(ev, params.attemptId);
   return ev;
 }

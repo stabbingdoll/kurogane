@@ -25,6 +25,7 @@ import {
 } from './engine/scheduler';
 import {
   applyAiriMemoryUpdate,
+  applyActiveRecallOutcome,
   applyForgeEntryOutcome,
   applyForgeTriggered,
   applyMode1Outcome,
@@ -81,6 +82,7 @@ import {
   ContextSentence,
   GameMode,
   KanjiEntry,
+  Mode1ActiveRecallTarget,
   PlayerSaveData,
   SessionResultItem,
   SavedAiriNote,
@@ -676,11 +678,12 @@ export default function App() {
         n && n >= 1 && n <= 7 ? (n as StageNumber) : selectedStage;
 
       if (target.kind === 'living') {
+        const normalizedTab = target.tab === 'senses' ? 'index' : target.tab;
         setScreen({
           view: 'living',
           initialRouteId: target.routeId,
           initialSnippetId: target.snippetId,
-          initialView: target.tab,
+          initialView: normalizedTab,
           launchNonce: Date.now(),
         });
         return;
@@ -853,6 +856,11 @@ export default function App() {
       lockedCorrectTargets?: string[];
       missedTargets?: string[];
       masteredHiraganaWordKeys?: string[];
+      studied?: boolean;
+      difficulty?: 'guided' | 'adaptive' | 'hard';
+      isSurvivalMode?: boolean;
+      evidenceWeight?: number;
+      attemptId?: string;
     }) => {
       setSave((prev) => applyMode1Outcome(prev, params));
     },
@@ -870,8 +878,30 @@ export default function App() {
       canonicalId: string;
       xpAwarded: number;
       isPerfectScript: boolean;
+      elapsedMs?: number;
+      isFuzzyOrAssisted?: boolean;
     }) => {
       setSave((prev) => applyForgeEntryOutcome(prev, params));
+    },
+    []
+  );
+
+  const handleActiveRecallOutcome = useCallback(
+    (params: {
+      target: Mode1ActiveRecallTarget;
+      clean: boolean;
+      gaveUp?: boolean;
+      hadTypoBeforeSuccess?: boolean;
+      wrongAttempts: number;
+      elapsedMs: number;
+      difficulty?: 'guided' | 'adaptive' | 'hard';
+      isSurvivalMode?: boolean;
+      evidenceWeight?: number;
+      resolvedTargetId?: string;
+      resolvedForm?: string;
+      attemptId?: string;
+    }) => {
+      setSave((prev) => applyActiveRecallOutcome(prev, params));
     },
     []
   );
@@ -1504,6 +1534,8 @@ export default function App() {
             unlockedCrucibleBadges={save.crucibleBadges ?? []}
             survivalClears={save.survivalClears ?? 0}
             mode2WordMemory={save.mode2WordMemory}
+            fieldArchive={save.fieldArchive}
+            living={save.living}
             livingFocusChars={combinedFocusChars}
             airiMemory={save.airiMemory}
             savedAiriNotes={save.savedAiriNotes ?? []}
@@ -1523,6 +1555,7 @@ export default function App() {
             onRecordAnswer={handleMode1Answer}
             onForgeTriggered={handleForgeTriggered}
             onForgeEntry={handleForgeEntry}
+            onActiveRecallOutcome={handleActiveRecallOutcome}
             onRecordWritingOutcome={handleRecordWritingOutcome}
             onFinishSession={(results, finishedStage, meta, returnToSetup) =>
               handleFinishSession(

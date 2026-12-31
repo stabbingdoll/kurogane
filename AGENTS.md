@@ -42,6 +42,7 @@ description: Kurogane project architecture, AI.RI central product identity & Voi
    - **Never read, print, log, or commit `.env`** (contains private `GEMINI_API_KEY` and local VoiSona credentials).
    - During automated/browser QA, **NEVER** trigger live Gemini calls (`/api/airi/respond`, `/api/airi/ask`, `/api/living/evaluate`, `/api/field-archive/enrich`, `/api/observatory/analyze`) unless the user explicitly requests a live API test.
 5. **Node 26 Express `server.ts` & Node ESM Test Rules:**
+   - **Windows noninteractive tests:** Never use `tsx -e` for smoke tests or inline TypeScript evaluation on Windows. Shell quoting can strip the code and launch `tsx -e ""`, leaving Node waiting in a REPL indefinitely. Put smoke checks in a real `.ts` file and use `npx.cmd --no-install tsx path/to/smoke.ts` or `npx.cmd --no-install tsx --test path/to/test.ts`. If a command unexpectedly enters a REPL, cancel that command and rerun using the file; do not wait on it.
    - On Node 26 + Express `express.json()`, **`req.on('close')` fires immediately once the POST body finishes parsing**, aborting any handler at `0 ms`. ALWAYS bind client-disconnect abort listeners to **`res.on('close')`** (and detach with `res.off('close', ...)` in `finally`), NEVER `req.on('close')`.
    - **Never import `.css` files inside `src/engine/*` or `src/types/*`** so `npx.cmd tsx --test src/engine/engine.test.ts` stays 100% clean under Node ESM.
 6. **Visual, Theme & Component Discipline:**

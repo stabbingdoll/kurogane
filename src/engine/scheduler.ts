@@ -250,7 +250,8 @@ export function buildMode1Question(params: {
     canSelectAll &&
     (params.forceVariant === 'select-all' ||
       (params.forceVariant !== 'single' &&
-        (params.questionIndex % 4 === 2 || (params.questionIndex > 0 && rng() < 0.24))));
+        params.questionIndex > 0 &&
+        (params.questionIndex % 5 === 3 || rng() < 0.14)));
 
   if (shouldSelectAll) {
     // Deduplicate redundant slash-compound duplicates (e.g. "heart / spirit" when "spirit" is already in the pool)

@@ -1714,6 +1714,7 @@ export function LivingImmersionFeed({
           usedFurigana: showReading || (isListenAttempt && transcriptRevealedBeforeAnswer),
           elapsedMs,
           tapLookupCount,
+          skipKanjiAuraSync: true,
           readingDiagnostics: {
             channel: activeItem.snippet.channel,
             difficultyTier: activeItem.snippet.tier,

@@ -32,6 +32,7 @@ export default defineConfig(() => {
               { name: 'living-immersion-studio', test: /src[\\/]components[\\/](LivingImmersionFeed|LivingImmersionReader)/, priority: 16 },
               { name: 'living-grammar-studio', test: /src[\\/]components[\\/](LivingGrammarStudio|LivingConjugationForge|LivingParticleVerbTrainer)/, priority: 16 },
               { name: 'living-studio', test: /src[\\/]components[\\/]Living/, priority: 15 },
+              { name: 'kintsugi-patterns', test: /src[\\/]utils[\\/](kintsugiPorcelainGraph|kintsugiSdf)/, priority: 15 },
             ],
           },
         },

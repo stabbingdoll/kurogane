@@ -5,6 +5,7 @@ import {
   getMode2SceneForKanji,
   buildPersonalizedWordStory,
 } from '../../data/airiKanjiPersonaDb';
+import { buildReadingMatchedExamples } from '../mode1ActiveRecall';
 import { getKanjiByChar } from '../../data/kanjiCatalog';
 import {
   AiriArchetypeId,
@@ -466,8 +467,23 @@ export function composeSessionStartSpeech(params: {
     }
   }
 
-  // Ground directly into Card 1's actual state!
-  if (ctx.encounter.topSharedCast) {
+  // Ground directly into Card 1's actual state and interaction format!
+  if (ctx.questionVariant === 'active-recall' && ctx.activeRecallTarget) {
+    const t = ctx.activeRecallTarget;
+    if (t.kind === 'reading') {
+      parts.push(
+        `Card 1 is an Active Recall typing check on 「${ctx.kanji.char}」. Type its ${t.readingKind === 'on' ? "on'yomi" : "kun'yomi"} reading in hiragana or romaji from memory; hints stay paused on recall turns.`
+      );
+    } else if (t.kind === 'word') {
+      parts.push(
+        `Card 1 is an Active Recall word check for 「${ctx.kanji.char}」. Type the matching Japanese word from memory in kanji, hiragana, or romaji.`
+      );
+    } else {
+      parts.push(
+        `Card 1 is an Active Recall meaning check on 「${ctx.kanji.char}」. Type the English meaning from memory with no multiple-choice tiles.`
+      );
+    }
+  } else if (ctx.encounter.topSharedCast) {
     const shared = composeSharedCastRemark(
       ctx.encounter.topSharedCast,
       ctx.kanji,
@@ -483,11 +499,15 @@ export function composeSessionStartSpeech(params: {
     );
   } else if (ctx.readiness.predictedOutcome === 'unseen_stretch') {
     parts.push(
-      `Card 1 is 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}), unseen so far. Ask me for an image clue if you want to ground it before guessing.`
+      ctx.shopLocked || difficulty === 'hard'
+        ? `Card 1 is 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}), unseen so far. Study the frame carefully and make your cleanest call.`
+        : `Card 1 is 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}), unseen so far. Ask me for an image clue if you want to ground it before guessing.`
     );
   } else {
     parts.push(
-      `Starting with 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Read the options one at a time and pick the meaning that fits.`
+      ctx.promptType === 'hiragana'
+        ? `Starting with 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Read the Japanese hiragana choices one at a time and pick the reading that fits.`
+        : `Starting with 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Read the options one at a time and pick the meaning that fits.`
     );
   }
 
@@ -497,14 +517,24 @@ export function composeSessionStartSpeech(params: {
       archetype: expr.archetype,
       jpLead: pickFresh(JP_REGISTERS.origami.sessionOpen, seed, recent),
       enBody: parts.join(' '),
-      tag: `Session Start · Card 1/${roundCount}`,
+      tag:
+        ctx.questionVariant === 'active-recall'
+          ? `Active Recall · Card 1/${roundCount}`
+          : `Session Start · Card 1/${roundCount}`,
       contextClass: 'session_start',
-      suggestHint: ctx.readiness.predictedOutcome === 'unseen_stretch',
+      suggestHint:
+        !ctx.shopLocked &&
+        difficulty !== 'hard' &&
+        ctx.questionVariant !== 'active-recall' &&
+        ctx.readiness.predictedOutcome === 'unseen_stretch',
       earnedSmile: expr.earnedSmile,
     },
     {
       ctx,
-      fallbackEnBody: `Stage ${stage} session open with ${roundCount} cards. Starting with 「${ctx.kanji.char}」. Take one calm choice at a time.`,
+      fallbackEnBody:
+        ctx.questionVariant === 'active-recall'
+          ? `Stage ${stage} session open with ${roundCount} cards. Active Recall on 「${ctx.kanji.char}」: type your answer cleanly from memory.`
+          : `Stage ${stage} session open with ${roundCount} cards. Starting with 「${ctx.kanji.char}」. Take one calm choice at a time.`,
     }
   );
 }
@@ -529,6 +559,43 @@ export function composeCardOpeningSpeech(
     repeatedFastSlips,
     isHardKanji,
   });
+
+  // 0. Format-aware Round-First Active Recall typing branch (zero tile/choice/hint-shop wording!)
+  if (ctx.questionVariant === 'active-recall' && ctx.activeRecallTarget) {
+    const t = ctx.activeRecallTarget;
+    const isReading = t.kind === 'reading';
+    const isWord = t.kind === 'word';
+    const tag = isReading
+      ? t.readingKind === 'on'
+        ? "Active Recall · On'yomi"
+        : "Active Recall · Kun'yomi"
+      : isWord
+        ? 'Active Recall · Word'
+        : 'Active Recall · Meaning';
+    const en = isReading
+      ? t.readingKind === 'on'
+        ? `Active Recall on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Type how 「${ctx.kanji.char}」 is read inside the shown cue using hiragana or romaji. Hints stay paused so this proves real recall.`
+        : `Active Recall on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Produce the full kun'yomi reading from memory in hiragana or romaji, not kanji. Hints stay paused on recall turns.`
+      : isWord
+        ? `Active Recall word production for 「${ctx.kanji.char}」. Type the Japanese word matching the meaning prompt in kanji, hiragana, or romaji from memory.`
+        : `Active Recall on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Type a valid English meaning straight from memory with no multiple-choice tiles.`;
+    return finalizePacket(
+      {
+        mood: expr.mood,
+        archetype: 'origami',
+        jpLead: pickFresh(JP_REGISTERS.origami.firstContact, seed, recent),
+        enBody: en,
+        tag,
+        contextClass: 'steady_climb',
+        suggestHint: false,
+        earnedSmile: expr.earnedSmile,
+      },
+      {
+        ctx,
+        fallbackEnBody: `Active Recall on 「${ctx.kanji.char}」. Type your answer cleanly from memory.`,
+      }
+    );
+  }
 
   // 1. Visual twin trap sitting right on this live board
   if (ctx.liveBoardTrap) {
@@ -577,7 +644,9 @@ export function composeCardOpeningSpeech(
     const topConf = ctx.encounter.pastConfusions[0];
     const confPart = topConf
       ? `Earlier you mixed 「${ctx.kanji.char}」 up with "${topConf.confusedWith}" (${topConf.count} time${topConf.count === 1 ? '' : 's'}). Do not let that same reflex pull you off course.`
-      : `「${ctx.kanji.char}」 gave you trouble in an earlier run. Ignore the clock and ask me to walk through the active meaning if it still looks blurry.`;
+      : ctx.shopLocked
+        ? `「${ctx.kanji.char}」 gave you trouble in an earlier run. Ignore the clock and inspect the frame carefully before locking your choice.`
+        : `「${ctx.kanji.char}」 gave you trouble in an earlier run. Ignore the clock and ask me to walk through the active meaning if it still looks blurry.`;
     const scope = ctx.isMultiMeaning ? ` ${describeMultiMeaningScope(ctx)}` : '';
     return finalizePacket(
       {
@@ -587,7 +656,7 @@ export function composeCardOpeningSpeech(
         enBody: `${confPart}${scope}`,
         tag: 'Focus Watch',
         contextClass: 'recurring_leech',
-        suggestHint: true,
+        suggestHint: !ctx.shopLocked,
         earnedSmile: expr.earnedSmile,
       },
       { ctx }
@@ -691,10 +760,16 @@ export function composeCardOpeningSpeech(
   if (!ctx.encounter.hasAnyHistory) {
     const en =
       ctx.promptType === 'hiragana'
-        ? `First Japanese reading pass on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Scan the hiragana tiles calmly, or ask me for its meaning cue if the reading does not surface yet.`
+        ? ctx.shopLocked
+          ? `First Japanese reading pass on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Scan the hiragana tiles calmly and pick the reading that fits.`
+          : `First Japanese reading pass on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Scan the hiragana tiles calmly, or ask me for its meaning cue if the reading does not surface yet.`
         : isHardKanji
-          ? `First time meeting 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Do not let a dense frame intimidate you. If nothing clicks immediately, ask me for a scene clue and we will build the meaning properly.`
-          : `First encounter with 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Scan the choices without rushing, or ask me for an image anchor if you want to learn it from scratch.`;
+          ? ctx.shopLocked
+            ? `First time meeting 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Do not let a dense frame intimidate you; check its components carefully before choosing.`
+            : `First time meeting 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Do not let a dense frame intimidate you. If nothing clicks immediately, ask me for a scene clue and we will build the meaning properly.`
+          : ctx.shopLocked
+            ? `First encounter with 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Scan the choices without rushing and trust the radical components.`
+            : `First encounter with 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Scan the choices without rushing, or ask me for an image anchor if you want to learn it from scratch.`;
     return finalizePacket(
       {
         mood: expr.mood,
@@ -707,7 +782,7 @@ export function composeCardOpeningSpeech(
         enBody: en,
         tag: isHardKanji ? `First Contact · ${ctx.kanji.jlpt}` : 'First Contact',
         contextClass: 'unseen_first_contact',
-        suggestHint: isHardKanji,
+        suggestHint: !ctx.shopLocked && isHardKanji,
         earnedSmile: expr.earnedSmile,
       },
       { ctx }
@@ -1674,7 +1749,9 @@ export function composeAiriHesitationNudge(
       : '';
 
   let enBody = '';
-  if (ctx.promptType === 'hiragana') {
+  if (ctx.questionVariant === 'active-recall') {
+    enBody = `Take your time on 「${ctx.kanji.char}」. Type your best recall from memory, or select I don't know if it has not clicked yet.`;
+  } else if (ctx.promptType === 'hiragana') {
     const focusClue = describeHiraganaSingleTargetClue(ctx, focusTarget, false);
     enBody = `Quiet on 「${ctx.kanji.char}」 ("${ctx.kanji.meaning}"). ${focusClue}`;
   } else if (ctx.liveBoardTrap) {
@@ -1697,9 +1774,12 @@ export function composeAiriHesitationNudge(
       ctx.spoilerFilter.hasLeak,
       seed + 7
     );
-    enBody = readingCue
-      ? `Still thinking over 「${ctx.kanji.char}」? ${readingCue} If it stays blank, open a deduction step below.`
-      : `Still weighing 「${ctx.kanji.char}」? ${gentleDeduction.text}`;
+    enBody =
+      readingCue && !ctx.shopLocked
+        ? `Still thinking over 「${ctx.kanji.char}」? ${readingCue} If it stays blank, open a deduction step below.`
+        : readingCue
+          ? `Still thinking over 「${ctx.kanji.char}」? ${readingCue}`
+          : `Still weighing 「${ctx.kanji.char}」? ${gentleDeduction.text}`;
   }
 
   return finalizePacket(
@@ -1753,19 +1833,55 @@ export function composeCardResolvedSpeech(
   const isHardKanji = ctx.kanji.jlpt === 'N1' || ctx.kanji.jlpt === 'N2' || ctx.kanji.stage >= 3;
   const isLeech = ctx.readiness.predictedOutcome === 'likely_struggle';
 
-  const bestWord =
-    ctx.compoundLinks[0] ??
-    (ctx.kanji.examples[0]
-      ? {
-          word: ctx.kanji.examples[0].word,
-          reading: ctx.kanji.examples[0].reading,
-          meaning: ctx.kanji.examples[0].english,
-        }
-      : null);
+  // Resolve a reading-matched word example for Hiragana / Active Recall reading rounds
+  // so AI.RI NEVER cites an unrelated on'yomi compound like 今回 (こんかい) for まわる!
+  let bestWord: { word: string; reading: string; meaning: string } | null = null;
+  if (
+    ctx.questionVariant === 'active-recall' &&
+    ctx.activeRecallTarget &&
+    ctx.activeRecallTarget.kind !== 'meaning' &&
+    ctx.activeRecallTarget.exampleWord &&
+    ctx.activeRecallTarget.exampleReading
+  ) {
+    bestWord = {
+      word: ctx.activeRecallTarget.exampleWord,
+      reading: ctx.activeRecallTarget.exampleReading,
+      meaning: ctx.activeRecallTarget.exampleEnglish ?? ctx.activeRecallTarget.meaningGloss,
+    };
+  } else if (ctx.promptType === 'hiragana') {
+    const readingMatched = buildReadingMatchedExamples({
+      kanji: ctx.kanji,
+      lockedTargets: ctx.activeTargets,
+      maxCount: 1,
+    });
+    const matchedFirst = readingMatched[0];
+    if (matchedFirst && (matchedFirst.source === 'locked' || matchedFirst.source === 'missed')) {
+      bestWord = {
+        word: matchedFirst.word,
+        reading: matchedFirst.reading,
+        meaning: matchedFirst.english,
+      };
+    }
+  } else {
+    bestWord =
+      ctx.compoundLinks[0] ??
+      (ctx.kanji.examples[0]
+        ? {
+            word: ctx.kanji.examples[0].word,
+            reading: ctx.kanji.examples[0].reading,
+            meaning: ctx.kanji.examples[0].english,
+          }
+        : null);
+  }
   const wordLine = bestWord
-    ? `You see that exact sense live in 「${bestWord.word}」 (${bestWord.reading}, "${bestWord.meaning}").`
+    ? `You see that exact reading live in 「${bestWord.word}」 (${bestWord.reading}, "${bestWord.meaning}").`
     : '';
-  const readingNote = ctx.spokenKana ? ` (${ctx.spokenKana})` : '';
+  const readingNote =
+    ctx.questionVariant === 'active-recall' && ctx.activeRecallTarget?.kind === 'reading'
+      ? ` (${ctx.activeRecallTarget.expectedCanonical})`
+      : ctx.spokenKana
+        ? ` (${ctx.spokenKana})`
+        : '';
   const activeBoardAnswerList =
     ctx.promptType === 'hiragana'
       ? ctx.activeTargets
@@ -1871,11 +1987,34 @@ export function composeCardResolvedSpeech(
       .filter(Boolean)
       .join(' ');
 
+    const isHiraganaPartial = ctx.promptType === 'hiragana';
+    const partialExamples = isHiraganaPartial
+      ? buildReadingMatchedExamples({
+          kanji: ctx.kanji,
+          missedTargets: missed,
+          lockedTargets: matched,
+          maxCount: 2,
+        })
+      : [];
+    const missedEx = partialExamples.find((ex) => ex.source === 'missed');
+    const partialWordLine = isHiraganaPartial
+      ? missedEx
+        ? `For the missed reading "${missed[0]}", anchor it with ${missedEx.word} (${missedEx.reading}: ${missedEx.english}).`
+        : ''
+      : wordLine;
+    const partialChip = isHiraganaPartial
+      ? missedEx
+        ? { word: missedEx.word, reading: missedEx.reading }
+        : undefined
+      : bestWord
+        ? { word: bestWord.word, reading: bestWord.reading }
+        : undefined;
+
     const enBody = [
-      `You landed ${matchedStr} for 「${ctx.kanji.char}」${readingNote} (${matched.length}/${ctx.activeTargets.length} on this board).`,
+      `You landed ${matchedStr} for 「${ctx.kanji.char}」${isHiraganaPartial ? '' : readingNote} (${matched.length}/${ctx.activeTargets.length} on this board).`,
       missed.length > 0 ? `The missed tile was ${missedStr}.` : '',
       missedCue,
-      wordLine,
+      partialWordLine,
     ]
       .filter(Boolean)
       .join(' ');
@@ -1889,7 +2028,7 @@ export function composeCardResolvedSpeech(
         reactionOutcome: 'partial',
         tag: `Partial (${matched.length}/${ctx.activeTargets.length})`,
         contextClass: 'select_all_remaining',
-        compoundChip: bestWord ? { word: bestWord.word, reading: bestWord.reading } : undefined,
+        compoundChip: partialChip,
         earnedSmile: false,
       },
       { allowSpoilers: true }

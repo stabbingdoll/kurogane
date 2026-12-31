@@ -19,6 +19,24 @@ import {
   rgbToHex,
 } from '../../engine/auraEssencePrototype';
 import type { Aura3ReadinessState } from '../../types/aura3';
+import {
+  buildAuraMeshTintOverrides,
+  type AuraTierKey,
+  createDefaultAetherShaderParams,
+  createDefaultKintsugiShaderParams,
+  createDefaultMercuryFontParams,
+  DEFAULT_MERCURY_SHADER_PARAMS,
+  getDefaultKintsugiPaths,
+  type GlobalAuraConfig,
+  type MercuryFontParams,
+  useGlobalAuraConfig,
+} from '../../engine/globalAuraConfigStore';
+import { hexToNormalizedRgb } from '../../engine/solarisFlareStore';
+import { AetherCrystalCanvas } from './AetherCrystalCanvas';
+import { KintsugiGoldCanvas } from './KintsugiGoldCanvas';
+import { MercuryReflectivePlateCanvas } from './MercuryReflectivePlateCanvas';
+import { SingularityBlackHoleCanvas } from './SingularityBlackHoleCanvas';
+import { SolarFlareRimCanvas } from './SolarFlareRimCanvas';
 import { type WarpCard } from './WarpCarousel';
 import './aura3CardStyles.css';
 
@@ -174,7 +192,7 @@ export function buildPerTierWarpCard(params: {
 //   RANK III · Mercury (Liquid Chrome + Engraved Specular) · Eclipse (Obsidian Kintsugi Gold Repair)
 //              Sumi (Washi Paper + Brush Wash + Vermilion Hanko)
 //   RANK IV  · Quasar (Prism Facets + RGB Split + Beams) · Singularity (Void + Tilted Accretion Vortex)
-//              Kotodama (Opalescent Porcelain Pearl + Spirit Motes)
+//              Aether (WebGL2 Crystalline Depth Refraction & Dispersion)
 //   RANK V   · Celestial (Luxury Black Stock + Diffraction Foil + Prismatic Bezel + Crest)
 // =============================================================================
 
@@ -204,6 +222,20 @@ export interface AuraEvolutionCardProps {
   readinessState?: Aura3ReadinessState;
   detailLevel?: AuraCardDetailLevel;
   audioActive?: boolean;
+  /** Suppresses the global saved VGPU flare rim (used inside studio draft previews). */
+  suppressSolarisRim?: boolean;
+  /** Optional draft global Aura config preview (used inside the Aura & Flare Studio). */
+  overrideGlobalAuraConfig?: GlobalAuraConfig;
+  /** Bypasses the global WebGL2 context pool cap for Singularity black hole previews. */
+  bypassBhPoolLimit?: boolean;
+  /** Bypasses the global WebGL2 context pool cap for Mercury reflective plate previews. */
+  bypassMercuryPoolLimit?: boolean;
+  /** Bypasses the global WebGL2 context pool cap for Aether crystalline refraction previews. */
+  bypassAetherPoolLimit?: boolean;
+  /** Bypasses the global WebGL2 context pool cap for Eclipse Kintsugi reflective gold previews. */
+  bypassKintsugiPoolLimit?: boolean;
+  /** Optional external pointer ref (used by StudioPreviewCard when wrapping with pointerEvents: none). */
+  externalPointerRef?: React.MutableRefObject<{ x: number; y: number; active: boolean }>;
   onClick?: () => void;
 }
 
@@ -229,26 +261,6 @@ function deterministicRand(seed: number): () => number {
 // -----------------------------------------------------------------------------
 // CACHED PROCEDURAL MATERIAL TEXTURES (created once across the entire app)
 // -----------------------------------------------------------------------------
-
-let brushedGrainCanvas: HTMLCanvasElement | null = null;
-function getBrushedMetalCanvas(): HTMLCanvasElement {
-  if (brushedGrainCanvas) return brushedGrainCanvas;
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const cx = c.getContext('2d')!;
-  const rand = deterministicRand(137.4);
-  for (let y = 0; y < 256; y++) {
-    const streak = 0.04 + rand() * 0.14;
-    cx.fillStyle =
-      y % 2 === 0
-        ? `rgba(255,255,255,${streak.toFixed(3)})`
-        : `rgba(0,0,0,${(streak * 0.85).toFixed(3)})`;
-    cx.fillRect(0, y, 256, 1);
-  }
-  brushedGrainCanvas = c;
-  return c;
-}
 
 let obsidianGrainCanvas: HTMLCanvasElement | null = null;
 function getObsidianGrainCanvas(): HTMLCanvasElement {
@@ -487,15 +499,40 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
   readinessState,
   detailLevel,
   audioActive = false,
+  suppressSolarisRim = false,
+  overrideGlobalAuraConfig,
+  bypassBhPoolLimit = false,
+  bypassMercuryPoolLimit = false,
+  bypassAetherPoolLimit = false,
+  bypassKintsugiPoolLimit = false,
+  externalPointerRef,
   onClick,
 }) => {
   const effectiveDetail: AuraCardDetailLevel = detailLevel ?? (compact ? 'compact' : 'gallery');
   const isCompactRender = compact || effectiveDetail === 'badge' || effectiveDetail === 'compact';
   const isBadge = effectiveDetail === 'badge';
   const isInspect = effectiveDetail === 'inspect';
+  const liveGlobalAuraCfg = useGlobalAuraConfig();
+  const gCfg = overrideGlobalAuraConfig ?? liveGlobalAuraCfg;
+  const effectiveTuning = gCfg.applyGlobally ? gCfg.globalTuning : tuning;
+  const globalTiltDeg =
+    effectiveTuning.tilt3D ? (gCfg.applyGlobally ? gCfg.tiltStrengthDeg : 10) : 0;
+  const [bhLive, setBhLive] = useState(false);
+  const [mercLive, setMercLive] = useState(false);
+  const [aetherLive, setAetherLive] = useState(false);
+  const [kintsugiLive, setKintsugiLive] = useState(false);
+  const flarePointerRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: -0.2,
+    active: false,
+  });
+  const activePointerRef = externalPointerRef ?? flarePointerRef;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const meshCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glyphCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const meshVersionRef = useRef<number>(0);
   const [tiltTransform, setTiltTransform] = useState<string>('perspective(900px) rotateX(0deg) rotateY(0deg)');
   const [reducedMotion, setReducedMotion] = useState<boolean>(false);
   const wakeRef = useRef<(() => void) | null>(null);
@@ -527,7 +564,8 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
     meaning,
     reading,
     tiers,
-    tuning,
+    tuning: effectiveTuning,
+    gCfg,
     width,
     height,
     compact: isCompactRender,
@@ -537,13 +575,19 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
     audioActive,
     reducedMotion,
     readinessState,
+    bhLive,
+    mercLive,
+    aetherLive,
+    kintsugiLive,
+    externalPointerRef,
   });
   propsRef.current = {
     char,
     meaning,
     reading,
     tiers,
-    tuning,
+    tuning: effectiveTuning,
+    gCfg,
     width,
     height,
     compact: isCompactRender,
@@ -553,7 +597,17 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
     audioActive,
     reducedMotion,
     readinessState,
+    bhLive,
+    mercLive,
+    aetherLive,
+    kintsugiLive,
+    externalPointerRef,
   };
+
+  // Wake canvas immediately whenever admin global presets, draft overrides, or WebGL2 readiness change
+  useEffect(() => {
+    wakeRef.current?.();
+  }, [gCfg, effectiveTuning, bhLive, mercLive, aetherLive, kintsugiLive]);
 
   const tierSignature = CONDENSED_ESSENCE_ORDER.map((id) => tiers[id] ?? 0).join(',');
 
@@ -612,8 +666,9 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const baseCtx = canvas.getContext('2d');
+    if (!baseCtx) return;
+    let ctx: CanvasRenderingContext2D = baseCtx;
 
     if (!meshCanvasRef.current) {
       const mc = document.createElement('canvas');
@@ -623,7 +678,6 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
     }
     const meshCv = meshCanvasRef.current;
     const meshCtx = meshCv.getContext('2d')!;
-    const grainCv = getBrushedMetalCanvas();
     const obsidianCv = getObsidianGrainCanvas();
     const washiCv = getWashiPaperCanvas();
     const holoTexCv = getCelestialHoloTextureCanvas();
@@ -659,6 +713,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
       lastTs = now;
 
       try {
+        ctx = baseCtx;
         const p = propsRef.current;
         const a = animRef.current;
         const ptr = pointerRef.current;
@@ -670,11 +725,15 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           canvas.height = ch;
         }
 
-        // Smooth physical pointer light vector
+        // Smooth physical pointer light vector (also honors external Studio pointer ref!)
+        const extPtr = p.externalPointerRef?.current;
+        const ptrIsActive = Boolean(extPtr?.active || ptr.active);
+        const targetPtrX = extPtr?.active ? extPtr.x : ptr.tx;
+        const targetPtrY = extPtr?.active ? extPtr.y : ptr.ty;
         const idleX = p.reducedMotion ? 0.22 : Math.sin(a.phase * 0.7) * 0.52;
         const idleY = p.reducedMotion ? -0.18 : Math.cos(a.phase * 0.52) * 0.34;
-        const goalX = ptr.active ? ptr.tx : p.isInspect ? idleX : 0.18;
-        const goalY = ptr.active ? ptr.ty : p.isInspect ? idleY : -0.16;
+        const goalX = ptrIsActive ? targetPtrX : p.isInspect ? idleX : 0.18;
+        const goalY = ptrIsActive ? targetPtrY : p.isInspect ? idleY : -0.16;
         const lerp = p.reducedMotion ? 0.35 : 0.13;
         ptr.curX += (goalX - ptr.curX) * lerp;
         ptr.curY += (goalY - ptr.curY) * lerp;
@@ -698,19 +757,103 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           if (a.currentTiers[id] > 0.05) activeCount++;
         }
 
+        const tlRaw = a.currentTiers;
+        const gc = p.gCfg;
+        const disabledIds: Partial<Record<EssenceId, boolean>> = {};
+        const tl: Record<EssenceId, number> = { ...tlRaw };
+        let domSpeedMult = 1.0;
+        let domFxIntensity = 1.0;
+        let maxActiveWeight = -1;
+        let topTintHex: string | null = null;
+        let topTintStrength = 0;
+
+        const isKintsugiMode =
+          gc.applyGlobally && gc.eclipseVisualVariant === 'kintsugi';
+        const hasOtherColorAuraInFrame = CONDENSED_ESSENCE_ORDER.some(
+          (id) =>
+            id !== 'solaris' &&
+            id !== 'mercury' &&
+            id !== 'kotodama' &&
+            !(isKintsugiMode && id === 'eclipse') &&
+            (tlRaw[id] ?? 0) >= 0.25 &&
+            (!gc.applyGlobally || gc.auras[id]?.enabled)
+        );
+        if (gc.applyGlobally) {
+          for (const id of CONDENSED_ESSENCE_ORDER) {
+            const aCfg = gc.auras[id];
+            if (!aCfg) continue;
+            if (!aCfg.enabled) {
+              disabledIds[id] = true;
+              tl[id] = 0;
+              continue;
+            }
+            const tVal = tlRaw[id] ?? 0;
+            if (
+              tVal >= 0.25 &&
+              id !== 'solaris' &&
+              !(id === 'mercury' && hasOtherColorAuraInFrame) &&
+              !(id === 'kotodama' && hasOtherColorAuraInFrame) &&
+              !(id === 'eclipse' && isKintsugiMode && hasOtherColorAuraInFrame)
+            ) {
+              const tKey = Math.min(5, Math.max(1, Math.round(tVal))) as AuraTierKey;
+              const tCfg = aCfg.tiers[tKey];
+              if (tVal > maxActiveWeight) {
+                maxActiveWeight = tVal;
+                domSpeedMult = tCfg.speed;
+                domFxIntensity = tCfg.intensity;
+                if (tCfg.colorTintStrength > 0.01) {
+                  topTintHex = tCfg.hex;
+                  topTintStrength = tCfg.colorTintStrength;
+                }
+              }
+            }
+          }
+        }
+        const meshDisabledIds: Partial<Record<EssenceId, boolean>> = isKintsugiMode
+          ? { ...disabledIds, eclipse: true }
+          : disabledIds;
+
         if (!p.reducedMotion && (p.isInspect || ptr.active || p.audioActive)) {
-          const boostSpeed = 1 + (p.audioActive && a.currentTiers.hibiki > 0.2 ? 0.85 : 0);
-          a.phase += (dt / 1000) * 0.7 * p.tuning.breathSpeed * boostSpeed;
+          const boostSpeed = 1 + (p.audioActive && tl.hibiki > 0.2 ? 0.85 : 0);
+          a.phase += (dt / 1000) * 0.7 * p.tuning.breathSpeed * domSpeedMult * boostSpeed;
         }
 
-        const tl = a.currentTiers;
         const domCols = resolveDominantStackColors(p.tiers);
-        const accentRgb = hexToRgb(domCols.primaryHex);
-        const secRgb = hexToRgb(domCols.secondaryHex);
-        const radius = p.isBadge ? 8 : p.compact ? 11 : 14;
+        const accentRgb = topTintHex
+          ? mixRgb(hexToRgb(domCols.primaryHex), hexToRgb(topTintHex), topTintStrength)
+          : hexToRgb(domCols.primaryHex);
+        const secRgb = topTintHex
+          ? mixRgb(hexToRgb(domCols.secondaryHex), hexToRgb(topTintHex), topTintStrength * 0.65)
+          : hexToRgb(domCols.secondaryHex);
+        const mercRadiusOv =
+          !p.isBadge &&
+          p.gCfg.applyGlobally &&
+          p.tiers.mercury >= 1 &&
+          p.gCfg.auras.mercury.enabled
+            ? p.gCfg.auras.mercury.tiers[
+                Math.min(5, Math.max(1, Math.round(p.tiers.mercury))) as AuraTierKey
+              ].mercury?.radiusPx
+            : undefined;
+        const radius = p.isBadge
+          ? 8
+          : typeof mercRadiusOv === 'number'
+            ? p.compact
+              ? Math.round(Math.max(0, Math.min(48, mercRadiusOv)) * (p.width / 264))
+              : Math.max(0, Math.min(48, mercRadiusOv))
+            : p.compact
+              ? 11
+              : 14;
         const cx = p.width / 2;
         const cy = p.height * 0.505;
-        const isUnknown = maxLvl < 0.15;
+        const hasVisibleMeshAura = CONDENSED_ESSENCE_ORDER.some(
+          (id) =>
+            id !== 'solaris' &&
+            id !== 'mercury' &&
+            id !== 'kotodama' &&
+            !(isKintsugiMode && id === 'eclipse') &&
+            (tl[id] ?? 0) >= 0.15
+        );
+        const isUnknown = maxLvl < 0.15 || !hasVisibleMeshAura;
 
         // ---------------------------------------------------------------------
         // LAYER 1: BASE STOCK (Obsidian T0 or 42-color B-spline studio canvas)
@@ -720,11 +863,17 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
 
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(0, 0, p.width, p.height, radius);
+        // Inset by 0.5px when Mercury WebGL2 is live so the Canvas2D base never peeks outside
+        // Mercury's supersampled SDF anti-aliased rounded bevel edge.
+        if (p.mercLive && tl.mercury >= 1 && !p.isBadge) {
+          ctx.roundRect(0.6, 0.6, p.width - 1.2, p.height - 1.2, Math.max(0, radius - 0.6));
+        } else {
+          ctx.roundRect(0, 0, p.width, p.height, radius);
+        }
         ctx.clip();
 
         if (isUnknown) {
-          // T0 Unknown: Pitch-black luxury obsidian stock + etched mineral grain
+          // T0 Unknown (or Solaris-only obsidian base): Pitch-black luxury stock
           const obsGrad = ctx.createLinearGradient(0, 0, p.width, p.height);
           obsGrad.addColorStop(0, '#09090d');
           obsGrad.addColorStop(0.5, '#050506');
@@ -735,19 +884,24 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           ctx.globalAlpha = 0.72;
           ctx.drawImage(obsidianCv, 0, 0, p.width, p.height);
           ctx.restore();
-          if (!p.isBadge) {
+          if (!p.isBadge && maxLvl < 0.15) {
             drawCornerEtchBrackets(ctx, p.width, p.height, p.compact ? 7 : 14, p.compact ? 6 : 12, 'rgba(255,255,255,0.12)', 0.75);
           }
         } else {
-          // Restrained vibrancy progression so T1 feels quiet & authentic, T4-T5 feel rich
-          const stageVib = p.tuning.vibrancy * (0.68 + Math.min(1, maxLvl / 4.2) * 0.38);
+          // Scale vibrancy gently with saved per-Aura FX intensity
+          const intScale = Math.max(0.2, Math.min(1.8, 0.4 + domFxIntensity * 0.6));
+          const stageVib = p.tuning.vibrancy * intScale * (0.68 + Math.min(1, maxLvl / 4.2) * 0.38);
+          const colorTintOverrides = buildAuraMeshTintOverrides(gc, tl);
           const grid = buildPerTierStudioGrid({
             tierLevels: tl,
             vibrancy: stageVib,
             blendSpread: p.tuning.blendSpread,
             phase: a.phase,
+            colorTintOverrides,
+            disabledIds: meshDisabledIds,
           });
           paintBSplineMeshToCtx(meshCtx, meshCv.width, meshCv.height, grid);
+          meshVersionRef.current += 1;
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(meshCv, 0, 0, p.width, p.height);
@@ -757,7 +911,53 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           vig.addColorStop(1, 'rgba(3,3,6,0.34)');
           ctx.fillStyle = vig;
           ctx.fillRect(0, 0, p.width, p.height);
+
+          // Optional custom color-wheel atmospheric wash for non-mesh accent harmonies
+          if (topTintHex && topTintStrength > 0.05) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'color';
+            ctx.globalAlpha = Math.min(0.65, topTintStrength * 0.55);
+            ctx.fillStyle = topTintHex;
+            ctx.fillRect(0, 0, p.width, p.height);
+            ctx.restore();
+          }
         }
+
+        // In Mercury Anodized Material Modifier mode (After), Mercury's WebGL2 plate
+        // (zIndex: 1) transforms Layer 1's spatial mesh into anodized metal. Switch ctx
+        // to the transparent foreground canvas (zIndex: 3) BEFORE Layer 2 so ALL Aura
+        // particles, constellations, petals, ribbons, veins, ink & kanji sit crisply on top!
+        // In 'bevel_only' mode, the inner card stays completely untouched so Layer 2 stays here.
+        const isAnodizedMercuryActive = Boolean(
+          fgCanvasRef.current &&
+            (gc.mercuryMaterialMode ?? 'anodized') === 'anodized' &&
+            p.mercLive &&
+            tl.mercury >= 0.7
+        );
+        let switchedToFg = false;
+        if (isAnodizedMercuryActive && fgCanvasRef.current) {
+          const fgCv = fgCanvasRef.current;
+          if (fgCv.width !== cw || fgCv.height !== ch) {
+            fgCv.width = cw;
+            fgCv.height = ch;
+          }
+          const fgCtx = fgCv.getContext('2d');
+          if (fgCtx) {
+            ctx.restore(); // release Layer 1 clip on baseCtx
+            fgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            fgCtx.clearRect(0, 0, p.width, p.height);
+            fgCtx.save();
+            fgCtx.beginPath();
+            fgCtx.roundRect(0, 0, p.width, p.height, radius);
+            fgCtx.clip();
+            ctx = fgCtx;
+            switchedToFg = true;
+          }
+        }
+
+        // Apply per-Aura FX intensity cleanly to Layer 2 signature motifs
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, domFxIntensity));
 
         // ---------------------------------------------------------------------
         // LAYER 2A: RANK I · STARLIGHT (Deep Cobalt, Dust, T3+ Constellation!)
@@ -951,54 +1151,8 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           }
         }
 
-        // ---------------------------------------------------------------------
-        // LAYER 2D: RANK II · SOLARIS (Molten Plasma + Elliptical Corona Arcs)
-        // ---------------------------------------------------------------------
-        if (tl.solaris >= 0.7 && p.tuning.lensFlareIntensity > 0.04) {
-          const sTier = tl.solaris;
-          const sAmt = Math.min(1, (sTier - 0.5) / 3.4) * p.tuning.lensFlareIntensity;
-
-          // Restrained core flare glow
-          ctx.save();
-          ctx.globalCompositeOperation = 'screen';
-          const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, p.width * 0.42);
-          core.addColorStop(0, `rgba(255, 208, 138, ${(0.18 * sAmt).toFixed(3)})`);
-          core.addColorStop(0.5, `rgba(249, 115, 22, ${(0.16 * sAmt).toFixed(3)})`);
-          core.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = core;
-          ctx.fillRect(0, 0, p.width, p.height);
-          ctx.restore();
-
-          // Elliptical solar corona arcs (T2+)
-          const arcCount = p.isBadge ? 1 : sTier >= 3.5 ? 3 : sTier >= 1.8 ? 2 : 1;
-          for (let i = 0; i < arcCount; i++) {
-            ctx.save();
-            ctx.translate(cx, cy);
-            ctx.rotate(-0.4 + i * 1.05 + a.phase * (0.1 + i * 0.05));
-            ctx.strokeStyle =
-              i === 0
-                ? `rgba(255, 190, 92, ${(0.48 * sAmt).toFixed(3)})`
-                : `rgba(249, 115, 22, ${(0.38 * sAmt).toFixed(3)})`;
-            ctx.lineWidth = p.compact ? 1.0 : 1.7;
-            ctx.shadowColor = '#f97316';
-            ctx.shadowBlur = p.compact ? 4 : 11;
-            ctx.beginPath();
-            ctx.ellipse(0, 0, p.width * (0.31 + i * 0.06), p.width * (0.17 + i * 0.045), 0, 0, Math.PI * 1.45);
-            ctx.stroke();
-
-            // T3+ orbiting solar bead
-            if (sTier >= 2.8 && !p.isBadge) {
-              const bAng = a.phase * (0.65 + i * 0.25) + i * 2.1;
-              const bx = Math.cos(bAng) * p.width * (0.31 + i * 0.06);
-              const by = Math.sin(bAng) * p.width * (0.17 + i * 0.045);
-              ctx.fillStyle = '#fff7ed';
-              ctx.beginPath();
-              ctx.arc(bx, by, p.compact ? 1.5 : 2.5, 0, Math.PI * 2);
-              ctx.fill();
-            }
-            ctx.restore();
-          }
-        }
+        // Solaris legacy Canvas2D orange glow & elliptical corona arcs retired completely.
+        // Solaris now renders exclusively via the global VGPU Flare Rim shader overlay.
 
         // ---------------------------------------------------------------------
         // LAYER 2E: RANK II · TSUKIYOMI (Pure Lunar Indigo Enamel Crescent + Mist)
@@ -1183,69 +1337,16 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           }
         }
 
-        // ---------------------------------------------------------------------
-        // LAYER 2G: RANK III · MERCURY (Anisotropic Brushed Liquid Chrome)
-        // ---------------------------------------------------------------------
-        if (tl.mercury >= 0.7 && p.tuning.metallicReflection > 0.04) {
-          const mTier = tl.mercury;
-          const mAmt = Math.min(1, (mTier - 0.5) / 3.6) * p.tuning.metallicReflection;
-
-          ctx.save();
-          ctx.globalCompositeOperation = 'overlay';
-          ctx.globalAlpha = Math.min(0.46, 0.34 * mAmt);
-          ctx.drawImage(grainCv, 0, 0, p.width, p.height);
-          ctx.restore();
-
-          const lightAngle = 0.52 + ptr.curX * 0.36;
-          const bandOffset = (ptr.curX * 0.55 + ptr.curY * 0.35) * p.width;
-          const x0 = cx - Math.cos(lightAngle) * p.width * 0.9 + bandOffset;
-          const y0 = cy - Math.sin(lightAngle) * p.height * 0.9;
-          const x1 = cx + Math.cos(lightAngle) * p.width * 0.9 + bandOffset;
-          const y1 = cy + Math.sin(lightAngle) * p.height * 0.9;
-
-          ctx.save();
-          ctx.globalCompositeOperation = 'screen';
-          const metalGrad = ctx.createLinearGradient(x0, y0, x1, y1);
-          metalGrad.addColorStop(0.0, 'rgba(180,200,225,0)');
-          metalGrad.addColorStop(0.28, `rgba(148,163,184,${(0.14 * mAmt).toFixed(3)})`);
-          metalGrad.addColorStop(0.43, `rgba(226,232,240,${(0.3 * mAmt).toFixed(3)})`);
-          metalGrad.addColorStop(0.5, `rgba(255,255,255,${Math.min(0.84, 0.58 * mAmt).toFixed(3)})`);
-          metalGrad.addColorStop(0.57, `rgba(203,213,225,${(0.24 * mAmt).toFixed(3)})`);
-          metalGrad.addColorStop(1.0, 'rgba(180,200,225,0)');
-          ctx.fillStyle = metalGrad;
-          ctx.fillRect(0, 0, p.width, p.height);
-
-          const hx = cx + ptr.curX * p.width * 0.36;
-          const hy = cy + ptr.curY * p.height * 0.36;
-          const spec = ctx.createRadialGradient(hx, hy, 0, hx, hy, p.width * 0.52);
-          spec.addColorStop(0, `rgba(255,255,255,${Math.min(0.52, 0.32 * mAmt).toFixed(3)})`);
-          spec.addColorStop(0.45, `rgba(203,213,225,${(0.12 * mAmt).toFixed(3)})`);
-          spec.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = spec;
-          ctx.fillRect(0, 0, p.width, p.height);
-          ctx.restore();
-
-          if (mTier >= 2.3 && !p.isBadge) {
-            const bAmt = Math.min(0.82, ((mTier - 2.0) / 2.5) * 0.68 * mAmt);
-            const bev = ctx.createLinearGradient(0, 0, p.width, p.height);
-            bev.addColorStop(0, `rgba(255,255,255,${bAmt.toFixed(3)})`);
-            bev.addColorStop(0.5, `rgba(148,163,184,${(bAmt * 0.32).toFixed(3)})`);
-            bev.addColorStop(1, `rgba(255,255,255,${(bAmt * 0.85).toFixed(3)})`);
-            ctx.save();
-            ctx.strokeStyle = bev;
-            ctx.lineWidth = p.compact ? 0.9 : 1.25;
-            ctx.beginPath();
-            ctx.roundRect(p.compact ? 4 : 8, p.compact ? 4 : 8, p.width - (p.compact ? 8 : 16), p.height - (p.compact ? 8 : 16), p.compact ? 6 : 9);
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
+        // LAYER 2G (old Canvas2D Mercury brushed-chrome overlay) removed completely;
+        // Mercury renders exclusively via the WebGL2 Reflective Metal Plate shader.
 
         // ---------------------------------------------------------------------
         // LAYER 2H: RANK III · ECLIPSE (Cracked Obsidian + Progressive Kintsugi)
         // Distinct material fracture & 24K repair story (NOT a black hole!)
+        // When eclipseVisualVariant === 'kintsugi' and WebGL2 KintsugiGoldCanvas
+        // is live, skip Canvas2D glow seams so pure physical inlaid gold shines.
         // ---------------------------------------------------------------------
-        if (tl.eclipse >= 0.7) {
+        if (tl.eclipse >= 0.7 && !(isKintsugiMode && p.kintsugiLive)) {
           const eTier = tl.eclipse;
           const eAmt = Math.min(1, (eTier - 0.5) / 3.4);
 
@@ -1475,9 +1576,9 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
 
         // ---------------------------------------------------------------------
         // LAYER 2K: RANK IV · SINGULARITY (Event Horizon + Tilted Accretion Vortex)
-        // Spiraling dust particles & asymmetrical Doppler-brightened arc!
+        // Canvas2D fallback only runs when the real WebGL2 black hole shader is unavailable.
         // ---------------------------------------------------------------------
-        if (tl.singularity >= 0.6) {
+        if (tl.singularity >= 0.6 && !p.bhLive) {
           const sTier = tl.singularity;
           const sStr = Math.min(1, sTier / 3.8);
 
@@ -1539,41 +1640,41 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         }
 
         // ---------------------------------------------------------------------
-        // LAYER 2L: RANK IV · KOTODAMA (Opalescent Porcelain Pearl + Spirit Motes)
+        // LAYER 2L: RANK IV · AETHER (Crystalline Depth — WebGL2 primary!)
+        // Deprecated old Kotodama pearl gradient & spirit motes completely.
+        // Lightweight Canvas2D crystal-facet fallback renders ONLY when WebGL2
+        // is unavailable (e.g. tiny badge or saturated context pool).
         // ---------------------------------------------------------------------
-        if (tl.kotodama >= 0.7 && p.tuning.metallicReflection > 0.04) {
-          const kTier = tl.kotodama;
-          const kAmt = Math.min(1.1, ((kTier - 0.5) / 3.5) * p.tuning.metallicReflection);
-          const shift = (ptr.curX * 0.58 + ptr.curY * 0.32) * p.width;
-
+        if (tl.kotodama >= 0.7 && !p.aetherLive) {
+          const aTier = tl.kotodama;
+          const aAmt = Math.min(1, (aTier - 0.5) / 3.5);
+          const px = ptr.curX * p.width * 0.04;
+          const py = ptr.curY * p.height * 0.04;
           ctx.save();
           ctx.globalCompositeOperation = 'screen';
-          const pearlGrad = ctx.createLinearGradient(-p.width * 0.2 + shift, 0, p.width * 1.15 + shift, p.height);
-          pearlGrad.addColorStop(0.0, 'rgba(0,0,0,0)');
-          pearlGrad.addColorStop(0.28, `rgba(45, 212, 191, ${(0.22 * kAmt).toFixed(3)})`);
-          pearlGrad.addColorStop(0.46, `rgba(254, 249, 195, ${(0.34 * kAmt).toFixed(3)})`);
-          pearlGrad.addColorStop(0.55, `rgba(255, 255, 255, ${(0.4 * kAmt).toFixed(3)})`);
-          pearlGrad.addColorStop(0.7, `rgba(94, 234, 212, ${(0.24 * kAmt).toFixed(3)})`);
-          pearlGrad.addColorStop(1.0, 'rgba(0,0,0,0)');
-          ctx.fillStyle = pearlGrad;
-          ctx.fillRect(0, 0, p.width, p.height);
-
-          // Delicate ascending spirit motes
-          if (p.tuning.foilAndMotes > 0.05 && !p.isBadge) {
-            const moteCount = Math.round((p.compact ? 4 : 12) * p.tuning.foilAndMotes * Math.min(1, kAmt));
-            for (let i = 0; i < moteCount; i++) {
-              const s = i * 29.3;
-              const mx = ((Math.sin(s + a.phase * 0.4) * 0.5 + 0.5) * 0.8 + 0.1) * p.width;
-              const my = ((1 - ((a.phase * (0.12 + (i % 3) * 0.035) + i * 0.19) % 1)) * 0.86 + 0.07) * p.height;
-              const pulse = 0.42 + 0.58 * Math.sin(a.phase * 2.5 + s);
-              ctx.fillStyle =
-                i % 2 === 0
-                  ? `rgba(254, 249, 195, ${(0.82 * pulse * Math.min(1, kAmt)).toFixed(3)})`
-                  : `rgba(94, 234, 212, ${(0.78 * pulse * Math.min(1, kAmt)).toFixed(3)})`;
-              ctx.beginPath();
-              ctx.arc(mx, my, p.compact ? 1.0 : 1.75, 0, Math.PI * 2);
-              ctx.fill();
-            }
+          const shards: Array<Array<[number, number]>> = [
+            [
+              [p.width * 0.72 + px, p.height * 0.12 + py],
+              [p.width * 0.88 + px, p.height * 0.22 + py],
+              [p.width * 0.78 + px, p.height * 0.37 + py],
+              [p.width * 0.64 + px, p.height * 0.26 + py],
+            ],
+            [
+              [p.width * 0.14 - px, p.height * 0.62 - py],
+              [p.width * 0.28 - px, p.height * 0.72 - py],
+              [p.width * 0.20 - px, p.height * 0.86 - py],
+              [p.width * 0.08 - px, p.height * 0.74 - py],
+            ],
+          ];
+          for (const pts of shards) {
+            ctx.beginPath();
+            pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+            ctx.closePath();
+            ctx.fillStyle = `rgba(186, 230, 253, ${(0.08 * aAmt).toFixed(3)})`;
+            ctx.fill();
+            ctx.strokeStyle = `rgba(224, 242, 254, ${(0.52 * aAmt).toFixed(3)})`;
+            ctx.lineWidth = p.compact ? 0.7 : 1.0;
+            ctx.stroke();
           }
           ctx.restore();
         }
@@ -1691,6 +1792,50 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           ctx.fillText(p.reading ? `${p.reading} · ${activeLabels || 'Unearned'}` : activeLabels || 'Unearned', 18, p.height - 18);
         }
 
+        // Close per-Aura FX intensity scope before crisp kanji typography
+        ctx.restore();
+
+        // When either WebGL2 background shader (Singularity or Legacy Mercury) is active,
+        // redirect Layer 3 (exact kanji + ALL stacked Aura font effects) and Layer 4 onto
+        // the transparent foreground canvas (zIndex: 3) if we haven't already switched before Layer 2!
+        const useFgLayer = Boolean(
+          fgCanvasRef.current &&
+            ((p.bhLive && tl.singularity >= 0.6) ||
+              (p.aetherLive && tl.kotodama >= 0.7) ||
+              (isKintsugiMode && p.kintsugiLive && tl.eclipse >= 0.7) ||
+              (p.mercLive &&
+                tl.mercury >= 0.7 &&
+                (gc.mercuryMaterialMode ?? 'anodized') !== 'bevel_only'))
+        );
+        if (!switchedToFg) {
+          if (useFgLayer && fgCanvasRef.current) {
+            const fgCv = fgCanvasRef.current;
+            if (fgCv.width !== cw || fgCv.height !== ch) {
+              fgCv.width = cw;
+              fgCv.height = ch;
+            }
+            const fgCtx = fgCv.getContext('2d');
+            if (fgCtx) {
+              // Release background clip before switching contexts
+              ctx.restore();
+              fgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              fgCtx.clearRect(0, 0, p.width, p.height);
+              fgCtx.save();
+              fgCtx.beginPath();
+              fgCtx.roundRect(0, 0, p.width, p.height, radius);
+              fgCtx.clip();
+              ctx = fgCtx;
+            }
+          } else if (fgCanvasRef.current) {
+            const fgCv = fgCanvasRef.current;
+            const fgCtx = fgCv.getContext('2d');
+            if (fgCtx) {
+              fgCtx.setTransform(1, 0, 0, 1, 0, 0);
+              fgCtx.clearRect(0, 0, fgCv.width, fgCv.height);
+            }
+          }
+        }
+
         // ---------------------------------------------------------------------
         // LAYER 3: KANJI TYPOGRAPHY (CRISP READABLE AT EVERY STAGE T0..T5!)
         // ---------------------------------------------------------------------
@@ -1738,89 +1883,465 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         }
 
         const hasRainbowNeon = tl.celestial >= 1.5;
-        const isPureMercury = tl.mercury >= 2.2 && tl.mercury >= maxLvl - 0.5 && !hasRainbowNeon;
+        const isMercuryFontTierActive =
+          tl.mercury >= 0.7 && (!gc.applyGlobally || gc.auras.mercury.enabled);
+        const mFontTierKey = Math.min(5, Math.max(1, Math.round(tl.mercury || 1))) as AuraTierKey;
+        const mFontCfg: MercuryFontParams | null = isMercuryFontTierActive
+          ? gc.applyGlobally
+            ? (gc.auras.mercury.tiers[mFontTierKey].mercuryFont ??
+              createDefaultMercuryFontParams(mFontTierKey))
+            : createDefaultMercuryFontParams(mFontTierKey)
+          : null;
+        const useMetallicKanjiFont = Boolean(
+          mFontCfg && mFontCfg.enabled && mFontCfg.intensity > 0.01
+        );
         const isPureSumi = tl.sumi >= 2.0 && tl.sumi >= maxLvl - 0.5 && !hasRainbowNeon;
 
         if (fillAlpha > 0.01) {
-          // Subtle physical engraved drop shadow for Mercury, Sumi, Eclipse & T4+
-          if (isPureMercury || isPureSumi || maxLvl >= 3.5) {
-            ctx.save();
-            ctx.globalAlpha = fillAlpha * 0.68;
-            ctx.fillStyle = '#020205';
-            ctx.fillText(glyph, cx + 1.4 * blurScale, cy + 2.0 * blurScale);
-            ctx.restore();
-          }
+          if (useMetallicKanjiFont && mFontCfg) {
+            // =================================================================
+            // MERCURY METALLIC KANJI FONT (Independent from Plate & Bevel!)
+            // Full slider parity: Intensity, Metalness, Roughness, Blur,
+            // Grayscale, Warp, Warp Scale, Bevel, Shine, Glare, Antialiasing,
+            // Ambient Drift Speed, Shadow Depth, and Independent Metal Tint.
+            // =================================================================
+            const mf = mFontCfg;
+            const lumScale = Math.max(0, Math.min(3.0, mf.intensity));
+            const metal = Math.max(0, Math.min(1, mf.metalness));
+            const rough = Math.max(0, Math.min(1, mf.roughness));
+            const gray = Math.max(0, Math.min(1, mf.grayscale ?? 0));
+            const blurPx = Math.max(0, Math.min(40, mf.blurStrength ?? 6));
+            const warpAmt = Math.max(0, Math.min(2.0, mf.warp ?? 0));
+            const warpSc = Math.max(0.2, Math.min(4.0, mf.warpScale ?? 1.8));
+            const aaMult = Math.max(0.5, Math.min(4.0, mf.antialiasing ?? 2.0));
+            const fSpeed = Math.max(0, Math.min(3.0, mf.speed ?? 1.0));
+            const bevPx = (mf.bevel / 16) * (p.compact ? 2.2 : 4.8);
+            const tintRgb = hexToRgb(mf.tintHex);
+            const tStr = Math.max(0, Math.min(1, mf.tintStrength));
+            const auraBlend = Math.max(0, Math.min(1, mf.auraBlend ?? 0.75));
+            const hasSolarisOnlyFuse =
+              !hasRainbowNeon &&
+              !hasVisibleMeshAura &&
+              tl.solaris >= 1 &&
+              (!gc.applyGlobally || gc.auras.solaris.enabled);
+            const solarisFuseRgb: RGB = hasSolarisOnlyFuse
+              ? hexToRgb(
+                  gc.auras.solaris.tiers[
+                    Math.min(5, Math.max(1, Math.round(tl.solaris))) as AuraTierKey
+                  ].hex
+                )
+              : accentRgb;
+            const hasAuraColorToFuse =
+              hasRainbowNeon || hasVisibleMeshAura || hasSolarisOnlyFuse;
+            const effAuraBlend = hasAuraColorToFuse ? auraBlend : 0;
+            const fontPhase = a.phase * fSpeed;
 
-          // Restrained back glow (kept off Sumi so it stays tactile ink!)
-          if (!isPureSumi && neon > 0.1) {
-            if (hasRainbowNeon) {
-              const pAmt = Math.min(1, (tl.celestial - 1.2) / 2.6);
+            const tintMix = (base: RGB): string => {
+              const tinted: RGB = [
+                Math.min(255, Math.round(base[0] * (0.28 + (tintRgb[0] / 255) * 0.92))),
+                Math.min(255, Math.round(base[1] * (0.28 + (tintRgb[1] / 255) * 0.92))),
+                Math.min(255, Math.round(base[2] * (0.28 + (tintRgb[2] / 255) * 0.92))),
+              ];
+              let m = mixRgb(base, tinted, tStr);
+              // When Aura Blend > 0 and stacked with other Auras, shift metallic tone smoothly toward active Aura hues
+              if (effAuraBlend > 0.01) {
+                const fusionTint = hasRainbowNeon
+                  ? mixRgb(rb1, rb2, 0.5)
+                  : hasSolarisOnlyFuse
+                    ? solarisFuseRgb
+                    : mixRgb(secRgb, accentRgb, 0.55);
+                const auraTinted: RGB = [
+                  Math.min(255, Math.round(m[0] * (0.36 + (fusionTint[0] / 255) * 0.92))),
+                  Math.min(255, Math.round(m[1] * (0.36 + (fusionTint[1] / 255) * 0.92))),
+                  Math.min(255, Math.round(m[2] * (0.36 + (fusionTint[2] / 255) * 0.92))),
+                ];
+                m = mixRgb(m, auraTinted, effAuraBlend * 0.72);
+              }
+              const luma = 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
+              const desat: RGB = [
+                m[0] + (luma - m[0]) * gray,
+                m[1] + (luma - m[1]) * gray,
+                m[2] + (luma - m[2]) * gray,
+              ];
+              const gain = Math.min(1.65, 0.45 + lumScale * 0.55);
+              return `rgb(${Math.min(255, Math.round(desat[0] * gain))},${Math.min(
+                255,
+                Math.round(desat[1] * gain)
+              )},${Math.min(255, Math.round(desat[2] * gain))})`;
+            };
+
+            // 1. Restrained stacked-Aura back glow (always renders behind kanji — including behind zIndex:4 WebGL2 kanji!)
+            if (!isPureSumi && neon > 0.1) {
+              if (hasRainbowNeon && effAuraBlend > 0.05) {
+                const pAmt = Math.min(1, (tl.celestial - 1.2) / 2.6) * (0.45 + effAuraBlend * 0.55);
+                ctx.save();
+                ctx.globalAlpha = fillAlpha * pAmt * 0.82;
+                ctx.shadowColor = rgbToHex(rb1);
+                ctx.shadowBlur = (16 + neon * 26) * blurScale;
+                ctx.fillStyle = rgbToHex(rb1);
+                ctx.fillText(glyph, cx - 1.4 * blurScale, cy);
+                ctx.shadowColor = rgbToHex(rb2);
+                ctx.fillStyle = rgbToHex(rb2);
+                ctx.fillText(glyph, cx + 1.4 * blurScale, cy);
+                ctx.restore();
+              } else if (hasVisibleMeshAura) {
+                ctx.save();
+                ctx.globalAlpha = fillAlpha * (0.45 + effAuraBlend * 0.45);
+                ctx.shadowColor = `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},${Math.min(0.92, 0.44 + neon * 0.3).toFixed(3)})`;
+                ctx.shadowBlur = (12 + neon * 24) * blurScale;
+                ctx.fillStyle = `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},0.24)`;
+                ctx.fillText(glyph, cx, cy);
+                ctx.restore();
+              }
+            }
+
+            // When Mercury's unified WebGL2 engine is live AND mounted, Pass 1 of
+            // MercuryReflectivePlateCanvas renders the metallic kanji + 3D SDF bevel
+            // normals + 3D studio reflection + physical SDF drop shadow at zIndex: 4!
+            // Keep the Canvas2D block ONLY as a graceful fallback if WebGL2 is unavailable
+            // or during brief T1->T0 unmount lerp transitions.
+            const useWebglKanjiFont =
+              p.mercLive &&
+              !p.isBadge &&
+              (p.tiers.mercury ?? 0) >= 1 &&
+              (!gc.applyGlobally || gc.auras.mercury.enabled);
+            if (!useWebglKanjiFont) {
+              // 2. Sculpted 3D engraved drop shadow opposite pointer light (fallback only)
+              if (mf.shadowDepth > 0.02) {
+                const shX = (1.5 - ptr.curX * 1.8) * mf.shadowDepth * blurScale;
+                const shY = (2.4 - ptr.curY * 1.6) * mf.shadowDepth * blurScale;
+                ctx.save();
+                ctx.globalAlpha = fillAlpha * Math.min(0.88, 0.48 + mf.shadowDepth * 0.22);
+                ctx.fillStyle = '#020206';
+                ctx.shadowColor = 'rgba(0,0,0,0.88)';
+                ctx.shadowBlur = (5 + mf.shadowDepth * 6) * blurScale;
+                ctx.fillText(glyph, cx + shX, cy + shY);
+                ctx.restore();
+              }
+
+              // 3. 3D Embossed Chisel Bevel (fallback only)
+              if (bevPx > 0.12) {
+                const lx = (ptr.curX * 0.65 - 0.55) * bevPx;
+                const ly = (ptr.curY * 0.65 - 0.65) * bevPx;
+                const bevFeather = aaMult > 1.2 ? (aaMult - 1.0) * 0.55 * blurScale : 0;
+                ctx.save();
+                if (bevFeather > 0.05 && 'filter' in ctx) {
+                  ctx.filter = `blur(${bevFeather.toFixed(2)}px)`;
+                }
+                ctx.globalAlpha = fillAlpha * Math.min(0.9, 0.55 + metal * 0.35);
+                ctx.fillStyle = tintMix([22, 26, 36]);
+                ctx.fillText(glyph, cx - lx * 0.9, cy - ly * 0.9);
+                ctx.globalAlpha = fillAlpha * Math.min(0.96, (0.48 + metal * 0.48) * Math.min(1.35, lumScale));
+                ctx.fillStyle = tintMix([248, 251, 255]);
+                ctx.fillText(glyph, cx + lx * 0.72, cy + ly * 0.72);
+                ctx.restore();
+              }
+
+              // 4. Offscreen masked liquid-chrome / brushed-metal interior (fallback only)
+              if (!glyphCanvasRef.current) {
+                glyphCanvasRef.current = document.createElement('canvas');
+              }
+              const gCv = glyphCanvasRef.current;
+              if (gCv.width !== cw || gCv.height !== ch) {
+                gCv.width = cw;
+                gCv.height = ch;
+              }
+              const gCtx = gCv.getContext('2d');
+              if (gCtx) {
+                gCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                gCtx.clearRect(0, 0, p.width, p.height);
+                gCtx.font = `600 ${fontSize}px ${KANJI_STACK}`;
+                gCtx.textAlign = 'center';
+                gCtx.textBaseline = 'middle';
+
+                gCtx.globalCompositeOperation = 'source-over';
+                gCtx.fillStyle = '#ffffff';
+                gCtx.fillText(glyph, cx, cy);
+
+                gCtx.globalCompositeOperation = 'source-atop';
+
+                gCtx.save();
+                const reflBlurPx = (blurPx / 40) * (p.compact ? 6.5 : 14.0);
+                if (reflBlurPx > 0.15 && 'filter' in gCtx) {
+                  gCtx.filter = `blur(${reflBlurPx.toFixed(2)}px)`;
+                }
+
+                const shiftX = ptr.curX * fontSize * 0.34;
+                const shiftY = ptr.curY * fontSize * 0.24;
+                const baseGrad = gCtx.createLinearGradient(
+                  cx - fontSize * 0.42 + shiftX,
+                  cy - fontSize * 0.56 + shiftY,
+                  cx + fontSize * 0.42 + shiftX,
+                  cy + fontSize * 0.56 + shiftY
+                );
+                const darkTrough = Math.round(218 - metal * 168 * (1 - rough * 0.25));
+                const midTone = Math.round(224 - metal * 74);
+                const skyPeak = Math.min(242, Math.round(234 + metal * 8));
+                const bounceTone = Math.round(214 - metal * 60);
+
+                baseGrad.addColorStop(0.0, tintMix([midTone, midTone + 6, Math.min(255, midTone + 14)]));
+                baseGrad.addColorStop(0.26, tintMix([skyPeak, skyPeak, Math.min(255, skyPeak + 8)]));
+                baseGrad.addColorStop(0.47, tintMix([darkTrough, darkTrough + 6, darkTrough + 16]));
+                baseGrad.addColorStop(0.57, tintMix([Math.min(255, darkTrough + 36), Math.min(255, darkTrough + 44), Math.min(255, darkTrough + 58)]));
+                baseGrad.addColorStop(0.76, tintMix([skyPeak, skyPeak, Math.min(255, skyPeak + 8)]));
+                baseGrad.addColorStop(1.0, tintMix([bounceTone, bounceTone + 6, Math.min(255, bounceTone + 12)]));
+                gCtx.fillStyle = baseGrad;
+                gCtx.fillRect(0, 0, p.width, p.height);
+
+                if (effAuraBlend > 0.01 && gray < 0.99) {
+                  const blendStrength = effAuraBlend * (1 - gray);
+                  gCtx.save();
+                  if (hasRainbowNeon) {
+                    gCtx.globalCompositeOperation = 'source-atop';
+                    const rbGrad = gCtx.createLinearGradient(
+                      cx - fontSize * 0.55 + ptr.curX * 26,
+                      cy - fontSize * 0.5,
+                      cx + fontSize * 0.55 + ptr.curX * 26,
+                      cy + fontSize * 0.5
+                    );
+                    rbGrad.addColorStop(0.0, rgbToHex(rb1));
+                    rbGrad.addColorStop(0.5, rgbToHex(rb2));
+                    rbGrad.addColorStop(1.0, rgbToHex(rb3));
+                    gCtx.globalAlpha = Math.min(0.88, blendStrength * 0.78);
+                    gCtx.fillStyle = rbGrad;
+                    gCtx.fillRect(0, 0, p.width, p.height);
+
+                    gCtx.globalCompositeOperation = 'hard-light';
+                    gCtx.globalAlpha = Math.min(0.55, blendStrength * 0.42);
+                    gCtx.fillStyle = baseGrad;
+                    gCtx.fillRect(0, 0, p.width, p.height);
+                  } else if (hasSolarisOnlyFuse) {
+                    const sGrad = gCtx.createLinearGradient(
+                      cx - fontSize * 0.45 + ptr.curX * 22,
+                      cy - fontSize * 0.45,
+                      cx + fontSize * 0.45 + ptr.curX * 22,
+                      cy + fontSize * 0.45
+                    );
+                    sGrad.addColorStop(0.0, rgbToHex(mixRgb([255, 255, 255], solarisFuseRgb, 0.8)));
+                    sGrad.addColorStop(0.5, rgbToHex(solarisFuseRgb));
+                    sGrad.addColorStop(1.0, rgbToHex(mixRgb([120, 60, 20], solarisFuseRgb, 0.72)));
+                    gCtx.globalCompositeOperation = 'multiply';
+                    gCtx.globalAlpha = Math.min(0.92, blendStrength * 0.82);
+                    gCtx.fillStyle = sGrad;
+                    gCtx.fillRect(0, 0, p.width, p.height);
+
+                    gCtx.globalCompositeOperation = 'source-atop';
+                    gCtx.globalAlpha = Math.min(0.55, blendStrength * 0.45);
+                    gCtx.fillStyle = sGrad;
+                    gCtx.fillRect(0, 0, p.width, p.height);
+                  } else if (hasVisibleMeshAura && meshCv.width > 0 && meshCv.height > 0) {
+                    gCtx.globalCompositeOperation = 'source-atop';
+                    gCtx.globalAlpha = Math.min(0.84, blendStrength * 0.68);
+                    gCtx.drawImage(meshCv, 0, 0, p.width, p.height);
+
+                    const auraGrad = gCtx.createLinearGradient(
+                      cx - fontSize * 0.45 + ptr.curX * 22,
+                      cy - fontSize * 0.45,
+                      cx + fontSize * 0.45 + ptr.curX * 22,
+                      cy + fontSize * 0.45
+                    );
+                    auraGrad.addColorStop(0, rgbToHex(mixRgb([255, 255, 255], secRgb, 0.85)));
+                    auraGrad.addColorStop(1, rgbToHex(mixRgb([255, 255, 255], accentRgb, 0.92)));
+                    gCtx.globalCompositeOperation = 'multiply';
+                    gCtx.globalAlpha = Math.min(0.82, blendStrength * 0.68);
+                    gCtx.fillStyle = auraGrad;
+                    gCtx.fillRect(0, 0, p.width, p.height);
+
+                    gCtx.globalCompositeOperation = 'hard-light';
+                    gCtx.globalAlpha = Math.min(0.45, blendStrength * 0.36);
+                    gCtx.fillStyle = baseGrad;
+                    gCtx.fillRect(0, 0, p.width, p.height);
+                  }
+
+                  if ('filter' in gCtx) gCtx.filter = 'none';
+                  gCtx.globalCompositeOperation = 'destination-in';
+                  gCtx.globalAlpha = 1;
+                  gCtx.fillStyle = '#ffffff';
+                  gCtx.fillText(glyph, cx, cy);
+                  gCtx.restore();
+                }
+
+                if (warpAmt > 0.03) {
+                  const bands = Math.max(2, Math.min(7, Math.round(6 / warpSc)));
+                  const amp = fontSize * 0.095 * warpAmt;
+                  const yMin = cy - fontSize * 0.62;
+                  const yMax = cy + fontSize * 0.62;
+                  const bandSpan = (yMax - yMin) / bands;
+                  gCtx.save();
+                  gCtx.globalCompositeOperation = 'source-atop';
+                  for (let b = 0; b < bands; b++) {
+                    const by = yMin + (b + 0.5) * bandSpan;
+                    const ph = fontPhase * 0.9 + b * 1.45 + ptr.curX * 1.6;
+                    gCtx.beginPath();
+                    const xStart = cx - fontSize * 0.65;
+                    const xEnd = cx + fontSize * 0.65;
+                    const segs = 10;
+                    for (let s = 0; s <= segs; s++) {
+                      const t = s / segs;
+                      const px = xStart + (xEnd - xStart) * t;
+                      const wy =
+                        by +
+                        Math.sin(t * Math.PI * (1.8 / Math.max(0.45, warpSc * 0.65)) + ph) * amp * 0.6 +
+                        Math.cos(t * Math.PI * 2.4 - ph * 0.7) * amp * 0.3;
+                      if (s === 0) gCtx.moveTo(px, wy);
+                      else gCtx.lineTo(px, wy);
+                    }
+                    const wAlpha = Math.min(0.48, 0.14 + warpAmt * 0.16) * (0.35 + metal * 0.65);
+                    gCtx.lineWidth = Math.max(2, bandSpan * (0.28 + blurPx * 0.008));
+                    gCtx.lineCap = 'round';
+                    gCtx.strokeStyle =
+                      b % 2 === 0
+                        ? `rgba(255,255,255,${wAlpha.toFixed(3)})`
+                        : `rgba(8,10,18,${(wAlpha * 0.9).toFixed(3)})`;
+                    gCtx.stroke();
+                  }
+                  gCtx.restore();
+                }
+
+                if (rough > 0.04) {
+                  gCtx.save();
+                  const stepY = p.compact ? 2.2 : 1.5;
+                  const yStart = Math.max(0, Math.floor(cy - fontSize * 0.62));
+                  const yEnd = Math.min(p.height, Math.ceil(cy + fontSize * 0.62));
+                  for (let y = yStart; y < yEnd; y += stepY) {
+                    const n = Math.sin(y * 12.9898 + 4.1414) * 43758.5453;
+                    const f = n - Math.floor(n);
+                    const aLine = (0.04 + f * 0.2) * rough * (0.35 + metal * 0.65);
+                    gCtx.fillStyle =
+                      f > 0.5
+                        ? `rgba(255,255,255,${aLine.toFixed(3)})`
+                        : `rgba(8,10,16,${(aLine * 1.15).toFixed(3)})`;
+                    gCtx.fillRect(cx - fontSize * 0.68, y, fontSize * 1.36, 0.9);
+                  }
+                  gCtx.restore();
+                }
+
+                if (mf.shine > 0.02) {
+                  const sweepShift = (ptr.curX * 0.58 + Math.sin(fontPhase * 0.65) * 0.28) * fontSize;
+                  const bandHalf = fontSize * (0.14 + rough * 0.28);
+                  const shGrad = gCtx.createLinearGradient(
+                    cx + sweepShift - bandHalf,
+                    cy - fontSize * 0.55,
+                    cx + sweepShift + bandHalf,
+                    cy + fontSize * 0.55
+                  );
+                  const shAlpha = Math.min(0.95, mf.shine * 0.38 * (0.35 + metal * 0.65) * Math.min(1.8, lumScale));
+                  shGrad.addColorStop(0.0, 'rgba(255,255,255,0)');
+                  shGrad.addColorStop(0.42, `rgba(255,255,255,${(shAlpha * 0.52).toFixed(3)})`);
+                  shGrad.addColorStop(0.5, `rgba(255,255,255,${shAlpha.toFixed(3)})`);
+                  shGrad.addColorStop(0.58, `rgba(255,255,255,${(shAlpha * 0.52).toFixed(3)})`);
+                  shGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
+                  gCtx.fillStyle = shGrad;
+                  gCtx.fillRect(0, 0, p.width, p.height);
+                }
+
+                if (mf.glare > 0.02) {
+                  const gx = cx + ptr.curX * fontSize * 0.42;
+                  const gy = cy + ptr.curY * fontSize * 0.42;
+                  const gr = fontSize * (0.28 + rough * 0.34);
+                  const gGrad = gCtx.createRadialGradient(gx, gy, 0, gx, gy, gr);
+                  const glAlpha = Math.min(0.96, mf.glare * 0.78 * (0.3 + metal * 0.7) * Math.min(1.8, lumScale));
+                  gGrad.addColorStop(0.0, `rgba(255,255,255,${glAlpha.toFixed(3)})`);
+                  gGrad.addColorStop(0.45, `rgba(226,232,240,${(glAlpha * 0.34).toFixed(3)})`);
+                  gGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
+                  gCtx.fillStyle = gGrad;
+                  gCtx.fillRect(0, 0, p.width, p.height);
+                }
+
+                gCtx.restore();
+                gCtx.globalCompositeOperation = 'source-over';
+
+                ctx.save();
+                ctx.globalAlpha = fillAlpha;
+                ctx.drawImage(gCv, 0, 0, p.width, p.height);
+
+                if (mf.bevel > 0.25 && !p.isBadge) {
+                  const rimFeather = (aaMult - 0.5) * 0.22 * blurScale;
+                  if (rimFeather > 0.08 && 'filter' in ctx) {
+                    ctx.filter = `blur(${rimFeather.toFixed(2)}px)`;
+                  }
+                  ctx.lineWidth = (p.compact ? 0.45 : 0.75) + (mf.bevel / 16) * (p.compact ? 0.55 : 1.05);
+                  ctx.strokeStyle = `rgba(255,255,255,${Math.min(0.82, (0.18 + (mf.bevel / 16) * 0.52) * (0.35 + metal * 0.65)).toFixed(3)})`;
+                  ctx.strokeText(glyph, cx, cy);
+                }
+                ctx.restore();
+              }
+            }
+          } else {
+            // Subtle physical engraved drop shadow for Sumi, Eclipse & T4+
+            if (isPureSumi || maxLvl >= 3.5) {
               ctx.save();
-              ctx.globalAlpha = fillAlpha * pAmt * 0.85;
-              ctx.shadowColor = rgbToHex(rb1);
-              ctx.shadowBlur = (18 + neon * 28) * blurScale;
-              ctx.fillStyle = rgbToHex(rb1);
-              ctx.fillText(glyph, cx - 1.4 * blurScale, cy);
-              ctx.shadowColor = rgbToHex(rb2);
-              ctx.fillStyle = rgbToHex(rb2);
-              ctx.fillText(glyph, cx + 1.4 * blurScale, cy);
-              ctx.restore();
-            } else {
-              ctx.save();
-              ctx.globalAlpha = fillAlpha;
-              ctx.shadowColor = `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},${Math.min(0.95, 0.54 + neon * 0.32).toFixed(3)})`;
-              ctx.shadowBlur = (14 + neon * 26) * blurScale;
-              ctx.fillStyle = `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},${Math.min(0.84, 0.24 + neon * 0.3).toFixed(3)})`;
-              ctx.fillText(glyph, cx, cy);
+              ctx.globalAlpha = fillAlpha * 0.68;
+              ctx.fillStyle = '#020205';
+              ctx.fillText(glyph, cx + 1.4 * blurScale, cy + 2.0 * blurScale);
               ctx.restore();
             }
-          }
 
-          // Main crisp glyph fill
-          ctx.save();
-          ctx.globalAlpha = fillAlpha;
-          const kGrad = ctx.createLinearGradient(
-            cx - fontSize * 0.45 + ptr.curX * 22,
-            cy - fontSize * 0.45,
-            cx + fontSize * 0.45 + ptr.curX * 22,
-            cy + fontSize * 0.45
-          );
-          if (hasRainbowNeon && tl.celestial >= 1.8) {
-            kGrad.addColorStop(0.0, rgbToHex(mixRgb([255, 255, 255], rb1, 0.68)));
-            kGrad.addColorStop(0.32, '#ffffff');
-            kGrad.addColorStop(0.6, rgbToHex(mixRgb([255, 255, 255], rb2, 0.64)));
-            kGrad.addColorStop(1.0, rgbToHex(mixRgb([255, 255, 255], rb3, 0.72)));
-          } else if (isPureMercury) {
-            kGrad.addColorStop(0.0, '#94a3b8');
-            kGrad.addColorStop(0.34, '#f8fafc');
-            kGrad.addColorStop(0.5, '#ffffff');
-            kGrad.addColorStop(0.68, '#cbd5e1');
-            kGrad.addColorStop(1.0, '#64748b');
-          } else if (isPureSumi) {
-            kGrad.addColorStop(0.0, '#faf5ee');
-            kGrad.addColorStop(1.0, '#e3d6c8');
-          } else if (maxLvl < 1.5) {
-            // T1 Flicker: warm ivory ink fill
-            kGrad.addColorStop(0.0, '#fffdf9');
-            kGrad.addColorStop(1.0, '#e6e2da');
-          } else {
-            const tintMix = Math.min(0.56, Math.max(0, (maxLvl - 1.3) * 0.14));
-            kGrad.addColorStop(0, rgbToHex(mixRgb([255, 255, 255], secRgb, tintMix * 0.65)));
-            kGrad.addColorStop(1, rgbToHex(mixRgb([244, 246, 252], accentRgb, tintMix)));
-          }
-          ctx.fillStyle = kGrad;
-          ctx.fillText(glyph, cx, cy);
+            // Restrained back glow (kept off Sumi so it stays tactile ink!)
+            if (!isPureSumi && neon > 0.1) {
+              if (hasRainbowNeon) {
+                const pAmt = Math.min(1, (tl.celestial - 1.2) / 2.6);
+                ctx.save();
+                ctx.globalAlpha = fillAlpha * pAmt * 0.85;
+                ctx.shadowColor = rgbToHex(rb1);
+                ctx.shadowBlur = (18 + neon * 28) * blurScale;
+                ctx.fillStyle = rgbToHex(rb1);
+                ctx.fillText(glyph, cx - 1.4 * blurScale, cy);
+                ctx.shadowColor = rgbToHex(rb2);
+                ctx.fillStyle = rgbToHex(rb2);
+                ctx.fillText(glyph, cx + 1.4 * blurScale, cy);
+                ctx.restore();
+              } else {
+                ctx.save();
+                ctx.globalAlpha = fillAlpha;
+                ctx.shadowColor = `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},${Math.min(0.95, 0.54 + neon * 0.32).toFixed(3)})`;
+                ctx.shadowBlur = (14 + neon * 26) * blurScale;
+                ctx.fillStyle = `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},${Math.min(0.84, 0.24 + neon * 0.3).toFixed(3)})`;
+                ctx.fillText(glyph, cx, cy);
+                ctx.restore();
+              }
+            }
 
-          // T4+ engraved kanji edge specular catch (Grain Light Card!)
-          if (maxLvl >= 3.5 && !p.compact) {
-            ctx.shadowBlur = 0;
-            ctx.lineWidth = isPureSumi ? 0.6 : 0.9;
-            ctx.strokeStyle = hasRainbowNeon
-              ? 'rgba(255,255,255,0.72)'
-              : `rgba(255,255,255,${(0.28 + Math.abs(ptr.curX) * 0.34).toFixed(3)})`;
-            ctx.strokeText(glyph, cx, cy);
+            // Main crisp glyph fill
+            ctx.save();
+            ctx.globalAlpha = fillAlpha;
+            const kGrad = ctx.createLinearGradient(
+              cx - fontSize * 0.45 + ptr.curX * 22,
+              cy - fontSize * 0.45,
+              cx + fontSize * 0.45 + ptr.curX * 22,
+              cy + fontSize * 0.45
+            );
+            if (hasRainbowNeon && tl.celestial >= 1.8) {
+              kGrad.addColorStop(0.0, rgbToHex(mixRgb([255, 255, 255], rb1, 0.68)));
+              kGrad.addColorStop(0.32, '#ffffff');
+              kGrad.addColorStop(0.6, rgbToHex(mixRgb([255, 255, 255], rb2, 0.64)));
+              kGrad.addColorStop(1.0, rgbToHex(mixRgb([255, 255, 255], rb3, 0.72)));
+            } else if (isPureSumi) {
+              kGrad.addColorStop(0.0, '#faf5ee');
+              kGrad.addColorStop(1.0, '#e3d6c8');
+            } else if (maxLvl < 1.5) {
+              // T1 Flicker: warm ivory ink fill
+              kGrad.addColorStop(0.0, '#fffdf9');
+              kGrad.addColorStop(1.0, '#e6e2da');
+            } else {
+              const tintMix = Math.min(0.56, Math.max(0, (maxLvl - 1.3) * 0.14));
+              kGrad.addColorStop(0, rgbToHex(mixRgb([255, 255, 255], secRgb, tintMix * 0.65)));
+              kGrad.addColorStop(1, rgbToHex(mixRgb([244, 246, 252], accentRgb, tintMix)));
+            }
+            ctx.fillStyle = kGrad;
+            ctx.fillText(glyph, cx, cy);
+
+            // T4+ engraved kanji edge specular catch (Grain Light Card!)
+            if (maxLvl >= 3.5 && !p.compact) {
+              ctx.shadowBlur = 0;
+              ctx.lineWidth = isPureSumi ? 0.6 : 0.9;
+              ctx.strokeStyle = hasRainbowNeon
+                ? 'rgba(255,255,255,0.72)'
+                : `rgba(255,255,255,${(0.28 + Math.abs(ptr.curX) * 0.34).toFixed(3)})`;
+              ctx.strokeText(glyph, cx, cy);
+            }
+            ctx.restore();
           }
-          ctx.restore();
         }
 
         // T0 Unknown: Crisp hollow white hairline contour kanji
@@ -1929,7 +2450,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
               ctx.strokeStyle = `rgba(6, 6, 12, ${(0.72 * frameAmt).toFixed(3)})`;
               ctx.lineWidth = 1.4;
               ctx.beginPath();
-              ctx.roundRect(borderW, borderW, p.width - borderW * 2, p.height - borderW * 2, Math.max(4, radius - 5));
+              ctx.roundRect(borderW, borderW, p.width - borderW * 2, p.height - borderW * 2, Math.max(0, radius - 5));
               ctx.stroke();
             }
             ctx.restore();
@@ -2027,14 +2548,10 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           rimGrad.addColorStop(1, `rgba(${Math.round(rb3[0])},${Math.round(rb3[1])},${Math.round(rb3[2])},${contourAlpha.toFixed(3)})`);
           ctx.strokeStyle = rimGrad;
           ctx.lineWidth = p.compact ? 1.4 : 1.9;
-        } else if (tl.mercury >= 2.2) {
-          const mx = cx + ptr.curX * p.width * 0.5;
-          const rimGrad = ctx.createLinearGradient(mx - p.width * 0.5, 0, mx + p.width * 0.5, p.height);
-          rimGrad.addColorStop(0, `rgba(100,116,139,${(contourAlpha * 0.65).toFixed(3)})`);
-          rimGrad.addColorStop(0.5, `rgba(255,255,255,${contourAlpha.toFixed(3)})`);
-          rimGrad.addColorStop(1, `rgba(148,163,184,${(contourAlpha * 0.72).toFixed(3)})`);
-          ctx.strokeStyle = rimGrad;
-          ctx.lineWidth = p.compact ? 1.3 : 1.7;
+        } else if (tl.mercury >= 1 && !hasVisibleMeshAura && p.mercLive) {
+          // Mercury's sculpted WebGL2 chamfer bevel owns the metallic rim cleanly
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+          ctx.lineWidth = 0.8;
         } else if (tl.sumi >= 1.8 && tl.sumi >= maxLvl - 0.5) {
           // Restrained matte washi/obsidian edge (zero neon!)
           ctx.strokeStyle = `rgba(245, 239, 230, ${(0.22 + maxLvl * 0.05).toFixed(3)})`;
@@ -2053,9 +2570,12 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           ctx.strokeStyle = `rgba(${Math.round(borderRgb[0])},${Math.round(borderRgb[1])},${Math.round(borderRgb[2])},${contourAlpha.toFixed(3)})`;
           ctx.lineWidth = maxLvl >= 4 ? 1.35 : 1.05;
         }
-        ctx.beginPath();
-        ctx.roundRect(0.65, 0.65, p.width - 1.3, p.height - 1.3, radius - 0.5);
-        ctx.stroke();
+        const skipCanvasBorderForMercury = p.mercLive && tl.mercury >= 1 && !p.isBadge;
+        if (!skipCanvasBorderForMercury) {
+          ctx.beginPath();
+          ctx.roundRect(0.65, 0.65, p.width - 1.3, p.height - 1.3, Math.max(0, radius - 0.5));
+          ctx.stroke();
+        }
         ctx.restore();
       } finally {
         if (!disposed && needsContinuousLoop(now)) {
@@ -2088,17 +2608,23 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
     pointerRef.current.tx = Math.max(-1, Math.min(1, nx));
     pointerRef.current.ty = Math.max(-1, Math.min(1, ny));
     pointerRef.current.active = true;
+    flarePointerRef.current.x = pointerRef.current.tx;
+    flarePointerRef.current.y = pointerRef.current.ty;
+    flarePointerRef.current.active = true;
     wakeRef.current?.();
-    if (!reducedMotion && !isCompactRender && tuning.tilt3D) {
-      const rotY = nx * (isInspect ? 11.5 : 7);
-      const rotX = -ny * (isInspect ? 10 : 6);
+    if (!reducedMotion && !isCompactRender && globalTiltDeg > 0.01) {
+      const rotY = nx * globalTiltDeg;
+      const rotX = -ny * globalTiltDeg;
       setTiltTransform(`perspective(900px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) scale(${isInspect ? '1.02' : '1.015'})`);
+    } else if (globalTiltDeg <= 0.01) {
+      setTiltTransform('perspective(900px) rotateX(0deg) rotateY(0deg) scale(1)');
     }
   };
 
   const handlePointerEnter = () => {
     if (isBadge) return;
     pointerRef.current.active = true;
+    flarePointerRef.current.active = true;
     wakeRef.current?.();
   };
 
@@ -2106,16 +2632,53 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
     pointerRef.current.active = false;
     pointerRef.current.tx = 0;
     pointerRef.current.ty = 0;
+    flarePointerRef.current.active = false;
+    flarePointerRef.current.x = 0;
+    flarePointerRef.current.y = -0.2;
     wakeRef.current?.();
     setTiltTransform('perspective(900px) rotateX(0deg) rotateY(0deg) scale(1)');
   };
 
   const maxT = getMaxTier(tiers);
   const cols = resolveDominantStackColors(tiers);
-  const radius = isBadge ? 8 : isCompactRender ? 11 : 14;
+  const mercuryRadiusOverride =
+    !isBadge &&
+    gCfg.applyGlobally &&
+    tiers.mercury >= 1 &&
+    gCfg.auras.mercury.enabled
+      ? gCfg.auras.mercury.tiers[
+          Math.min(5, Math.max(1, Math.round(tiers.mercury))) as AuraTierKey
+        ].mercury?.radiusPx
+      : undefined;
+  const radius = isBadge
+    ? 8
+    : typeof mercuryRadiusOverride === 'number'
+      ? isCompactRender
+        ? Math.round(Math.max(0, Math.min(48, mercuryRadiusOverride)) * (width / 264))
+        : Math.max(0, Math.min(48, mercuryRadiusOverride))
+      : isCompactRender
+        ? 11
+        : 14;
   const isSumiDominant = tiers.sumi >= 2 && tiers.sumi >= maxT;
+  const isSolarisDominant = tiers.solaris >= 1 && cols.dominantId === 'solaris';
+  const isMercuryDominant = tiers.mercury >= 1 && cols.dominantId === 'mercury';
+  const isAetherDominant = tiers.kotodama >= 1 && cols.dominantId === 'kotodama';
+  const isKintsugiActive =
+    !isBadge &&
+    gCfg.applyGlobally &&
+    gCfg.eclipseVisualVariant === 'kintsugi' &&
+    tiers.eclipse >= 1 &&
+    gCfg.auras.eclipse.enabled;
+  const isKintsugiDominant = isKintsugiActive && cols.dominantId === 'eclipse';
   const outerGlowStrength =
-    maxT === 0 || isSumiDominant ? 0 : Math.min(0.85, (maxT / 5) * tuning.vibrancy * (isInspect ? 0.92 : 0.45));
+    maxT === 0 ||
+    isSumiDominant ||
+    isSolarisDominant ||
+    isMercuryDominant ||
+    isAetherDominant ||
+    isKintsugiDominant
+      ? 0
+      : Math.min(0.85, (maxT / 5) * tuning.vibrancy * (isInspect ? 0.92 : 0.45));
 
   const showReadiness = readinessState && readinessState !== 'unearned' && maxT > 0;
   const showReadinessLabel = showReadiness && isInspect;
@@ -2156,6 +2719,319 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         className="aura3-card-canvas"
         style={{ width, height, borderRadius: radius }}
       />
+
+      {/* Real VGPU `optimized-black-hole` WebGL2 gravitational-lensing shader for Singularity */}
+      {!isBadge &&
+        tiers.singularity >= 1 &&
+        (!gCfg.applyGlobally || gCfg.auras.singularity.enabled) &&
+        (() => {
+          const sKey = Math.min(5, Math.max(1, Math.round(tiers.singularity))) as AuraTierKey;
+          const sCfg = gCfg.auras.singularity.tiers[sKey];
+          const hasOtherAura = CONDENSED_ESSENCE_ORDER.some(
+            (id) =>
+              id !== 'singularity' &&
+              id !== 'solaris' &&
+              (tiers[id] ?? 0) >= 1 &&
+              (!gCfg.applyGlobally || gCfg.auras[id].enabled)
+          );
+          return (
+            <>
+              <SingularityBlackHoleCanvas
+                width={width}
+                height={height}
+                borderRadius={radius}
+                tier={sKey}
+                intensity={gCfg.applyGlobally ? sCfg.intensity : 1.0}
+                spread={gCfg.applyGlobally ? sCfg.spread : 1.0}
+                speed={gCfg.applyGlobally ? sCfg.speed : 1.0}
+                density={gCfg.applyGlobally ? (sCfg.singularity?.density ?? 1.0) : 1.0}
+                turbulence={gCfg.applyGlobally ? (sCfg.singularity?.turbulence ?? 1.0) : 1.0}
+                doppler={gCfg.applyGlobally ? (sCfg.singularity?.doppler ?? 1.0) : 1.0}
+                starBrightness={gCfg.applyGlobally ? (sCfg.singularity?.starBrightness ?? 1.0) : 1.0}
+                cameraRollDeg={gCfg.applyGlobally ? (sCfg.singularity?.cameraRollDeg ?? -15) : -15}
+                cameraPitchDeg={gCfg.applyGlobally ? (sCfg.singularity?.cameraPitchDeg ?? 9) : 9}
+                cameraZoom={gCfg.applyGlobally ? (sCfg.singularity?.cameraZoom ?? 1.0) : 1.0}
+                tintColor={hexToNormalizedRgb(sCfg.hex)}
+                tintStrength={gCfg.applyGlobally ? sCfg.colorTintStrength : 0.0}
+                opaque={!hasOtherAura}
+                pointerRef={activePointerRef}
+                compact={isCompactRender}
+                bypassPoolLimit={bypassBhPoolLimit}
+                onAvailabilityChange={setBhLive}
+              />
+            </>
+          );
+        })()}
+
+      {/* Unified WebGL2 Metallic Engine for Mercury (Plate + Bevel + Kanji Font in ONE context!) */}
+      {!isBadge &&
+        tiers.mercury >= 1 &&
+        (!gCfg.applyGlobally || gCfg.auras.mercury.enabled) &&
+        (() => {
+          const mKey = Math.min(5, Math.max(1, Math.round(tiers.mercury))) as AuraTierKey;
+          const mCfg = gCfg.auras.mercury.tiers[mKey];
+          const mp = mCfg.mercury ?? DEFAULT_MERCURY_SHADER_PARAMS;
+          const mFont = gCfg.applyGlobally
+            ? (mCfg.mercuryFont ?? createDefaultMercuryFontParams(mKey))
+            : createDefaultMercuryFontParams(mKey);
+          const hasOtherNonSolarisAura = CONDENSED_ESSENCE_ORDER.some(
+            (id) =>
+              id !== 'mercury' &&
+              id !== 'solaris' &&
+              (tiers[id] ?? 0) >= 1 &&
+              (!gCfg.applyGlobally || gCfg.auras[id].enabled)
+          );
+          const hasSolarisOnlyFuse =
+            !hasOtherNonSolarisAura &&
+            (tiers.celestial ?? 0) < 1.5 &&
+            (tiers.solaris ?? 0) >= 1 &&
+            (!gCfg.applyGlobally || gCfg.auras.solaris.enabled);
+          const solarisFuseColor = hasSolarisOnlyFuse
+            ? hexToNormalizedRgb(
+                gCfg.auras.solaris.tiers[
+                  Math.min(5, Math.max(1, Math.round(tiers.solaris))) as AuraTierKey
+                ].hex
+              )
+            : null;
+          // Resolve non-Mercury stack palette so dark-center Auras (Starlight/Singularity/Eclipse)
+          // still infuse vivid metallic hues into the WebGL2 Kanji Font!
+          const nonMercuryCols = hasOtherNonSolarisAura
+            ? resolveDominantStackColors({ ...tiers, mercury: 0 })
+            : cols;
+          const rawTintRgb = hexToNormalizedRgb(mCfg.hex);
+          const tintAmt = gCfg.applyGlobally ? mCfg.colorTintStrength : 0;
+          const blendedTint: [number, number, number] = [
+            1 + (rawTintRgb[0] - 1) * tintAmt,
+            1 + (rawTintRgb[1] - 1) * tintAmt,
+            1 + (rawTintRgb[2] - 1) * tintAmt,
+          ];
+          return (
+            <MercuryReflectivePlateCanvas
+              width={width}
+              height={height}
+              borderRadius={radius}
+              tier={mKey}
+              char={char}
+              fontParams={mFont}
+              celestialTier={tiers.celestial ?? 0}
+              rainbowSpeed={tuning.rainbowSpeed}
+              solarisFuseColor={solarisFuseColor}
+              accentColor={hexToNormalizedRgb(nonMercuryCols.primaryHex)}
+              secondaryColor={hexToNormalizedRgb(nonMercuryCols.secondaryHex)}
+              materialMode={gCfg.mercuryMaterialMode ?? 'anodized'}
+              baseColorCanvasRef={meshCanvasRef}
+              baseColorVersionRef={meshVersionRef}
+              hasBaseColor={hasOtherNonSolarisAura}
+              intensity={gCfg.applyGlobally ? mCfg.intensity : 1.0}
+              speed={gCfg.applyGlobally ? mCfg.speed : 1.0}
+              tintColor={blendedTint}
+              metalness={mp.metalness}
+              roughness={mp.roughness}
+              blurStrength={mp.blurStrength}
+              grayscale={mp.grayscale}
+              warp={mp.warp}
+              warpScale={mp.warpScale}
+              shine={mp.shine}
+              bevel={mp.bevel}
+              glare={mp.glare}
+              antialiasing={mp.antialiasing}
+              tiltStrengthDeg={globalTiltDeg}
+              stacked={hasOtherNonSolarisAura}
+              pointerRef={activePointerRef}
+              compact={isCompactRender}
+              bypassPoolLimit={bypassMercuryPoolLimit}
+              onAvailabilityChange={setMercLive}
+            />
+          );
+        })()}
+
+      {/* Aether — Crystalline Depth (WebGL2 Maxime Heckel Optical Refraction & 6-Band Dispersion) */}
+      {!isBadge &&
+        tiers.kotodama >= 1 &&
+        (!gCfg.applyGlobally || gCfg.auras.kotodama.enabled) &&
+        (() => {
+          const aKey = Math.min(5, Math.max(1, Math.round(tiers.kotodama))) as AuraTierKey;
+          const aCfg = gCfg.auras.kotodama.tiers[aKey];
+          const ap = gCfg.applyGlobally
+            ? (aCfg.aether ?? createDefaultAetherShaderParams(aKey))
+            : createDefaultAetherShaderParams(aKey);
+          const hasUnderlyingAura = CONDENSED_ESSENCE_ORDER.some(
+            (id) =>
+              id !== 'kotodama' &&
+              id !== 'solaris' &&
+              (tiers[id] ?? 0) >= 1 &&
+              (!gCfg.applyGlobally || gCfg.auras[id].enabled)
+          );
+          return (
+            <AetherCrystalCanvas
+              width={width}
+              height={height}
+              borderRadius={radius}
+              tier={aKey}
+              sourceCanvasRef={canvasRef}
+              hasUnderlyingAura={hasUnderlyingAura}
+              intensity={gCfg.applyGlobally ? aCfg.intensity : 1.0}
+              speed={gCfg.applyGlobally ? aCfg.speed : 1.0}
+              tintColor={hexToNormalizedRgb(aCfg.hex)}
+              tintStrength={gCfg.applyGlobally ? aCfg.colorTintStrength : 0.0}
+              facetDepth={ap.facetDepth}
+              refraction={ap.refraction}
+              dispersion={ap.dispersion}
+              crystalClarity={ap.crystalClarity}
+              edgeGleam={ap.edgeGleam}
+              parallax={ap.parallax}
+              customShards={ap.customShards}
+              customFlares={ap.customFlares}
+              tiltStrengthDeg={globalTiltDeg}
+              pointerRef={activePointerRef}
+              compact={isCompactRender}
+              bypassPoolLimit={bypassAetherPoolLimit}
+              onAvailabilityChange={setAetherLive}
+            />
+          );
+        })()}
+
+      {/* Eclipse Alternative: Reflective Gold Kintsugi (reuses exact Mercury ReflectiveCard pipeline) */}
+      {isKintsugiActive &&
+        (() => {
+          const eKey = Math.min(5, Math.max(1, Math.round(tiers.eclipse))) as AuraTierKey;
+          const eCfg = gCfg.auras.eclipse.tiers[eKey];
+          const kp = eCfg.kintsugi ?? createDefaultKintsugiShaderParams(eKey);
+          const kPaths = kp.customPaths ?? getDefaultKintsugiPaths(kp.patternStyle, eKey);
+          const hasOtherNonSolarisAura = CONDENSED_ESSENCE_ORDER.some(
+            (id) =>
+              id !== 'eclipse' &&
+              id !== 'solaris' &&
+              (tiers[id] ?? 0) >= 1 &&
+              (!gCfg.applyGlobally || gCfg.auras[id].enabled)
+          );
+          const hasSolarisOnlyFuse =
+            !hasOtherNonSolarisAura &&
+            (tiers.celestial ?? 0) < 1.5 &&
+            (tiers.solaris ?? 0) >= 1 &&
+            (!gCfg.applyGlobally || gCfg.auras.solaris.enabled);
+          const solarisFuseColor = hasSolarisOnlyFuse
+            ? hexToNormalizedRgb(
+                gCfg.auras.solaris.tiers[
+                  Math.min(5, Math.max(1, Math.round(tiers.solaris))) as AuraTierKey
+                ].hex
+              )
+            : null;
+          const nonEclipseCols = hasOtherNonSolarisAura
+            ? resolveDominantStackColors({ ...tiers, eclipse: 0 })
+            : cols;
+          return (
+            <KintsugiGoldCanvas
+              width={width}
+              height={height}
+              borderRadius={radius}
+              tier={eKey}
+              patternStyle={kp.patternStyle}
+              paths={kPaths}
+              seamWidth={kp.seamWidth}
+              branching={kp.branching}
+              jaggedness={kp.jaggedness}
+              junctionPools={kp.junctionPools}
+              reflectiveTheme={kp.reflectiveTheme}
+              tintHex={kp.tintHex}
+              tintStrength={kp.tintStrength}
+              intensity={kp.intensity}
+              metalness={kp.metalness}
+              roughness={kp.roughness}
+              blurStrength={kp.blurStrength}
+              grayscale={kp.grayscale}
+              shine={kp.shine}
+              warp={kp.warp}
+              warpScale={kp.warpScale}
+              bevel={kp.bevel}
+              glare={kp.glare}
+              antialiasing={kp.antialiasing}
+              auraBlend={kp.auraBlend}
+              shadowDepth={kp.shadowDepth}
+              speed={kp.speed}
+              celestialTier={tiers.celestial ?? 0}
+              rainbowSpeed={tuning.rainbowSpeed}
+              solarisFuseColor={solarisFuseColor}
+              accentColor={hexToNormalizedRgb(nonEclipseCols.primaryHex)}
+              secondaryColor={hexToNormalizedRgb(nonEclipseCols.secondaryHex)}
+              baseColorCanvasRef={meshCanvasRef}
+              baseColorVersionRef={meshVersionRef}
+              hasBaseColor={hasOtherNonSolarisAura}
+              tiltStrengthDeg={globalTiltDeg}
+              pointerRef={activePointerRef}
+              compact={isCompactRender}
+              bypassPoolLimit={bypassKintsugiPoolLimit}
+              onAvailabilityChange={setKintsugiLive}
+            />
+          );
+        })()}
+
+      {/* Foreground Layer 3/4 canvas renders exact kanji + ALL stacked Aura font effects
+          cleanly IN FRONT of Singularity, Aether, Kintsugi & Mercury WebGL2 layers with zero doubling! */}
+      {!isBadge &&
+        ((tiers.singularity >= 1 && (!gCfg.applyGlobally || gCfg.auras.singularity.enabled)) ||
+          (tiers.kotodama >= 1 && (!gCfg.applyGlobally || gCfg.auras.kotodama.enabled)) ||
+          isKintsugiActive ||
+          (tiers.mercury >= 1 &&
+            (!gCfg.applyGlobally || gCfg.auras.mercury.enabled) &&
+            (gCfg.mercuryMaterialMode ?? 'anodized') !== 'bevel_only')) && (
+          <canvas
+            ref={fgCanvasRef}
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width,
+              height,
+              borderRadius: radius,
+              pointerEvents: 'none',
+              zIndex: 3,
+            }}
+          />
+        )}
+
+      {/* Global VGPU Flare Rim: Solaris primary effect + optional on ANY of the other 13 Auras */}
+      {!suppressSolarisRim &&
+        !isBadge &&
+        gCfg.applyGlobally &&
+        (() => {
+          let chosenTier: AuraTierKey | null = null;
+          let chosenPreset = null;
+          let bestRim = 0.01;
+          for (const id of CONDENSED_ESSENCE_ORDER) {
+            const rawTier = tiers[id] ?? 0;
+            if (rawTier < 1) continue;
+            const aCfg = gCfg.auras[id];
+            if (!aCfg?.enabled) continue;
+            const tKey = Math.min(5, Math.max(1, Math.round(rawTier))) as AuraTierKey;
+            const preset = aCfg.tiers[tKey];
+            const rimVal = id === 'solaris' ? preset.intensity : preset.rimIntensity;
+            // Solaris takes precedence when tied; otherwise pick strongest active flare rim
+            if (rimVal > bestRim || (id === 'solaris' && rimVal >= bestRim && rimVal > 0.01)) {
+              bestRim = rimVal;
+              chosenTier = tKey;
+              chosenPreset = preset;
+            }
+          }
+          if (!chosenTier || !chosenPreset || bestRim <= 0.01) return null;
+          return (
+            <SolarFlareRimCanvas
+              width={width}
+              height={height}
+              borderRadius={radius}
+              tier={chosenTier}
+              intensity={bestRim}
+              spread={chosenPreset.spread}
+              speed={chosenPreset.speed}
+              centerClear={chosenPreset.centerClear}
+              flareColor={hexToNormalizedRgb(chosenPreset.hex)}
+              fallbackHex={chosenPreset.hex}
+              pointerRef={activePointerRef}
+              compact={isCompactRender}
+              bleed={isCompactRender ? 18 : 96}
+            />
+          );
+        })()}
 
       {/* Restrained corner patina strictly for fading/rusty states (never hides earned art!) */}
       {showReadiness && readinessState === 'fading' && (
