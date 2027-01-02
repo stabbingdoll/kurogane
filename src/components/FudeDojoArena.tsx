@@ -102,6 +102,7 @@ import {
 import { FudePronunciationBar } from './FudePronunciationBar';
 import { AiriCompanion } from './ui/AiriCompanion';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
+import { KuroBadge } from './ui/TierBadge';
 
 export interface WritingOutcomePayload {
   char: string;
@@ -1887,24 +1888,23 @@ export function FudeDojoArena({
           >
             Exit to Hub
           </button>
-          <span
-            className={`px-2.5 py-1 rounded-full text-[11px] font-mono border ${
-              isBlindExam
-                ? 'bg-[#e63946]/18 border-[#e63946]/50 text-[#fecaca]'
-                : 'bg-[#38bdf8]/15 border-[#38bdf8]/40 text-[#7dd3fc]'
-            }`}
+          <KuroBadge
+            size="sm"
+            tone={isBlindExam ? 'crimson' : 'cyan'}
+            contentClassName="font-mono"
           >
             {isBlindExam
               ? `墨流検定 · BLIND EXAM · ${stageMeta.shortCode}`
               : `反復練習 · DRILL GRIND · ${stageMeta.shortCode}`}
-          </span>
+          </KuroBadge>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
           {isBlindExam && (
-            <span
+            <KuroBadge
+              size="sm"
+              tone="crimson"
               data-testid="fude-exam-hearts"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#240a10] border border-[#e63946]/45 text-[#fecaca]"
             >
               {Array.from({ length: EXAM_STRIKE_LIMIT }, (_, hi) => (
                 <Heart
@@ -1917,34 +1917,40 @@ export function FudeDojoArena({
                 />
               ))}
               <span className="ml-1">{heartsRemaining}/{EXAM_STRIKE_LIMIT}</span>
-            </span>
+            </KuroBadge>
           )}
-          <span className="px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 text-white">
+          <KuroBadge size="sm" tone="slate" contentClassName="font-mono">
             {!isBlindExam && config.endless
               ? `∞ Card #${index + 1}`
               : `Card ${index + 1} / ${queue.length}`}
-          </span>
+          </KuroBadge>
           {isBlindExam && (
-            <span className="px-2.5 py-1 rounded-full bg-[#10b981]/15 border border-[#34d399]/35 text-[#6ee7b7]">
+            <KuroBadge size="sm" tone="emerald" contentClassName="font-mono">
               Passed {examPassesInRun}
-            </span>
+            </KuroBadge>
           )}
           {combo >= 2 && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f97316]/15 border border-[#fb923c]/40 text-[#fed7aa]">
-              <Flame className="w-3.5 h-3.5 text-[#fb923c]" />
+            <KuroBadge
+              size="sm"
+              tone="orange"
+              icon={<Flame className="w-3.5 h-3.5 text-[#fed7aa]" />}
+              contentClassName="font-mono"
+            >
               {combo} Clean
-            </span>
+            </KuroBadge>
           )}
           {(() => {
             const completedCount = results.filter((r) => !r.skipped).length;
             const skippedCount = results.length - completedCount;
             return (
-              <span
+              <KuroBadge
+                size="sm"
+                tone="cyan"
                 data-testid="fude-dojo-progress-pill"
-                className="px-2.5 py-1 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/30 text-[#7dd3fc]"
+                contentClassName="font-mono"
               >
                 {completedCount} completed{skippedCount > 0 ? ` · ${skippedCount} skipped` : ''}
-              </span>
+              </KuroBadge>
             );
           })()}
           {(results.length > 0 || (!isBlindExam && config.endless)) && (

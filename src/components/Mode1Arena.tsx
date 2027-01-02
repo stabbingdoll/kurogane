@@ -245,6 +245,7 @@ import {
   LumenCounter,
   LumenIcon,
 } from './ui/LumenIcon';
+import { KuroBadge } from './ui/TierBadge';
 import { StrokePracticePad } from './StrokePracticePad';
 import { computeLumenTraceTarget } from '../engine/kanjiStrokeEngine';
 import { areVisualTwinKanji } from '../engine/skillUriRegistry';
@@ -4675,12 +4676,14 @@ export function Mode1Arena({
         <div className="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-between sm:justify-center gap-2 text-xs sm:text-sm text-[#9aa5ba] min-w-0 flex-wrap">
           <span className="font-medium text-[#e5eaf4] truncate">{stageMeta.title}</span>
           {isHiraganaPrompt && (
-            <span
+            <KuroBadge
+              size="xs"
+              tone="rose"
               data-testid="mode1-hiragana-active-badge"
-              className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[#f472b6]/16 border border-[#f472b6]/45 text-[#f9a8d4] shrink-0"
+              contentClassName="font-mono font-semibold"
             >
               かな Readings
-            </span>
+            </KuroBadge>
           )}
           <span aria-hidden="true" className="hidden sm:inline shrink-0">·</span>
           <span className="font-mono tabular-nums text-white whitespace-nowrap shrink-0">
@@ -4688,10 +4691,11 @@ export function Mode1Arena({
           </span>
           {/* Iron Crucible Survival Hearts HUD */}
           {isSurvivalMode && (
-            <span
+            <KuroBadge
+              size="sm"
+              tone="crimson"
               data-testid="survival-hearts-hud"
               title={`Iron Crucible Survival: ${survivalLives}/${SURVIVAL_MAX_LIVES} hearts remaining (4 clean solves restores +1 ♥)`}
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-[#fb7185]/45 bg-[#fb7185]/12"
             >
               {Array.from({ length: SURVIVAL_MAX_LIVES }, (_, i) => {
                 const alive = i < survivalLives;
@@ -4716,12 +4720,13 @@ export function Mode1Arena({
                   {heartPulseNotice.label}
                 </span>
               )}
-            </span>
+            </KuroBadge>
           )}
           {/* Live Attempts Remaining Pips */}
-          <span
+          <KuroBadge
+            size="xs"
+            tone="slate"
             title={`${attemptsLeft} of ${maxAttempts} attempts remaining`}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-white/[0.10] bg-white/[0.03]"
           >
             {Array.from({ length: maxAttempts }, (_, i) => {
               const alive = i < attemptsLeft;
@@ -4736,12 +4741,16 @@ export function Mode1Arena({
                 />
               );
             })}
-          </span>
+          </KuroBadge>
           {liveCombo >= 2 && (
-            <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#f97316]/18 border border-[#f97316]/40 text-[#fb923c]">
-              <Flame className="w-3 h-3" />
+            <KuroBadge
+              size="xs"
+              tone="orange"
+              icon={<Flame className="w-3 h-3" />}
+              contentClassName="font-mono font-bold"
+            >
               {liveCombo}×
-            </span>
+            </KuroBadge>
           )}
         </div>
 
@@ -4802,36 +4811,28 @@ export function Mode1Arena({
             <GlowingEffect targetId="mode1-kanji-monolith" targetLabel="Mode 1 · Kanji Card" />
 
             {/* Top Meta + Live Viterbi × FSRS Pill */}
-            <div className="flex flex-wrap items-center justify-center gap-1.5 mb-2">
+            <div className="flex flex-wrap items-center justify-center gap-2 mb-2.5">
               {currentAura2 && (
-                <div
+                <KuroBadge
+                  size="sm"
+                  accentHex={COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex}
                   data-testid="mode1-viterbi-pill"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-semibold"
-                  style={{
-                    borderColor: `${COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex}55`,
-                    backgroundColor: `${COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex}16`,
-                    color: COGNITIVE_STATES[currentAura2.viterbi.currentState].accentHex,
-                  }}
+                  icon={<Brain className="w-3 h-3" />}
+                  contentClassName="font-mono font-semibold"
                 >
-                  <Brain className="w-3 h-3" />
-                  <span>
-                    {COGNITIVE_STATES[currentAura2.viterbi.currentState].code} ·{' '}
-                    {COGNITIVE_STATES[currentAura2.viterbi.currentState].name}
-                  </span>
-                </div>
+                  {COGNITIVE_STATES[currentAura2.viterbi.currentState].code} ·{' '}
+                  {COGNITIVE_STATES[currentAura2.viterbi.currentState].name}
+                </KuroBadge>
               )}
-              <div
+              <KuroBadge
+                size="sm"
+                accentHex={currentDiag.accentHex}
                 data-testid="mode1-psychometric-pill"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold"
-                style={{
-                  borderColor: `${currentDiag.accentHex}55`,
-                  backgroundColor: `${currentDiag.accentHex}14`,
-                  color: currentDiag.accentHex,
-                }}
+                icon={<Gauge className="w-3 h-3" />}
+                contentClassName="font-mono font-semibold"
               >
-                <Gauge className="w-3 h-3" />
-                <span>{currentDiag.summaryLine}</span>
-              </div>
+                {currentDiag.summaryLine}
+              </KuroBadge>
             </div>
 
             <div className="text-[11px] text-[#8f99ad] mb-2 flex items-center gap-2">
@@ -4984,16 +4985,24 @@ export function Mode1Arena({
                       {resolved.evaluation.totalScore} pts
                     </span>
                     {resolved.evaluation.speedBonus > 0 && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#38bdf8]/16 border border-[#38bdf8]/40 text-[#7dd3fc]">
-                        <Zap className="w-2.5 h-2.5" />
+                      <KuroBadge
+                        size="xs"
+                        tone="cyan"
+                        icon={<Zap className="w-2.5 h-2.5" />}
+                        contentClassName="font-mono font-bold"
+                      >
                         +{resolved.evaluation.speedBonus}
-                      </span>
+                      </KuroBadge>
                     )}
                     {resolved.newlyAcquainted && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#34d399]/18 border border-[#34d399]/40 text-[#68e6b0]">
-                        <Sparkles className="w-2.5 h-2.5" />
+                      <KuroBadge
+                        size="xs"
+                        tone="emerald"
+                        icon={<Sparkles className="w-2.5 h-2.5" />}
+                        contentClassName="font-mono font-bold"
+                      >
                         Acquainted!
-                      </span>
+                      </KuroBadge>
                     )}
                   </div>
 
@@ -5040,31 +5049,34 @@ export function Mode1Arena({
                       </span>
                     </span>
                     {currentFacet && (
-                      <span
+                      <KuroBadge
+                        size="xs"
+                        tone={
+                          currentFacet.status === 'balanced'
+                            ? 'emerald'
+                            : currentFacet.hasVersionGap
+                              ? 'amber'
+                              : 'slate'
+                        }
                         data-testid="mode1-version-coverage-pill"
                         title={currentFacet.detailNote}
-                        className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono border ${
-                          currentFacet.status === 'balanced'
-                            ? 'bg-[#2ec486]/14 border-[#2ec486]/45 text-[#68e6b0]'
-                            : currentFacet.hasVersionGap
-                              ? 'bg-[#f59e0b]/14 border-[#f59e0b]/45 text-[#fde68a]'
-                              : 'bg-white/[0.04] border-white/[0.10] text-[#9aa5ba]'
-                        }`}
+                        contentClassName="font-mono"
                       >
                         {currentFacet.summaryBadge}
-                      </span>
+                      </KuroBadge>
                     )}
                     {summarizeTargetPosTags(currentKanji.allMeanings.slice(0, 4), currentKanji).tags.map(
                       (tag) => {
                         const meta = POS_TAG_META[tag];
                         return (
-                          <span
+                          <KuroBadge
                             key={tag}
-                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-semibold border ${meta.bgClass} ${meta.borderClass}`}
-                            style={{ color: meta.colorHex }}
+                            size="xs"
+                            accentHex={meta.colorHex}
+                            contentClassName="font-mono font-semibold"
                           >
                             {meta.tag}
-                          </span>
+                          </KuroBadge>
                         );
                       }
                     )}

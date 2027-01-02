@@ -42,6 +42,7 @@ import type {
 } from '../types/kanji';
 import { isJapaneseSpeechSupported, speakAiriVoice } from '../utils/japaneseSpeech';
 import { PracticeSessionHeader } from './ui/PracticeSessionShell';
+import { KuroBadge } from './ui/TierBadge';
 import { UniversalLumenShopBar } from './ui/UniversalLumenShopBar';
 
 export interface TalkingWithAiriArenaProps {
@@ -358,11 +359,15 @@ export function TalkingWithAiriArena({
                 />
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono uppercase font-bold border border-pink-400/45 bg-pink-500/15 text-pink-200">
+                    <KuroBadge
+                      size="xs"
+                      tone={activeReport.provider === 'gemini' ? 'ultra' : 'slate'}
+                      contentClassName="font-mono uppercase font-bold"
+                    >
                       {activeReport.provider === 'gemini'
                         ? `Gemini Teacher Report · ${activeReport.modelLabel ?? 'Gemini'}`
                         : 'Offline Transcript Report'}
-                    </span>
+                    </KuroBadge>
                     <span className="text-[11px] font-mono text-[#9aa5ba]">
                       {activeReport.userTurnCount} your messages · {activeReport.level}
                     </span>
@@ -375,16 +380,14 @@ export function TalkingWithAiriArena({
                 </div>
               </div>
               {activeReport.mode === 'goal' && activeReport.goalStatus && (
-                <span
+                <KuroBadge
+                  size="sm"
+                  tone={activeReport.goalStatus === 'achieved' ? 'emerald' : 'amber'}
                   data-testid="talking-airi-goal-status"
-                  className={`px-3 py-1 rounded-full text-xs font-mono font-bold uppercase border ${
-                    activeReport.goalStatus === 'achieved'
-                      ? 'bg-emerald-500/18 border-emerald-400/50 text-emerald-200'
-                      : 'bg-amber-500/18 border-amber-400/50 text-amber-200'
-                  }`}
+                  contentClassName="font-mono font-bold uppercase"
                 >
                   Goal: {activeReport.goalStatus.replace('_', ' ')}
-                </span>
+                </KuroBadge>
               )}
             </div>
 
@@ -491,19 +494,27 @@ export function TalkingWithAiriArena({
                     Transcript-Grounded Contribution Assessment
                   </span>
                   <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                    <span
+                    <KuroBadge
+                      size="xs"
+                      tone={activeReport.assessmentSummary.earnedXp > 0 ? 'emerald' : 'slate'}
                       data-testid="talking-airi-earned-xp"
-                      className={`px-2 py-0.5 rounded-full border ${
-                        activeReport.assessmentSummary.earnedXp > 0
-                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
-                          : 'bg-white/[0.04] border-white/[0.12] text-[#9aa5ba]'
-                      }`}
+                      contentClassName="font-mono"
                     >
                       +{activeReport.assessmentSummary.earnedXp} XP
-                    </span>
-                    <span
+                    </KuroBadge>
+                    <KuroBadge
+                      size="xs"
+                      tone={
+                        activeReport.assessmentSummary.earnedTier === 'E5_FAR_TRANSFER'
+                          ? 'ultra'
+                          : activeReport.assessmentSummary.earnedTier === 'E3_PRODUCTION'
+                            ? 'cyan'
+                            : activeReport.assessmentSummary.earnedTier === 'E1_SCAFFOLDED'
+                              ? 'amber'
+                              : 'slate'
+                      }
                       data-testid="talking-airi-earned-tier"
-                      className="px-2 py-0.5 rounded-full border border-white/[0.12] bg-white/[0.04] text-[#cbd5e1]"
+                      contentClassName="font-mono"
                     >
                       {activeReport.assessmentSummary.earnedTier === 'E5_FAR_TRANSFER'
                         ? 'Sustained Transfer (E5)'
@@ -512,7 +523,7 @@ export function TalkingWithAiriArena({
                           : activeReport.assessmentSummary.earnedTier === 'E1_SCAFFOLDED'
                             ? 'Scaffolded Practice (E1)'
                             : 'No Mastery Credit'}
-                    </span>
+                    </KuroBadge>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
@@ -557,19 +568,21 @@ export function TalkingWithAiriArena({
                           </div>
                           <div className="text-[11px] text-[#9aa5ba]">{ta.reasonEn}</div>
                         </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-mono uppercase border shrink-0 ${
+                        <KuroBadge
+                          size="xs"
+                          tone={
                             ta.category === 'meaningful_independent'
-                              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                              ? 'emerald'
                               : ta.category === 'assisted'
-                                ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+                                ? 'cyan'
                                 : ta.category === 'partial_learning'
-                                  ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-                                  : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
-                          }`}
+                                  ? 'amber'
+                                  : 'crimson'
+                          }
+                          contentClassName="font-mono uppercase"
                         >
                           {ta.category.replace(/_/g, ' ')}
-                        </span>
+                        </KuroBadge>
                       </div>
                     ))}
                   </div>

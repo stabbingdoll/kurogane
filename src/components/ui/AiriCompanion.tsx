@@ -71,6 +71,7 @@ import GlowingEffect from './GlowingEffect';
 import { FlameHoverOverlay } from './FlameButton';
 import { LumenCounter, LumenIcon } from './LumenIcon';
 import { getLumenHintSealTier } from '../../engine/lumenAlchemySeal';
+import { KuroBadge } from './TierBadge';
 
 /**
  * Highlights inline Japanese kanji/kana runs cleanly (e.g. 「内」, 「金属」, うわさ)
@@ -841,19 +842,25 @@ export function AiriCompanion({
             AI.RI
           </span>
           {knowledgeBadge && !isRailLayout && (
-            <span
+            <KuroBadge
+              size="xs"
+              tone="slate"
               data-testid="airi-knowledge-badge"
-              className={`px-2 py-0.5 rounded-full text-[10px] font-mono border shrink-0 ${
-                isLight
-                  ? 'bg-slate-100 border-slate-300 text-slate-700'
-                  : 'bg-white/[0.05] border-white/[0.10] text-[#b4bfd2]'
-              }`}
+              contentClassName="font-mono"
             >
               {knowledgeBadge}
-            </span>
+            </KuroBadge>
           )}
           {shopMode ? (
-            <span
+            <KuroBadge
+              size="xs"
+              tone={
+                deepGeminiAvailable
+                  ? engineMeta?.usedFallbackModel
+                    ? 'amber'
+                    : 'ultra'
+                  : 'slate'
+              }
               data-testid="airi-engine-status"
               title={
                 deepGeminiAvailable
@@ -862,23 +869,17 @@ export function AiriCompanion({
                     : `Instant Offline replies by default. Upgraded Deep Gemini Hint powered by ${activeLabel} (${engineMeta?.thinkingLevel ?? 'MEDIUM'} thinking).`
                   : 'Instant Offline compositional engine active.'
               }
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-mono uppercase tracking-wider border shrink-0 ${
-                deepGeminiAvailable
-                  ? engineMeta?.usedFallbackModel
-                    ? 'bg-amber-400/12 border-amber-400/38 text-amber-200'
-                    : 'bg-[#a855f7]/12 border-[#c084fc]/35 text-[#e9d5ff]'
-                  : 'bg-white/[0.04] border-white/[0.09] text-[#8f99ad]'
-              }`}
+              contentClassName="font-mono uppercase tracking-wider"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   deepGeminiLoading
-                    ? 'bg-[#c084fc] animate-pulse'
+                    ? 'bg-[#e879f9] animate-pulse'
                     : deepGeminiAvailable
                       ? engineMeta?.usedFallbackModel
                         ? 'bg-amber-300'
                         : 'bg-[#38bdf8]'
-                      : 'bg-[#64748b]'
+                      : 'bg-[#94a3b8]'
                 }`}
               />
               <span>
@@ -890,10 +891,18 @@ export function AiriCompanion({
                     }`
                   : 'Offline Instant'}
               </span>
-            </span>
+            </KuroBadge>
           ) : engineMeta?.serverConfigured && onToggleResponseMode ? (
-            <button
-              type="button"
+            <KuroBadge
+              as="button"
+              size="xs"
+              tone={
+                isGeminiModeActive
+                  ? engineMeta.usedFallbackModel
+                    ? 'amber'
+                    : 'cyan'
+                  : 'slate'
+              }
               data-testid="airi-mode-toggle"
               data-sfx="custom"
               aria-pressed={isGeminiModeActive}
@@ -912,13 +921,7 @@ export function AiriCompanion({
                       }). Click to toggle Offline Mode.`
                   : `Offline compositional engine active (0ms). Click to switch back to Live ${primaryLabel}.`
               }
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-mono uppercase tracking-wider border transition-all cursor-pointer shrink-0 ${
-                isGeminiModeActive
-                  ? engineMeta.usedFallbackModel
-                    ? 'bg-amber-400/12 hover:bg-amber-400/20 border-amber-400/40 text-amber-200'
-                    : 'bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border-[#38bdf8]/45 text-[#7dd3fc]'
-                  : 'bg-white/[0.05] hover:bg-white/[0.11] border-white/[0.14] text-[#a5b0c4] hover:text-white'
-              }`}
+              contentClassName="font-mono uppercase tracking-wider"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -928,7 +931,7 @@ export function AiriCompanion({
                       ? engineMeta.usedFallbackModel
                         ? 'bg-amber-300'
                         : 'bg-[#38bdf8]'
-                      : 'bg-[#64748b]'
+                      : 'bg-[#94a3b8]'
                 }`}
               />
               <span data-testid="airi-engine-status">
@@ -938,9 +941,11 @@ export function AiriCompanion({
                     : activeLabel
                   : 'Offline Mode'}
               </span>
-            </button>
+            </KuroBadge>
           ) : layout !== 'wide' && !engineMeta ? null : (
-            <span
+            <KuroBadge
+              size="xs"
+              tone="slate"
               data-testid="airi-engine-status"
               title={
                 engineMeta?.serverStatus === 'checking'
@@ -949,51 +954,41 @@ export function AiriCompanion({
                     ? `Offline compositional engine active (GEMINI_API_KEY not configured in .env; target model: ${primaryLabel})`
                     : `Offline compositional engine active (${engineMeta?.reason ?? 'local'})`
               }
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono uppercase tracking-wider bg-white/[0.04] border border-white/[0.09] text-[#7c869b] shrink-0"
+              icon={<Cpu className="w-2.5 h-2.5 shrink-0" />}
+              contentClassName="font-mono uppercase tracking-wider"
             >
-              <Cpu className="w-2.5 h-2.5 shrink-0" />
-              <span>
-                {engineMeta?.serverStatus === 'checking' ? 'Syncing Engine' : 'Offline Engine'}
-              </span>
-            </span>
+              {engineMeta?.serverStatus === 'checking' ? 'Syncing Engine' : 'Offline Engine'}
+            </KuroBadge>
           )}
 
           {/* Live / Most Recent VoiSona / VOICEVOX / Neural Voice Style Tag */}
           {liveSpeech.lastVoiceLabel && (
-            <span
+            <KuroBadge
+              size="xs"
+              tone={
+                liveSpeech.lastEmotion === 'happy'
+                  ? 'emerald'
+                  : liveSpeech.lastEmotion === 'alert'
+                    ? 'crimson'
+                    : liveSpeech.lastEmotion === 'whisper' || liveSpeech.lastEngine === 'voisona'
+                      ? 'ultra'
+                      : 'rose'
+              }
               data-testid="airi-active-voice-tag"
               data-voice-engine={liveSpeech.lastEngine ?? 'neural'}
               data-voice-emotion={liveSpeech.lastEmotion ?? 'normal'}
               data-voice-preset={liveSpeech.lastPresetId ?? ''}
               title={`Last spoken voice (${(liveSpeech.lastEngine ?? 'neural').toUpperCase()} · ${liveSpeech.lastPresetId ?? liveSpeech.lastEmotion ?? 'normal'}): ${liveSpeech.lastVoiceLabel}`}
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9.5px] font-[var(--font-jp)] border shrink-0 transition-all ${
-                isLight
-                  ? liveSpeech.lastEmotion === 'happy'
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                    : liveSpeech.lastEmotion === 'alert'
-                      ? 'bg-rose-50 border-rose-300 text-rose-900'
-                      : liveSpeech.lastEmotion === 'whisper'
-                        ? 'bg-purple-50 border-purple-300 text-purple-900'
-                        : 'bg-pink-50 border-pink-300 text-pink-900'
-                  : liveSpeech.lastEmotion === 'happy'
-                    ? 'bg-[#10b981]/14 border-[#34d399]/40 text-[#a7f3d0]'
-                    : liveSpeech.lastEmotion === 'alert'
-                      ? 'bg-[#fb7185]/14 border-[#fb7185]/45 text-[#fecdd3]'
-                      : liveSpeech.lastEmotion === 'whisper'
-                        ? 'bg-[#a855f7]/14 border-[#c4b5fd]/40 text-[#e9d5ff]'
-                        : liveSpeech.lastEngine === 'voisona'
-                          ? 'bg-[#c084fc]/14 border-[#c084fc]/45 text-[#f3e8ff]'
-                          : 'bg-[#f472b6]/12 border-[#f472b6]/38 text-[#fbcfe8]'
-              }`}
               lang="ja"
+              icon={<Volume2 className={`w-2.5 h-2.5 shrink-0 ${isSpeaking ? 'animate-pulse' : 'opacity-85'}`} />}
+              contentClassName="font-[var(--font-jp)]"
             >
-              <Volume2 className={`w-2.5 h-2.5 shrink-0 ${isSpeaking ? 'animate-pulse' : 'opacity-80'}`} />
               <span className={`${isRailLayout ? 'max-w-[165px]' : 'max-w-[220px]'} truncate`}>
                 {isRailLayout
                   ? liveSpeech.lastVoiceLabel.replace(/^VoiSona\s*·\s*雨衣\s*\(Ui\)\s*·\s*/i, '雨衣 · ')
                   : liveSpeech.lastVoiceLabel}
               </span>
-            </span>
+            </KuroBadge>
           )}
         </div>
 
@@ -1228,21 +1223,21 @@ export function AiriCompanion({
             />
 
             {isSpeaking ? (
-              <div
+              <KuroBadge
+                size="sm"
+                tone={
+                  speakingEmotion === 'happy'
+                    ? 'emerald'
+                    : speakingEmotion === 'alert'
+                      ? 'crimson'
+                      : speakingEmotion === 'whisper'
+                        ? 'ultra'
+                        : 'cyan'
+                }
                 data-testid="airi-speaking-wave"
                 data-emotion={speakingEmotion}
                 aria-live="polite"
-                className="pointer-events-none absolute z-20 -top-2 -right-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#07111e]/94 border shadow-[0_6px_18px_-6px_rgba(56,189,248,0.65)]"
-                style={{
-                  borderColor:
-                    speakingEmotion === 'happy'
-                      ? 'rgba(104, 230, 176, 0.65)'
-                      : speakingEmotion === 'alert'
-                        ? 'rgba(251, 113, 133, 0.65)'
-                        : speakingEmotion === 'whisper'
-                          ? 'rgba(196, 181, 253, 0.65)'
-                          : 'rgba(56, 189, 248, 0.65)',
-                }}
+                className="pointer-events-none !absolute z-20 -top-2 -right-2"
               >
                 <span className="inline-flex items-end gap-[2px] h-3.5" aria-hidden="true">
                   <span
@@ -1310,12 +1305,14 @@ export function AiriCompanion({
                         ? '内緒話'
                         : '発話'}
                 </span>
-              </div>
+              </KuroBadge>
             ) : isThinking ? (
-              <div
+              <KuroBadge
+                size="sm"
+                tone="cyan"
                 data-testid="airi-thinking-bubble"
                 aria-live="polite"
-                className="airi-thinking-bubble-float pointer-events-none absolute z-20 -top-2 -right-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#07111e]/92 border border-[#38bdf8]/45 shadow-[0_6px_18px_-6px_rgba(56,189,248,0.55)]"
+                className="airi-thinking-bubble-float pointer-events-none !absolute z-20 -top-2 -right-2"
               >
                 <span
                   className="font-[var(--font-jp)] text-[10px] font-semibold tracking-wide text-[#bae6fd]"
@@ -1328,7 +1325,7 @@ export function AiriCompanion({
                   <span className="airi-think-dot" />
                   <span className="airi-think-dot" />
                 </span>
-              </div>
+              </KuroBadge>
             ) : (
               <span
                 aria-hidden="true"
@@ -1395,24 +1392,15 @@ export function AiriCompanion({
             <GlowingEffect targetId="mode1-airi-speech-bubble" targetLabel="Mode 1 · AI.RI Speech Bubble" targetKind="glow" />
             {/* Telemetry Tag & Archetype */}
             <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <span
+              <KuroBadge
+                size="xs"
+                accentHex={isThinking ? '#38bdf8' : moodMeta.accentHex}
                 data-testid="airi-context-tag"
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${
-                  isLight ? 'bg-sky-100 border-sky-300 text-sky-900' : ''
-                }`}
-                style={
-                  isLight
-                    ? undefined
-                    : {
-                        borderColor: `${isThinking ? '#38bdf8' : moodMeta.accentHex}45`,
-                        backgroundColor: `${isThinking ? '#38bdf8' : moodMeta.accentHex}14`,
-                        color: isThinking ? '#7dd3fc' : moodMeta.accentHex,
-                      }
-                }
+                icon={<Sparkles className={`w-2.5 h-2.5 shrink-0 ${isThinking ? 'animate-pulse' : ''}`} />}
+                contentClassName="font-mono font-semibold"
               >
-                <Sparkles className={`w-2.5 h-2.5 shrink-0 ${isThinking ? 'animate-pulse' : ''}`} />
                 {isThinking ? thinking?.tag || 'Thinking' : speech?.tag || 'Observing'}
-              </span>
+              </KuroBadge>
               <span
                 className={`text-[10px] font-mono ${isLight ? 'text-slate-600' : 'opacity-80'}`}
                 style={isLight ? undefined : { color: isThinking ? '#7dd3fc' : archetypeMeta.color }}

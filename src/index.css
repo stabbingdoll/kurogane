@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./components/ui/tierBadge.css";
 
 @theme {
   --font-display: "Outfit", "Noto Sans JP", system-ui, sans-serif;

@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowLeft, Flame, Globe2, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { LumenCounter, LumenIcon } from './LumenIcon';
+import { KuroBadge } from './TierBadge';
 
 export interface PracticeSessionHeaderProps {
   title: string;
@@ -72,50 +73,54 @@ export function PracticeSessionHeader({
 
         <div className="flex flex-wrap items-center gap-2">
           {hasProgress && (
-            <span
+            <KuroBadge
+              size="sm"
+              tone="slate"
               data-testid="practice-round-counter"
-              className="px-2.5 py-1 rounded-full border border-white/[0.10] bg-white/[0.03] font-mono text-[11px] text-[#dce3f0]"
+              contentClassName="font-mono"
             >
               Round {Math.min(roundIndex + 1, roundTotal)} / {roundTotal}
-            </span>
+            </KuroBadge>
           )}
 
           {typeof score === 'number' && (
-            <span
+            <KuroBadge
+              size="sm"
+              tone="amber"
               data-testid="practice-score-pill"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-white/[0.10] bg-white/[0.03] font-mono text-[11px] text-[#fef08a]"
+              icon={<Trophy className="w-3 h-3 text-[#fde68a]" />}
+              contentClassName="font-mono"
             >
-              <Trophy className="w-3 h-3 text-[#f5d076]" />
               {score} pts
-            </span>
+            </KuroBadge>
           )}
 
           {typeof streak === 'number' && streak > 0 && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-amber-400/35 bg-amber-500/12 font-mono text-[11px] text-amber-200">
-              <Flame className="w-3 h-3 text-amber-300" />
+            <KuroBadge
+              size="sm"
+              tone="orange"
+              icon={<Flame className="w-3 h-3 text-[#fed7aa]" />}
+              contentClassName="font-mono"
+            >
               {streak}x
-            </span>
+            </KuroBadge>
           )}
 
           {typeof showEnglish === 'boolean' && onToggleEnglish && (
-            <button
-              type="button"
+            <KuroBadge
+              as="button"
+              size="sm"
+              tone={englishLockedNotice ? 'amber' : showEnglish ? 'cyan' : 'slate'}
               data-testid="practice-en-toggle"
               aria-pressed={showEnglish}
               disabled={Boolean(englishLockedNotice)}
               title={englishLockedNotice || 'Toggle default contextual English translation & explanations'}
               onClick={onToggleEnglish}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-mono text-[10.5px] transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-default ${
-                englishLockedNotice
-                  ? 'border-amber-400/40 bg-amber-500/12 text-amber-200'
-                  : showEnglish
-                    ? 'border-[#38bdf8]/45 bg-[#38bdf8]/14 text-[#bae6fd]'
-                    : 'border-white/[0.12] bg-white/[0.04] text-[#9aa5ba] hover:text-white'
-              }`}
+              icon={<Globe2 className="w-3 h-3" />}
+              contentClassName="font-mono"
             >
-              <Globe2 className="w-3 h-3" />
-              <span>{englishLockedNotice ? 'JP-Only Round' : showEnglish ? 'EN Support: ON' : 'JP-Only: ON'}</span>
-            </button>
+              {englishLockedNotice ? 'JP-Only Round' : showEnglish ? 'EN Support: ON' : 'JP-Only: ON'}
+            </KuroBadge>
           )}
 
           {typeof lumenBalance === 'number' && (
@@ -216,17 +221,14 @@ export function PracticeEndReport({
       <div className="rounded-[20px] border border-white/[0.10] bg-[#0a0c12]/95 p-6 sm:p-8 space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider border"
-              style={{
-                color: accentHex,
-                borderColor: `${accentHex}55`,
-                backgroundColor: `${accentHex}16`,
-              }}
+            <KuroBadge
+              size="xs"
+              accentHex={accentHex}
+              icon={<Sparkles className="w-3 h-3" />}
+              contentClassName="font-mono uppercase tracking-wider"
             >
-              <Sparkles className="w-3 h-3" />
               Session Complete
-            </span>
+            </KuroBadge>
             <h2 className="text-2xl sm:text-3xl font-bold text-white">{title}</h2>
             <p className="text-sm text-[#9aa5ba]">{subtitle}</p>
           </div>
@@ -315,21 +317,25 @@ export function PracticeEndReport({
                     <div className="text-xs text-[#9aa5ba]">{item.english}</div>
                     {item.note && <div className="text-[11px] text-[#7c869b]">{item.note}</div>}
                   </div>
-                  <span
+                  <KuroBadge
+                    size="xs"
+                    tone={
+                      item.outcome === 'clean'
+                        ? 'emerald'
+                        : item.outcome === 'recovered'
+                          ? 'cyan'
+                          : item.outcome === 'assisted'
+                            ? 'amber'
+                            : item.outcome === 'practice'
+                              ? 'slate'
+                              : 'crimson'
+                    }
                     data-testid="practice-report-item-outcome"
                     data-outcome={item.outcome}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono uppercase font-semibold border shrink-0 ${
-                      item.outcome === 'clean'
-                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                        : item.outcome === 'practice'
-                          ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
-                          : item.outcome === 'recovered' || item.outcome === 'assisted'
-                            ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-                            : 'bg-rose-500/15 border-rose-400/35 text-rose-300'
-                    }`}
+                    contentClassName="font-mono uppercase font-semibold"
                   >
                     {item.outcome === 'practice' ? 'practice repeat' : item.outcome}
-                  </span>
+                  </KuroBadge>
                 </div>
               ))}
             </div>

@@ -1551,11 +1551,13 @@ test('Sections A, D & G: Session-only Lumen, zero Forge progression wipe, canoni
 // =============================================================================
 test('Point 09 & Main Hub Refinement: 12 equal mode boxes (Kanji Forge, Hiragana, Katakana, etc.), zero color lines, zero global Lumen wallet', () => {
   const hubSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/skins/OgProfile2Hub.tsx'), 'utf8');
+  const hubModelSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/engine/hubArenaIntelligence.ts'), 'utf8');
+  const mode1Src = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Mode1Arena.tsx'), 'utf8');
+  const combinedHubSrc = `${hubSrc}\n${hubModelSrc}`;
   for (const marker of [
     'hub-interactive-modes-grid',
     'hub-open-kanji-forge',
     'Kanji Forge',
-    'hub-launch-discovery',
     'hub-launch-hiragana',
     'hub-launch-katakana',
     'hub-open-conjugation-arena',
@@ -1568,8 +1570,12 @@ test('Point 09 & Main Hub Refinement: 12 equal mode boxes (Kanji Forge, Hiragana
     'start-specialized-btn',
     'field-archive-open',
   ]) {
-    assert.ok(hubSrc.includes(marker), `OgProfile2Hub must expose discoverable testid/marker "${marker}"`);
+    assert.ok(combinedHubSrc.includes(marker), `Main Hub must expose discoverable testid/marker "${marker}"`);
   }
+  assert.ok(
+    mode1Src.includes('mode1-preset-discovery') && mode1Src.includes('mode1-setup-stage-'),
+    'Kanji Forge configuration flow must preserve Stage selection and Discovery access'
+  );
   assert.ok(!hubSrc.includes('hub-universal-lumen-wallet'), 'Section A: OgProfile2Hub must NOT display a persistent global Lumen wallet');
   assert.ok(!hubSrc.includes('h-[1.5px]'), 'Owner refinement: OgProfile2Hub must remove all top colored laser lines from mode boxes');
   assert.ok(!hubSrc.includes('Mode 1 · Script & Kanji Forge'), 'Owner refinement: Mode 1 must be renamed to Kanji Forge as an equal box');
@@ -1586,6 +1592,8 @@ test('Point 09 & Main Hub Refinement: 12 equal mode boxes (Kanji Forge, Hiragana
     'src/engine/practiceQueueAdaptive.ts',
     'src/engine/airiChatEngine.ts',
     'src/data/kanaCurriculum.ts',
+    'src/engine/hourlyHeatmapEngine.ts',
+    'src/engine/hubArenaIntelligence.ts',
   ]) {
     const text = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
     assert.ok(!/[—–]/.test(text), `${rel} must contain zero em-dashes or en-dashes`);
