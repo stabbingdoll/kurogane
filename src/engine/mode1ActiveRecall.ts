@@ -17,11 +17,13 @@
  */
 
 import { getLexiconForKanji } from '../data/lexiconIndex';
+import { lookupCuratedReadingCoverage } from '../data/kanjiReadingCoverage';
 import type {
   KanjiEntry,
   KanjiProgress,
   Mode1ActiveRecallTarget,
   Mode1AnswerTrack,
+  Mode1OpenRecallBonusTarget,
   Mode1QuestionPromptType,
   Mode1QuestionVariant,
   PlayerSaveData,
@@ -79,13 +81,26 @@ export interface ActiveRecallEvalResult {
   outcome: 'clean' | 'ambiguous_exact' | 'typo_suggestion' | 'wrong' | 'empty';
   scriptKind: 'kanji' | 'kana' | 'romaji' | 'latin' | 'empty';
   matchedForm?: string;
-  /** Authoritative resolved target ID actually answered (e.g. "生:meaning:live" if user typed "live"). */
+  /** Authoritative resolved target ID actually answered (e.g. "生:kun:いきる" or "生:word:生活"). */
   resolvedTargetId?: string;
-  /** Authoritative canonical form actually answered (preserves typed sense identity!). */
+  /** Authoritative canonical form actually answered (preserves typed association identity!). */
   resolvedForm?: string;
+  /** Authoritative kind of association actually submitted by the learner. */
+  resolvedKind?: 'reading' | 'word' | 'meaning';
+  /** Concise English gloss tied to the exact reading or word submitted. */
+  resolvedGloss?: string;
+  /** Betterment 2.0 #07: True when the learner unambiguously recalled the optional weaker/alternative bonus association. */
+  bonusAwarded?: boolean;
+  /** Calibrated extra learning points awarded for Meaning-Diversity Bonus (currently +20 pts). */
+  bonusPoints?: number;
+  /** Reason bonus was intentionally withheld (e.g., shared reading cannot distinguish two meanings). */
+  bonusSkippedReason?: 'not_bonus_target' | 'ambiguous_shared_reading' | 'no_bonus_configured';
   coachingTip?: string;
   errorReason?: string;
 }
+
+/** Calibrated extra points for recalling an optional weaker/alternative sense in Typing Bar 2.0. */
+export const OPEN_RECALL_DIVERSITY_BONUS_POINTS = 20;
 
 export interface PlannedMode1Round {
   char: string;
@@ -154,7 +169,7 @@ export function verifyKanjiPronunciationPosition(
   word: string,
   reading: string,
   pron: string,
-  opts?: { allowSokuon?: boolean; expectedOkurigana?: string }
+  opts?: { allowSokuon?: boolean; expectedOkurigana?: string; kind?: 'kun' | 'on'; kunStems?: readonly string[] }
 ): boolean {
   const wr = normKana(reading);
   const p = normKana(pron);
@@ -179,9 +194,15 @@ export function verifyKanjiPronunciationPosition(
   const idx = word.indexOf(kanjiChar);
   const lastIdx = word.lastIndexOf(kanjiChar);
   const allowSokuon = Boolean(opts?.allowSokuon);
+  const isOn = opts?.kind === 'on' || allowSokuon;
+  const kunStems = opts?.kunStems ?? [];
 
   // Prefix position (first character)
   if (idx === 0) {
+    // Prevent 1-mora on'yomi from stealing a 2+ mora kun'yomi compound (e.g. 口 on く vs 口笛 くちぶえ, 芝 on し vs 芝居 しばい)
+    if (isOn && p.length === 1 && kunStems.some((ks) => ks.length >= 2 && ks.startsWith(p) && wr.startsWith(ks))) {
+      return false;
+    }
     const rest = word.slice(1);
     const variants = expandPronunciationVariants(p, allowSokuon, false);
     if (isPureKana(rest)) {
@@ -194,22 +215,27 @@ export function verifyKanjiPronunciationPosition(
 
   // Suffix position (last character)
   if (lastIdx === word.length - 1) {
+    if (isOn && p.length === 1 && kunStems.some((ks) => ks.length >= 2 && ks.endsWith(p) && wr.endsWith(ks))) {
+      return false;
+    }
     const lead = word.slice(0, lastIdx);
     const variants = expandPronunciationVariants(p, false, true);
     if (isPureKana(lead)) {
       const leadKana = normKana(lead);
       return variants.some((v) => wr === leadKana + v);
     }
-    // Multi-kanji compound ending with kanjiChar: never match 1-mora substring on 3+ char compounds!
-    return variants.some((v) => wr.endsWith(v) && wr.length > v.length && v.length >= 2);
+    // Multi-kanji compound ending with kanjiChar: allow 1-mora suffix ONLY on 2-char compounds (e.g. 価値 かち, 椅子 いす)!
+    return variants.some((v) => wr.endsWith(v) && wr.length > v.length && (v.length >= 2 || word.length === 2));
   }
 
-  // Middle character: strict >= 2 mora interior match only
+  // Middle character: strict >= 2 mora interior match with positional alignment (blocks 期間限定 for 間:けん!)
   if (p.length >= 2) {
-    const variants = expandPronunciationVariants(p, allowSokuon, true);
+    const variants = expandPronunciationVariants(p, allowSokuon, false);
+    const posFrac = idx / Math.max(1, word.length);
     return variants.some((v) => {
       const pos = wr.indexOf(v);
-      return pos > 0 && pos + v.length < wr.length;
+      if (pos <= 0 || pos + v.length >= wr.length) return false;
+      return Math.abs(pos / Math.max(1, wr.length) - posFrac) <= 0.35;
     });
   }
 
@@ -262,7 +288,6 @@ const CURATED_READING_ANCHORS: Record<string, CuratedReadingAnchor[]> = {
     { word: '毎年', reading: 'まいとし', english: 'every year', targetPron: 'まい', type: 'on' },
   ],
   '矢:や': [{ word: '矢', reading: 'や', english: 'arrow', targetPron: 'や', type: 'kun' }],
-  '用:もち': [{ word: '用いる', reading: 'もちいる', english: 'to use / employ', targetPron: 'もちいる', type: 'kun' }],
   '用:もちいる': [{ word: '用いる', reading: 'もちいる', english: 'to use / employ', targetPron: 'もちいる', type: 'kun' }],
   '用:よう': [{ word: '用意', reading: 'ようい', english: 'preparation', targetPron: 'よう', type: 'on' }],
   '行:いく': [{ word: '行く', reading: 'いく', english: 'to go', targetPron: 'いく', type: 'kun' }],
@@ -352,6 +377,20 @@ function findVerifiedAnchorForReading(
     };
   }
 
+  // 1b. Shared Section 04 verified reading coverage table (ensures Mode 1, Fude & Nuance agree 100%)
+  const cov = lookupCuratedReadingCoverage(kanji.char, kind, full);
+  if (cov?.word && cov.reading && cov.english && cov.word.includes(kanji.char)) {
+    return {
+      word: cov.word,
+      reading: cov.reading,
+      english: cov.english,
+      isExactDictionaryForm: cov.word === kanji.char || (kind === 'kun' && rawPron.includes('.') && cov.word === `${kanji.char}${normKana(rawPron.split('.')[1] ?? '')}`),
+    };
+  }
+  if (cov && !cov.word) {
+    return undefined;
+  }
+
   const lexicon = getLexiconForKanji(kanji.char);
 
   // 2. Kun'yomi WITH okurigana (e.g. "まわ.る" -> expected exact word "回る", reading "まわる")
@@ -435,16 +474,17 @@ function findVerifiedAnchorForReading(
   }
 
   // 4. On'yomi: require positional glyph-to-pronunciation verification!
+  const kunStems = kanji.kun.map((r) => normKana(r.split('.')[0])).filter(Boolean);
   const exOn = kanji.examples.find(
     (ex) =>
       normKana(ex.targetPronunciation) === full &&
-      verifyKanjiPronunciationPosition(kanji.char, ex.word, ex.reading, full, { allowSokuon: true })
+      verifyKanjiPronunciationPosition(kanji.char, ex.word, ex.reading, full, { allowSokuon: true, kind: 'on', kunStems })
   );
   if (exOn) {
     return { word: exOn.word, reading: exOn.reading, english: exOn.english, isExactDictionaryForm: false };
   }
   const lexOn = lexicon.find((w) =>
-    verifyKanjiPronunciationPosition(kanji.char, w.word, w.reading, full, { allowSokuon: true })
+    verifyKanjiPronunciationPosition(kanji.char, w.word, w.reading, full, { allowSokuon: true, kind: 'on', kunStems })
   );
   if (lexOn) {
     return { word: lexOn.word, reading: lexOn.reading, english: lexOn.meaning, isExactDictionaryForm: false };
@@ -483,7 +523,7 @@ export function buildKanjiAssociationTargets(kanji: KanjiEntry): Mode1ActiveReca
   const seenWordKeys = new Set<string>();
   const seenMeaningKeys = new Set<string>();
 
-  // 1. Verified kun'yomi reading targets (full kun+okurigana ONLY; NO bare-stem bypass; NO copied kanji!)
+  // 1. Verified kun'yomi reading targets (exact reading identity ONLY; NEVER prefix-promote a compound!)
   kanji.kun.forEach((raw, idx) => {
     const full = normKana(raw);
     const stem = normKana(readingStem(raw));
@@ -493,31 +533,24 @@ export function buildKanjiAssociationTargets(kanji: KanjiEntry): Mode1ActiveReca
     const hasOkurigana = raw.includes('.');
     const anchor = findVerifiedAnchorForReading(kanji, raw, 'kun');
     const gloss = anchor?.english ?? kanji.meaning;
-    // If catalog omitted okurigana on a curated kun verb (e.g. 用: もち -> 用いる/もちいる),
-    // accept the full authentic dictionary reading cleanly alongside the catalog key!
-    const canonicalFull =
-      !hasOkurigana && anchor && anchor.reading && anchor.reading.startsWith(full) && anchor.word.startsWith(kanji.char) && anchor.word.length > 1
-        ? normKana(anchor.reading)
-        : full;
-    const acceptedKanaList = canonicalFull !== full ? [canonicalFull, full] : [full];
+    const acceptedKanaList = [full];
 
     const cuePrimary = anchor
       ? anchor.word === kanji.char
         ? `${kanji.char} ("${anchor.english}")`
         : `${anchor.word} ("${anchor.english}")`
       : `${kanji.char} ("${kanji.meaning}")`;
-    const cueSublabel =
-      hasOkurigana || canonicalFull !== full
-        ? `Type the full kun'yomi reading in hiragana or romaji for ${anchor?.word ?? kanji.char}`
-        : `Type the kun'yomi reading in hiragana or romaji for 「${kanji.char}」`;
+    const cueSublabel = hasOkurigana
+      ? `Type the full kun'yomi reading in hiragana or romaji for ${anchor?.word ?? kanji.char}`
+      : `Type the kun'yomi reading in hiragana or romaji for 「${kanji.char}」`;
 
     targets.push({
-      targetId: `${kanji.char}:kun:${canonicalFull}`,
+      targetId: `${kanji.char}:kun:${full}`,
       kanjiChar: kanji.char,
       kind: 'reading',
       cuePrimary,
       cueSublabel,
-      expectedCanonical: canonicalFull,
+      expectedCanonical: full,
       acceptedExact: acceptedKanaList,
       acceptedKana: acceptedKanaList,
       // Reading recall NEVER accepts copying the displayed kanji word!
@@ -562,14 +595,14 @@ export function buildKanjiAssociationTargets(kanji: KanjiEntry): Mode1ActiveReca
     }
   });
 
-  // 2. Verified on'yomi reading targets (framed in a verified compound when available; kana/romaji ONLY!)
+  // 2. Verified on'yomi reading targets (exact kanji reading ONLY; compounds resolve as kind:'word'!)
   kanji.on.forEach((raw, idx) => {
     const full = normKana(raw);
     if (!full || seenReadingKeys.has(full)) return;
     seenReadingKeys.add(full);
 
     const anchor = findVerifiedAnchorForReading(kanji, raw, 'on');
-    const acceptedKana = anchor ? Array.from(new Set([full, normKana(anchor.reading)])) : [full];
+    const acceptedKana = [full];
 
     targets.push({
       targetId: `${kanji.char}:on:${full}`,
@@ -808,7 +841,7 @@ function scoreTargetActiveRecallReadiness(params: {
   target: Mode1ActiveRecallTarget;
   progress?: KanjiProgress;
   promptType: Mode1QuestionPromptType;
-  difficulty: 'guided' | 'adaptive' | 'hard';
+  difficulty: 'discovery' | 'guided' | 'adaptive' | 'hard';
   choiceCount: number;
   nowMs: number;
   allowColdHardProbe: boolean;
@@ -879,20 +912,708 @@ function scoreTargetActiveRecallReadiness(params: {
 }
 
 /**
- * Pre-card adaptive round planner (K1): selects whether THIS round is `'active-recall'`,
- * `'single'`, or `'select-all'` AND selects the exact single target BEFORE rendering
- * or generating any AI.RI voice/dialogue.
+ * Checks whether a Japanese reading (hiragana) maps to 2+ genuinely distinct English senses
+ * on the same kanji such that typing ONLY that kana reading cannot prove which sense was meant
+ * (Owner Jan 1 clarification for Betterment 2.0 #07).
+ */
+export function isReadingAmbiguousAcrossSenses(kanji: KanjiEntry, kana: string): boolean {
+  const clean = normKana(kana);
+  if (!clean) return false;
+  const lexicon = getLexiconForKanji(kanji.char);
+  const distinctSenses = new Set<string>();
+
+  // 1. Collect distinct standalone words with this exact reading on this kanji
+  for (const w of lexicon) {
+    if (w.word === kanji.char && normKana(w.reading) === clean && w.meaning) {
+      const primaryToken = normMeaning(w.meaning.split(/[,;/]/)[0] ?? w.meaning);
+      if (primaryToken) distinctSenses.add(primaryToken);
+    }
+  }
+  for (const ex of kanji.examples) {
+    if (ex.word === kanji.char && normKana(ex.reading) === clean && ex.english) {
+      const primaryToken = normMeaning(ex.english.split(/[,;/]/)[0] ?? ex.english);
+      if (primaryToken) distinctSenses.add(primaryToken);
+    }
+  }
+
+  // 2. If kanji has multiple distinct allMeanings AND only 1 canonical reading (so every English
+  // meaning shares that identical single reading, e.g. 日: ひ for "sun" and "day"), typing the
+  // bare reading alone cannot distinguish which meaning was recalled!
+  const uniqueReadings = new Set([...kanji.kun, ...kanji.on].map(normKana).filter(Boolean));
+  const uniqueMeanings = new Set(
+    [kanji.meaning, ...(kanji.altMeanings ?? [])]
+      .flatMap((m) => m.split('/').map((s) => normMeaning(s)))
+      .filter(Boolean)
+  );
+  if (uniqueReadings.size <= 1 && uniqueMeanings.size >= 2) {
+    return true;
+  }
+
+  // 3. Check if multiple kun readings share this kana OR standalone glosses split into unrelated senses
+  const sameKanaKunCount = kanji.kun.filter((k) => normKana(k) === clean).length;
+  if (sameKanaKunCount >= 2) return true;
+
+  // 4. For standalone readings matching kanji.meaning + an unrelated altMeaning where no other reading owns it
+  if (distinctSenses.size >= 2) return true;
+
+  // Check if a curated anchor has a slash-separated dual sense AND there is no second reading for the second sense
+  const curated = CURATED_READING_ANCHORS[`${kanji.char}:${clean}`];
+  if (curated && curated.length > 0) {
+    const slashParts = curated[0].english
+      .split('/')
+      .map((s) => normMeaning(s))
+      .filter(Boolean);
+    // Genuine distinct homophonous senses (e.g. "day / sun" on 日:ひ, "before / front" on 前:まえ)
+    // vs near-synonym verb phrasing ("to turn / go around" on 回:まわる)
+    const isVerbSyn = slashParts.every((p) => p.startsWith('to ') || slashParts[0].startsWith('to '));
+    if (slashParts.length >= 2 && !isVerbSyn && uniqueMeanings.size >= 2) {
+      const otherReadingsCoverAlt =
+        kanji.kun.length + kanji.on.length >= 2 &&
+        slashParts.every((part) => uniqueMeanings.has(part));
+      if (otherReadingsCoverAlt) return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Betterment 2.0 #05 + #07: Builds a round-first Japanese-only Open Recall target for Typing Bar 2.0.
  *
- * Uses target-specific recognition history, independent recall history, misses, elapsed time,
- * pace, and FSRS/Bayesian `predictItemDifficulty` (no rigid modulo placement, no untaught
- * reading ambushes after unrelated meaning solves!).
+ * - Accepts ANY valid Japanese reading (kun/on) or Japanese word containing `kanji.char`.
+ * - NEVER asks the player to type an English translation.
+ * - Selects ONE optional Meaning-Diversity Bonus target from the learner's real progress
+ *   (prioritizing missed readings, then unpracticed readings/words, then oldest recall).
+ * - Never reveals or leaks the Japanese answer in the prompt or AI.RI bonus hint.
+ */
+export function buildOpenRecallRoundTarget(
+  kanji: KanjiEntry,
+  progress?: KanjiProgress,
+  nowMs: number = Date.now()
+): Mode1ActiveRecallTarget | undefined {
+  const allTargets = buildKanjiAssociationTargets(kanji).filter(
+    (t) => t.kind === 'reading' || t.kind === 'word'
+  );
+  if (allTargets.length === 0) return undefined;
+
+  const readingTargets = allTargets.filter((t) => t.kind === 'reading');
+  const wordTargets = allTargets.filter((t) => t.kind === 'word');
+  const hist = progress?.targetHistory ?? {};
+  const masteredReadings = new Set((progress?.masteredReadings ?? []).map(normKana));
+  const typedReadings = new Set((progress?.typedReadings ?? []).map(normKana));
+  const missedReadings = new Set((progress?.missedReadings ?? []).map(normKana));
+  const typedWords = new Set(progress?.typedWordIds ?? []);
+
+  // Score candidate associations for optional Meaning-Diversity Bonus
+  const candidates = [...readingTargets, ...wordTargets].map((t) => {
+    const h = hist[t.targetId];
+    const kanaKey = normKana(t.kind === 'word' ? t.exampleReading ?? '' : t.expectedCanonical);
+    const hasMiss = (h?.misses ?? 0) > 0 || (kanaKey ? missedReadings.has(kanaKey) : false);
+    const indPasses =
+      (h?.independentRecallPasses ?? 0) +
+      (t.kind === 'reading' && typedReadings.has(kanaKey) ? 1 : 0) +
+      (t.kind === 'word' && typedWords.has(t.expectedCanonical) ? 1 : 0);
+    const recPasses =
+      (h?.recognitionPasses ?? 0) +
+      (t.kind === 'reading' && masteredReadings.has(kanaKey) ? 1 : 0);
+    const daysSinceClean =
+      h?.lastCleanAt && h.lastCleanAt > 0 ? Math.max(0, (nowMs - h.lastCleanAt) / DAY_MS) : 999;
+
+    const isAmbiguous =
+      t.kind === 'reading' ? isReadingAmbiguousAcrossSenses(kanji, kanaKey) : false;
+
+    // Priority: struggled/missed > unproved alternative (when learner knows something else) > overdue > secondary
+    let bonusPriority = 0;
+    if (hasMiss) bonusPriority += 50;
+    if (indPasses === 0 && recPasses === 0) bonusPriority += 34;
+    else if (indPasses === 0 && recPasses >= 1) bonusPriority += 26;
+    else if (daysSinceClean >= 3) bonusPriority += Math.min(24, 8 + Math.log1p(daysSinceClean) * 4);
+    else bonusPriority -= 18; // recently typed cleanly -> pick a different sense!
+
+    // Prefer distinct unambiguous kun/word senses over generic compound-only ambiguity
+    if (t.kind === 'reading' && t.readingKind === 'kun') bonusPriority += 10;
+    if (t.kind === 'word') bonusPriority += 6;
+    if (isAmbiguous) bonusPriority -= 30; // prefer targets that genuinely distinguish a sense!
+
+    return {
+      target: t,
+      kanaKey,
+      hasMiss,
+      indPasses,
+      isAmbiguous,
+      bonusPriority,
+    };
+  });
+
+  candidates.sort((a, b) => b.bonusPriority - a.bonusPriority);
+
+  const primaryAnchor = readingTargets[0] ?? wordTargets[0]!;
+  const chosenBonus =
+    candidates.length >= 2 || (candidates.length === 1 && (candidates[0].hasMiss || candidates[0].indPasses === 0))
+      ? candidates[0]
+      : undefined;
+
+  let bonusTarget: Mode1OpenRecallBonusTarget | undefined;
+  if (chosenBonus) {
+    const bt = chosenBonus.target;
+    const rawGloss = (bt.exampleEnglish || bt.meaningGloss || kanji.meaning)
+      .replace(/^[^:]+:\s*/, '')
+      .replace(/\s*\([^)]*(?:godan|ichidan|irregular|na-adj|i-adj|kun'yomi|on'yomi|transitive|intransitive)[^)]*\)\s*/gi, ' ')
+      .replace(/[\u3040-\u30ff\u4e00-\u9faf]+/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    const cleanCue = rawGloss || kanji.meaning;
+    const kindHint =
+      bt.kind === 'word'
+        ? `a Japanese word built with 「${kanji.char}」 meaning "${cleanCue}"`
+        : bt.readingKind === 'on'
+          ? `the compound on'yomi reading linked to "${cleanCue}"`
+          : `the native kun'yomi reading meaning "${cleanCue}"`;
+    const struggleLead = chosenBonus.hasMiss
+      ? 'This reading tripped you earlier.'
+      : chosenBonus.indPasses === 0
+        ? 'You have not typed this sense independently yet.'
+        : 'Stretch your recall beyond your easiest habit.';
+
+    bonusTarget = {
+      targetId: bt.targetId,
+      kind: bt.kind === 'word' ? 'word' : 'reading',
+      expectedKana: chosenBonus.kanaKey || normKana(bt.expectedCanonical),
+      expectedSurface: bt.kind === 'word' ? bt.expectedCanonical : bt.exampleWord,
+      readingKind: bt.readingKind ?? (bt.kind === 'word' ? 'word' : 'kun'),
+      meaningCue: cleanCue,
+      airiHint: `${struggleLead} Optional +${OPEN_RECALL_DIVERSITY_BONUS_POINTS} pts bonus if you recall ${kindHint} (any valid Japanese reading or word still passes).`,
+      exampleWord: bt.exampleWord,
+      exampleReading: bt.exampleReading,
+      isAmbiguousWithOtherSenses: chosenBonus.isAmbiguous,
+    };
+  }
+
+  return {
+    targetId: `${kanji.char}:open_recall`,
+    kanjiChar: kanji.char,
+    kind: 'reading',
+    openRecallMode: true,
+    bonusTarget,
+    displayedCueWords: [kanji.char],
+    cuePrimary: `Recall any Japanese reading or word for 「${kanji.char}」`,
+    cueSublabel: 'Type in hiragana, romaji, or native Japanese kanji. One valid Japanese association clears the round.',
+    expectedCanonical: primaryAnchor.expectedCanonical,
+    acceptedExact: readingTargets.flatMap((t) => t.acceptedExact),
+    acceptedKana: readingTargets.flatMap((t) => t.acceptedKana ?? t.acceptedExact),
+    acceptedKanji: wordTargets.map((t) => t.expectedCanonical),
+    readingKind: primaryAnchor.readingKind,
+    meaningGloss: kanji.meaning,
+    exampleWord: primaryAnchor.exampleWord,
+    exampleReading: primaryAnchor.exampleReading,
+    exampleEnglish: primaryAnchor.exampleEnglish,
+    intrinsicDifficulty: primaryAnchor.intrinsicDifficulty,
+  };
+}
+
+/**
+ * Betterment 2.0 #05 + #07: Evaluates a Japanese-only Open Recall submission against ALL valid
+ * readings (kun/on) and real Japanese words containing `kanji.char`.
+ *
+ * Rules enforced:
+ *  - Rejects English translations (Japanese-only typing bar).
+ *  - Rejects verbatim copying of `kanji.char` alone or any visible cue word.
+ *  - Rejects bare kun stems when okurigana is required (with clear coaching).
+ *  - Credits the EXACT submitted reading or word in `resolvedTargetId` / `resolvedForm`.
+ *  - Awards Meaning-Diversity Bonus ONLY when the submitted association matches `bonusTarget`
+ *    AND unambiguously distinguishes that sense (never awarding an unverifiable bonus when
+ *    two meanings share the exact same Japanese reading!).
+ */
+export function evaluateOpenRecallSubmission(params: {
+  rawInput: string;
+  kanji: KanjiEntry;
+  target: Mode1ActiveRecallTarget;
+}): ActiveRecallEvalResult {
+  const { rawInput, kanji, target } = params;
+  const trimmed = rawInput.normalize('NFKC').trim();
+  if (!trimmed) {
+    return {
+      accepted: false,
+      outcome: 'empty',
+      scriptKind: 'empty',
+      errorReason: 'Type a Japanese reading or word before submitting.',
+    };
+  }
+
+  const hasKanji = containsKanji(trimmed);
+  const hasLatin = containsLatin(trimmed);
+  const pureKana = isPureKana(trimmed);
+  const scriptKind: ActiveRecallEvalResult['scriptKind'] = hasKanji
+    ? 'kanji'
+    : pureKana
+      ? 'kana'
+      : hasLatin
+        ? 'romaji'
+        : 'empty';
+
+  // Anti-copy exploit guard: never accept copying the bare featured kanji or any displayed cue word!
+  const displayedBlocklist = new Set<string>([
+    kanji.char,
+    ...(target.displayedCueWords ?? []),
+  ]);
+  if (displayedBlocklist.has(trimmed)) {
+    return {
+      accepted: false,
+      outcome: 'wrong',
+      scriptKind,
+      errorReason: `Type a Japanese reading (hiragana/romaji) or a full Japanese word using 「${kanji.char}」, not just the displayed character itself.`,
+    };
+  }
+
+  // Reject obvious English meaning entries clearly (Betterment 2.0 #05: no English typing objective!)
+  if (hasLatin && !hasKanji && !pureKana) {
+    const cleanEn = normMeaning(trimmed);
+    const englishMeanings = new Set(
+      [kanji.meaning, ...(kanji.altMeanings ?? []), ...kanji.allMeanings]
+        .flatMap((m) => [normMeaning(m), ...m.split('/').map(normMeaning)])
+        .filter((s) => s.length >= 2)
+    );
+    // Check first whether the latin text is actually a valid romaji reading/word before calling it English!
+    const hiraFromRomaji = romajiToHiragana(trimmed);
+    const looksLikeValidRomajiKana = Boolean(hiraFromRomaji && isPureKana(hiraFromRomaji));
+    if (englishMeanings.has(cleanEn) && !looksLikeValidRomajiKana) {
+      return {
+        accepted: false,
+        outcome: 'wrong',
+        scriptKind: 'latin',
+        errorReason: `Type a Japanese reading or word for 「${kanji.char}」 in hiragana, romaji, or kanji (English meanings are cues, not typed answers).`,
+      };
+    }
+  }
+
+  const allTargets = buildKanjiAssociationTargets(kanji);
+  const readingTargets = allTargets.filter((t) => t.kind === 'reading');
+  const lexicon = getLexiconForKanji(kanji.char);
+
+  // Build lookup maps for readings & valid words containing kanji.char
+  const asHira = pureKana
+    ? katakanaToHiragana(trimmed).replace(/[\s・.]/g, '')
+    : hasLatin
+      ? romajiToHiragana(trimmed)
+      : '';
+  const asRom = hasLatin ? stripRomajiMacrons(trimmed, true) : '';
+
+  const doesSurfaceDisambiguateBonus = (
+    surfaceForm: string | undefined,
+    kanaForm: string,
+    bonus: Mode1OpenRecallBonusTarget
+  ): boolean => {
+    if (!surfaceForm) return false;
+    // A single-kanji surface (bare kanji or kanji + okurigana like 上がる) carries the exact same
+    // polysemy as its kana reading (あがる); surface length >= 2 NEVER proves disambiguation!
+    const restWithoutTarget = surfaceForm.replace(kanji.char, '');
+    if (surfaceForm === kanji.char || isPureKana(restWithoutTarget)) {
+      return false;
+    }
+    // If the bonus itself targets this exact surface and is marked ambiguous, do not bypass!
+    if (bonus.isAmbiguousWithOtherSenses && surfaceForm === bonus.expectedSurface) {
+      return false;
+    }
+    // Multi-kanji compound surface whose own reading differs from a bare shared kanji reading
+    // genuinely pins down a compound lexical sense.
+    return containsKanji(restWithoutTarget) && normKana(kanaForm) === normKana(bonus.expectedKana);
+  };
+
+  const checkBonusOutcome = (match: {
+    kind: 'reading' | 'word';
+    targetId: string;
+    canonicalForm: string;
+    kanaForm: string;
+    surfaceForm?: string;
+    ambiguousKanaHomophones?: boolean;
+  }): {
+    bonusAwarded: boolean;
+    bonusPoints: number;
+    bonusSkippedReason?: ActiveRecallEvalResult['bonusSkippedReason'];
+    bonusNote?: string;
+  } => {
+    const bonus = target.bonusTarget;
+    if (!bonus) {
+      return { bonusAwarded: false, bonusPoints: 0, bonusSkippedReason: 'no_bonus_configured' };
+    }
+    const bonusKana = normKana(bonus.expectedKana);
+
+    // Strict reading-vs-word identity boundary:
+    //  - A 'word' bonus requires an actual lexical word recall matching that word's ID/surface/reading
+    //    (typing a bare kanji reading can NEVER claim a compound word bonus!).
+    //  - A 'reading' bonus matches either that exact reading OR its exact dictionary word whose
+    //    full reading equals bonusKana (never a longer compound!).
+    const hitsBonusTarget =
+      bonus.kind === 'word'
+        ? match.kind === 'word' &&
+          (match.targetId === bonus.targetId ||
+            (Boolean(bonus.expectedSurface) && match.surfaceForm === bonus.expectedSurface) ||
+            (Boolean(bonusKana) && match.kanaForm === bonusKana))
+        : match.targetId === bonus.targetId ||
+          (Boolean(bonusKana) && match.kanaForm === bonusKana);
+
+    if (!hitsBonusTarget) {
+      return { bonusAwarded: false, bonusPoints: 0, bonusSkippedReason: 'not_bonus_target' };
+    }
+
+    // Owner Jan 1 clarification: if two meanings share the exact same Japanese form/reading
+    // (whether typed in kana OR written with its identical kanji+okurigana form like 上がる)
+    // and the submitted answer cannot distinguish them, accept for normal completion WITHOUT
+    // awarding an unverifiable meaning-specific bonus!
+    const disambiguatedByCompound = doesSurfaceDisambiguateBonus(match.surfaceForm, match.kanaForm, bonus);
+    const ambiguousReading =
+      Boolean(match.ambiguousKanaHomophones) ||
+      (!disambiguatedByCompound &&
+        (Boolean(bonus.isAmbiguousWithOtherSenses) ||
+          isReadingAmbiguousAcrossSenses(kanji, match.kanaForm)));
+
+    if (ambiguousReading) {
+      return {
+        bonusAwarded: false,
+        bonusPoints: 0,
+        bonusSkippedReason: 'ambiguous_shared_reading',
+        bonusNote: `Accepted! Because 「${match.surfaceForm ?? match.kanaForm}」 covers multiple meanings of 「${kanji.char}」, it clears the round normally without the meaning-specific bonus.`,
+      };
+    }
+
+    return {
+      bonusAwarded: true,
+      bonusPoints: OPEN_RECALL_DIVERSITY_BONUS_POINTS,
+      bonusNote: `Meaning-Diversity Bonus (+${OPEN_RECALL_DIVERSITY_BONUS_POINTS} pts): recalled "${bonus.meaningCue}"!`,
+    };
+  };
+
+  // 1. KANJI WORD INPUT (must contain `kanji.char`, must NOT be bare `kanji.char`, must be a real word or valid inflected form!)
+  if (hasKanji) {
+    if (!trimmed.includes(kanji.char)) {
+      return {
+        accepted: false,
+        outcome: 'wrong',
+        scriptKind: 'kanji',
+        errorReason: `Your Japanese word must use 「${kanji.char}」.`,
+      };
+    }
+
+    // Check curated anchors first
+    for (const [key, list] of Object.entries(CURATED_READING_ANCHORS)) {
+      if (!key.startsWith(`${kanji.char}:`)) continue;
+      for (const item of list) {
+        if (item.word === trimmed) {
+          const b = checkBonusOutcome({
+            kind: 'word',
+            targetId: `${kanji.char}:word:${item.word}`,
+            canonicalForm: item.word,
+            kanaForm: normKana(item.reading),
+            surfaceForm: item.word,
+          });
+          return {
+            accepted: true,
+            outcome: 'clean',
+            scriptKind: 'kanji',
+            matchedForm: item.word,
+            resolvedTargetId: `${kanji.char}:word:${item.word}`,
+            resolvedForm: item.word,
+            resolvedKind: 'word',
+            resolvedGloss: item.english,
+            bonusAwarded: b.bonusAwarded,
+            bonusPoints: b.bonusPoints,
+            bonusSkippedReason: b.bonusSkippedReason,
+            coachingTip: b.bonusNote,
+          };
+        }
+      }
+    }
+
+    // Check kanji.examples
+    const exMatch = kanji.examples.find((e) => e.word === trimmed);
+    if (exMatch) {
+      const b = checkBonusOutcome({
+        kind: 'word',
+        targetId: `${kanji.char}:word:${exMatch.word}`,
+        canonicalForm: exMatch.word,
+        kanaForm: normKana(exMatch.reading),
+        surfaceForm: exMatch.word,
+      });
+      return {
+        accepted: true,
+        outcome: 'clean',
+        scriptKind: 'kanji',
+        matchedForm: exMatch.word,
+        resolvedTargetId: `${kanji.char}:word:${exMatch.word}`,
+        resolvedForm: exMatch.word,
+        resolvedKind: 'word',
+        resolvedGloss: exMatch.english,
+        bonusAwarded: b.bonusAwarded,
+        bonusPoints: b.bonusPoints,
+        bonusSkippedReason: b.bonusSkippedReason,
+        coachingTip: b.bonusNote,
+      };
+    }
+
+    // Check full 13k lexicon for this kanji
+    const lexMatch = lexicon.find((w) => w.word === trimmed);
+    if (lexMatch) {
+      const b = checkBonusOutcome({
+        kind: 'word',
+        targetId: `${kanji.char}:word:${lexMatch.word}`,
+        canonicalForm: lexMatch.word,
+        kanaForm: normKana(lexMatch.reading),
+        surfaceForm: lexMatch.word,
+      });
+      return {
+        accepted: true,
+        outcome: 'clean',
+        scriptKind: 'kanji',
+        matchedForm: lexMatch.word,
+        resolvedTargetId: `${kanji.char}:word:${lexMatch.word}`,
+        resolvedForm: lexMatch.word,
+        resolvedKind: 'word',
+        resolvedGloss: lexMatch.meaning,
+        bonusAwarded: b.bonusAwarded,
+        bonusPoints: b.bonusPoints,
+        bonusSkippedReason: b.bonusSkippedReason,
+        coachingTip: b.bonusNote,
+      };
+    }
+
+    // Check exact kun+okurigana dictionary form (e.g. 回る, 生きる, 好む) & conjugated forms!
+    for (const rt of readingTargets) {
+      if (rt.exampleWord && rt.exampleWord.includes(kanji.char)) {
+        if (rt.exampleWord === trimmed) {
+          const b = checkBonusOutcome({
+            kind: 'word',
+            targetId: `${kanji.char}:word:${rt.exampleWord}`,
+            canonicalForm: rt.exampleWord,
+            kanaForm: normKana(rt.exampleReading ?? rt.expectedCanonical),
+            surfaceForm: rt.exampleWord,
+          });
+          return {
+            accepted: true,
+            outcome: 'clean',
+            scriptKind: 'kanji',
+            matchedForm: rt.exampleWord,
+            resolvedTargetId: `${kanji.char}:word:${rt.exampleWord}`,
+            resolvedForm: rt.exampleWord,
+            resolvedKind: 'word',
+            resolvedGloss: rt.exampleEnglish ?? rt.meaningGloss,
+            bonusAwarded: b.bonusAwarded,
+            bonusPoints: b.bonusPoints,
+            bonusSkippedReason: b.bonusSkippedReason,
+            coachingTip: b.bonusNote,
+          };
+        }
+        const lex = lookupConjugationLexeme(rt.exampleWord);
+        if (lex) {
+          const forms = Object.values(conjugateLexeme(lex));
+          if (forms.some((f) => f.surface === trimmed)) {
+            const b = checkBonusOutcome({
+              kind: 'word',
+              targetId: `${kanji.char}:word:${lex.surface}`,
+              canonicalForm: lex.surface,
+              kanaForm: normKana(lex.reading),
+              surfaceForm: lex.surface,
+            });
+            return {
+              accepted: true,
+              outcome: 'clean',
+              scriptKind: 'kanji',
+              matchedForm: trimmed,
+              resolvedTargetId: `${kanji.char}:word:${lex.surface}`,
+              resolvedForm: lex.surface,
+              resolvedKind: 'word',
+              resolvedGloss: lex.meaning,
+              bonusAwarded: b.bonusAwarded,
+              bonusPoints: b.bonusPoints,
+              bonusSkippedReason: b.bonusSkippedReason,
+              coachingTip: b.bonusNote ?? `Inflected form of ${lex.surface} recognized.`,
+            };
+          }
+        }
+      }
+    }
+
+    return {
+      accepted: false,
+      outcome: 'wrong',
+      scriptKind: 'kanji',
+      errorReason: `「${trimmed}」 is not a recognized Japanese word for 「${kanji.char}」. Try a verified reading or word.`,
+    };
+  }
+
+  // 2. KANA OR ROMAJI INPUT -> match ANY verified kun/on reading FIRST, then ANY verified Japanese word reading!
+  const matchesReadingTarget = (rt: Mode1ActiveRecallTarget): string | null => {
+    const exp = normKana(rt.expectedCanonical);
+    if (!exp) return null;
+    if (pureKana) {
+      if (asHira === exp) return rt.expectedCanonical;
+      return null;
+    }
+    if (hasLatin && asRom) {
+      const expExpand = stripRomajiMacrons(kanaToRomaji(exp), true);
+      const expShort = stripRomajiMacrons(kanaToRomaji(exp), false);
+      if (asHira === exp || asRom === expExpand || asRom === expShort) {
+        return rt.expectedCanonical;
+      }
+    }
+    return null;
+  };
+
+  for (const rt of readingTargets) {
+    const hit = matchesReadingTarget(rt);
+    if (hit) {
+      const b = checkBonusOutcome({
+        kind: 'reading',
+        targetId: rt.targetId,
+        canonicalForm: hit,
+        kanaForm: normKana(hit),
+        // Bare reading input NEVER supplies rt.exampleWord as a typed word surface!
+        surfaceForm: undefined,
+      });
+      return {
+        accepted: true,
+        outcome: 'clean',
+        scriptKind,
+        matchedForm: hit,
+        resolvedTargetId: rt.targetId,
+        resolvedForm: hit,
+        resolvedKind: 'reading',
+        resolvedGloss: rt.exampleEnglish ?? rt.meaningGloss,
+        bonusAwarded: b.bonusAwarded,
+        bonusPoints: b.bonusPoints,
+        bonusSkippedReason: b.bonusSkippedReason,
+        coachingTip: b.bonusNote,
+      };
+    }
+  }
+
+  // Check if user typed the kana/romaji reading of a real Japanese word containing kanji.char
+  const wordCandidatesRaw: Array<{ word: string; reading: string; english: string }> = [
+    ...Object.entries(CURATED_READING_ANCHORS)
+      .filter(([key]) => key.startsWith(`${kanji.char}:`))
+      .flatMap(([, list]) => list.map((item) => ({ word: item.word, reading: normKana(item.reading), english: item.english }))),
+    ...kanji.examples.map((e) => ({ word: e.word, reading: normKana(e.reading), english: e.english })),
+    ...lexicon.map((w) => ({ word: w.word, reading: normKana(w.reading), english: w.meaning })),
+  ];
+  const matchedWordsBySurface = new Map<string, { word: string; reading: string; english: string }>();
+  for (const wc of wordCandidatesRaw) {
+    if (!wc.reading || wc.reading.length < 2 || wc.word === kanji.char) continue;
+    const hitPure = pureKana && asHira === wc.reading;
+    const hitRom =
+      hasLatin &&
+      Boolean(asRom) &&
+      (asHira === wc.reading ||
+        asRom === stripRomajiMacrons(kanaToRomaji(wc.reading), true) ||
+        asRom === stripRomajiMacrons(kanaToRomaji(wc.reading), false));
+    if ((hitPure || hitRom) && !matchedWordsBySurface.has(wc.word)) {
+      matchedWordsBySurface.set(wc.word, wc);
+    }
+  }
+  const matchedWords = Array.from(matchedWordsBySurface.values());
+  if (matchedWords.length > 0) {
+    const wc = matchedWords[0];
+    const hasDistinctHomophones = matchedWords.length >= 2;
+    const b = checkBonusOutcome({
+      kind: 'word',
+      targetId: `${kanji.char}:word:${wc.word}`,
+      canonicalForm: wc.word,
+      kanaForm: wc.reading,
+      surfaceForm: hasDistinctHomophones ? undefined : wc.word,
+      ambiguousKanaHomophones: hasDistinctHomophones,
+    });
+    return {
+      accepted: true,
+      outcome: 'clean',
+      scriptKind,
+      matchedForm: wc.reading,
+      resolvedTargetId: `${kanji.char}:word:${wc.word}`,
+      resolvedForm: wc.word,
+      resolvedKind: 'word',
+      resolvedGloss: wc.english,
+      bonusAwarded: b.bonusAwarded,
+      bonusPoints: b.bonusPoints,
+      bonusSkippedReason: b.bonusSkippedReason,
+      coachingTip: b.bonusNote ?? `Recognized 「${wc.word}」 (${wc.reading}: ${wc.english}).`,
+    };
+  }
+
+  // Check bare kun stem (okurigana coaching, never clean pass!)
+  for (const rt of readingTargets) {
+    if (!rt.kunStem) continue;
+    const stemHira = normKana(rt.kunStem);
+    const stemRom = stripRomajiMacrons(kanaToRomaji(stemHira), true);
+    if ((pureKana && asHira === stemHira) || (hasLatin && (asHira === stemHira || asRom === stemRom))) {
+      return {
+        accepted: false,
+        outcome: 'typo_suggestion',
+        scriptKind,
+        coachingTip: `Include the okurigana ending for the full kun'yomi (not just the bare stem 「${stemHira}」).`,
+      };
+    }
+  }
+
+  // Check close 1-character typo on any canonical reading (coaching suggestion only!)
+  for (const rt of readingTargets) {
+    const exp = normKana(rt.expectedCanonical);
+    if (pureKana && levenshteinDistance(asHira, exp) <= 1 && Math.abs(asHira.length - exp.length) <= 1) {
+      return {
+        accepted: false,
+        outcome: 'typo_suggestion',
+        scriptKind: 'kana',
+        coachingTip: 'Close kana spelling! Check each character (such as ず vs づ or okurigana) and retype.',
+      };
+    }
+    if (hasLatin && asRom) {
+      const expRom = stripRomajiMacrons(kanaToRomaji(exp), true);
+      if (expRom.length >= 3 && levenshteinDistance(asRom, expRom) <= 1) {
+        return {
+          accepted: false,
+          outcome: 'typo_suggestion',
+          scriptKind: 'romaji',
+          coachingTip: 'Close romaji spelling! Double-check vowels and consonants and try again.',
+        };
+      }
+    }
+  }
+
+  if (hasLatin) {
+    const cleanEn = normMeaning(trimmed);
+    const englishMeanings = new Set(
+      [kanji.meaning, ...(kanji.altMeanings ?? []), ...kanji.allMeanings]
+        .flatMap((m) => [normMeaning(m), ...m.split('/').map(normMeaning)])
+        .filter((s) => s.length >= 2)
+    );
+    if (englishMeanings.has(cleanEn)) {
+      return {
+        accepted: false,
+        outcome: 'wrong',
+        scriptKind: 'latin',
+        errorReason: `Typing Bar 2.0 expects Japanese! Type a reading (hiragana/romaji) or Japanese word for 「${kanji.char}」.`,
+      };
+    }
+  }
+
+  return {
+    accepted: false,
+    outcome: 'wrong',
+    scriptKind,
+    errorReason: `「${trimmed}」 is not a recognized reading or Japanese word for 「${kanji.char}」. Try another or choose "I don't know".`,
+  };
+}
+
+/**
+ * Pre-card adaptive round planner (K1 + Betterment 2.0 #05/#07):
+ * Selects whether THIS round is `'active-recall'` (Typing Bar 2.0 Japanese-only open recall!),
+ * `'single'`, or `'select-all'` BEFORE rendering or generating any AI.RI dialogue.
+ *
+ * Betterment 2.0 #05: English-meaning typing rounds are REMOVED completely. Every Active Recall
+ * typing round is Japanese-only open recall with an optional Meaning-Diversity Bonus.
  */
 export function planMode1QuestionFormat(params: {
   kanji: KanjiEntry;
   progress?: KanjiProgress;
   promptType: Mode1QuestionPromptType;
   answerTrack: Mode1AnswerTrack;
-  difficulty: 'guided' | 'adaptive' | 'hard';
+  difficulty: 'discovery' | 'guided' | 'adaptive' | 'hard';
   selectAllEnabled: boolean;
   questionIndex: number;
   totalRounds: number;
@@ -919,6 +1640,11 @@ export function planMode1QuestionFormat(params: {
     nowMs = Date.now(),
   } = params;
 
+  // Point 06 Discovery / Learn First: approachable single-target recognition only (no cold typing ambushes)
+  if (difficulty === 'discovery') {
+    return { variant: 'single' };
+  }
+
   const maxRecallThisSession = Math.max(
     1,
     Math.round(totalRounds * (difficulty === 'hard' ? 0.45 : difficulty === 'adaptive' ? 0.35 : 0.2))
@@ -931,18 +1657,15 @@ export function planMode1QuestionFormat(params: {
     (questionIndex > 0 || (difficulty === 'hard' && Boolean(progress && (progress.seenCount ?? 0) > 0)));
 
   if (canConsiderActiveRecall) {
+    // Betterment 2.0 #05: ONLY Japanese reading/word pools trigger Typing Bar 2.0 (NEVER English typing!)
     const targets = buildKanjiAssociationTargets(kanji);
-    const pool =
-      promptType === 'hiragana'
-        ? targets.filter((t) => t.kind === 'reading' || t.kind === 'word')
-        : targets.filter((t) => t.kind === 'meaning');
+    const pool = targets.filter((t) => t.kind === 'reading' || t.kind === 'word');
 
-    // On Hard Crucible ONLY, if a kanji has zero track-specific recognition yet AND this is
-    // a spaced probe slot (never back-to-back, at most 1 cold probe per 3 rounds), allow testing
-    // the primary reading/meaning target directly so fresh Hard Crucible runs stay demanding!
     const hasAnyRecognizedInPool = pool.some((t) => hasSpecificTargetRecognition(t, progress));
+    // Cold Hard Crucible probes are allowed on hiragana/dual tracks (never ambushing pure English beginners!)
     const allowColdHardProbe =
       difficulty === 'hard' &&
+      promptType === 'hiragana' &&
       !hasAnyRecognizedInPool &&
       !previousWasActiveRecall &&
       questionIndex > 0 &&
@@ -955,7 +1678,7 @@ export function planMode1QuestionFormat(params: {
           kanji,
           target,
           progress,
-          promptType,
+          promptType: 'hiragana',
           difficulty,
           choiceCount,
           nowMs,
@@ -971,30 +1694,14 @@ export function planMode1QuestionFormat(params: {
       difficulty === 'hard' ? 0.36 : difficulty === 'adaptive' ? 0.50 : 0.60;
 
     if (best && best.score >= threshold) {
-      let chosenTarget = best.target;
-      // If secondary meaning target was chosen and learner already proved other senses,
-      // clarify the prompt so the learner knows to recall an additional valid sense!
-      if (chosenTarget.kind === 'meaning') {
-        const proven = new Set<string>();
-        for (const m of progress?.masteredMeanings ?? []) {
-          const n = normMeaning(m);
-          if (n) proven.add(n);
-        }
-        const chosenNorm = normMeaning(chosenTarget.expectedCanonical);
-        const alreadyProvenOther = Array.from(proven).filter((m) => m !== chosenNorm);
-        if (alreadyProvenOther.length > 0 && !proven.has(chosenNorm)) {
-          chosenTarget = {
-            ...chosenTarget,
-            excludedMeanings: alreadyProvenOther,
-            cueSublabel: `Type another English meaning for 「${kanji.char}」 (other than "${alreadyProvenOther[0]}")`,
-          };
-        }
+      const openTarget = buildOpenRecallRoundTarget(kanji, progress, nowMs);
+      if (openTarget) {
+        return {
+          variant: 'active-recall',
+          activeRecallTarget: openTarget,
+          readinessScore: best.score,
+        };
       }
-      return {
-        variant: 'active-recall',
-        activeRecallTarget: chosenTarget,
-        readinessScore: best.score,
-      };
     }
   }
 
@@ -1027,7 +1734,7 @@ export function planMode1SessionFormats(params: {
   queue: KanjiEntry[];
   progressMap: Record<string, KanjiProgress>;
   answerTrack: Mode1AnswerTrack;
-  difficulty: 'guided' | 'adaptive' | 'hard';
+  difficulty: 'discovery' | 'guided' | 'adaptive' | 'hard';
   selectAllEnabled: boolean;
   choiceCount: number;
   nowMs?: number;
@@ -1097,6 +1804,10 @@ export function evaluateActiveRecallSubmission(params: {
   kanji: KanjiEntry;
 }): ActiveRecallEvalResult {
   const { rawInput, target, kanji } = params;
+  // Betterment 2.0 #05 + #07: Delegate open-recall Typing Bar 2.0 rounds cleanly
+  if (target.openRecallMode) {
+    return evaluateOpenRecallSubmission({ rawInput, kanji, target });
+  }
   const trimmed = rawInput.normalize('NFKC').trim();
   if (!trimmed) {
     return {

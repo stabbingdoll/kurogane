@@ -336,6 +336,7 @@ export interface SolarFlareRimCanvasProps {
   bleed?: number;
   fallbackHex?: string; // Optional CSS fallback glow when context pool is full
   bypassPoolLimit?: boolean; // True in the dedicated Solaris Flare Studio editor
+  zIndex?: number;
 }
 
 export const SolarFlareRimCanvas: React.FC<SolarFlareRimCanvasProps> = ({
@@ -353,6 +354,7 @@ export const SolarFlareRimCanvas: React.FC<SolarFlareRimCanvasProps> = ({
   bleed,
   fallbackHex,
   bypassPoolLimit = false,
+  zIndex,
 }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const propsRef = useRef({ tier, intensity, spread, speed, flareColor, centerClear, borderRadius });
@@ -736,6 +738,8 @@ export const SolarFlareRimCanvas: React.FC<SolarFlareRimCanvasProps> = ({
     return (
       <div
         aria-hidden="true"
+        data-aura-layer="solaris"
+        data-layer-z={zIndex ?? 6}
         style={{
           position: 'absolute',
           inset: 0,
@@ -743,7 +747,7 @@ export const SolarFlareRimCanvas: React.FC<SolarFlareRimCanvasProps> = ({
           border: `1.5px solid ${hex}`,
           boxShadow: `0 0 ${glowPx}px ${hex}88, inset 0 0 ${Math.round(glowPx * 0.45)}px ${hex}44`,
           pointerEvents: 'none',
-          zIndex: 6,
+          zIndex: zIndex ?? 6,
           opacity: Math.min(1, 0.35 + intensity * 0.3),
         }}
       />
@@ -754,6 +758,8 @@ export const SolarFlareRimCanvas: React.FC<SolarFlareRimCanvasProps> = ({
     <div
       ref={hostRef}
       aria-hidden="true"
+      data-aura-layer="solaris"
+      data-layer-z={zIndex ?? 6}
       style={{
         position: 'absolute',
         left: -padPx,
@@ -762,7 +768,7 @@ export const SolarFlareRimCanvas: React.FC<SolarFlareRimCanvasProps> = ({
         height: totalH,
         pointerEvents: 'none',
         mixBlendMode: 'screen',
-        zIndex: 6,
+        zIndex: zIndex ?? 6,
       }}
     />
   );

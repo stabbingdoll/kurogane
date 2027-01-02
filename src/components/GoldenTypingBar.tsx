@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, CornerDownLeft, HelpCircle, Sparkles } from 'lucide-react';
+import { ArrowLeft, Award, Check, CornerDownLeft, HelpCircle, Sparkles, XCircle } from 'lucide-react';
 import {
   evaluateForgeSubmission,
   FORGE_MAX_READINGS,
@@ -10,6 +10,7 @@ import {
 import {
   computeKanjiCoverageSummary,
   evaluateActiveRecallSubmission,
+  OPEN_RECALL_DIVERSITY_BONUS_POINTS,
   type ActiveRecallEvalResult,
 } from '../engine/mode1ActiveRecall';
 import { playSound } from '../engine/soundEngine';
@@ -83,12 +84,14 @@ export function GoldenTypingBar({
   >([]);
   const [wrongAttempts, setWrongAttempts] = useState(0);
   const [hadTypo, setHadTypo] = useState(false);
+  const [confirmGiveUp, setConfirmGiveUp] = useState(false);
   const [shakeTick, setShakeTick] = useState(0);
   const [floatingPop, setFloatingPop] = useState<FloatingPop | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const startedAtRef = useRef<number>(Date.now());
 
   const isActiveRecall = mode === 'active_recall' && Boolean(activeRecallTarget);
+  const isOpenRecall = Boolean(isActiveRecall && activeRecallTarget?.openRecallMode);
   const coverage = computeKanjiCoverageSummary(kanji, progress);
 
   const sessionReadings = acceptedEntries
@@ -120,11 +123,26 @@ export function GoldenTypingBar({
     setAmbiguousChoices([]);
     setWrongAttempts(0);
     setHadTypo(false);
+    setConfirmGiveUp(false);
     const timer = window.setTimeout(() => {
       inputRef.current?.focus({ preventScroll: true });
     }, 0);
     return () => window.clearTimeout(timer);
   }, [kanji.id, activeRecallTarget?.targetId, mode]);
+
+  useEffect(() => {
+    if (!confirmGiveUp) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        playSound('uiClick');
+        setConfirmGiveUp(false);
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [confirmGiveUp]);
 
   const submitValue = (rawOverride?: string) => {
     if (isComposing || allSlotsFull) return;
@@ -219,7 +237,8 @@ export function GoldenTypingBar({
     submitValue();
   };
 
-  const handleGiveUp = () => {
+  const handleGiveUpConfirm = () => {
+    setConfirmGiveUp(false);
     const elapsedMs = Math.max(400, Date.now() - startedAtRef.current);
     onActiveRecallComplete?.({
       clean: false,
@@ -246,8 +265,14 @@ export function GoldenTypingBar({
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#f5d076]">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>{isActiveRecall ? 'Active Recall' : 'Golden Active Recall Forge'}</span>
-              {isActiveRecall && activeRecallTarget?.readingKind && (
+              <span>
+                {isOpenRecall
+                  ? 'Typing Bar 2.0 · Open Japanese Recall'
+                  : isActiveRecall
+                    ? 'Active Recall'
+                    : 'Golden Active Recall Forge'}
+              </span>
+              {isActiveRecall && !isOpenRecall && activeRecallTarget?.readingKind && (
                 <>
                   <span className="text-[#8e7d55]">·</span>
                   <span className="text-[#fef3c7] font-mono">
@@ -262,7 +287,7 @@ export function GoldenTypingBar({
             </div>
 
             {isActiveRecall && activeRecallTarget ? (
-              <div className="space-y-0.5 pt-0.5">
+              <div className="space-y-1 pt-0.5">
                 <div
                   data-testid="active-recall-cue"
                   className="text-base sm:text-lg font-semibold text-white leading-snug"
@@ -273,6 +298,21 @@ export function GoldenTypingBar({
                 <p className="text-xs text-[#d9cfba] leading-relaxed">
                   {activeRecallTarget.cueSublabel}
                 </p>
+                {activeRecallTarget.bonusTarget && (
+                  <div
+                    data-testid="open-recall-bonus-ribbon"
+                    className="mt-1.5 rounded-[12px] bg-[#f5d076]/[0.08] border border-[#f5d076]/30 px-3 py-2 flex flex-wrap items-center gap-2 text-xs"
+                  >
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#f5d076]/20 text-[#fde68a] font-mono text-[10px] font-semibold uppercase tracking-wider shrink-0">
+                      <Award className="w-3 h-3" />
+                      <span>Optional Bonus +{OPEN_RECALL_DIVERSITY_BONUS_POINTS} pts</span>
+                    </span>
+                    <span className="text-[#f1e5c8] leading-snug">
+                      Target sense: <strong className="text-white">&ldquo;{activeRecallTarget.bonusTarget.meaningCue}&rdquo;</strong>
+                      <span className="text-[#b8aa8d]"> (optional; any valid Japanese reading or word still passes)</span>
+                    </span>
+                  </div>
+                )}
               </div>
             ) : (
               <p className="text-xs text-[#d9cfba] leading-relaxed max-w-2xl">
@@ -366,15 +406,15 @@ export function GoldenTypingBar({
                 }
               }}
               placeholder={
-                isActiveRecall
-                  ? activeRecallTarget?.kind === 'meaning'
-                    ? 'Type the English meaning…'
-                    : activeRecallTarget?.kind === 'word'
+                isOpenRecall
+                  ? `Type any Japanese reading or word for 「${kanji.char}」 (hiragana, romaji, or kanji)…`
+                  : isActiveRecall
+                    ? activeRecallTarget?.kind === 'word'
                       ? 'Type the Japanese word (kanji, hiragana, or romaji)…'
-                      : 'Type the reading in hiragana or romaji…'
-                  : allSlotsFull
-                    ? 'All slots filled. Press Done to continue.'
-                    : `Romaji, hiragana, or ${kanji.char} word…`
+                      : 'Type the Japanese reading in hiragana or romaji…'
+                    : allSlotsFull
+                      ? 'All slots filled. Press Done to continue.'
+                      : `Romaji, hiragana, or ${kanji.char} word…`
               }
               autoComplete="off"
               autoCorrect="off"
@@ -398,7 +438,10 @@ export function GoldenTypingBar({
             {isActiveRecall ? (
               <button
                 type="button"
-                onClick={handleGiveUp}
+                onClick={() => {
+                  playSound('uiClick');
+                  setConfirmGiveUp((v) => !v);
+                }}
                 data-testid="active-recall-idk"
                 className="squircle-btn flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-3 text-xs font-semibold text-[#cbd5e1] bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 cursor-pointer whitespace-nowrap"
               >
@@ -418,6 +461,53 @@ export function GoldenTypingBar({
             )}
           </div>
         </form>
+
+        {/* Betterment 2.0 #11: Polished inline confirmation for Typing Bar "I don't know" */}
+        {isActiveRecall && confirmGiveUp && (
+          <div
+            role="dialog"
+            aria-label="Confirm reveal answer"
+            data-testid="active-recall-idk-confirm"
+            className="rounded-[14px] bg-[#0b0d14] border border-[#fb7185]/45 p-3.5 space-y-2.5 animate-pop"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-white font-semibold">
+                Confirm Skip &amp; Reveal
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#f43f5e]/15 border border-[#fb7185]/35 text-[#fda4af]">
+                Logs as Loss · 0 pts
+              </span>
+            </div>
+            <p className="text-xs text-[#cbd5e1] leading-relaxed">
+              Returning keeps your typing turn active with no penalty. Confirm below to reveal the readings and examples for 「{kanji.char}」.
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.07]">
+              <button
+                type="button"
+                data-testid="active-recall-idk-return"
+                onClick={() => {
+                  playSound('uiClick');
+                  setConfirmGiveUp(false);
+                  inputRef.current?.focus();
+                }}
+                className="squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-white/[0.09] hover:bg-white/[0.16] border border-white/20 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Return to Typing</span>
+                <span className="text-[10px] font-mono text-[#94a3b8]">Esc</span>
+              </button>
+              <button
+                type="button"
+                data-testid="active-recall-idk-confirm-btn"
+                onClick={handleGiveUpConfirm}
+                className="squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#ffe4e6] bg-[#e11d48]/25 hover:bg-[#e11d48]/40 border border-[#fb7185]/55 cursor-pointer"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                <span>Confirm Reveal (0 pts)</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Disambiguation Chips for Homophones / Homographs (§K) */}
         {ambiguousChoices.length > 1 && (

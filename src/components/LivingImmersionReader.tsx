@@ -164,7 +164,9 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
   const [focusMode, setFocusMode] = useState(Boolean(encounter.isLongForm));
   const [fontSizePx, setFontSizePx] = useState(encounter.isLongForm ? 19 : 21);
   const [showFurigana, setShowFurigana] = useState(false);
-  const [showEnglish, setShowEnglish] = useState(false);
+  // Owner-confirmed default: natural English support ON unless in explicit JP-Only Challenge or Listen-First mode
+  const [jpOnlyChallenge, setJpOnlyChallenge] = useState(false);
+  const [showEnglish, setShowEnglish] = useState(encounter.modalityFocus !== 'listening');
   const [listenFirst, setListenFirst] = useState(encounter.modalityFocus === 'listening');
   const [speechSpeed, setSpeechSpeed] = useState<1 | 1.15>(1);
   const [heardAudio, setHeardAudio] = useState(false);
@@ -620,8 +622,30 @@ export const LivingImmersionReader: React.FC<LivingImmersionReaderProps> = ({
             </button>
             <button
               type="button"
+              data-testid="immersion-jp-only-toggle"
+              aria-pressed={jpOnlyChallenge}
+              onClick={() => {
+                const next = !jpOnlyChallenge;
+                setJpOnlyChallenge(next);
+                setShowEnglish(!next);
+              }}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                jpOnlyChallenge
+                  ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                  : 'bg-white/[0.04] border-white/[0.10] text-[#cbd5e1]'
+              }`}
+              title="Switch to independent JP-only comprehension (hides English until feedback)"
+            >
+              <span>{jpOnlyChallenge ? 'JP-Only Challenge: ON' : 'JP-Only Challenge'}</span>
+            </button>
+            <button
+              type="button"
               aria-pressed={showEnglish}
-              onClick={() => setShowEnglish((v) => !v)}
+              onClick={() => {
+                const next = !showEnglish;
+                setShowEnglish(next);
+                if (next) setJpOnlyChallenge(false);
+              }}
               className={`px-3 py-1.5 rounded-lg border text-xs inline-flex items-center gap-1.5 cursor-pointer ${
                 showEnglish
                   ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'

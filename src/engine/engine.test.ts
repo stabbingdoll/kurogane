@@ -5873,7 +5873,7 @@ test('Enhanced remaining-meaning hints teach compound vs non-compound, commonali
   });
   assert.equal(machiSpoiler.hasLeak(machiHook), false, `Hint must never leak したまち: ${machiHook}`);
   assert.match(machiHook, /compound/i);
-  assert.match(machiHook, /average Japanese speaker/i);
+  assert.ok(machiHook.length <= 165, `Betterment 2.0 #06 concise hint (${machiHook.length} chars)`);
 
   // 2. 空 (そら locked, くう remaining — kun standalone vs on'yomi compound reading!)
   const sora = getKanjiByChar('空')!;
@@ -5900,8 +5900,8 @@ test('Enhanced remaining-meaning hints teach compound vs non-compound, commonali
     lockedMeanings: ['town'],
   });
   assert.match(engNote.wordClassLabel, /Noun/i);
-  assert.match(engNote.summarySentence, /Classification:/);
-  assert.match(engNote.summarySentence, /compared with "town"/i);
+  assert.match(engNote.summarySentence, /Noun/i);
+  assert.ok(engNote.summarySentence.length <= 165, 'Betterment 2.0 #06 concise English Sense Map');
 });
 
 test('Living Japanese Drill 1 video-game tutorial walkthrough & drill-scoped commentary cover all 60 routes cleanly', async () => {
@@ -8986,6 +8986,8 @@ test('Stage 3 Suites 39–44: Kiwami/Aura Decoupling, Adaptive Rituals, 7-Facet 
     delayedAttempts: [opts?.heavyToday ? 5 : 1, 0, 0, 0],
     kintsugiRecoveries: opts?.heavyToday ? 2 : 0,
     fudeBlindGraduations: opts?.heavyToday ? 1 : 0,
+    dailyExpVersion: 1,
+    dailyExpSubunits: opts?.heavyToday ? 8500 : 2500,
     provenance: 'recorded',
   });
 

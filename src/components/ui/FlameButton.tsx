@@ -561,3 +561,145 @@ export function FlameHoverCard({
     </div>
   );
 }
+
+export interface FlameHoverOverlayProps {
+  targetId: string;
+  disabled?: boolean;
+  /** When true (e.g. hint buttons), stays dormant until explicitly enabled/locked in the UI Editor Hover tab. */
+  optInOnly?: boolean;
+}
+
+/**
+ * Drop-in cursor-tracking Hover Light overlay that attaches directly to any parent <button>
+ * without breaking `overflow-visible` (e.g. free-floating Lumen icons on hint buttons).
+ */
+export function FlameHoverOverlay({
+  targetId,
+  disabled = false,
+  optInOnly = false,
+}: FlameHoverOverlayProps) {
+  const { resolvedTheme } = useColorMode();
+  const { state, runtime } = useProfile2Effects();
+  const { tuning, isLocked } = getEffectiveFlameTuning(state, resolvedTheme, targetId);
+  const anchorRef = useRef<HTMLSpanElement | null>(null);
+  const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null);
+  const [boxSize, setBoxSize] = useState({ w: 0, h: 0 });
+  const [isHovered, setIsHovered] = useState(false);
+
+  const canFlame = !disabled && tuning.enabled && (!optInOnly || isLocked);
+  const isEditingInHoverTab = Boolean(
+    canFlame &&
+      runtime.editorOpen &&
+      runtime.editorTab === 'flame' &&
+      (runtime.selectedBoxId === targetId || runtime.selectedBoxIds.includes(targetId))
+  );
+
+  useEffect(() => {
+    const host = anchorRef.current?.parentElement;
+    if (!host || !canFlame) {
+      setIsHovered(false);
+      return;
+    }
+    const syncPos = (e: PointerEvent) => {
+      const rect = host.getBoundingClientRect();
+      setBoxSize({ w: rect.width, h: rect.height });
+      setMousePos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+    };
+    const onEnter = (e: PointerEvent) => {
+      syncPos(e);
+      setIsHovered(true);
+    };
+    const onMove = (e: PointerEvent) => {
+      syncPos(e);
+    };
+    const onLeave = () => {
+      setIsHovered(false);
+    };
+    host.addEventListener('pointerenter', onEnter);
+    host.addEventListener('pointermove', onMove);
+    host.addEventListener('pointerleave', onLeave);
+    host.addEventListener('pointercancel', onLeave);
+    return () => {
+      host.removeEventListener('pointerenter', onEnter);
+      host.removeEventListener('pointermove', onMove);
+      host.removeEventListener('pointerleave', onLeave);
+      host.removeEventListener('pointercancel', onLeave);
+    };
+  }, [canFlame]);
+
+  if (!canFlame) {
+    return <span ref={anchorRef} aria-hidden="true" style={{ display: 'none' }} />;
+  }
+
+  const lit = isHovered || isEditingInHoverTab;
+  const activeX = mousePos?.x ?? (boxSize.w > 0 ? boxSize.w * 0.58 : 96);
+  const activeY = mousePos?.y ?? (boxSize.h > 0 ? boxSize.h * 0.5 : 20);
+  const ratioX = boxSize.w ? Math.max(0, Math.min(1, activeX / boxSize.w)) : 0.58;
+  const edgeFactor = Math.pow(Math.min(1, Math.abs(ratioX - 0.5) * 2), 1.45);
+  const computedEdgeOpacity = lit
+    ? Math.min(1, Math.max(0.28, edgeFactor) * tuning.edgeOpacity)
+    : 0;
+  const computedInnerOpacity = lit ? tuning.innerOpacity : 0;
+  const anchorX = Math.round(14 + ratioX * 72);
+
+  const coreRgb = hexToRgbTuple(tuning.coreColor, '255, 255, 245');
+  const midRgb = hexToRgbTuple(tuning.midColor, '255, 170, 129');
+  const outerRgb = hexToRgbTuple(tuning.outerColor, '255, 218, 159');
+  const bleedRgb = hexToRgbTuple(tuning.edgeBleedColor, '255, 136, 48');
+  const fadeMs = Math.max(60, tuning.fadeDurationMs);
+
+  return (
+    <>
+      <span ref={anchorRef} aria-hidden="true" style={{ display: 'none' }} />
+      {/* Outer bleeding halo */}
+      <span
+        aria-hidden="true"
+        data-testid={`flame-hover-overlay-${targetId}`}
+        className="pointer-events-none absolute rounded-[inherit] -z-10"
+        style={{
+          inset: '-5px',
+          background: `radial-gradient(ellipse 52% 86% at ${anchorX}% 50%,
+            rgba(${outerRgb}, 0.92) 0%,
+            rgba(${bleedRgb}, 0.85) 34%,
+            rgba(${midRgb}, 0.44) 58%,
+            rgba(${bleedRgb}, 0.1) 76%,
+            transparent 88%)`,
+          filter: `blur(${Math.max(2, tuning.blurPx + 2)}px) saturate(1.3)`,
+          opacity: computedEdgeOpacity,
+          transition: `opacity ${lit ? 110 : fadeMs}ms ease-out`,
+        }}
+      />
+      {/* Inner cursor-tracking cores clipped cleanly inside button radius */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden z-0"
+        style={{
+          opacity: computedInnerOpacity,
+          transition: `opacity ${lit ? 110 : fadeMs}ms ease-out`,
+        }}
+      >
+        <span
+          className="absolute rounded-full"
+          style={{
+            width: tuning.coreSize,
+            height: tuning.coreSize,
+            left: activeX - tuning.coreSize / 2,
+            top: activeY - tuning.coreSize / 2,
+            background: `radial-gradient(50% 50% at 50% 50%, rgba(${coreRgb}, 0.95) 3.5%, rgba(${midRgb}, 0.9) 26.5%, rgba(${outerRgb}, 0.78) 37.5%, rgba(${midRgb}, 0.45) 49%, rgba(${bleedRgb}, 0) 92.5%)`,
+          }}
+        />
+        <span
+          className="absolute rounded-full"
+          style={{
+            width: tuning.haloWidth,
+            height: tuning.haloHeight,
+            left: activeX - tuning.haloWidth / 2,
+            top: activeY - tuning.haloHeight / 2,
+            filter: `blur(${tuning.blurPx}px)`,
+            background: `radial-gradient(43.3% 44.23% at 50% 49.51%, rgba(${coreRgb}, 0.82) 29%, rgba(${outerRgb}, 0.62) 48.5%, rgba(${midRgb}, 0.32) 60.71%, rgba(0, 0, 0, 0) 100%)`,
+          }}
+        />
+      </span>
+    </>
+  );
+}

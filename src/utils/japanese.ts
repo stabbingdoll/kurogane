@@ -63,6 +63,21 @@ export function katakanaToHiragana(input: string): string {
   return out;
 }
 
+/** Converts Hiragana characters to Katakana while preserving other characters. */
+export function hiraganaToKatakana(input: string): string {
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    // Hiragana block U+3041..U+3096 -> Katakana U+30A1..U+30F6
+    if (code >= 0x3041 && code <= 0x3096) {
+      out += String.fromCharCode(code + 0x60);
+    } else {
+      out += input[i];
+    }
+  }
+  return out;
+}
+
 /** Converts Hiragana or Katakana text into clean Hepburn Romaji. */
 export function kanaToRomaji(raw: string): string {
   if (!raw) return '';
@@ -209,6 +224,9 @@ const ROMAJI_TO_HIRA_TABLE: Array<[string, string]> = [
   ['xya', 'ゃ'], ['xyu', 'ゅ'], ['xyo', 'ょ'],
   ['ja', 'じゃ'], ['ji', 'じ'], ['ju', 'じゅ'], ['je', 'じぇ'], ['jo', 'じょ'],
   ['fa', 'ふぁ'], ['fi', 'ふぃ'], ['fe', 'ふぇ'], ['fo', 'ふぉ'], ['fu', 'ふ'],
+  ['va', 'ゔぁ'], ['vi', 'ゔぃ'], ['vu', 'ゔ'], ['ve', 'ゔぇ'], ['vo', 'ゔぉ'],
+  ['thi', 'てぃ'], ['dhi', 'でぃ'], ['tsa', 'つぁ'], ['tsi', 'つぃ'], ['tse', 'つぇ'], ['tso', 'つぉ'],
+  ['wi', 'うぃ'], ['we', 'うぇ'],
   ['ka', 'か'], ['ki', 'き'], ['ku', 'く'], ['ke', 'け'], ['ko', 'こ'],
   ['ga', 'が'], ['gi', 'ぎ'], ['gu', 'ぐ'], ['ge', 'げ'], ['go', 'ご'],
   ['sa', 'さ'], ['si', 'し'], ['su', 'す'], ['se', 'せ'], ['so', 'そ'],
@@ -287,6 +305,13 @@ export function romajiToHiragana(raw: string): string {
   }
 
   return out;
+}
+
+/** Converts Romaji or Hiragana into Katakana, preserving long-vowel dashes (`-` -> `ー`). */
+export function romajiToKatakana(raw: string): string {
+  const prepared = raw.normalize('NFKC').replace(/-/g, 'ー');
+  const segments = prepared.split('ー');
+  return segments.map((seg) => hiraganaToKatakana(romajiToHiragana(seg))).join('ー');
 }
 
 /** Standard Levenshtein edit distance for fuzzy spelling tolerance in Active Recall Forge. */

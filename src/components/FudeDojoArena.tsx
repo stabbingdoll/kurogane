@@ -3,17 +3,23 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  Bookmark,
+  Check,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Flame,
   Heart,
   Infinity as InfinityIcon,
   Layers,
   PenTool,
   RefreshCw,
+  Search,
   ShieldAlert,
   SkipForward,
   Sparkles,
   Volume2,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -35,6 +41,7 @@ import {
 import { CONDENSED_ESSENCES, getMaxTier } from '../engine/auraEssencePrototype';
 import {
   buildFudeDojoQueue,
+  classifyFudeKanjiStatus,
   computeFudeDojoStats,
   DRILL_REPS_FOR_EXAM_READY,
   evaluateFudeDojoCard,
@@ -45,19 +52,30 @@ import {
   type FudeDrillScaffoldMode,
   type FudeExamFocusMode,
   type FudeExamPromptMode,
+  type FudeKanjiLearningStatus,
   isKanjiWritingExamReady,
   isKanjiWritingGraduated,
   loadFudeDojoPrefs,
   resolveBlindExamPromptType,
   resolvePracticeDrillScaffold,
   saveFudeDojoPrefs,
+  summarizeFudeKanjiBuckets,
 } from '../engine/fudeDojoEngine';
+import {
+  collectFudeSavedHintsForKanji,
+  type FudeSavedHintCard,
+} from '../engine/fudeSavedHints';
+import type { FieldArchiveRecord } from '../engine/fieldArchiveEngine';
 import {
   AIRI_FUDE_POOLS,
   type AiriVoiceLine,
   getAiriVoiceLineLead,
   pickFreshAiriVoiceLine,
 } from '../engine/airiLivingVoices';
+import {
+  buildFudePronunciationTargets,
+  resolveKanjiKunAudioText,
+} from '../engine/fudePronunciationDrill';
 import { StrokeStrictness } from '../engine/kanjiStrokeEngine';
 import { playAuraUnlockSound, playSound } from '../engine/soundEngine';
 import { COGNITIVE_STATES } from '../engine/viterbiCognitiveEngine';
@@ -67,6 +85,7 @@ import {
   KanjiEntry,
   KanjiProgress,
   RoundResultItem,
+  SavedAiriNote,
   StageNumber,
 } from '../types/kanji';
 import { isJapaneseSpeechSupported, speakAiriVoice, speakJapanese } from '../utils/japaneseSpeech';
@@ -101,7 +120,11 @@ interface FudeDojoArenaProps {
   initialStage: StageNumber;
   /** Optional single kanji jump from Codex ("Grind in Fude Dojo") */
   initialFocusKanji?: KanjiEntry | null;
+  /** Optional pre-selected custom kanji list */
+  initialCustomChars?: string[];
   progressMap: Record<string, KanjiProgress>;
+  fieldArchive?: FieldArchiveRecord;
+  savedAiriNotes?: SavedAiriNote[];
   airiMemory?: AiriMemoryProfile;
   sessionCount?: number;
   onSelectAiriOutfit?: (outfit: AiriOutfitId) => void;
@@ -142,10 +165,55 @@ function maskTargetKanjiInWord(word: string, targetChar: string): string {
  *   2. Blind Kanken Exam (墨流検定) — 100% Blind Graduation Test from Meaning Only or Hiragana Only,
  *      zero guides, zero Play Order, 3-strike Brush Integrity. ONLY mode that awakens & evolves Rank III Sumi 「墨流」 Aura!
  */
+const FUDE_STATUS_STYLE: Record<
+  FudeKanjiLearningStatus,
+  { label: string; short: string; pill: string; border: string }
+> = {
+  struggling: {
+    label: 'Struggling',
+    short: 'Struggling',
+    pill: 'bg-rose-500/18 text-rose-200 border-rose-400/45',
+    border: 'border-rose-400/35',
+  },
+  relapsing: {
+    label: 'Relapsing',
+    short: 'Relapsing',
+    pill: 'bg-amber-500/18 text-amber-200 border-amber-400/45',
+    border: 'border-amber-400/35',
+  },
+  improving: {
+    label: 'Improving',
+    short: 'Improving',
+    pill: 'bg-sky-500/16 text-sky-200 border-sky-400/45',
+    border: 'border-sky-400/30',
+  },
+  new: {
+    label: 'New',
+    short: 'New',
+    pill: 'bg-white/[0.08] text-[#cbd5e1] border-white/[0.18]',
+    border: 'border-white/[0.10]',
+  },
+  known: {
+    label: 'Known (Read)',
+    short: 'Known',
+    pill: 'bg-violet-500/16 text-violet-200 border-violet-400/45',
+    border: 'border-violet-400/30',
+  },
+  mastered: {
+    label: 'Mastered (Written)',
+    short: 'Mastered',
+    pill: 'bg-emerald-500/18 text-emerald-200 border-emerald-400/45',
+    border: 'border-emerald-400/35',
+  },
+};
+
 export function FudeDojoArena({
   initialStage,
   initialFocusKanji = null,
+  initialCustomChars,
   progressMap,
+  fieldArchive,
+  savedAiriNotes = [],
   airiMemory,
   sessionCount = 0,
   onSelectAiriOutfit,
@@ -161,13 +229,26 @@ export function FudeDojoArena({
   const [selectedAct, setSelectedAct] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [config, setConfig] = useState<FudeDojoSessionConfig>(() => {
     const prefs = loadFudeDojoPrefs();
-    return initialFocusKanji ? { ...prefs, dojoMode: 'practice_drill' } : prefs;
+    if (initialCustomChars && initialCustomChars.length > 0) {
+      return { ...prefs, selectionMode: 'custom', customKanjiChars: initialCustomChars, endless: false };
+    }
+    return initialFocusKanji ? { ...prefs, dojoMode: 'practice_drill', selectionMode: 'smart' } : prefs;
   });
+  // Point 02 Custom Kanji Picker UI state
+  const [customSearch, setCustomSearch] = useState('');
+  const [customStatusFilter, setCustomStatusFilter] = useState<'all' | FudeKanjiLearningStatus>('all');
+  const [customScope, setCustomScope] = useState<'stage' | 'all'>('stage');
+  // Point 04 Saved Hints recall-peek toggle (always hidden during unresolved Blind Exam)
+  const [savedHintsRevealed, setSavedHintsRevealed] = useState(true);
+  const [customPickerPage, setCustomPickerPage] = useState(0);
+  const [customShowAll, setCustomShowAll] = useState(false);
+  const CUSTOM_PAGE_SIZE = 48;
   const [phase, setPhase] = useState<'setup' | 'playing'>(() =>
     initialFocusKanji ? 'playing' : 'setup'
   );
   const [startedFromSetup, setStartedFromSetup] = useState(!initialFocusKanji);
   const { requestLeave, leavePending, leaveDialog } = useLeaveExercise(phase === 'playing');
+  const [confirmSkipPending, setConfirmSkipPending] = useState(false);
   const requestBack = () => requestLeave(() => {
     if (startedFromSetup) setPhase('setup');
     else onBack();
@@ -280,8 +361,69 @@ export function FudeDojoArena({
     [stagePool, progressMap]
   );
 
+  // Point 02: Honest real-evidence status entries for Custom Kanji Picker
+  const customCatalogEntries = useMemo(() => {
+    const source = customScope === 'all' ? ALL_KANJI : stagePool;
+    const now = Date.now();
+    return source.map((k) => classifyFudeKanjiStatus(k, progressMap[k.char], now));
+  }, [customScope, stagePool, progressMap]);
+
+  const customBucketCounts = useMemo(
+    () => summarizeFudeKanjiBuckets(customCatalogEntries),
+    [customCatalogEntries]
+  );
+
+  const filteredCustomEntries = useMemo(() => {
+    const q = customSearch.trim().toLowerCase();
+    const orderRank: Record<FudeKanjiLearningStatus, number> = {
+      struggling: 0,
+      relapsing: 1,
+      improving: 2,
+      known: 3,
+      new: 4,
+      mastered: 5,
+    };
+    return customCatalogEntries
+      .filter((e) => {
+        if (customStatusFilter !== 'all' && e.status !== customStatusFilter) return false;
+        if (!q) return true;
+        return (
+          e.kanji.char.includes(q) ||
+          e.kanji.meaning.toLowerCase().includes(q) ||
+          e.kanji.allMeanings.some((m) => m.toLowerCase().includes(q)) ||
+          e.kanji.kun.some((r) => r.toLowerCase().includes(q)) ||
+          e.kanji.on.some((r) => r.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => {
+        const d = orderRank[a.status] - orderRank[b.status];
+        if (d !== 0) return d;
+        return a.kanji.strokes - b.kanji.strokes;
+      });
+  }, [customCatalogEntries, customSearch, customStatusFilter]);
+
+  const selectedCustomChars = config.customKanjiChars ?? [];
+  const selectedCustomSet = useMemo(() => new Set(selectedCustomChars), [selectedCustomChars]);
+
+  const toggleCustomKanji = (char: string) => {
+    playSound('uiClick');
+    const prev = config.customKanjiChars ?? [];
+    const next = prev.includes(char) ? prev.filter((c) => c !== char) : [...prev, char];
+    updateConfig({ selectionMode: 'custom', customKanjiChars: next, endless: false });
+  };
+
   const currentKanji = queue[index] ?? null;
   const currentProgress = currentKanji ? progressMap[currentKanji.char] : undefined;
+
+  // Point 04: Collect player-saved hints across Mode 1 notes, Saved Gemini Nuances & Field Archive
+  const currentSavedHints: FudeSavedHintCard[] = useMemo(() => {
+    if (!currentKanji) return [];
+    return collectFudeSavedHintsForKanji({
+      char: currentKanji.char,
+      savedAiriNotes,
+      fieldArchive,
+    });
+  }, [currentKanji, savedAiriNotes, fieldArchive]);
 
   const isBlindExam = activeDojoMode === 'blind_exam';
 
@@ -404,16 +546,20 @@ export function FudeDojoArena({
 
   const handleLaunchDojo = (modeOverride?: FudeDojoMode) => {
     const chosenMode = modeOverride ?? config.dojoMode;
+    const isCustom = config.selectionMode === 'custom';
     const nextCfg: FudeDojoSessionConfig = {
       ...config,
       dojoMode: chosenMode,
-      endless: chosenMode === 'blind_exam' ? false : config.endless,
+      endless: chosenMode === 'blind_exam' || isCustom ? false : config.endless,
     };
+    if (isCustom && (!nextCfg.customKanjiChars || nextCfg.customKanjiChars.length === 0)) {
+      return;
+    }
     saveFudeDojoPrefs(nextCfg);
     setConfig(nextCfg);
 
     const pool = stagePool.length > 0 ? stagePool : stageKanjiAll;
-    const built = buildFudeDojoQueue(pool, progressMap, nextCfg);
+    const built = buildFudeDojoQueue(pool, progressMap, nextCfg, Date.now(), Math.random, ALL_KANJI);
     if (built.length === 0) return;
     playSound('stageSelect');
     setActiveDojoMode(chosenMode);
@@ -734,7 +880,8 @@ export function FudeDojoArena({
     playSound('uiClick');
     const nextIdx = index + 1;
     if (nextIdx >= queue.length) {
-      if (!isBlindExam && config.endless) {
+      // Never auto-refill random kanji when player chose an exact Custom Kanji set (Point 02)
+      if (!isBlindExam && config.endless && config.selectionMode !== 'custom') {
         const pool = stagePool.length > 0 ? stagePool : ALL_KANJI;
         const more = buildFudeDojoQueue(pool, progressMap, { ...config, dojoMode: 'practice_drill', endless: true });
         if (more.length > 0) {
@@ -763,6 +910,7 @@ export function FudeDojoArena({
 
   const handleSkipCard = () => {
     if (!currentKanji) return;
+    setConfirmSkipPending(false);
     playSound('uiClick');
     setCombo(0);
     onRecordWritingOutcome({
@@ -786,6 +934,23 @@ export function FudeDojoArena({
     setResults(completed);
     handleNextCard(completed);
   };
+
+  useEffect(() => {
+    setConfirmSkipPending(false);
+  }, [currentKanji?.char, phase]);
+
+  useEffect(() => {
+    if (!confirmSkipPending) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        playSound('uiClick');
+        setConfirmSkipPending(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [confirmSkipPending]);
 
   const drillBlockFinished = !isBlindExam && repStamps.length >= config.repsPerKanji;
 
@@ -931,11 +1096,302 @@ export function FudeDojoArena({
             </button>
           </div>
 
-          {/* 1. Stage & Sub-Chapter Act Selector */}
-          <div className="space-y-2.5">
-            <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
-              1. Stage &amp; Sub-Chapter Pool ({stagePool.length} kanji)
+          {/* 1. Queue Source Switcher: Smart Queue vs Custom Kanji Selection (Point 02) */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+                1. Kanji Selection Source
+              </div>
+              <div className="inline-flex rounded-[10px] border border-white/[0.10] bg-black/40 p-0.5">
+                <button
+                  type="button"
+                  data-testid="fude-source-smart"
+                  onClick={() => updateConfig({ selectionMode: 'smart' })}
+                  className={`px-3 py-1 rounded-[8px] text-xs font-semibold transition-all cursor-pointer ${
+                    config.selectionMode !== 'custom'
+                      ? 'bg-white text-black'
+                      : 'text-[#9aa5ba] hover:text-white'
+                  }`}
+                >
+                  Smart Queue
+                </button>
+                <button
+                  type="button"
+                  data-testid="fude-source-custom"
+                  onClick={() => updateConfig({ selectionMode: 'custom', endless: false })}
+                  className={`px-3 py-1 rounded-[8px] text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                    config.selectionMode === 'custom'
+                      ? 'bg-[#38bdf8] text-[#04141c]'
+                      : 'text-[#9aa5ba] hover:text-white'
+                  }`}
+                >
+                  <span>Custom Kanji</span>
+                  {selectedCustomChars.length > 0 && (
+                    <span className="px-1.5 py-0 rounded-full text-[10px] font-mono bg-black/25">
+                      {selectedCustomChars.length}
+                    </span>
+                  )}
+                </button>
+              </div>
             </div>
+
+            {config.selectionMode === 'custom' ? (
+              <div
+                data-testid="fude-custom-picker"
+                className="rounded-[15px] border border-[#38bdf8]/30 bg-[#070a12]/90 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-white">
+                      Select exact kanji to practice or test
+                    </div>
+                    <p className="text-[11px] text-[#8f99ad]">
+                      Grouped from real learning history. Recognition-only kanji stay labeled Known until graduated by blind handwriting.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="fude-custom-scope-stage"
+                      onClick={() => setCustomScope('stage')}
+                      className={`px-2.5 py-1 rounded-full text-[10.5px] font-mono border cursor-pointer ${
+                        customScope === 'stage'
+                          ? 'bg-[#38bdf8]/20 border-[#38bdf8]/55 text-white'
+                          : 'bg-white/[0.03] border-white/[0.08] text-[#9aa5ba]'
+                      }`}
+                    >
+                      {stageMeta.shortCode} ({stagePool.length})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="fude-custom-scope-all"
+                      onClick={() => setCustomScope('all')}
+                      className={`px-2.5 py-1 rounded-full text-[10.5px] font-mono border cursor-pointer ${
+                        customScope === 'all'
+                          ? 'bg-[#38bdf8]/20 border-[#38bdf8]/55 text-white'
+                          : 'bg-white/[0.03] border-white/[0.08] text-[#9aa5ba]'
+                      }`}
+                    >
+                      All Catalog ({ALL_KANJI.length})
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search + Quick Actions */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="w-3.5 h-3.5 text-[#7c879c] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      data-testid="fude-custom-search"
+                      value={customSearch}
+                      onChange={(e) => setCustomSearch(e.target.value)}
+                      placeholder="Search kanji, meaning, or reading (e.g. 水, water, みず)..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-[9px] bg-black/50 border border-white/[0.12] text-xs text-white placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8]/60"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="fude-custom-pick-weak"
+                    onClick={() => {
+                      const weak = customCatalogEntries
+                        .filter((e) => e.status === 'struggling' || e.status === 'relapsing')
+                        .slice(0, 8)
+                        .map((e) => e.kanji.char);
+                      if (weak.length > 0) {
+                        updateConfig({ selectionMode: 'custom', customKanjiChars: weak, endless: false });
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-[9px] border border-rose-400/35 bg-rose-500/12 text-[11px] font-mono text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                  >
+                    Pick Weak ({customBucketCounts.struggling + customBucketCounts.relapsing})
+                  </button>
+                  {selectedCustomChars.length > 0 && (
+                    <button
+                      type="button"
+                      data-testid="fude-custom-clear"
+                      onClick={() => updateConfig({ selectionMode: 'custom', customKanjiChars: [] })}
+                      className="px-2.5 py-1.5 rounded-[9px] border border-white/[0.10] bg-white/[0.04] text-[11px] font-mono text-[#9aa5ba] hover:text-white cursor-pointer"
+                    >
+                      Clear ({selectedCustomChars.length})
+                    </button>
+                  )}
+                </div>
+
+                {/* Real Learning Status Filter Tabs */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="fude-status-filter-all"
+                    onClick={() => setCustomStatusFilter('all')}
+                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-mono border cursor-pointer ${
+                      customStatusFilter === 'all'
+                        ? 'bg-white text-black border-white font-semibold'
+                        : 'bg-white/[0.03] border-white/[0.09] text-[#9aa5ba]'
+                    }`}
+                  >
+                    All ({customCatalogEntries.length})
+                  </button>
+                  {(
+                    ['struggling', 'relapsing', 'improving', 'new', 'known', 'mastered'] as const
+                  ).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      data-testid={`fude-status-filter-${st}`}
+                      onClick={() => setCustomStatusFilter(st)}
+                      className={`px-2.5 py-1 rounded-full text-[10.5px] font-mono border cursor-pointer transition-all ${
+                        customStatusFilter === st
+                          ? `${FUDE_STATUS_STYLE[st].pill} font-semibold`
+                          : 'bg-white/[0.03] border-white/[0.08] text-[#9aa5ba] hover:text-white'
+                      }`}
+                    >
+                      {FUDE_STATUS_STYLE[st].short} ({customBucketCounts[st]})
+                    </button>
+                  ))}
+                </div>
+
+                {/* Selected Queue Preview Tray */}
+                {selectedCustomChars.length > 0 && (
+                  <div
+                    data-testid="fude-custom-selected-tray"
+                    className="flex flex-wrap items-center gap-1.5 rounded-[10px] border border-[#38bdf8]/25 bg-[#38bdf8]/8 px-3 py-2"
+                  >
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#7dd3fc] mr-1">
+                      Selected Order ({selectedCustomChars.length}):
+                    </span>
+                    {selectedCustomChars.map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        onClick={() => toggleCustomKanji(ch)}
+                        title={`Remove ${ch}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[7px] bg-[#0d1726] border border-[#38bdf8]/45 text-xs font-[var(--font-jp)] text-white hover:border-rose-400/60 cursor-pointer"
+                      >
+                        <span>{ch}</span>
+                        <X className="w-2.5 h-2.5 text-[#9aa5ba]" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Selectable Kanji Cards Grid with full Pagination (zero 80-cap cutoff) */}
+                {(() => {
+                  const totalFiltered = filteredCustomEntries.length;
+                  const totalPages = Math.max(1, Math.ceil(totalFiltered / CUSTOM_PAGE_SIZE));
+                  const safePage = Math.min(customPickerPage, totalPages - 1);
+                  const startIdx = customShowAll ? 0 : safePage * CUSTOM_PAGE_SIZE;
+                  const endIdx = customShowAll
+                    ? totalFiltered
+                    : Math.min(totalFiltered, startIdx + CUSTOM_PAGE_SIZE);
+                  const visibleEntries = filteredCustomEntries.slice(startIdx, endIdx);
+                  return (
+                    <div className="space-y-2">
+                      <div className="max-h-72 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                        {visibleEntries.map((entry) => {
+                          const isPicked = selectedCustomSet.has(entry.kanji.char);
+                          const style = FUDE_STATUS_STYLE[entry.status];
+                          return (
+                            <button
+                              key={entry.kanji.char}
+                              type="button"
+                              data-testid={`fude-custom-card-${entry.kanji.char}`}
+                              data-status={entry.status}
+                              aria-pressed={isPicked}
+                              onClick={() => toggleCustomKanji(entry.kanji.char)}
+                              className={`rounded-[11px] p-2.5 text-left border transition-all cursor-pointer ${
+                                isPicked
+                                  ? 'bg-[#38bdf8]/18 border-[#38bdf8]/75 shadow-[0_0_16px_-8px_rgba(56,189,248,0.65)]'
+                                  : `bg-white/[0.025] hover:bg-white/[0.05] ${style.border}`
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-1.5">
+                                <span className="font-[var(--font-jp)] text-2xl font-bold text-white leading-none">
+                                  {entry.kanji.char}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-mono border ${
+                                    isPicked
+                                      ? 'bg-[#38bdf8] text-[#04141c] border-[#38bdf8] font-bold'
+                                      : style.pill
+                                  }`}
+                                >
+                                  {isPicked && <Check className="w-2.5 h-2.5" />}
+                                  {style.short}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 text-[11px] font-medium text-[#dce3f0] truncate">
+                                {entry.kanji.meaning}
+                              </div>
+                              <div className="mt-0.5 text-[9.5px] font-mono text-[#8f99ad] truncate">
+                                {entry.writingBadge} · {entry.kanji.strokes}st
+                              </div>
+                            </button>
+                          );
+                        })}
+                        {totalFiltered === 0 && (
+                          <div className="col-span-full py-6 text-center text-xs text-[#8f99ad]">
+                            No kanji match that filter or search.
+                          </div>
+                        )}
+                      </div>
+
+                      {totalFiltered > CUSTOM_PAGE_SIZE && (
+                        <div
+                          data-testid="fude-custom-pagination"
+                          className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] font-mono text-[#9aa5ba]"
+                        >
+                          <span>
+                            Showing {startIdx + 1}–{endIdx} of {totalFiltered} kanji
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {!customShowAll && (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid="fude-custom-page-prev"
+                                  disabled={safePage === 0}
+                                  onClick={() => setCustomPickerPage((p) => Math.max(0, p - 1))}
+                                  className="px-2.5 py-1 rounded-[7px] border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.09] text-white disabled:opacity-35 cursor-pointer"
+                                >
+                                  ← Prev
+                                </button>
+                                <span className="px-1.5 text-[#cbd5e1]">
+                                  Page {safePage + 1}/{totalPages}
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid="fude-custom-page-next"
+                                  disabled={safePage + 1 >= totalPages}
+                                  onClick={() =>
+                                    setCustomPickerPage((p) => Math.min(totalPages - 1, p + 1))
+                                  }
+                                  className="px-2.5 py-1 rounded-[7px] border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.09] text-white disabled:opacity-35 cursor-pointer"
+                                >
+                                  Next →
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              data-testid="fude-custom-show-all"
+                              onClick={() => setCustomShowAll((v) => !v)}
+                              className="px-2.5 py-1 rounded-[7px] border border-[#38bdf8]/40 bg-[#38bdf8]/12 hover:bg-[#38bdf8]/20 text-[#bae6fd] cursor-pointer"
+                            >
+                              {customShowAll ? 'Paginate (48/page)' : `Show All (${totalFiltered})`}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            ) : (
+            <div className="space-y-2.5">
+              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8f9bb3]">
+                Stage &amp; Sub-Chapter Pool ({stagePool.length} kanji)
+              </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
               {STAGE_ORDER.map((st) => {
                 const meta = STAGE_METADATA[st];
@@ -997,6 +1453,8 @@ export function FudeDojoArena({
                 );
               })}
             </div>
+            </div>
+            )}
           </div>
 
           {/* 2 & 3. MODE-SPECIFIC CONFIGURATION */}
@@ -1326,29 +1784,43 @@ export function FudeDojoArena({
           {/* Launch Bar */}
           <div className="pt-2 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-[#9aa5ba] font-mono">
-              {stageMeta.shortCode} · {stageMeta.title} ·{' '}
-              {isSetupExam
-                ? `墨流検定 Blind Exam (${config.roundCount} Kanji · ${config.examPromptMode})`
-                : `反復練習 Drill (${config.endless ? '∞ Endless' : `${config.roundCount} Kanji`} · ${config.repsPerKanji}× reps each)`}
+              {config.selectionMode === 'custom'
+                ? `Custom Selection (${selectedCustomChars.length} chosen) · ${
+                    isSetupExam
+                      ? `墨流検定 Blind Exam (${config.examPromptMode})`
+                      : `反復練習 Drill (${config.repsPerKanji}× reps each)`
+                  }`
+                : `${stageMeta.shortCode} · ${stageMeta.title} · ${
+                    isSetupExam
+                      ? `墨流検定 Blind Exam (${config.roundCount} Kanji · ${config.examPromptMode})`
+                      : `反復練習 Drill (${config.endless ? '∞ Endless' : `${config.roundCount} Kanji`} · ${config.repsPerKanji}× reps each)`
+                  }`}
             </div>
             <button
               type="button"
               data-testid="fude-dojo-launch"
+              disabled={config.selectionMode === 'custom' && selectedCustomChars.length === 0}
               onClick={() => handleLaunchDojo()}
               style={{
                 background: isSetupExam
                   ? 'linear-gradient(135deg, #e63946 0%, #f43f5e 100%)'
                   : 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)',
               }}
-              className="rounded-[12px] px-6 py-3 text-sm font-[var(--font-display)] font-bold text-white hover:brightness-110 transition-all shadow-[0_10px_30px_-10px_rgba(230,57,70,0.55)] inline-flex items-center gap-2 cursor-pointer"
+              className="rounded-[12px] px-6 py-3 text-sm font-[var(--font-display)] font-bold text-white hover:brightness-110 transition-all shadow-[0_10px_30px_-10px_rgba(230,57,70,0.55)] inline-flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-default"
             >
               {isSetupExam ? <Award className="w-4 h-4" /> : <PenTool className="w-4 h-4" />}
               <span>
-                {isSetupExam
-                  ? `Begin Blind Exam (${config.roundCount} Kanji) →`
-                  : config.endless
-                    ? `Start Endless Drill (${config.repsPerKanji}× Reps) →`
-                    : `Start ${config.roundCount}-Kanji Drill (${config.repsPerKanji}× Reps) →`}
+                {config.selectionMode === 'custom'
+                  ? selectedCustomChars.length === 0
+                    ? 'Select at least 1 Kanji above'
+                    : isSetupExam
+                      ? `Begin Custom Blind Exam (${selectedCustomChars.length} Kanji) →`
+                      : `Start Custom Drill (${selectedCustomChars.length} Kanji · ${config.repsPerKanji}× Reps) →`
+                  : isSetupExam
+                    ? `Begin Blind Exam (${config.roundCount} Kanji) →`
+                    : config.endless
+                      ? `Start Endless Drill (${config.repsPerKanji}× Reps) →`
+                      : `Start ${config.roundCount}-Kanji Drill (${config.repsPerKanji}× Reps) →`}
               </span>
             </button>
           </div>
@@ -1566,12 +2038,14 @@ export function FudeDojoArena({
                       {isJapaneseSpeechSupported() && (
                         <button
                           type="button"
+                          data-testid="fude-kanji-listen-btn"
                           onClick={() =>
-                            speakJapanese(
-                              currentKanji.examples[0]?.reading || readings[0] || currentKanji.char
-                            )
+                            speakJapanese(resolveKanjiKunAudioText(currentKanji), {
+                              voisonaPresetId: 'dictionary_crisp',
+                              speechKind: 'isolated_vocab',
+                            })
                           }
-                          title="Listen to Japanese pronunciation"
+                          title={`Listen to kanji reading: ${resolveKanjiKunAudioText(currentKanji)}`}
                           className="p-1.5 rounded-full bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/40 text-[#7dd3fc] cursor-pointer"
                         >
                           <Volume2 className="w-3.5 h-3.5" />
@@ -1615,12 +2089,14 @@ export function FudeDojoArena({
                       {isJapaneseSpeechSupported() && (
                         <button
                           type="button"
+                          data-testid="fude-kanji-listen-btn"
                           onClick={() =>
-                            speakJapanese(
-                              currentKanji.examples[0]?.reading || readings[0] || currentKanji.char
-                            )
+                            speakJapanese(resolveKanjiKunAudioText(currentKanji), {
+                              voisonaPresetId: 'dictionary_crisp',
+                              speechKind: 'isolated_vocab',
+                            })
                           }
-                          title="Pronounce Japanese reading"
+                          title={`Pronounce kanji reading: ${resolveKanjiKunAudioText(currentKanji)}`}
                           className="p-1.5 rounded-full bg-[#38bdf8]/12 hover:bg-[#38bdf8]/22 border border-[#38bdf8]/35 text-[#7dd3fc] cursor-pointer"
                         >
                           <Volume2 className="w-3.5 h-3.5" />
@@ -1722,19 +2198,68 @@ export function FudeDojoArena({
                   </div>
                 </div>
               ) : (
-                <div className="w-full flex items-center justify-between gap-2 pt-1 border-t border-white/[0.07]">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#fda4af]">
-                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                    Blind Exam Active · No Peeking
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleSkipCard}
-                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#8e99ae] hover:text-white shrink-0 cursor-pointer"
-                  >
-                    <SkipForward className="w-3 h-3" />
-                    Forfeit
-                  </button>
+                <div className="w-full space-y-2 pt-1 border-t border-white/[0.07]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#fda4af]">
+                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                      Blind Exam Active · No Peeking
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="fude-forfeit-btn"
+                      onClick={() => {
+                        playSound('uiClick');
+                        setConfirmSkipPending((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-mono text-[#8e99ae] hover:text-white shrink-0 cursor-pointer"
+                    >
+                      <SkipForward className="w-3 h-3" />
+                      Forfeit
+                    </button>
+                  </div>
+                  {confirmSkipPending && (
+                    <div
+                      role="dialog"
+                      aria-label="Confirm forfeit blind exam card"
+                      data-testid="fude-skip-confirm-panel"
+                      className="rounded-[12px] bg-[#0d0e15] border border-[#fb7185]/45 p-3 space-y-2 animate-pop"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-mono uppercase tracking-[0.12em] text-white font-semibold">
+                          Confirm Forfeit
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[9.5px] font-mono bg-[#f43f5e]/15 text-[#fda4af]">
+                          0 XP · Resets Streak
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#cbd5e1] leading-snug">
+                        Forfeit 「{currentKanji.char}」 and move to the next exam kanji?
+                      </p>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.07]">
+                        <button
+                          type="button"
+                          data-testid="fude-skip-return-btn"
+                          onClick={() => {
+                            playSound('uiClick');
+                            setConfirmSkipPending(false);
+                          }}
+                          className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-white/[0.09] hover:bg-white/[0.16] border border-white/20 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3 h-3" />
+                          Return
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="fude-skip-confirm-btn"
+                          onClick={handleSkipCard}
+                          className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#ffe4e6] bg-[#e11d48]/25 hover:bg-[#e11d48]/40 border border-[#fb7185]/55 cursor-pointer"
+                        >
+                          <XCircle className="w-3 h-3" />
+                          Confirm Forfeit
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )
             ) : lastRepOutcome ? (
@@ -1804,44 +2329,233 @@ export function FudeDojoArena({
                 )}
               </div>
             ) : (
-              <div className="w-full flex items-center justify-between gap-2 pt-1 border-t border-white/[0.07]">
-                <span className="text-[11px] font-mono text-[#7c879c]">
-                  {isGraduated
-                    ? `Sumi Next: ${AURA2_CLASS_SPECS.sumi.tierMilestones[Math.min(4, sumiTier)]}`
-                    : 'Drill mode · Awaken Sumi in Blind Exam'}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleSkipCard}
-                  className="inline-flex items-center gap-1 text-[11px] font-mono text-[#8e99ae] hover:text-white shrink-0 cursor-pointer"
-                >
-                  <SkipForward className="w-3 h-3" />
-                  Skip
-                </button>
+              <div className="w-full space-y-2 pt-1 border-t border-white/[0.07]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono text-[#7c879c]">
+                    {isGraduated
+                      ? `Sumi Next: ${AURA2_CLASS_SPECS.sumi.tierMilestones[Math.min(4, sumiTier)]}`
+                      : 'Drill mode · Awaken Sumi in Blind Exam'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="fude-skip-btn"
+                    onClick={() => {
+                      playSound('uiClick');
+                      setConfirmSkipPending((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#8e99ae] hover:text-white shrink-0 cursor-pointer"
+                  >
+                    <SkipForward className="w-3 h-3" />
+                    Skip
+                  </button>
+                </div>
+                {confirmSkipPending && (
+                  <div
+                    role="dialog"
+                    aria-label="Confirm skip kanji"
+                    data-testid="fude-skip-confirm-panel"
+                    className="rounded-[12px] bg-[#0d0e15] border border-[#f59e0b]/45 p-3 space-y-2 animate-pop"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-mono uppercase tracking-[0.12em] text-white font-semibold">
+                        Skip 「{currentKanji.char}」?
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[9.5px] font-mono bg-[#f59e0b]/15 text-[#fde68a]">
+                        0 XP · Next Card
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.07]">
+                      <button
+                        type="button"
+                        data-testid="fude-skip-return-btn"
+                        onClick={() => {
+                          playSound('uiClick');
+                          setConfirmSkipPending(false);
+                        }}
+                        className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-white/[0.09] hover:bg-white/[0.16] border border-white/20 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3 h-3" />
+                        Keep Practicing
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="fude-skip-confirm-btn"
+                        onClick={handleSkipCard}
+                        className="squircle-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#fef3c7] bg-[#d97706]/25 hover:bg-[#d97706]/40 border border-[#f59e0b]/55 cursor-pointer"
+                      >
+                        <SkipForward className="w-3 h-3" />
+                        Confirm Skip
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Two Real Example Compounds (hidden during active Blind Exam!) */}
-            {!hideGlyphForBlindExam && (
-              <div className="w-full grid grid-cols-2 gap-2 pt-1">
-                {currentKanji.examples.map((ex, i) => (
-                  <div
-                    key={i}
-                    className="rounded-[10px] bg-white/[0.03] border border-white/[0.07] px-2.5 py-2 text-xs"
+            {/* Point 04: Saved Hints & Memory Anchors (Mode 1 + Gemini Nuance + Field Archive)
+                STRICTLY gated by !hideGlyphForBlindExam so unresolved Blind Exams stay 100% unaided! */}
+            {!hideGlyphForBlindExam && currentSavedHints.length > 0 && (
+              <div
+                data-testid="fude-saved-hints-panel"
+                className="w-full rounded-[13px] border border-[#f5d076]/28 bg-[#12100b]/85 p-3 space-y-2 text-left"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.12em] text-[#fde68a]">
+                    <Bookmark className="w-3 h-3 fill-current" />
+                    Your Saved Memory Anchors ({currentSavedHints.length})
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="fude-saved-hints-toggle"
+                    onClick={() => setSavedHintsRevealed((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.09] text-[10px] font-mono text-[#cbd5e1] cursor-pointer"
                   >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-[var(--font-jp)] font-semibold text-white" lang="ja">
-                        {ex.word}
-                      </span>
-                      <span className="font-[var(--font-jp)] text-[10px] text-[#9bb0d4]" lang="ja">
-                        {ex.reading}
-                      </span>
-                    </div>
-                    <div className="text-[10.5px] text-[#8d98ad] truncate mt-0.5">{ex.english}</div>
+                    {savedHintsRevealed ? <EyeOff className="w-2.5 h-2.5" /> : <Eye className="w-2.5 h-2.5" />}
+                    <span>{savedHintsRevealed ? 'Hide to Recall' : 'Reveal Anchors'}</span>
+                  </button>
+                </div>
+
+                {savedHintsRevealed ? (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                    {currentSavedHints.map((card) => (
+                      <div
+                        key={card.id}
+                        data-testid={`fude-saved-hint-${card.origin}`}
+                        className="rounded-[10px] border border-white/[0.08] bg-white/[0.03] px-2.5 py-2 space-y-1"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono uppercase font-semibold border ${
+                              card.origin === 'mode1_note'
+                                ? 'bg-[#38bdf8]/15 border-[#38bdf8]/35 text-[#7dd3fc]'
+                                : card.origin === 'gemini_nuance'
+                                  ? 'bg-[#a855f7]/16 border-[#c084fc]/40 text-[#e9d5ff]'
+                                  : 'bg-[#10b981]/16 border-[#34d399]/35 text-[#6ee7b7]'
+                            }`}
+                          >
+                            {card.originLabel}
+                          </span>
+                          <span className="text-[10.5px] font-semibold text-white truncate max-w-[190px]">
+                            {card.title}
+                          </span>
+                        </div>
+                        {card.subtitle && (
+                          <div
+                            data-testid="fude-saved-hint-subtitle"
+                            className="text-[10px] font-mono text-[#fde68a]/85"
+                          >
+                            {card.subtitle}
+                          </div>
+                        )}
+                        {card.jpLead && (
+                          <div
+                            data-testid="fude-saved-hint-jplead"
+                            className="text-[11.5px] font-[var(--font-jp)] font-medium text-[#bae6fd]"
+                            lang="ja"
+                          >
+                            {card.jpLead}
+                          </div>
+                        )}
+                        <p className="text-[11px] leading-relaxed text-[#dce3f0] break-words">
+                          {card.body}
+                        </p>
+                        {card.examples && card.examples.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {card.examples.map((ex, eIdx) => (
+                              <span
+                                key={eIdx}
+                                data-testid="fude-saved-hint-example"
+                                className="px-1.5 py-0.5 rounded bg-black/40 border border-white/[0.08] text-[10px] font-[var(--font-jp)] text-[#cbd5e1]"
+                                lang="ja"
+                              >
+                                {ex.japanese}
+                                {ex.reading ? ` (${ex.reading})` : ''} — {ex.english}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                ))}
+                ) : (
+                  <p className="text-[11px] text-[#9aa5ba]">
+                    Hidden for active memory recall. Tap Reveal Anchors whenever you want to check your saved notes.
+                  </p>
+                )}
               </div>
             )}
+
+            {/* Betterment 2.0 #03: Left Study Panel mirrors EVERY actual right-panel pronunciation target */}
+            {!hideGlyphForBlindExam && (() => {
+              const studyTargets = buildFudePronunciationTargets(currentKanji);
+              return (
+                <div
+                  data-testid="fude-left-study-targets"
+                  className="w-full space-y-1.5 pt-1"
+                >
+                  <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.12em] text-[#8d98ad]">
+                    <span>Pronunciation Targets ({studyTargets.length})</span>
+                    <span className="text-[#64748b]">Tap to listen</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {studyTargets.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        data-testid={`fude-left-target-${t.id}`}
+                        onClick={() => {
+                          if (isJapaneseSpeechSupported()) {
+                            speakJapanese(t.kind === 'word' ? t.kana : t.anchorReading, {
+                              voisonaPresetId: 'dictionary_crisp',
+                              speechKind: 'isolated_vocab',
+                            });
+                          }
+                        }}
+                        className="text-left rounded-[10px] bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.08] px-2.5 py-2 text-xs transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`text-[9px] font-mono uppercase px-1 py-0.2 rounded shrink-0 ${
+                                t.kind === 'kun'
+                                  ? 'bg-[#38bdf8]/16 text-[#7dd3fc]'
+                                  : t.kind === 'on'
+                                    ? 'bg-[#a855f7]/16 text-[#d8b4fe]'
+                                    : 'bg-[#10b981]/16 text-[#6ee7b7]'
+                              }`}
+                            >
+                              {t.kind}
+                            </span>
+                            <span
+                              className="font-[var(--font-jp)] font-semibold text-white truncate"
+                              lang="ja"
+                            >
+                              {t.writtenAnchor}
+                            </span>
+                          </div>
+                          <span
+                            className="inline-flex items-center gap-1 font-[var(--font-jp)] text-[10.5px] text-[#9bb0d4] shrink-0"
+                            lang="ja"
+                          >
+                            <span>
+                              {t.kind === 'on' && t.anchorReading !== t.kana
+                                ? `${t.kana} · ${t.anchorReading}`
+                                : t.kana}
+                            </span>
+                            {isJapaneseSpeechSupported() && (
+                              <Volume2 className="w-3 h-3 text-[#7dd3fc]/80" />
+                            )}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-[#8d98ad] truncate mt-0.5">
+                          {t.anchorEnglish}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
 

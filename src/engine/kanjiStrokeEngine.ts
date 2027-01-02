@@ -11,6 +11,8 @@
  *   length ratio, tiny-dot (ten) tolerance, backwards-stroke detection, and out-of-order detection!
  */
 
+import { evaluateFudeNativeStroke } from './fudeNativeRecognizer';
+
 export interface StrokePoint {
   x: number;
   y: number;
@@ -60,6 +62,8 @@ export interface StrokeEvaluationResult {
   matchedLaterStrokeNum?: number;
   /** Five-metric breakdown for this stroke. */
   fiveMetrics?: StrokeFiveMetrics;
+  /** Optional calligraphic auto-tidied stroke points (populated ONLY in Guided & Ghost modes). */
+  tidiedPoints?: StrokePoint[];
   /** Crisp, immediate coaching feedback */
   feedback: string;
 }
@@ -923,9 +927,10 @@ export function evaluateWholeKanjiDrawing(params: {
 }
 
 /**
- * Evaluates a user's drawn stroke (in 109x109 KanjiVG coordinates) against the kanji's
- * authentic Japanese stroke order! Checks ALL remaining strokes for out-of-order matches
- * before accepting a loose expected-stroke match, and rejects truncated/flattened geometry.
+ * Evaluates a user's drawn stroke (in 109x109 KanjiVG coordinates) using Kurogane's
+ * Fude-native handwriting recognition engine (`evaluateFudeNativeStroke`), honoring all 4
+ * distinct strictness tiers (`guided`, `ghost`, `start_dot`, `blind`) and rejecting
+ * truncated, backwards, out-of-order, or unrelated strokes.
  */
 export function evaluateDrawnStroke(params: {
   userPoints: StrokePoint[];
@@ -948,100 +953,12 @@ export function evaluateDrawnStroke(params: {
     };
   }
 
-  const userResampled = resamplePolyline(userPoints, 32);
-  const userLen = polylineLength(userPoints);
-  const refResampled = sampleKanjiVgStroke(expectedPath, 32);
-  const refLen = polylineLength(refResampled);
-
-  const priorRefs =
-    priorAcceptedStrokes && priorAcceptedStrokes.length > 0
-      ? kanjiPaths.slice(0, priorAcceptedStrokes.length).map((d) => sampleKanjiVgStroke(d, 32))
-      : undefined;
-  const globalOffset = estimateGlobalOffset(priorAcceptedStrokes, priorRefs);
-
-  const primaryFit = scoreSingleStrokeFit(
-    userResampled,
-    userLen,
-    refResampled,
-    refLen,
+  const allRefStrokes = kanjiPaths.map((d) => sampleKanjiVgStroke(d, 32));
+  return evaluateFudeNativeStroke({
+    userPoints,
+    allRefStrokes,
+    expectedIndex,
     strictness,
-    globalOffset
-  );
-
-  // §J: Check ALL remaining strokes j !== expectedIndex BEFORE accepting a loose match on expectedIndex!
-  let bestLaterIdx = -1;
-  let bestLaterDist = Infinity;
-  for (let j = expectedIndex + 1; j < kanjiPaths.length; j++) {
-    const laterRef = sampleKanjiVgStroke(kanjiPaths[j], 32);
-    const laterLen = polylineLength(laterRef);
-    const laterFit = scoreSingleStrokeFit(
-      userResampled,
-      userLen,
-      laterRef,
-      laterLen,
-      strictness,
-      globalOffset
-    );
-    if (laterFit.passed && laterFit.blendedDist < bestLaterDist) {
-      bestLaterDist = laterFit.blendedDist;
-      bestLaterIdx = j;
-    }
-  }
-
-  if (
-    bestLaterIdx >= 0 &&
-    (!primaryFit.passed || bestLaterDist + 1.8 < primaryFit.blendedDist)
-  ) {
-    return {
-      accepted: false,
-      status: 'wrong_order',
-      accuracy: 0,
-      expectedStrokeNum,
-      matchedLaterStrokeNum: bestLaterIdx + 1,
-      feedback: `Out of order: that was stroke #${bestLaterIdx + 1}. Draw stroke #${expectedStrokeNum} first.`,
-    };
-  }
-
-  if (primaryFit.passed) {
-    const praise =
-      primaryFit.accuracy >= 92
-        ? `Stroke #${expectedStrokeNum} locked (${primaryFit.accuracy}%)`
-        : `Stroke #${expectedStrokeNum} clean (${primaryFit.accuracy}%)`;
-    return {
-      accepted: true,
-      status: 'accepted',
-      accuracy: primaryFit.accuracy,
-      expectedStrokeNum,
-      fiveMetrics: primaryFit.fiveMetrics,
-      feedback: praise,
-    };
-  }
-
-  if (primaryFit.isBackwards) {
-    return {
-      accepted: false,
-      status: 'backwards',
-      accuracy: 0,
-      expectedStrokeNum,
-      feedback: `Backwards direction on stroke #${expectedStrokeNum}. Follow the start point carefully.`,
-    };
-  }
-
-  if (primaryFit.isTooShort) {
-    return {
-      accepted: false,
-      status: 'too_short',
-      accuracy: 0,
-      expectedStrokeNum,
-      feedback: `Stroke #${expectedStrokeNum} was too short. Pull cleanly along the full stroke path.`,
-    };
-  }
-
-  return {
-    accepted: false,
-    status: 'wrong_shape',
-    accuracy: 0,
-    expectedStrokeNum,
-    feedback: `Stroke #${expectedStrokeNum} missed the target geometry or placement. Try again.`,
-  };
+    priorAcceptedStrokes,
+  });
 }

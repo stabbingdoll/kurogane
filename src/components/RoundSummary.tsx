@@ -100,6 +100,11 @@ const MODE_TITLES: Record<GameMode, string> = {
   mode3: 'Mode 3 · Kiwami Mastery Trial',
   fude_dojo: 'Mode 4 · Fude Calligraphy Dojo 「筆道場」',
   specialized: 'Rescue Workshop',
+  conjugation_arena: 'Conjugation Forge',
+  sentence_forge: 'Sentence Forge',
+  particle_arena: 'Particle & Grammar Arena',
+  sense_arena: 'Sense & Nuance Drill',
+  talking_airi: 'Talking with AI.RI',
 };
 
 export function RoundSummary({

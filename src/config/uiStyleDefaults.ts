@@ -1,18 +1,18 @@
 /**
  * Universal Default UI Styler Configuration (Committed to Git & Deployed to All Users).
  *
- * Baked from Kurogane UI Effects Studio — Revision #4 (2026-12-24T08:28:16.125Z).
+ * Baked from Kurogane UI Effects Studio — Revision #8 (2027-01-01T23:44:54.562Z).
  */
 import type { Profile2EffectsState } from '../engine/profile2EffectsStore';
 import type { PrototypeCardTuning } from '../engine/auraEssencePrototype';
 
-export const UI_STYLE_DEFAULTS_REVISION = 4;
+export const UI_STYLE_DEFAULTS_REVISION = 8;
 
 export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
   "glow": {
     "dark": {
       "global": {
-        "enabled": true,
+        "enabled": false,
         "variant": "default",
         "glow": false,
         "blur": 0,
@@ -30,7 +30,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-1": {
           "label": "Stage I · Foundation",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -48,7 +48,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-2": {
           "label": "Stage II · Fluency",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -66,7 +66,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-3": {
           "label": "Stage III · Narrative",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -84,7 +84,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-4": {
           "label": "Stage IV · Mastery",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -102,7 +102,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-5": {
           "label": "Stage V · Bishoujo Frontier",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -120,7 +120,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "top-banner": {
           "label": "Neon Top Banner",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -138,7 +138,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mastery-rank": {
           "label": "Mastery Rank",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -156,7 +156,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stat-seen": {
           "label": "Kanji Seen / Acq",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -174,7 +174,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stat-lexicon": {
           "label": "Lexicon & Auras",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -192,7 +192,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stat-kiwami": {
           "label": "Kiwami Seals",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -210,7 +210,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-deck": {
           "label": "Main Stage Panel",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -228,7 +228,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode-1": {
           "label": "Mode 1 · Meaning",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -246,7 +246,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "btn-start-mode1": {
           "label": "Start Mode 1 Button",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -264,7 +264,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-kanji-monolith": {
           "label": "Mode 1 · Kanji Card",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -318,7 +318,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-hints-card": {
           "label": "Mode 1 · Hints Card",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -336,7 +336,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-hint-btn": {
           "label": "Mode 1 · Hint Button",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -354,7 +354,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-skip-btn": {
           "label": "Mode 1 · Skip Button",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -372,7 +372,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-idk-btn": {
           "label": "Mode 1 · I Don't Know",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -390,7 +390,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "specialized-banner": {
           "label": "Specialized Lesson",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -408,7 +408,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-result-card": {
           "label": "Mode 1 · Result Card",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -426,7 +426,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-example-word": {
           "label": "Mode 1 · Example Word",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -444,7 +444,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode-2": {
           "label": "Mode 2.0 · Living Context",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -462,7 +462,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode-25": {
           "label": "Mode 2.5 · Reverse Match",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -480,7 +480,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "btn-play-mode25": {
           "label": "Play Mode 2.5 Button",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -498,7 +498,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "btn-worlds": {
           "label": "Worlds Button",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -516,7 +516,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "btn-play-mode2": {
           "label": "Play Mode 2.0 Button",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -534,7 +534,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode-3": {
           "label": "Mode 3 · Kiwami Trial",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -552,7 +552,25 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "btn-start-specialized": {
           "label": "Start Specialized Button",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
+            "variant": "default",
+            "glow": false,
+            "blur": 0,
+            "inactiveZone": 0.01,
+            "proximity": 64,
+            "spread": 40,
+            "movementDuration": 0.1,
+            "borderWidth": 2,
+            "color1": "#fffff5",
+            "color2": "#ffda9f",
+            "color3": "#ffaa81",
+            "color4": "#ffb47a"
+          }
+        },
+        "airi-shop-sense_map": {
+          "label": "Hint · Sense Map",
+          "tuning": {
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -571,7 +589,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
     },
     "light": {
       "global": {
-        "enabled": true,
+        "enabled": false,
         "variant": "default",
         "glow": false,
         "blur": 0,
@@ -607,7 +625,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-1": {
           "label": "Stage I · Foundation",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -625,7 +643,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-2": {
           "label": "Stage II · Fluency",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -643,7 +661,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-3": {
           "label": "Stage III · Narrative",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -661,7 +679,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-4": {
           "label": "Stage IV · Mastery",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -679,7 +697,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-5": {
           "label": "Stage V · Bishoujo Frontier",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -697,7 +715,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-choice-btn": {
           "label": "Mode 1 · Meaning Button",
           "tuning": {
-            "enabled": false,
+            "enabled": true,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -733,7 +751,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-hints-card": {
           "label": "Mode 1 · Hints Card",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -769,7 +787,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode-1": {
           "label": "Mode 1 · Meaning",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -787,7 +805,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stat-kiwami": {
           "label": "Kiwami Seals",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -805,7 +823,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stat-lexicon": {
           "label": "Lexicon & Auras",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -823,7 +841,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "top-banner": {
           "label": "Neon Top Banner",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -841,7 +859,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stat-seen": {
           "label": "Kanji Seen / Acq",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -859,7 +877,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "specialized-banner": {
           "label": "Specialized Lesson",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -877,7 +895,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "stage-deck": {
           "label": "Main Stage Panel",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -895,7 +913,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode-2": {
           "label": "Mode 2.0 · Living Context",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -913,7 +931,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode-25": {
           "label": "Mode 2.5 · Reverse Match",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -931,7 +949,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode-3": {
           "label": "Mode 3 · Kiwami Trial",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -949,7 +967,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mastery-rank": {
           "label": "Mastery Rank",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -967,7 +985,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-hint-btn": {
           "label": "Mode 1 · Hint Button",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -985,7 +1003,7 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
         "mode1-skip-btn": {
           "label": "Mode 1 · Skip Button",
           "tuning": {
-            "enabled": true,
+            "enabled": false,
             "variant": "default",
             "glow": false,
             "blur": 0,
@@ -1013,12 +1031,12 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
       "outerColor": "#ffda9f",
       "edgeBleedColor": "#ff8830",
       "coreSize": 121,
-      "haloWidth": 204,
+      "haloWidth": 212,
       "haloHeight": 103,
       "innerOpacity": 1,
-      "edgeOpacity": 1,
+      "edgeOpacity": 1.35,
       "blurPx": 5,
-      "fadeDurationMs": 220
+      "fadeDurationMs": 440
     },
     "light": {
       "enabled": true,
@@ -1074,6 +1092,82 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
             "edgeOpacity": 1,
             "blurPx": 5,
             "fadeDurationMs": 340
+          }
+        },
+        "airi-shop-sense_map": {
+          "label": "Hint · Sense Map",
+          "tuning": {
+            "enabled": false,
+            "buttonBg": "#050505",
+            "textColor": "#ffffff",
+            "coreColor": "#ffffff",
+            "midColor": "#e4e4e7",
+            "outerColor": "#a1a1aa",
+            "edgeBleedColor": "#d4d4d8",
+            "coreSize": 121,
+            "haloWidth": 204,
+            "haloHeight": 103,
+            "innerOpacity": 0.9,
+            "edgeOpacity": 0.8,
+            "blurPx": 6,
+            "fadeDurationMs": 220
+          }
+        },
+        "airi-shop-word_sound": {
+          "label": "Hint · Word Link",
+          "tuning": {
+            "enabled": false,
+            "buttonBg": "#050505",
+            "textColor": "#ffffff",
+            "coreColor": "#ffffff",
+            "midColor": "#e4e4e7",
+            "outerColor": "#a1a1aa",
+            "edgeBleedColor": "#d4d4d8",
+            "coreSize": 121,
+            "haloWidth": 204,
+            "haloHeight": 103,
+            "innerOpacity": 0.9,
+            "edgeOpacity": 0.8,
+            "blurPx": 6,
+            "fadeDurationMs": 220
+          }
+        },
+        "airi-shop-rule_out": {
+          "label": "Hint · Cut 2",
+          "tuning": {
+            "enabled": false,
+            "buttonBg": "#050505",
+            "textColor": "#ffffff",
+            "coreColor": "#ffffff",
+            "midColor": "#e4e4e7",
+            "outerColor": "#a1a1aa",
+            "edgeBleedColor": "#d4d4d8",
+            "coreSize": 121,
+            "haloWidth": 204,
+            "haloHeight": 103,
+            "innerOpacity": 0.9,
+            "edgeOpacity": 0.8,
+            "blurPx": 6,
+            "fadeDurationMs": 220
+          }
+        },
+        "airi-shop-scene_clue": {
+          "label": "Hint · Scene Clue",
+          "tuning": {
+            "enabled": false,
+            "buttonBg": "#050505",
+            "textColor": "#ffffff",
+            "coreColor": "#ffffff",
+            "midColor": "#e4e4e7",
+            "outerColor": "#a1a1aa",
+            "edgeBleedColor": "#d4d4d8",
+            "coreSize": 121,
+            "haloWidth": 204,
+            "haloHeight": 103,
+            "innerOpacity": 0.9,
+            "edgeOpacity": 0.8,
+            "blurPx": 6,
+            "fadeDurationMs": 220
           }
         }
       },
@@ -1157,6 +1251,275 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
       }
     }
   },
+  "spotlight": {
+    "dark": {
+      "global": {
+        "enabled": false,
+        "alwaysLit": false,
+        "preset": "blue",
+        "baseHue": 220,
+        "hueSpread": 28,
+        "saturation": 100,
+        "lightness": 62,
+        "spotlightSize": 380,
+        "borderWidth": 2,
+        "borderSpotOpacity": 1,
+        "borderLightOpacity": 0.72,
+        "bgSpotOpacity": 0.16,
+        "outerOpacity": 0.65,
+        "fadeOutMs": 220
+      },
+      "boxes": {
+        "mode1-kanji-monolith": {
+          "label": "Mode 1 · Kanji Card",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "blue",
+            "baseHue": 220,
+            "hueSpread": 28,
+            "saturation": 100,
+            "lightness": 62,
+            "spotlightSize": 280,
+            "borderWidth": 2,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 460
+          }
+        },
+        "airi-shop-sense_map": {
+          "label": "Hint · Sense Map",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "blue",
+            "baseHue": 220,
+            "hueSpread": 28,
+            "saturation": 100,
+            "lightness": 62,
+            "spotlightSize": 340,
+            "borderWidth": 3,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 400
+          }
+        },
+        "airi-shop-word_sound": {
+          "label": "Hint · Word Link",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "blue",
+            "baseHue": 220,
+            "hueSpread": 28,
+            "saturation": 100,
+            "lightness": 62,
+            "spotlightSize": 340,
+            "borderWidth": 3,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 400
+          }
+        },
+        "airi-shop-rule_out": {
+          "label": "Hint · Cut 2",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "blue",
+            "baseHue": 220,
+            "hueSpread": 28,
+            "saturation": 100,
+            "lightness": 62,
+            "spotlightSize": 340,
+            "borderWidth": 3,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 400
+          }
+        },
+        "airi-shop-scene_clue": {
+          "label": "Hint · Scene Clue",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "blue",
+            "baseHue": 220,
+            "hueSpread": 28,
+            "saturation": 100,
+            "lightness": 62,
+            "spotlightSize": 340,
+            "borderWidth": 3,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 400
+          }
+        },
+        "stage-1": {
+          "label": "Stage I · Awakening",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "red",
+            "baseHue": 0,
+            "hueSpread": 20,
+            "saturation": 100,
+            "lightness": 58,
+            "spotlightSize": 380,
+            "borderWidth": 6,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 220
+          }
+        },
+        "stage-2": {
+          "label": "Stage II · Living Pulse",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "red",
+            "baseHue": 0,
+            "hueSpread": 20,
+            "saturation": 100,
+            "lightness": 58,
+            "spotlightSize": 380,
+            "borderWidth": 6,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 220
+          }
+        },
+        "stage-3": {
+          "label": "Stage III · Civic & Story",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "red",
+            "baseHue": 0,
+            "hueSpread": 20,
+            "saturation": 100,
+            "lightness": 58,
+            "spotlightSize": 380,
+            "borderWidth": 6,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 220
+          }
+        },
+        "stage-4": {
+          "label": "Stage IV · Deep Media",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "red",
+            "baseHue": 0,
+            "hueSpread": 20,
+            "saturation": 100,
+            "lightness": 58,
+            "spotlightSize": 380,
+            "borderWidth": 6,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 220
+          }
+        },
+        "stage-5": {
+          "label": "Stage V · Discourse & Lore",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "red",
+            "baseHue": 0,
+            "hueSpread": 20,
+            "saturation": 100,
+            "lightness": 58,
+            "spotlightSize": 380,
+            "borderWidth": 6,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 220
+          }
+        },
+        "stage-6": {
+          "label": "Stage VI · Jōyō Apex",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "red",
+            "baseHue": 0,
+            "hueSpread": 20,
+            "saturation": 100,
+            "lightness": 58,
+            "spotlightSize": 380,
+            "borderWidth": 6,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 220
+          }
+        },
+        "stage-7": {
+          "label": "★ Frontier · Bonus",
+          "tuning": {
+            "enabled": true,
+            "alwaysLit": false,
+            "preset": "red",
+            "baseHue": 0,
+            "hueSpread": 20,
+            "saturation": 100,
+            "lightness": 58,
+            "spotlightSize": 380,
+            "borderWidth": 6,
+            "borderSpotOpacity": 1,
+            "borderLightOpacity": 0.72,
+            "bgSpotOpacity": 0.16,
+            "outerOpacity": 0.65,
+            "fadeOutMs": 220
+          }
+        }
+      }
+    },
+    "light": {
+      "global": {
+        "enabled": false,
+        "alwaysLit": false,
+        "preset": "blue",
+        "baseHue": 220,
+        "hueSpread": 180,
+        "saturation": 95,
+        "lightness": 52,
+        "spotlightSize": 220,
+        "borderWidth": 2,
+        "borderSpotOpacity": 0.95,
+        "borderLightOpacity": 0.5,
+        "bgSpotOpacity": 0.14,
+        "outerOpacity": 0.45,
+        "fadeOutMs": 220
+      },
+      "boxes": {}
+    }
+  },
   "shader": {
     "dark": {
       "zoom": 1.75,
@@ -1190,6 +1553,21 @@ export const BAKED_UI_EFFECTS_STATE: Partial<Profile2EffectsState> | null = {
       "continuousLoop": false,
       "blendMode": "normal"
     }
+  },
+  "lumen": {
+    "alwaysAnimate": true,
+    "speed": 5.4,
+    "opacity": 1,
+    "intensity": 2.5,
+    "coronaStrength": 0.75,
+    "aaScale": 3,
+    "sharpness": 0.65,
+    "sealScale": 1.2,
+    "balanceScale": 1.5,
+    "priceScale": 1.75,
+    "priceRestraint": 0,
+    "hoverBoost": false,
+    "showRingOverlays": true
   },
   "neon": {
     "word": "黒鉄",

@@ -1321,6 +1321,8 @@ export type LivingIndexProps = LivingProps & {
   choose: (route: Route) => void;
   start: (words: Word[], preview: boolean) => void;
   initial?: string;
+  initialMode?: 'kanji' | 'words' | 'senses';
+  initialListenFirst?: boolean;
 };
 
 type IndexProps = LivingIndexProps;
@@ -1425,18 +1427,20 @@ export function LivingIndex({
   choose,
   start,
   initial,
+  initialMode,
+  initialListenFirst,
 }: IndexProps) {
   const [query, setQuery] = useState('');
   const [stage, setStage] = useState<number>(0);
   const [statusFilter, setStatusFilter] = useState<KanjiStatusFilter>('all');
-  const [mode, setMode] = useState<IndexViewMode>('kanji');
+  const [mode, setMode] = useState<IndexViewMode>(initialMode ?? 'kanji');
   const [focusedSenseId, setFocusedSenseId] = useState<string | null>(null);
   const [wordScope, setWordScope] = useState<WordScopeFilter>('all');
   const [size, setSize] = useState(10);
   const [showFolders, setShowFolders] = useState(true);
   const [openFolderStage, setOpenFolderStage] = useState<StageNumber | null>(null);
   const [showAllRoutes, setShowAllRoutes] = useState(false);
-  const [listenFirstMode, setListenFirstMode] = useState(false);
+  const [listenFirstMode, setListenFirstMode] = useState(Boolean(initialListenFirst));
   const [hibikiDeck, setHibikiDeck] = useState<HibikiIsolatedVocabQuestion[] | null>(null);
   const [hibikiSpeed, setHibikiSpeed] = useState<1 | 1.15>(1);
 

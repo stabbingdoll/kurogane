@@ -19,6 +19,7 @@ import {
   romajiToHiragana,
   stripRomajiMacrons,
 } from '../utils/japanese';
+import { buildKanjiNuanceGuide } from './kanjiNuanceEngine';
 
 export type FudePronunciationKind = 'kun' | 'on' | 'word';
 
@@ -35,10 +36,43 @@ export interface FudePronunciationTarget {
   meaningHint?: string;
   /** Optional kanji word form for compound words */
   wordKanji?: string;
+  /** Betterment 2.0 #03: Authentic Japanese written form for left study panel (e.g. "好き", "好む", "好意", "大好き") */
+  writtenAnchor: string;
+  /** Hiragana reading matching `writtenAnchor` */
+  anchorReading: string;
+  /** Accurate English meaning matching `writtenAnchor` */
+  anchorEnglish: string;
+  /** True when the target is a rare/outside-Joyo dictionary reading */
+  isRareReading?: boolean;
   /** All accepted clean hiragana forms (e.g. full okurigana AND stem) */
   acceptedKanaForms: string[];
   /** All accepted normalized romaji strings */
   acceptedRomajiForms: string[];
+}
+
+/**
+ * Betterment 2.0 #04: Resolves the exact Japanese reading for Fude's kanji-level Listen button.
+ * ALWAYS prioritizes the kanji's actual kun'yomi reading (e.g. 前 -> まえ), falling back to a
+ * valid on'yomi reading ONLY if no kun'yomi exists — NEVER borrowing an example word like 名前 (なまえ)!
+ */
+export function resolveKanjiKunAudioText(kanji: KanjiEntry): string {
+  const nuance = buildKanjiNuanceGuide(kanji);
+  // 1. First everyday (non-rare) kun'yomi reading
+  const everydayKun = nuance.kunReadings.find((r) => !r.isRareOrHyogai);
+  if (everydayKun?.reading) return everydayKun.reading;
+  // 2. Any catalog kun'yomi reading
+  for (const raw of kanji.kun) {
+    const clean = normalizeKana(cleanReading(raw));
+    if (clean) return clean;
+  }
+  // 3. Fallback to first valid on'yomi reading ONLY when kanji has no kun'yomi
+  const primaryOn = nuance.onReadings[0];
+  if (primaryOn?.reading) return primaryOn.reading;
+  for (const raw of kanji.on) {
+    const clean = normalizeKana(cleanReading(raw));
+    if (clean) return clean;
+  }
+  return kanji.char;
 }
 
 export interface FudePronunciationEvalResult {
@@ -127,6 +161,10 @@ function buildRomajiVariants(kanaForms: string[]): string[] {
 export function buildFudePronunciationTargets(kanji: KanjiEntry): FudePronunciationTarget[] {
   const targets: FudePronunciationTarget[] = [];
   const seenReadingKana = new Set<string>();
+  const nuance = buildKanjiNuanceGuide(kanji);
+  const readingMetaByKey = new Map(
+    [...nuance.kunReadings, ...nuance.onReadings].map((r) => [`${r.kind}:${r.reading}`, r])
+  );
 
   const pushReading = (raw: string, kind: 'kun' | 'on') => {
     const trimmed = raw.trim().replace(/^[-ー]+|[-ー]+$/g, '');
@@ -141,12 +179,27 @@ export function buildFudePronunciationTargets(kanji: KanjiEntry): FudePronunciat
     const kanaForms = Array.from(
       new Set([fullHira, ...(stemHira && stemHira !== fullHira ? [stemHira] : [])])
     );
+
+    const meta = readingMetaByKey.get(`${kind}:${fullHira}`);
+    const hasOkuri = kind === 'kun' && trimmed.includes('.');
+    const okuri = hasOkuri ? normalizeKana(trimmed.slice(trimmed.indexOf('.') + 1)) : '';
+    const writtenAnchor =
+      meta?.example?.word ??
+      (hasOkuri ? `${kanji.char}${okuri}` : kanji.char);
+    const anchorReading = meta?.example?.reading ?? fullHira;
+    const anchorEnglish = meta?.example?.english ?? meta?.meaningGloss ?? kanji.meaning;
+
     targets.push({
       id: `${kind}:${fullHira}`,
       kind,
       kana: fullHira,
       displayLabel: kind === 'kun' ? katakanaToHiragana(trimmed) : fullHira,
       romaji: kanaToRomaji(fullHira),
+      meaningHint: anchorEnglish,
+      writtenAnchor,
+      anchorReading,
+      anchorEnglish,
+      isRareReading: meta?.isRareOrHyogai,
       acceptedKanaForms: kanaForms,
       acceptedRomajiForms: buildRomajiVariants(kanaForms),
     });
@@ -183,6 +236,9 @@ export function buildFudePronunciationTargets(kanji: KanjiEntry): FudePronunciat
       wordKanji: ex.word,
       romaji: kanaToRomaji(wordKana),
       meaningHint: ex.english,
+      writtenAnchor: ex.word,
+      anchorReading: wordKana,
+      anchorEnglish: ex.english,
       acceptedKanaForms: kanaForms,
       acceptedRomajiForms: buildRomajiVariants(kanaForms),
     });

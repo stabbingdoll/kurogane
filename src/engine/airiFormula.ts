@@ -581,7 +581,7 @@ export function buildSpoilerFilter(
 export function synthesizeAiriSessionStart(params: {
   ctx: AiriCardContext;
   stage: StageNumber;
-  difficulty: 'guided' | 'adaptive' | 'hard';
+  difficulty: 'discovery' | 'guided' | 'adaptive' | 'hard';
   roundCount: number;
   recentSessions?: SessionRecord[];
 }): AiriSpeechPacket {

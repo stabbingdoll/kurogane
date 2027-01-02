@@ -27,6 +27,12 @@ import {
   stripEmDashes,
 } from './src/engine/airi/airiVoiceValidator';
 import {
+  buildFullCoverageAnalysisChunks,
+  formatChatTurnPromptTranscript,
+  groundSingleTurnAssessment,
+  mergeChunkedChatAnalyses,
+} from './src/engine/airiChatEngine';
+import {
   JP_NEURAL_PRESETS,
   type JpNeuralPresetId,
   type JpVoiceEngineMode,
@@ -42,6 +48,10 @@ import {
   getRescueRecipeGuidance,
   type RescueCalibrationReview,
 } from './src/engine/rescueDifficulty';
+import {
+  buildNuanceGeminiSystemInstruction,
+  NUANCE_GEMINI_SCHEMA_VERSION,
+} from './src/engine/nuanceGeminiEngine';
 import {
   matchWorkshopBatchTarget,
   validateGeneratedWorkshopSentence,
@@ -148,6 +158,8 @@ async function startServer() {
     });
   }
 
+  app.use('/api/airi/chat-turn', express.json({ limit: '12mb' }));
+  app.use('/api/airi/chat-analyze', express.json({ limit: '12mb' }));
   app.use(express.json({ limit: '64kb' }));
 
   // 1. Safe R2 configuration & connectivity status (never exposes secrets)
@@ -978,14 +990,14 @@ async function startServer() {
 
         const hiraganaRule =
           promptType === 'hiragana'
-            ? ' CRITICAL HIRAGANA BOARD RULE: The learner is matching this kanji to Japanese HIRAGANA readings/words. Use hiraganaTargetDetails to teach whether the remaining target is a compound word vs. standalone non-compound reading vs. bound on\'yomi, whether it is more or less common than what they already locked, its word class, and what an average Japanese speaker actually uses this side of the kanji for — while NEVER writing any forbidden hiragana reading OR its romaji spelling in jpLead or enBody!'
-            : ' REMAINING-MEANING PEDAGOGY RULE: When remainingTargetUsage is present, weave in whether this side of the kanji appears mainly in compounds vs. standalone everyday speech, how common it is compared to any locked meaning, its grammatical classification (Noun/Verb/Adjective), and when an average Japanese speaker reaches for it — strictly without leaking any forbidden answer word!';
+            ? ' CRITICAL HIRAGANA BOARD RULE: Keep it concise (1 to 2 crisp sentences). Tell the learner whether the target is a standalone kun reading, compound on reading, or real word and give one immediate anchor, while NEVER writing any forbidden hiragana reading OR its romaji spelling in jpLead or enBody!'
+            : ' CONCISE PEDAGOGY RULE: Keep enBody short, immediate, and scannable (1 to 2 crisp sentences, max 35 words). Focus on the exact semantic angle or usage contrast that helps solve this kanji right now, strictly without leaking any forbidden answer word or rambling filler!';
 
         const promptBody = retryNote
-          ? `Live study context (verified facts only; NEVER repeat JSON key names or narrate quiz UI):\n${turnContext}\n\nCorrection for retry: ${retryNote}${hiraganaRule}\nAuthor fresh, unforgettable Ai.ri Shirokami dialogue in strict JSON only. Remember: jpLead is short Japanese, enBody MUST be vivid English prose with zero meta-quiz chatter, zero unexplained secondary kanji, zero trailing filler ("Take your time."), and zero spoilers.`
+          ? `Live study context (verified facts only; NEVER repeat JSON key names or narrate quiz UI):\n${turnContext}\n\nCorrection for retry: ${retryNote}${hiraganaRule}\nAuthor concise, memorable AI.RI dialogue in strict JSON only. Remember: jpLead is short Japanese, enBody MUST be 1 to 2 crisp English sentences with zero meta-quiz chatter, zero unexplained secondary kanji, zero trailing filler, and zero spoilers.`
           : isDeepTurn
-            ? `Live study context (verified facts only; NEVER repeat JSON key names or narrate "the board" / "distractors"):\n${turnContext}\n\nThe learner invested 6 earned points for a standout Ai.ri Deep Hint.${hiraganaRule} Give them a vivid, human, immediately memorable "click" that makes this kanji's true sense unmistakable in Ai.ri's calm, quietly observant kuudere voice. NEVER sound like a quiz-board analyzer, NEVER drop an unexplained Japanese kanji word without (hiragana, English gloss), NEVER end with filler like "Take your time.", and NEVER leak any forbidden answer word. Return strict JSON {"jpLead":"...","enBody":"..."} only.`
-            : `Live study context (verified facts only; NEVER repeat JSON key names in your text):\n${turnContext}\n\nAuthor a deeply thoughtful, original response as Ai.ri Shirokami for this exact moment.${hiraganaRule} Keep 100% factual ground truth, zero em-dashes, zero JSON key names, zero unexplained secondary kanji, and zero spoilers when spoilers are disallowed. Remember: jpLead is short Japanese, enBody MUST be clear English prose. Return strict JSON only.`;
+            ? `Live study context (verified facts only; NEVER repeat JSON key names or narrate "the board" / "distractors"):\n${turnContext}\n\nThe learner asked for a concise personalized Gemini Hint.${hiraganaRule} Give them ONE razor-sharp, personalized 1 to 2 sentence insight in AI.RI's calm kuudere voice that makes this kanji click immediately. Zero walls of text, zero generic filler, zero unexplained secondary kanji, and zero spoilers. Return strict JSON {"jpLead":"...","enBody":"..."} only.`
+            : `Live study context (verified facts only; NEVER repeat JSON key names in your text):\n${turnContext}\n\nAuthor a concise, thoughtful response as AI.RI Shirokami for this exact moment.${hiraganaRule} Keep 100% factual ground truth, zero em-dashes, zero JSON key names, zero unexplained secondary kanji, and zero spoilers when spoilers are disallowed. Return strict JSON only.`;
 
         const startedAt = Date.now();
         const combinedSignal = AbortSignal.any([
@@ -1446,6 +1458,548 @@ async function startServer() {
         return;
       }
       res.json({ ok: false, fallback: true, model: cfg.primaryModel, reason: 'sdk_init_error' });
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
+  // 10a. Optional Post-Round Gemini Usage & Nuance Teacher Explanation (Section 01)
+  app.post('/api/airi/nuance', async (req, res) => {
+    const cfg = resolveAiriGeminiConfig();
+    if (!cfg.apiKey) {
+      res.json({
+        ok: false,
+        fallback: true,
+        model: cfg.primaryModel,
+        reason: 'missing_api_key',
+      });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const char = typeof body.char === 'string' ? body.char.trim().slice(0, 4) : '';
+    const answers = Array.isArray(body.answers) ? body.answers.slice(0, 8) : [];
+    if (!char || answers.length === 0) {
+      res.status(400).json({ ok: false, error: 'Missing char or tested answers.' });
+      return;
+    }
+
+    const nuancePromptContext = JSON.stringify({
+      schemaVersion: NUANCE_GEMINI_SCHEMA_VERSION,
+      kanji: char,
+      jlpt: typeof body.jlpt === 'string' ? body.jlpt.slice(0, 12) : undefined,
+      category: typeof body.category === 'string' ? body.category.slice(0, 48) : undefined,
+      promptType: typeof body.promptType === 'string' ? body.promptType.slice(0, 24) : 'english',
+      focusForm: typeof body.focusForm === 'string' ? body.focusForm.slice(0, 48) : undefined,
+      answers,
+      readings: body.readings && typeof body.readings === 'object' ? body.readings : undefined,
+      baselineHeadline: typeof body.baselineHeadline === 'string' ? body.baselineHeadline.slice(0, 160) : undefined,
+      baselineNote: typeof body.baselineNote === 'string' ? body.baselineNote.slice(0, 400) : undefined,
+    });
+
+    const systemInstruction = buildNuanceGeminiSystemInstruction();
+    const routePlan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
+    const modelChain = routePlan.orderedModels;
+    let lastFailureReason = 'api_error_fallback';
+    if (routePlan.primaryBypassed) {
+      AIRI_METRICS.quotaBypassHits += 1;
+    }
+
+    // Track actual client disconnect via res.on('close') (Node 26 rule!)
+    const clientAbort = new AbortController();
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        clientAbort.abort();
+      }
+    };
+    res.on('close', onClientClose);
+
+    try {
+      const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+
+      const mapThinkingLevel = (lvl: string) => {
+        if (lvl === 'HIGH') return ThinkingLevel.HIGH;
+        if (lvl === 'LOW') return ThinkingLevel.LOW;
+        return ThinkingLevel.MEDIUM;
+      };
+
+      for (const candidateModel of modelChain) {
+        if (clientAbort.signal.aborted) break;
+        const isPrimary = candidateModel === cfg.primaryModel;
+        const supportsThinkingConfig = modelSupportsThinkingConfig(candidateModel);
+        const effectiveLevel = resolveCandidateThinkingLevel({
+          candidateModel,
+          primaryModel: cfg.primaryModel,
+          configuredLevel: cfg.thinkingLevel,
+          isDeepTurn: true,
+          attemptIndex: 0,
+        });
+        const attemptTimeoutMs = resolveCandidateTimeoutMs({
+          candidateModel,
+          primaryModel: cfg.primaryModel,
+          primaryTimeoutMs: cfg.primaryTimeoutMs,
+          fallbackTimeoutMs: cfg.fallbackTimeoutMs,
+          attemptIndex: 0,
+        });
+
+        try {
+          const startedAt = Date.now();
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: `Explain this Japanese kanji and every tested answer warmly, naturally, and clearly for a learner:\n${nuancePromptContext}\n\nReturn ONLY strict JSON matching the schema.`,
+            config: {
+              systemInstruction,
+              abortSignal: AbortSignal.any([
+                clientAbort.signal,
+                AbortSignal.timeout(attemptTimeoutMs),
+              ]),
+              responseMimeType: 'application/json',
+              temperature: 0.65,
+              maxOutputTokens: supportsThinkingConfig ? 4096 : 1600,
+              ...(supportsThinkingConfig
+                ? { thinkingConfig: { thinkingLevel: mapThinkingLevel(effectiveLevel) } }
+                : {}),
+            },
+          });
+          const latencyMs = Math.max(1, Date.now() - startedAt);
+          const parsed = JSON.parse(response.text?.trim() ?? '') as Record<string, unknown>;
+          if (!parsed || typeof parsed.intro !== 'string' || !Array.isArray(parsed.answerSections)) {
+            lastFailureReason = 'invalid_json_body';
+            continue;
+          }
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+          recordLatency(latencyMs);
+          if (isPrimary) AIRI_METRICS.primaryHits += 1;
+          else AIRI_METRICS.fallbackHits += 1;
+
+          res.json({
+            ok: true,
+            model: candidateModel,
+            latencyMs,
+            data: parsed,
+          });
+          return;
+        } catch (err) {
+          if (clientAbort.signal.aborted) return;
+          const failureKind = classifyGeminiError(err);
+          lastFailureReason = failureKind;
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, failureKind);
+        }
+      }
+
+      if (clientAbort.signal.aborted || res.writableEnded) return;
+      res.json({
+        ok: false,
+        fallback: true,
+        model: cfg.primaryModel,
+        reason: lastFailureReason,
+      });
+    } catch {
+      if (clientAbort.signal.aborted || res.writableEnded) return;
+      res.json({ ok: false, fallback: true, model: cfg.primaryModel, reason: 'sdk_init_error' });
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
+  // 10c. Point 05: Talking with AI.RI — Genuine Multi-Turn Gemini Text Chat & Transcript-Grounded Analysis
+  app.post('/api/airi/chat-turn', async (req, res) => {
+    const cfg = resolveAiriGeminiConfig();
+    if (!cfg.apiKey) {
+      res.json({ ok: false, fallback: true, reason: 'missing_api_key' });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const mode = body.mode === 'goal' ? 'goal' : 'free';
+    const level =
+      body.level === 'intermediate' || body.level === 'natural' ? body.level : 'beginner';
+    const goal = body.goal && typeof body.goal === 'object' ? body.goal : null;
+    const userText = typeof body.userText === 'string' ? body.userText.trim() : '';
+    if (!userText) {
+      res.status(400).json({ ok: false, error: 'Missing userText.' });
+      return;
+    }
+    const userTurnId =
+      typeof body.userTurnId === 'string' && body.userTurnId.trim()
+        ? body.userTurnId.trim()
+        : `user_${Date.now()}`;
+    const userAssisted = Boolean(body.assisted);
+    const rawChatTranscript = Array.isArray(body.transcript)
+      ? body.transcript.filter(
+          (t: unknown): t is { id?: string; role: 'user' | 'airi'; textJp: string; assisted?: boolean } =>
+            Boolean(t && typeof t === 'object' && typeof (t as { textJp?: unknown }).textJp === 'string')
+        )
+      : [];
+    const transcript = formatChatTurnPromptTranscript(rawChatTranscript);
+
+    const clientAbort = new AbortController();
+    const onClientClose = () => {
+      if (!res.writableEnded) clientAbort.abort();
+    };
+    res.on('close', onClientClose);
+
+    const levelInstruction =
+      level === 'beginner'
+        ? 'Use clear, gentle, everyday Japanese (JLPT N5-N4 level, mostly polite or soft casual with simple kanji) and keep replies 1-2 short natural sentences.'
+        : level === 'intermediate'
+          ? 'Use natural everyday Japanese (JLPT N3 level, realistic spoken cadence) in 1-3 sentences.'
+          : 'Use authentic, natural Japanese (JLPT N2-N1 conversational flow, subtle nuance) in 1-3 sentences.';
+
+    const goalInstruction =
+      mode === 'goal' && goal
+        ? `Active Conversation Goal: "${String(goal.title ?? '')}" - ${String(goal.objectiveEn ?? '')}. Stay naturally in character inside this scenario, respond to what the learner actually wrote, and gently steer the dialogue toward letting them accomplish the goal. Track whether the learner has achieved the goal.`
+        : 'Free Conversation mode: react genuinely and naturally to what the learner wrote, ask a thoughtful follow-up question or share a grounded observation so the texting conversation flows organically.';
+
+    const systemInstruction = [
+      'You are AI.RI Shirokami (白神アイリ), a calm, observant, quietly warm Japanese conversation partner in Kurogane.',
+      levelInstruction,
+      goalInstruction,
+      'CRITICAL RULES:',
+      '- Never use em-dashes (—) or en-dashes (–).',
+      '- Reply in natural Japanese in `replyJp`, and give an accurate, natural English translation of your exact Japanese reply in `replyEn`.',
+      '- Do NOT lecture or break character during the conversation unless the learner explicitly asks for help; save detailed teaching feedback for the post-chat report.',
+      '- Also return an honest structured `turnAssessment` strictly evaluating ONLY the learner’s latest message (`userTurnId`):',
+      '  - "meaningful_independent": genuine, contextually appropriate Japanese produced without hint assistance (accept genuine beginner replies, including short contextually appropriate replies like はい, いいえ, ありがとう, こんにちは, お願いします, コーヒーをください, Mサイズで, わかりました, 大丈夫です).',
+      '  - "assisted": genuine, contextually appropriate Japanese when the turn is marked assisted=true.',
+      '  - "partial_learning": genuine attempted Japanese communication with partial clarity or objective grammar/vocabulary mistakes.',
+      '  - "no_demonstrated_skill": meaningless kana filler/repetition (e.g. あああ, んんん, あいうえお), random keymash, English-only/gibberish (e.g. abc, how much), or non-communicative noise. Set meaningful=false, contextuallyAppropriate=false, and goalAchieved=false.',
+      '  - Set demonstratesTransfer=true ONLY when the learner wrote an unassisted, substantive multi-word/multi-clause Japanese response adapting naturally to context (not a 1-2 word reply).',
+      '- Return STRICT JSON ONLY matching:',
+      '{',
+      '  "replyJp": "natural Japanese reply",',
+      '  "replyEn": "faithful natural English translation of replyJp",',
+      '  "mood": "idle_deadpan" | "quiet_approve" | "explain_holo" | "gentle_care" | "reluctant_praise",',
+      '  "goalProgressNoteEn": "short 1-sentence progress note (only if mode is goal, else empty string)",',
+      '  "goalAchieved": boolean,',
+      '  "turnAssessment": {',
+      `    "turnId": "${userTurnId}",`,
+      '    "category": "meaningful_independent" | "assisted" | "partial_learning" | "no_demonstrated_skill",',
+      '    "meaningful": boolean,',
+      '    "contextuallyAppropriate": boolean,',
+      '    "demonstratesTransfer": boolean,',
+      '    "reasonEn": "concise 1-sentence reason grounded strictly in the learner message"',
+      '  }',
+      '}',
+    ].join('\n');
+
+    const promptText = [
+      transcript.length > 0 ? `Recent conversation:\n${transcript.join('\n')}` : 'New conversation.',
+      `Learner's latest message [turnId=${userTurnId} | assisted=${userAssisted ? 'true' : 'false'}]: ${userText}`,
+      'Return ONLY strict JSON.',
+    ].join('\n\n');
+
+    try {
+      const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+      const mapChatThinking = (lvl: AiriThinkingLevel) => {
+        if (lvl === 'HIGH') return ThinkingLevel.HIGH;
+        if (lvl === 'LOW') return ThinkingLevel.LOW;
+        return ThinkingLevel.MEDIUM;
+      };
+      const plan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
+      let lastReason = 'gemini_unavailable';
+
+      for (const candidateModel of plan.orderedModels) {
+        if (clientAbort.signal.aborted) break;
+        const isPrimary = candidateModel === cfg.primaryModel;
+        const supportsThinkingConfig = modelSupportsThinkingConfig(candidateModel);
+        const effectiveLevel: AiriThinkingLevel = isPrimary ? 'MEDIUM' : 'LOW';
+        const timeoutMs = resolveCandidateTimeoutMs({
+          candidateModel,
+          primaryModel: cfg.primaryModel,
+          primaryTimeoutMs: cfg.primaryTimeoutMs,
+          fallbackTimeoutMs: cfg.fallbackTimeoutMs,
+          attemptIndex: 0,
+        });
+
+        try {
+          const startedAt = Date.now();
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: promptText,
+            config: {
+              systemInstruction,
+              abortSignal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(timeoutMs)]),
+              responseMimeType: 'application/json',
+              temperature: 0.72,
+              maxOutputTokens: supportsThinkingConfig ? 4096 : 1024,
+              ...(supportsThinkingConfig
+                ? { thinkingConfig: { thinkingLevel: mapChatThinking(effectiveLevel) } }
+                : {}),
+            },
+          });
+          const latencyMs = Math.max(1, Date.now() - startedAt);
+          const parsed = JSON.parse(response.text?.trim() ?? '') as Record<string, unknown>;
+          if (!parsed || typeof parsed.replyJp !== 'string' || !parsed.replyJp.trim()) {
+            lastReason = 'invalid_json_body';
+            continue;
+          }
+          const groundedTurnAssessment = groundSingleTurnAssessment({
+            rawAssessment: parsed.turnAssessment,
+            turnId: userTurnId,
+            userText,
+            assisted: userAssisted,
+            provider: 'gemini',
+          });
+          AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+          recordLatency(latencyMs);
+          if (isPrimary) AIRI_METRICS.primaryHits += 1;
+          else AIRI_METRICS.fallbackHits += 1;
+
+          res.json({
+            ok: true,
+            model: candidateModel,
+            latencyMs,
+            replyJp: String(parsed.replyJp).replace(/[—–]/g, ', ').trim(),
+            replyEn: String(parsed.replyEn ?? '').replace(/[—–]/g, ', ').trim(),
+            mood: parsed.mood ?? 'idle_deadpan',
+            goalProgressNoteEn:
+              typeof parsed.goalProgressNoteEn === 'string'
+                ? parsed.goalProgressNoteEn.replace(/[—–]/g, ', ').trim()
+                : undefined,
+            goalAchieved: Boolean(groundedTurnAssessment?.meaningful && parsed.goalAchieved),
+            ...(groundedTurnAssessment ? { turnAssessment: groundedTurnAssessment } : {}),
+          });
+          return;
+        } catch (err) {
+          if (clientAbort.signal.aborted) return;
+          const kind = classifyGeminiError(err);
+          lastReason = kind;
+          AIRI_MODEL_ROUTER.markFailure(candidateModel, kind);
+        }
+      }
+
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: lastReason });
+      }
+    } catch {
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: 'sdk_init_error' });
+      }
+    } finally {
+      res.off('close', onClientClose);
+    }
+  });
+
+  app.post('/api/airi/chat-analyze', async (req, res) => {
+    const cfg = resolveAiriGeminiConfig();
+    if (!cfg.apiKey) {
+      res.json({ ok: false, fallback: true, reason: 'missing_api_key' });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const mode = body.mode === 'goal' ? 'goal' : 'free';
+    const level =
+      body.level === 'intermediate' || body.level === 'natural' ? body.level : 'beginner';
+    const goal = body.goal && typeof body.goal === 'object' ? body.goal : null;
+    // Full lossless coverage from Turn 1 to Turn N (zero 400-turn or 1200-char truncation!)
+    const rawTranscript = Array.isArray(body.transcript)
+      ? body.transcript.filter(
+          (t: unknown): t is { id?: string; role: 'user' | 'airi'; textJp: string; assisted?: boolean } =>
+            Boolean(t && typeof t === 'object' && typeof (t as { textJp?: unknown }).textJp === 'string')
+        )
+      : [];
+    const chunks = buildFullCoverageAnalysisChunks(rawTranscript, 24_000);
+    const totalUserMessages = chunks.reduce((sum, ch) => sum + ch.userOnlyLines.length, 0);
+    if (totalUserMessages === 0) {
+      res.json({ ok: false, fallback: true, reason: 'empty_user_transcript' });
+      return;
+    }
+
+    const clientAbort = new AbortController();
+    const onClientClose = () => {
+      if (!res.writableEnded) clientAbort.abort();
+    };
+    res.on('close', onClientClose);
+
+    const systemInstruction = [
+      'You are AI.RI Shirokami giving a warm, precise, teacher-style Japanese language review of a completed text conversation.',
+      'STRICT EVIDENCE & ANTI-HALLUCINATION RULES:',
+      '- Every `quotedUserText`, `vocabularyObserved`, `turnAssessments` entry, and any Japanese phrase attributed to the learner in prose MUST come verbatim from the LEARNER messages ONLY. NEVER attribute AI.RI’s own lines to the learner and NEVER invent words the learner did not write.',
+      '- You MUST return a `turnAssessments` entry for EVERY learner turn using its EXACT `id=...` value as `turnId`:',
+      '  - "meaningful_independent": genuine, contextually appropriate Japanese produced without hint assistance (assisted=false). Accept genuine beginner Japanese, including short contextually appropriate replies like はい, いいえ, ありがとう, こんにちは, お願いします, コーヒーをください, Mサイズで, わかりました, 大丈夫です.',
+      '  - "assisted": genuine, contextually appropriate Japanese produced when assisted=true.',
+      '  - "partial_learning": genuine attempted Japanese communication showing partial meaning/grammar despite objective mistakes or incomplete phrasing.',
+      '  - "no_demonstrated_skill": meaningless kana filler/repetition (e.g. あああ, んんん, あいうえお), random keymash, English-only/gibberish (e.g. abc, how much), or non-communicative noise. Set meaningful=false, contextuallyAppropriate=false, demonstratesTransfer=false, and DO NOT list it in quotedStrengths or vocabularyObserved.',
+      '- Keep `goalStatus` (scenario task completion) STRICTLY SEPARATE from `demonstratedLevel` (language proficiency):',
+      '  - A learner can demonstrate real Japanese proficiency ("basic_production" or "sustained_transfer") even when `goalStatus` is "partial" or "in_progress".',
+      '  - `demonstratedLevel` rules:',
+      '    - "none": all learner turns are no_demonstrated_skill.',
+      '    - "scaffolded": meaningful turns relied on hints (assisted) or only partial_learning.',
+      '    - "basic_production": genuine independent Japanese communication (including valid short beginner replies, greetings, or simple orders).',
+      '    - "sustained_transfer": ONLY when the learner produced substantive, unassisted, multi-turn communicative Japanese adapting naturally across turns (multiple original sentences/clauses with demonstratesTransfer=true on >= 2 turns). NEVER award sustained_transfer merely for sending 3 messages or having 0 corrections.',
+      '- Distinguish clearly between `corrections` (objective grammar, particle, conjugation, or meaning errors) and `naturalAlternatives` (grammatically valid phrasing where a native speaker might phrase it more smoothly or match register better).',
+      '- Only set `goalStatus` to "achieved" if EVERY part of the scenario goal was genuinely completed in meaningful Japanese by the learner; if any part remains unfinished, set "partial" or "in_progress".',
+      '- NEVER claim anything about pronunciation, pitch accent, or spoken fluency because this was a text-only chat.',
+      '- Never use em-dashes (—) or en-dashes (–).',
+      '- Return STRICT JSON ONLY matching:',
+      '{',
+      '  "overallSummaryEn": "2-3 warm teacher sentences summarizing how the learner performed",',
+      '  "airiClosingJp": "1-2 short natural Japanese sentences from AI.RI closing the session",',
+      '  "airiClosingEn": "faithful English translation of airiClosingJp",',
+      '  "goalStatus": "achieved" | "partial" | "in_progress" | "not_applicable",',
+      '  "goalSummaryEn": "1-2 sentences evaluating goal completion if mode is goal, else empty string",',
+      '  "demonstratedLevel": "none" | "scaffolded" | "basic_production" | "sustained_transfer",',
+      '  "turnAssessments": [',
+      '    {',
+      '      "turnId": "exact learner turn id from id=...",',
+      '      "quotedUserText": "exact verbatim learner message for that turn",',
+      '      "category": "meaningful_independent" | "assisted" | "partial_learning" | "no_demonstrated_skill",',
+      '      "meaningful": boolean,',
+      '      "contextuallyAppropriate": boolean,',
+      '      "demonstratesTransfer": boolean,',
+      '      "reasonEn": "concise 1-sentence reason grounded strictly in that turn"',
+      '    }',
+      '  ],',
+      '  "quotedStrengths": [{ "turnId": "exact learner turn id", "quotedUserText": "exact quote from Learner", "explanationEn": "why this worked well" }],',
+      '  "corrections": [{ "turnId": "exact learner turn id", "quotedUserText": "exact quote from Learner", "explanationEn": "clear explanation of the objective mistake", "suggestedJp": "corrected Japanese" }],',
+      '  "naturalAlternatives": [{ "turnId": "exact learner turn id", "quotedUserText": "exact quote from Learner", "explanationEn": "why a native speaker might soften or rephrase this", "suggestedJp": "more natural Japanese alternative" }],',
+      '  "vocabularyObserved": ["exact meaningful Japanese word/phrase used by Learner"],',
+      '  "nextFocusEn": "1 concrete, encouraging recommendation for the next conversation"',
+      '}',
+    ].join('\n');
+
+    const buildChunkPrompt = (chunk: (typeof chunks)[number]) =>
+      [
+        `Mode: ${mode} | Learner Level: ${level}`,
+        goal ? `Goal: ${String(goal.title ?? '')} (${String(goal.objectiveEn ?? '')})` : 'Goal: Free conversation',
+        chunks.length > 1
+          ? `Transcript Segment ${chunk.chunkIndex}/${chunk.totalChunks} (Turns ${chunk.startTurn}-${chunk.endTurn} of ${chunk.totalTurns} total turns):`
+          : `Full Transcript (${chunk.totalTurns} turns):`,
+        chunk.formattedLines.join('\n'),
+        `Learner-only messages in this segment (assess EVERY turnId below in turnAssessments and ONLY attribute/quote from these):\n${chunk.userOnlyLines.map((u, i) => `${i + 1}. ${u}`).join('\n')}`,
+        'Return ONLY strict JSON.',
+      ].join('\n\n');
+
+    try {
+      const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey: cfg.apiKey });
+      const mapAnalyzeThinking = (lvl: AiriThinkingLevel) => {
+        if (lvl === 'HIGH') return ThinkingLevel.HIGH;
+        if (lvl === 'LOW') return ThinkingLevel.LOW;
+        return ThinkingLevel.MEDIUM;
+      };
+      const plan = AIRI_MODEL_ROUTER.resolvePlan(cfg.primaryModel, cfg.fallbackList);
+      let lastReason = 'gemini_unavailable';
+
+      const analyzeSingleChunk = async (
+        chunk: (typeof chunks)[number]
+      ): Promise<{ ok: true; model: string; latencyMs: number; data: Record<string, unknown> } | { ok: false; reason: string }> => {
+        const promptText = buildChunkPrompt(chunk);
+        let chunkLastReason = 'gemini_unavailable';
+        for (const candidateModel of plan.orderedModels) {
+          if (clientAbort.signal.aborted) return { ok: false, reason: 'aborted' };
+          const isPrimary = candidateModel === cfg.primaryModel;
+          const supportsThinkingConfig = modelSupportsThinkingConfig(candidateModel);
+          const effectiveLevel: AiriThinkingLevel = isPrimary ? 'MEDIUM' : 'LOW';
+          const baseTimeoutMs = resolveCandidateTimeoutMs({
+            candidateModel,
+            primaryModel: cfg.primaryModel,
+            primaryTimeoutMs: cfg.primaryTimeoutMs,
+            fallbackTimeoutMs: cfg.fallbackTimeoutMs,
+            attemptIndex: 0,
+          });
+          // Full teacher conversation analysis produces larger JSON than 1-sentence hints
+          const timeoutMs = Math.max(18_000, baseTimeoutMs);
+          try {
+            const startedAt = Date.now();
+            const response = await ai.models.generateContent({
+              model: candidateModel,
+              contents: promptText,
+              config: {
+                systemInstruction,
+                abortSignal: AbortSignal.any([clientAbort.signal, AbortSignal.timeout(timeoutMs)]),
+                responseMimeType: 'application/json',
+                temperature: 0.45,
+                maxOutputTokens: supportsThinkingConfig ? 4096 : 2048,
+                ...(supportsThinkingConfig
+                  ? { thinkingConfig: { thinkingLevel: mapAnalyzeThinking(effectiveLevel) } }
+                  : {}),
+              },
+            });
+            const latencyMs = Math.max(1, Date.now() - startedAt);
+            const parsed = JSON.parse(response.text?.trim() ?? '') as Record<string, unknown>;
+            const expectedTurnIds = new Set(chunk.userTurnIds);
+            const rawAssessments = Array.isArray(parsed?.turnAssessments)
+              ? parsed.turnAssessments
+              : [];
+            const matchedAssessmentCount = rawAssessments.filter(
+              (a) =>
+                a &&
+                typeof a === 'object' &&
+                typeof (a as { turnId?: unknown }).turnId === 'string' &&
+                expectedTurnIds.has(
+                  (a as { turnId: string }).turnId.trim().replace(/^id=/i, '')
+                )
+            ).length;
+            if (
+              !parsed ||
+              typeof parsed.overallSummaryEn !== 'string' ||
+              matchedAssessmentCount === 0
+            ) {
+              chunkLastReason = 'invalid_assessment_body';
+              continue;
+            }
+            AIRI_MODEL_ROUTER.markSuccess(candidateModel);
+            recordLatency(latencyMs);
+            if (isPrimary) AIRI_METRICS.primaryHits += 1;
+            else AIRI_METRICS.fallbackHits += 1;
+            return { ok: true, model: candidateModel, latencyMs, data: parsed };
+          } catch (err) {
+            if (clientAbort.signal.aborted) return { ok: false, reason: 'aborted' };
+            const kind = classifyGeminiError(err);
+            chunkLastReason = kind;
+            AIRI_MODEL_ROUTER.markFailure(candidateModel, kind);
+          }
+        }
+        return { ok: false, reason: chunkLastReason };
+      };
+
+      const activeChunks = chunks.filter((c) => c.userOnlyLines.length > 0);
+      const chunkResults: Record<string, unknown>[] = [];
+      let totalLatencyMs = 0;
+      let usedModel = cfg.primaryModel;
+
+      for (const ch of activeChunks) {
+        if (clientAbort.signal.aborted) return;
+        const r = await analyzeSingleChunk(ch);
+        if (!r.ok) {
+          lastReason = r.reason;
+          if (!clientAbort.signal.aborted && !res.writableEnded) {
+            res.json({ ok: false, fallback: true, reason: lastReason });
+          }
+          return;
+        }
+        usedModel = r.model;
+        totalLatencyMs += r.latencyMs;
+        chunkResults.push(r.data);
+      }
+
+      if (chunkResults.length > 0 && !clientAbort.signal.aborted && !res.writableEnded) {
+        const merged = mergeChunkedChatAnalyses(chunkResults, {
+          mode,
+          hasGoal: Boolean(goal),
+        });
+        res.json({
+          ok: true,
+          model: usedModel,
+          latencyMs: totalLatencyMs,
+          chunksAnalyzed: chunkResults.length,
+          data: merged,
+        });
+        return;
+      }
+
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: lastReason });
+      }
+    } catch {
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        res.json({ ok: false, fallback: true, reason: 'sdk_init_error' });
+      }
     } finally {
       res.off('close', onClientClose);
     }

@@ -723,6 +723,8 @@ export interface SingularityBlackHoleCanvasProps {
   pointerRef: React.MutableRefObject<{ x: number; y: number; active: boolean }>;
   compact?: boolean;
   bypassPoolLimit?: boolean;
+  zIndex?: number;
+  canvasElRef?: React.MutableRefObject<HTMLCanvasElement | null>;
   onAvailabilityChange?: (available: boolean) => void;
 }
 
@@ -747,6 +749,8 @@ export const SingularityBlackHoleCanvas: React.FC<SingularityBlackHoleCanvasProp
   pointerRef,
   compact = false,
   bypassPoolLimit = false,
+  zIndex,
+  canvasElRef,
   onAvailabilityChange,
 }) => {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -822,6 +826,7 @@ export const SingularityBlackHoleCanvas: React.FC<SingularityBlackHoleCanvasProp
         cv.remove();
         cv = null;
       }
+      if (canvasElRef) canvasElRef.current = null;
       releaseSlot?.();
       releaseSlot = null;
       if (triggerFallback) {
@@ -845,12 +850,13 @@ export const SingularityBlackHoleCanvas: React.FC<SingularityBlackHoleCanvasProp
     cv.style.pointerEvents = 'none';
     cv.addEventListener('webglcontextlost', onContextLost, false);
     host.replaceChildren(cv);
+    if (canvasElRef) canvasElRef.current = cv;
 
     const gl = cv.getContext('webgl2', {
       alpha: true,
       antialias: false,
       premultipliedAlpha: false,
-      preserveDrawingBuffer: false,
+      preserveDrawingBuffer: true,
     });
     if (!gl) {
       teardown(true);
@@ -1208,6 +1214,8 @@ export const SingularityBlackHoleCanvas: React.FC<SingularityBlackHoleCanvasProp
     <div
       ref={hostRef}
       aria-hidden="true"
+      data-aura-layer="singularity"
+      data-layer-z={zIndex ?? 2}
       style={{
         position: 'absolute',
         inset: 0,
@@ -1216,7 +1224,7 @@ export const SingularityBlackHoleCanvas: React.FC<SingularityBlackHoleCanvasProp
         borderRadius,
         overflow: 'hidden',
         pointerEvents: 'none',
-        zIndex: 2,
+        zIndex: zIndex ?? 2,
       }}
     />
   );

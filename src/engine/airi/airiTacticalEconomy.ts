@@ -214,38 +214,38 @@ export interface AiriShopActionSpec {
 export const AIRI_SHOP_ACTIONS: Record<AiriShopActionId, AiriShopActionSpec> = {
   sense_map: {
     id: 'sense_map',
-    label: 'Sense Map & POS',
+    label: 'Sense Map',
     shortLabel: 'Sense Map',
     cost: 2,
-    description: 'Reusable. Maps remaining meanings, similarity, and Noun/Verb/Adjective roles.',
+    description: 'Quick category, part of speech, and semantic direction for the tested meaning.',
   },
   scene_clue: {
     id: 'scene_clue',
-    label: 'Scene Deduction',
+    label: 'Scene Clue',
     shortLabel: 'Scene Clue',
     cost: 3,
-    description: 'Reusable. Cycles vivid offline scenes across each remaining meaning or deeper angles.',
+    description: 'Short everyday situation pointing straight toward the tested meaning.',
   },
   word_sound: {
     id: 'word_sound',
-    label: 'Word & Sound',
+    label: 'Word Link',
     shortLabel: 'Word Link',
     cost: 4,
-    description: 'Reusable. Cycles distinct everyday Japanese words, readings, and shared-cast memories.',
+    description: 'Real Japanese word demonstrating this sense, with reading and English gloss.',
   },
   rule_out: {
     id: 'rule_out',
-    label: 'Cut 2 Decoys',
+    label: 'Cut 2',
     shortLabel: 'Cut 2',
     cost: 4,
-    description: 'Reusable while decoys remain. Removes up to 2 wrong choices and explains what they belong to.',
+    description: 'Eliminates up to 2 incorrect choices cleanly from the board.',
   },
   deep_gemini: {
     id: 'deep_gemini',
-    label: 'Upgraded Gemini Hint',
-    shortLabel: 'Upgraded Gemini Hint',
+    label: 'Gemini Hint',
+    shortLabel: 'Gemini Hint',
     cost: 6,
-    description: 'Reusable. Deep-thinking Gemini clue crafted for your remaining meaning(s) and live Lumen reserve.',
+    description: 'Concise, personalized AI.RI explanation tailored to your current round.',
     isPremiumGemini: true,
   },
 };
@@ -289,7 +289,7 @@ export function computeAdaptiveSessionBudget(
   progressMap: Record<string, KanjiProgress>,
   isSurvivalMode = false,
   opts?: {
-    difficulty?: 'guided' | 'adaptive' | 'hard';
+    difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
     choiceCount?: number;
     stage?: number;
     selectAllEnabled?: boolean;
@@ -335,7 +335,7 @@ export function computeWrongChoicePointPenalty(
   isSurvivalMode = false,
   opts?: {
     choiceCount?: number;
-    difficulty?: 'guided' | 'adaptive' | 'hard';
+    difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
     wrongAttemptIndex?: number;
     currentPoints?: number;
     isFirstHiraganaEncounter?: boolean;
@@ -347,6 +347,9 @@ export function computeWrongChoicePointPenalty(
 
   if (difficulty === 'hard') {
     return { penalty: 0, reason: 'Shop locked in Hard mode' };
+  }
+  if (difficulty === 'discovery') {
+    return { penalty: 0, reason: 'Learning-safe Discovery mode (0 ◆ penalty)' };
   }
 
   // Never punish unseen kanji or first-time Hiragana encounters
@@ -423,7 +426,8 @@ export function computeCardSolvePointReward(params: {
   isEarlyOrShaky?: boolean;
   isHiraganaPrompt?: boolean;
   currentPoints?: number;
-  difficulty?: 'guided' | 'adaptive' | 'hard';
+  studied?: boolean;
+  difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
 }): {
   earned: number;
   label: string;
@@ -434,6 +438,21 @@ export function computeCardSolvePointReward(params: {
   const difficulty = params.difficulty ?? 'adaptive';
   if (difficulty === 'hard') {
     return { earned: 0, label: '', momentumMult: 1.0, wasBoldRecall: false, wasGritRecovery: false };
+  }
+
+  // Point 06 Discovery: strictly smaller rewards than independent recall, zero farming on assisted/studied/missed rounds
+  if (difficulty === 'discovery') {
+    const hintsUsed = params.hintsUsed ?? 0;
+    if (params.studied || params.lost || params.partialCredit || params.wrongAttempts > 0 || hintsUsed > 0) {
+      return { earned: 0, label: '', momentumMult: 1.0, wasBoldRecall: false, wasGritRecovery: false };
+    }
+    return {
+      earned: 1,
+      label: '+1 ◆ Discovery',
+      momentumMult: 1.0,
+      wasBoldRecall: false,
+      wasGritRecovery: false,
+    };
   }
 
   const hintsUsed = params.hintsUsed ?? 0;

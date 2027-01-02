@@ -107,6 +107,9 @@ export interface Mode1XpInput {
   testedMeanings: string[];
   prevProgress?: KanjiProgress;
   dailyStreak: number;
+  /** True when the learner studied this kanji via Learn First & Re-Queue earlier in the session. */
+  studied?: boolean;
+  difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
   nowMs?: number;
 }
 
@@ -189,23 +192,62 @@ export function computeMode1MasteryXp(input: Mode1XpInput): MasteryXpBreakdown {
     }
   }
 
+  const isStudied = Boolean(input.studied);
+  const isDiscovery = input.difficulty === 'discovery';
+
+  // Supported re-queued Learn First answers log honest study progress, NEVER "First-time Kanji mastery"
+  if (isStudied) {
+    const studyRecXp = Math.max(4, Math.round(baseRec * 0.55));
+    const studyNotes = [
+      'Supported study recall (re-queued from Learn First)',
+      ...(!prev || prev.correctCount === 0
+        ? ['Study exposure logged (recall independently later for mastery)']
+        : ['Study reinforcement logged']),
+    ];
+    return {
+      totalXp: studyRecXp,
+      recognitionXp: studyRecXp,
+      noveltyXp: 0,
+      selectAllXp: 0,
+      forgeXp: 0,
+      spacedBonusXp: 0,
+      streakBonusXp: 0,
+      repeatDecayApplied: false,
+      notes: studyNotes,
+    };
+  }
+
   // Novelty bonuses: first time ever conquering this kanji OR unlocking a brand-new meaning / Japanese reading!
   let noveltyXp = 0;
   if (!prev || prev.correctCount === 0) {
-    noveltyXp += isClean ? 28 : 14;
-    notes.push('First-time Kanji mastery');
+    noveltyXp += isDiscovery ? (isClean ? 12 : 6) : isClean ? 28 : 14;
+    notes.push(isDiscovery ? 'First Discovery recognition' : 'First-time Kanji mastery');
   }
   if (newlyMasteredMeanings.length > 0) {
-    const perSense = isHiragana ? (isClean ? 28 : 14) : isClean ? 22 : 10;
+    const perSense = isDiscovery
+      ? isClean
+        ? 10
+        : 5
+      : isHiragana
+        ? isClean
+          ? 28
+          : 14
+        : isClean
+          ? 22
+          : 10;
     noveltyXp += newlyMasteredMeanings.length * perSense;
     notes.push(
       isHiragana
         ? newlyMasteredMeanings.length > 1
           ? `${newlyMasteredMeanings.length} new Japanese versions unlocked (Blindspot Bonus)`
           : 'New Japanese reading unlocked (Blindspot Bonus)'
-        : newlyMasteredMeanings.length > 1
-          ? `${newlyMasteredMeanings.length} new meaning nuances unlocked`
-          : 'New meaning nuance unlocked'
+        : isDiscovery
+          ? newlyMasteredMeanings.length > 1
+            ? `${newlyMasteredMeanings.length} new Discovery meanings practiced`
+            : 'New Discovery meaning practiced'
+          : newlyMasteredMeanings.length > 1
+            ? `${newlyMasteredMeanings.length} new meaning nuances unlocked`
+            : 'New meaning nuance unlocked'
     );
   }
 

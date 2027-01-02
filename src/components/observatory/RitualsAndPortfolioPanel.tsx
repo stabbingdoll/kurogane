@@ -105,12 +105,12 @@ export const DailyRitualsDeck: React.FC<PanelProps> = ({
               Daily Rituals · Study Day {r.studyDay} (Rollover {String(r.rolloverHour).padStart(2, '0')}:00)
             </div>
             <h2 className="text-lg font-bold">
-              {r.daySealed
-                ? 'Study Day Sealed · 3+ Commissions Complete'
-                : `Complete Any 3 of 4 Commissions (${r.completedCount}/3)`}
+              {r.dailyGoalComplete
+                ? `Daily EXP Goal Complete · ${r.dailyExp}/${r.dailyExpTarget} EXP (100%)`
+                : `Daily EXP Meter · ${r.dailyExp}/${r.dailyExpTarget} EXP (${r.dailyExpPct}%)`}
             </h2>
             <p className="text-xs obs-muted">
-              Every study interaction is recorded unconditionally in your Ledger even on partial days.
+              Fill your Daily EXP meter with any mix of activities you choose. Harder challenges advance it faster; every session is logged unconditionally.
             </p>
           </div>
 
@@ -126,6 +126,40 @@ export const DailyRitualsDeck: React.FC<PanelProps> = ({
                 {WORKLOAD_TARGETS[tier].label} ({WORKLOAD_TARGETS[tier].estMinutes})
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Daily & Weekly EXP Progress Bars */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4 pt-4 border-t border-white/[0.08]">
+          <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-mono uppercase text-[10.5px] text-[#7dd3fc]">
+                Daily EXP ({r.dailyExp}/{r.dailyExpTarget})
+              </span>
+              <span className="font-mono font-bold text-white">{r.dailyExpPct}%</span>
+            </div>
+            <ProgressiveFluxBar
+              value={r.dailyExpPct}
+              showLabel={false}
+              size="sm"
+              tone={r.dailyGoalComplete ? 'emerald' : 'flux'}
+            />
+          </div>
+          <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-mono uppercase text-[10.5px] text-[#fde68a]">
+                Weekly Meter ({r.weeklyDailyGoalsCompleted}/{r.weeklyDailyGoalsTarget} Dailies · {r.weeklyExp}/{r.weeklyExpTarget} capped EXP)
+              </span>
+              <span className="font-mono font-bold text-[#f5d076]">
+                {r.weeklyPct}%{r.weeklyGoalComplete ? ' ✓' : ''}
+              </span>
+            </div>
+            <ProgressiveFluxBar
+              value={r.weeklyPct}
+              showLabel={false}
+              size="sm"
+              tone={r.weeklyGoalComplete ? 'emerald' : 'amber'}
+            />
           </div>
         </div>
 
@@ -202,72 +236,69 @@ export const DailyRitualsDeck: React.FC<PanelProps> = ({
         </div>
       </SpotlightGlowCard>
 
-      {/* 4 Adaptive Active-Studio Commission Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        {r.commissions.map((c) => {
-          const pct = Math.min(100, Math.round((c.current / Math.max(1, c.target)) * 100));
-          return (
-            <div
-              key={c.id}
-              data-testid={`commission-card-${c.id}`}
-              onClick={() =>
-                onFocus({
-                  focusId: `comm_${c.id}`,
-                  studio: 'pulse',
-                  title: `Daily Commission · ${c.title}`,
-                  summaryMetrics: { Progress: `${c.current}/${c.target}`, Status: c.completed ? 'Complete' : 'Active' },
-                  sampleSize: c.current,
-                  provenance: 'recorded',
-                  confidenceNote: c.rationale,
-                  recommendedAction: { label: c.launchLabel, reason: c.rationale, target: c.launchTarget },
-                })
-              }
-              className={`obs-card is-clickable flex flex-col justify-between gap-3 ${
-                c.completed ? 'border-emerald-500/40 bg-emerald-500/[0.04]' : ''
-              }`}
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                    <span
-                      className="font-[var(--font-jp)] px-1.5 py-0.5 rounded bg-white/[0.06]"
-                      style={{ color: c.accentHex }}
-                      lang="ja"
-                    >
-                      {c.jpLabel}
-                    </span>
-                    {c.title}
+      {/* Flexible Difficulty-Weighted Activity Options (replaces fixed checklist) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        {r.activityOptions.map((opt) => (
+          <div
+            key={opt.id}
+            data-testid={`ritual-activity-card-${opt.id}`}
+            onClick={() =>
+              onFocus({
+                focusId: `opt_${opt.id}`,
+                studio: 'pulse',
+                title: `Activity Option · ${opt.title}`,
+                summaryMetrics: {
+                  Difficulty: opt.difficulty,
+                  Reward: opt.expRateLabel,
+                  DailyProgress: `${r.dailyExpPct}%`,
+                },
+                sampleSize: r.todayPrompts,
+                provenance: 'recorded',
+                confidenceNote: opt.paceNote,
+                recommendedAction: {
+                  label: opt.launchLabel,
+                  reason: opt.description,
+                  target: opt.launchTarget,
+                },
+              })
+            }
+            className="obs-card is-clickable flex flex-col justify-between gap-3"
+          >
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                  <span
+                    className="font-[var(--font-jp)] px-1.5 py-0.5 rounded bg-white/[0.06]"
+                    style={{ color: opt.accentHex }}
+                    lang="ja"
+                  >
+                    {opt.jpLabel}
                   </span>
-                  <span className="font-mono text-xs font-bold" style={{ color: c.completed ? '#34d399' : c.accentHex }}>
-                    {c.completed ? <CheckCircle2 className="w-4 h-4 inline" /> : `${c.current}/${c.target}`}
-                  </span>
-                </div>
-                <p className="text-xs obs-muted leading-relaxed">{c.description}</p>
-                <div className="text-[10.5px] font-mono text-[#7dd3fc]">{c.rationale}</div>
+                  {opt.title}
+                </span>
+                <span className="font-mono text-[10.5px] font-bold" style={{ color: opt.accentHex }}>
+                  {opt.expRateLabel}
+                </span>
               </div>
-
-              <div className="space-y-2.5">
-                <ProgressiveFluxBar
-                  value={pct}
-                  showLabel={false}
-                  size="xs"
-                  tone={c.completed ? 'emerald' : 'flux'}
-                />
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onLaunch(c.launchTarget);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.1] text-xs font-semibold cursor-pointer"
-                >
-                  <span>{c.launchLabel}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+              <p className="text-xs obs-muted leading-relaxed">{opt.description}</p>
+              <div className="text-[10.5px] font-mono text-[#7dd3fc]">
+                {opt.difficulty} · {opt.paceNote}
               </div>
             </div>
-          );
-        })}
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onLaunch(opt.launchTarget);
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.1] text-xs font-semibold cursor-pointer"
+            >
+              <span>{opt.launchLabel}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ))}
       </div>
 
       {/* Interactive 4-Day Weekly Synthesis Vignette Modal */}

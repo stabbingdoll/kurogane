@@ -610,7 +610,8 @@ test('DOT #3: targetHistory recognitionPasses, target-specific adaptive planner 
     nowMs: BASE_TS + 180_000,
   });
   assert.equal(readyPlan.variant, 'active-recall');
-  assert.equal(readyPlan.activeRecallTarget?.targetId, '水:kun:みず');
+  assert.equal(readyPlan.activeRecallTarget?.openRecallMode, true);
+  assert.equal(readyPlan.activeRecallTarget?.targetId, '水:open_recall');
 
   // 3. Clean Active Recall typing 1 day later updates reading FSRS clock & stability!
   save = applyActiveRecallOutcome(save, {

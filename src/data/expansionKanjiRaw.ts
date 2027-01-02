@@ -92,24 +92,24 @@ export const EXPANSION_KANJI_RAW = `
 盆|ぼん|serving tray / Obon|D|9|1
 巾|きん・はば|cloth / napkin|D|3|1
 品|しな・ひん|goods / refinement|E|9|4
-満|み・まん|full / satisfied|D|12|3
+満|み.ちる・まん|full / satisfied|D|12|3
 腹|はら・ふく|stomach / belly|D|13|3
 旬|しゅん|peak season / ten-day period|N|6|1
 舗|ほ|traditional shop / pave|D|15|1
-収|おさ・しゅう|collect / receipt|D|4|3
+収|おさ.める・しゅう|collect / receipt|D|4|3
 馳|ち・は|feast / gallop|D|13|1
-余|あま・よ|surplus / lingering|E|7|3
+余|あま.る・よ|surplus / lingering|E|7|3
 丁|てい・ちょう|polite / neat|E|2|1
 寧|ねい|careful / polite|E|14|1
 儀|ぎ|ceremony / manners|E|15|1
 挨|あい|greeting / approach|E|10|1
 拶|さつ|greeting / response|E|9|1
-辞|じ・や|bow / word / resign|E|13|3
+辞|や.める・じ|bow / word / resign|E|13|3
 釈|しゃく|nod / interpret|E|11|1
 恐|おそ・きょう|humbled / awe|E|10|3
-縮|ちぢ・しゅく|shrink / obliged|E|17|1
+縮|ちぢ.む・しゅく|shrink / obliged|E|17|1
 慮|りょ|consideration / thoughtfulness|E|15|1
-遣|つか・けん|care / dispatch|E|13|1
+遣|つか.う・けん|care / dispatch|E|13|1
 控|ひか・こう|reserved / hold back|E|11|1
 厳|きび・げん|strict / solemn|E|17|1
 端|はし・たん|neat / edge|E|14|1
@@ -118,7 +118,7 @@ export const EXPANSION_KANJI_RAW = `
 淑|しゅく|graceful / lady|E|11|1
 式|しき|form / style / equation|E|6|3
 慣|な・かん|custom / accustomed|E|14|3
-用|もち・よう|use / purpose|D|5|4
+用|もち.いる・よう|use / purpose|D|5|4
 調|しら・ちょう|tone / adjust|E|15|3
 紹|しょう|introduce / inherit|E|11|2
 介|かい|mediate / introduce|E|4|2
@@ -129,7 +129,7 @@ export const EXPANSION_KANJI_RAW = `
 玄|げん|entryway / subtle|E|5|1
 微|び|subtle / gentle smile|E|13|1
 眼|め・がん|eye / gaze|E|11|1
-差|さ・さ|difference / gaze|E|10|3
+差|さ.す・さ|difference / gaze|E|10|3
 落|お・らく|calm / fall|D|12|3
 裕|ゆう|abundant / composure|E|12|1
 寛|かん|generous / tolerant|E|13|1
@@ -146,9 +146,9 @@ export const EXPANSION_KANJI_RAW = `
 陰|かげ・いん|shade / unseen favor|E|11|1
 承|うけたまわ・しょう|acknowledge / humbly hear|E|8|2
 了|りょう|finish / understood|E|2|2
-拝|おが・はい|humbly view / pray|E|8|2
-頂|いただ・ちょう|humbly receive / peak|E|11|3
-戴|たい・いただ|humbly accept / wear on head|E|17|1
+拝|おが.む・はい|humbly view / pray|E|8|2
+頂|いただ.く・ちょう|humbly receive / peak|E|11|3
+戴|いただ.く・たい|humbly accept / wear on head|E|17|1
 至|いた・し|utmost / reach|E|6|1
 期|き・ご|period / occasion|D|12|3
 居|い・きょ|reside / torii|N|8|3
@@ -159,7 +159,7 @@ export const EXPANSION_KANJI_RAW = `
 鈴|すず・れい|shrine bell / chime|N|13|1
 馬|うま・ば|horse / ema plaque|N|10|3
 籤|くじ・せん|fortune slip / lottery|N|23|1
-吉|きち・よし|good fortune / auspicious|N|6|1
+吉|よし・きち|good fortune / auspicious|N|6|1
 籠|かご・こも|shut in / lantern|S|22|1
 暮|く・ぼ|dusk / daily living|N|14|3
 黄|き・こう|yellow / twilight|N|11|2
@@ -178,9 +178,9 @@ export const EXPANSION_KANJI_RAW = `
 畳|たたみ・じょう|fold / tatami / cobble|F|12|2
 並|なら・へい|lined up / row|N|8|2
 沿|そ・えん|alongside / follow along|N|8|1
-射|い・しゃ|reflect / shine|N|10|1
+射|い.る・しゃ|reflect / shine|N|10|1
 街|まち・がい|town / avenue|N|12|1
-緒|しょ・お|atmosphere / together|E|14|3
+緒|お・しょ|atmosphere / together|E|14|3
 趣|おもむき・しゅ|taste / quiet charm|E|15|1
 佇|たたず|stand serenely / linger|E|7|1
 衣|ころも・い|garment / attire|F|6|2
@@ -202,7 +202,7 @@ export const EXPANSION_KANJI_RAW = `
 櫛|くし|hair comb / comb through|F|17|1
 型|かた・けい|style / model / type|F|9|2
 頬|ほほ・きょう|cheek / side of face|F|15|1
-睫|まつげ|eyelashes / lash line|F|13|1
+睫|まつげ・しょう|eyelashes / lash line|F|13|1
 郭|かく|outline / contour|F|11|1
 均|きん|even / balanced|L|7|2
 衡|こう|equilibrium / balance|L|16|1
@@ -213,7 +213,7 @@ export const EXPANSION_KANJI_RAW = `
 似|に・じ|suit / resemble|F|7|3
 合|あ・ごう|fit / match / meet|D|6|3
 身|み・しん|body / grooming|F|7|3
-嗜|たしな・し|grooming / refined taste|F|13|1
+嗜|たしな.む・し|grooming / refined taste|F|13|1
 縫|ぬ・ほう|stitch / sew|F|16|1
 製|せい|crafted / made|F|14|1
 沢|さわ・たく|luster / abundance|F|7|1
@@ -232,7 +232,7 @@ export const EXPANSION_KANJI_RAW = `
 園|その・えん|garden / park|N|13|3
 予|よ|advance / schedule|D|4|3
 宅|たく|home / residence|D|6|3
-商|あきな・しょう|commerce / shop|D|11|3
+商|あきな.う・しょう|commerce / shop|D|11|3
 公|おおやけ・こう|public / park|D|4|4
 辺|あた・へん|side / vicinity|D|5|2
 椅|い|chair / seat|D|12|1
@@ -247,13 +247,13 @@ export const EXPANSION_KANJI_RAW = `
 漢|かん|kanji / Han|E|13|4
 戸|と・こ|door / bewildered|D|4|2
 雰|ふん|atmosphere / air|D|12|1
-囲|かこ・い|surroundings / ambiance|D|7|2
+囲|かこ.む・い|surroundings / ambiance|D|7|2
 漏|も・ろう|filter through / leak|N|14|1
 扉|とびら・ひ|door / front page|D|12|1
-掃|は・そう|sweep / clean|D|11|2
-除|のぞ・じょ|remove / clean|D|10|3
+掃|は.く・そう|sweep / clean|D|11|2
+除|のぞ.く・じょ|remove / clean|D|10|3
 濯|たく|rinse / laundry|D|17|2
-改|あらた・かい|revise / reform|T|7|2
+改|あらた.める・かい|revise / reform|T|7|2
 札|ふだ・さつ|tag / ticket / bill|T|5|2
 符|ふ|ticket / token|T|11|2
 券|けん|ticket / pass|T|8|2
@@ -266,16 +266,16 @@ export const EXPANSION_KANJI_RAW = `
 触|ふ・しょく|touch / texture|T|13|2
 誤|あやま・ご|error / mistake|T|14|3
 故|ゆえ・こ|malfunction / reason|T|9|1
-障|さわ・しょう|fault / obstacle|T|14|1
-修|おさ・しゅう|repair / master|T|10|1
+障|さわ.る・しょう|fault / obstacle|T|14|1
+修|おさ.める・しゅう|repair / master|T|10|1
 操|あやつ・そう|operate / controls|T|16|1
 順|じゅん|order / sequence|T|12|2
 源|みなもと・げん|power source / origin|T|13|1
-充|み・じゅう|charge / fulfill|T|6|1
+充|み.てる・じゅう|charge / fulfill|T|6|1
 圏|けん|signal range / radius|T|12|1
 換|か・かん|exchange / convert|T|12|2
 削|けず・さく|delete / shave|T|9|1
-保|たも・ほ|save / preserve|T|9|1
+保|たも.つ・ほ|save / preserve|T|9|1
 更|さら・こう|update / renew|T|7|3
 認|みと・にん|confirm / authenticate|T|14|3
 却|きゃく|reject / forget|T|7|1
@@ -286,7 +286,7 @@ export const EXPANSION_KANJI_RAW = `
 処|しょ|process / handle|T|5|3
 延|の・えん|delay / extend|T|8|2
 荷|に・か|load / luggage|T|10|2
-込|こ|load / pack in|D|5|3
+込|こ.む|load / pack in|D|5|3
 検|けん|search / verify|T|12|1
 索|さく|search / look up|T|10|1
 旧|きゅう|old / retro model|O|5|2
@@ -315,7 +315,7 @@ export const EXPANSION_KANJI_RAW = `
 漫|まん|manga / comic|O|14|1
 誌|し|magazine / zine|O|14|2
 資|し|materials / data|O|13|3
-載|の・さい|serialize / post|O|13|1
+載|の.せる・さい|serialize / post|O|13|1
 脚|あし・きゃく|script / leg|O|11|1
 詞|し|words / lyrics|O|12|2
 属|ぞく|attribute / belong|O|12|1
@@ -329,7 +329,7 @@ export const EXPANSION_KANJI_RAW = `
 積|つ・せき|pile up / integral|O|16|3
 般|はん|general / ordinary|O|10|2
 喪|も・そう|mojo / mourning|S|12|1
-専|もっぱ・せん|specialty / dedicated|O|9|2
+専|もっぱ.ら・せん|specialty / dedicated|O|9|2
 詳|くわ・しょう|detailed / thorough|O|13|1
 網|あみ・もう|net / exhaustive|O|14|1
 羅|ら|cover all / silk|O|19|1
@@ -355,12 +355,12 @@ export const EXPANSION_KANJI_RAW = `
 隈|くま|dark under-eye circles / nook|S|12|1
 倦|けん|weary / lethargy|S|11|1
 怠|おこた・たい|sluggish / lazy|S|9|1
-挙|あ・きょ|behavior / raise|S|10|1
+挙|あ.げる・きょ|behavior / raise|S|10|1
 吃|ども・きつ|stammer / stutter|S|6|1
 避|さ・ひ|avoid / dodge|D|16|1
 遮|さえぎ・しゃ|block out light / shield|S|14|1
 即|そく|instant / immediate|S|7|1
-養|やしな・よう|nutrition / nourish|D|15|1
+養|やしな.う・よう|nutrition / nourish|D|15|1
 陳|ちん|display on shelves / exhibit|D|11|1
 蛍|ほたる・けい|fluorescent / firefly|T|11|1
 裸|はだか・ら|bare / naked eye|S|13|1
@@ -369,11 +369,11 @@ export const EXPANSION_KANJI_RAW = `
 埃|ほこり・あい|dust / fine specks|D|10|1
 蓄|たくわ・ちく|stockpile / store|D|13|1
 低|ひく・てい|low / humble|D|7|2
-省|はぶ・しょう|save energy / omit|T|9|2
+省|はぶ.く・しょう|save energy / omit|T|9|2
 憊|はい|utterly exhausted / drained|S|16|1
 建|た・けん|build / facade|D|9|4
 劣|おと・れつ|inferior / fall behind|S|6|1
-等|ひと・とう|equal / class|L|12|3
+等|ひと.しい・とう|equal / class|L|12|3
 羨|うらや・せん|envy / admire wistfully|S|13|1
 葛|くず・かつ|inner conflict / vine|S|11|1
 藤|ふじ・とう|wisteria / conflict|S|18|1
@@ -396,23 +396,23 @@ export const EXPANSION_KANJI_RAW = `
 遇|ぐう|encounter / treat|S|12|1
 褒|ほ・ほう|praise / compliment|D|15|1
 揺|ゆ・よう|flustered / sway|S|12|1
-加|くわ・か|add / photo filter|T|5|3
+加|くわ.える・か|add / photo filter|T|5|3
 工|こう・く|craft / edit|T|3|4
 稿|こう|post / draft|S|15|1
-拡|ひろ・かく|spread / go viral|S|8|1
-交|まじ・こう|exchange / cross|D|6|3
+拡|ひろ.げる・かく|spread / go viral|S|8|1
+交|まじ.わる・こう|exchange / cross|D|6|3
 履|は・り|wear shoes / history|D|15|1
 登|のぼ・とう|register / go to school|D|12|3
 良|よ・りょう|good / fine|D|7|3
 苺|いちご|strawberry / berry|D|8|1
 党|とう|sweet tooth / group|D|10|2
-代|か・だい|fee / generation|D|5|4
+代|か.わる・だい|fee / generation|D|5|4
 勘|かん|split bill / intuition|D|11|1
 揃|そろ|matching / complete|D|12|1
 粧|しょう|makeup / cosmetics|F|12|1
 包|つつ・ほう|wrap / gift|D|5|2
 乾|かわ・かん|cheers / dry|D|11|2
-杯|はい・さかずき|cup / toast|D|8|3
+杯|さかずき・はい|cup / toast|D|8|3
 寄|よ・き|drop by / gather|D|11|3
 穴|あな・けつ|hidden gem / hole|D|5|1
 施|ほどこ・し|facility / perform|D|9|1
@@ -424,8 +424,8 @@ export const EXPANSION_KANJI_RAW = `
 冗|じょう|joke / playful|S|4|1
 拍|はく|clap / beat|S|8|1
 採|と・さい|score / pick|D|11|2
-得|え・とく|gain / score|D|11|3
-唱|とな・しょう|sing / belt out|S|11|1
+得|え.る・とく|gain / score|D|11|3
+唱|とな.える・しょう|sing / belt out|S|11|1
 遊|あそ・ゆう|play / hang out|D|12|3
 覧|らん|view / Ferris wheel|D|17|1
 誕|たん|birthday / birth|D|15|1
@@ -433,7 +433,7 @@ export const EXPANSION_KANJI_RAW = `
 各|おのおの・かく|each / local train|T|6|2
 横|よこ・おう|cross / side|D|15|3
 賑|にぎ・しん|lively / bustling|S|14|1
-快|こころよ・かい|pleasant / clear sky|N|7|2
+快|こころよ.い・かい|pleasant / clear sky|N|7|2
 到|とう|arrive / reach|T|8|3
 距|きょ|distance / span|T|12|1
 離|はな・り|distance / separate|T|19|1

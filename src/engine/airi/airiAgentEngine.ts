@@ -410,7 +410,7 @@ function describeBehaviorOpeningNote(ctx: AiriGroundTruthContext): string | null
 export function composeSessionStartSpeech(params: {
   ctx: AiriGroundTruthContext;
   stage: StageNumber;
-  difficulty: 'guided' | 'adaptive' | 'hard';
+  difficulty: 'discovery' | 'guided' | 'adaptive' | 'hard';
   roundCount: number;
   recentSessions?: SessionRecord[];
   airiMemory?: AiriMemoryProfile;
@@ -440,6 +440,8 @@ export function composeSessionStartSpeech(params: {
 
   if (difficulty === 'hard') {
     parts.push('Hard Crucible rules are active, so hints stay locked and you have 2 attempts per card.');
+  } else if (difficulty === 'discovery') {
+    parts.push('Discovery Learn First is active: take your time with unfamiliar kanji, use Study First whenever needed, and build early familiarity with zero miss penalties.');
   }
 
   const behaviorNote = describeBehaviorOpeningNote(ctx);
@@ -470,17 +472,18 @@ export function composeSessionStartSpeech(params: {
   // Ground directly into Card 1's actual state and interaction format!
   if (ctx.questionVariant === 'active-recall' && ctx.activeRecallTarget) {
     const t = ctx.activeRecallTarget;
-    if (t.kind === 'reading') {
+    if (t.openRecallMode) {
+      const bonusClause = t.bonusTarget ? ` ${t.bonusTarget.airiHint}` : '';
+      parts.push(
+        `Card 1 is a Typing Bar 2.0 round on 「${ctx.kanji.char}」. Type any valid Japanese reading or word from memory (hiragana, romaji, or kanji) to clear it.${bonusClause}`
+      );
+    } else if (t.kind === 'reading') {
       parts.push(
         `Card 1 is an Active Recall typing check on 「${ctx.kanji.char}」. Type its ${t.readingKind === 'on' ? "on'yomi" : "kun'yomi"} reading in hiragana or romaji from memory; hints stay paused on recall turns.`
       );
-    } else if (t.kind === 'word') {
-      parts.push(
-        `Card 1 is an Active Recall word check for 「${ctx.kanji.char}」. Type the matching Japanese word from memory in kanji, hiragana, or romaji.`
-      );
     } else {
       parts.push(
-        `Card 1 is an Active Recall meaning check on 「${ctx.kanji.char}」. Type the English meaning from memory with no multiple-choice tiles.`
+        `Card 1 is an Active Recall word check for 「${ctx.kanji.char}」. Type the matching Japanese word from memory in kanji, hiragana, or romaji.`
       );
     }
   } else if (ctx.encounter.topSharedCast) {
@@ -560,25 +563,42 @@ export function composeCardOpeningSpeech(
     isHardKanji,
   });
 
-  // 0. Format-aware Round-First Active Recall typing branch (zero tile/choice/hint-shop wording!)
+  // 0. Format-aware Round-First Typing Bar 2.0 branch (open Japanese recall + optional non-spoilering bonus hint!)
   if (ctx.questionVariant === 'active-recall' && ctx.activeRecallTarget) {
     const t = ctx.activeRecallTarget;
+    if (t.openRecallMode) {
+      const bonusNote = t.bonusTarget
+        ? ` ${t.bonusTarget.airiHint}`
+        : ' Any valid reading or Japanese word built with this kanji clears the round.';
+      const en = `Open Japanese recall on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Type any valid reading or Japanese word in hiragana, romaji, or kanji.${bonusNote}`;
+      return finalizePacket(
+        {
+          mood: expr.mood,
+          archetype: 'origami',
+          jpLead: pickFresh(JP_REGISTERS.origami.firstContact, seed, recent),
+          enBody: en,
+          tag: t.bonusTarget ? 'Typing Bar 2.0 · Bonus Available' : 'Typing Bar 2.0 · Open Recall',
+          contextClass: 'steady_climb',
+          suggestHint: false,
+          earnedSmile: expr.earnedSmile,
+        },
+        {
+          ctx,
+          fallbackEnBody: `Open Japanese recall on 「${ctx.kanji.char}」. Type any valid Japanese reading or word from memory.`,
+        }
+      );
+    }
     const isReading = t.kind === 'reading';
-    const isWord = t.kind === 'word';
     const tag = isReading
       ? t.readingKind === 'on'
         ? "Active Recall · On'yomi"
         : "Active Recall · Kun'yomi"
-      : isWord
-        ? 'Active Recall · Word'
-        : 'Active Recall · Meaning';
+      : 'Active Recall · Word';
     const en = isReading
       ? t.readingKind === 'on'
         ? `Active Recall on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Type how 「${ctx.kanji.char}」 is read inside the shown cue using hiragana or romaji. Hints stay paused so this proves real recall.`
         : `Active Recall on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Produce the full kun'yomi reading from memory in hiragana or romaji, not kanji. Hints stay paused on recall turns.`
-      : isWord
-        ? `Active Recall word production for 「${ctx.kanji.char}」. Type the Japanese word matching the meaning prompt in kanji, hiragana, or romaji from memory.`
-        : `Active Recall on 「${ctx.kanji.char}」 (${ctx.kanji.jlpt}). Type a valid English meaning straight from memory with no multiple-choice tiles.`;
+      : `Active Recall word production for 「${ctx.kanji.char}」. Type the Japanese word matching the meaning prompt in kanji, hiragana, or romaji from memory.`;
     return finalizePacket(
       {
         mood: expr.mood,
@@ -592,7 +612,7 @@ export function composeCardOpeningSpeech(
       },
       {
         ctx,
-        fallbackEnBody: `Active Recall on 「${ctx.kanji.char}」. Type your answer cleanly from memory.`,
+        fallbackEnBody: `Active Recall on 「${ctx.kanji.char}」. Type your Japanese answer cleanly from memory.`,
       }
     );
   }

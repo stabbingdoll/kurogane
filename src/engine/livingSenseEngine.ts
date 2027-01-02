@@ -30,6 +30,8 @@ export type SenseCheckMode =
 export interface SenseCheckOption {
   id: string;
   jp: string;
+  /** Pure Japanese option text with inline English parenthetical context glosses stripped for JP-only rounds */
+  jpOnly: string;
   reading: string;
   sublabel: string;
   isCorrect: boolean;
@@ -37,10 +39,26 @@ export interface SenseCheckOption {
   distractorSenseId?: string;
 }
 
+/**
+ * Removes inline English parenthetical context glosses such as
+ * `(formal apology to client).` or `(when you want to borrow it)` from
+ * Sense Drill answer options while preserving authentic Japanese loanwords
+ * (e.g. Wi-Fi) outside English gloss parentheses.
+ */
+export function stripInlineEnglishOptionGloss(text: string): string {
+  const cleaned = text
+    .replace(/\s*[(\（][^)\）]*[A-Za-z]{2,}[^)\）]*[)\）]\s*\.?/g, '')
+    .replace(/\s+([。！？!?])/g, '$1')
+    .trim();
+  return cleaned || text.trim();
+}
+
 export interface SenseCheckQuestion {
   senseId: string;
   mode: SenseCheckMode;
   prompt: string;
+  /** Native Japanese-only prompt for JP-only rounds (no English leak) */
+  promptJp: string;
   hint: string;
   options: SenseCheckOption[];
   explanation: string;
@@ -166,17 +184,22 @@ export function buildSenseCheckQuestion(
       peers.find((p) => p.grammarTags.some((t) => sense.grammarTags.includes(t))) ??
       peers[0];
 
+    const correctJp = ctx?.naturalExample.jp ?? sense.collocations[0]?.jp ?? sense.lemma;
+    const antiJp = anti?.wrongJp ?? peer.antiExamples[0]?.wrongJp ?? `${sense.lemma}ですか。`;
+    const peerJp = peer.contexts[0]?.naturalExample.jp ?? peer.collocations[0]?.jp ?? peer.lemma;
     const opts: SenseCheckOption[] = [
       {
         id: 'correct',
-        jp: ctx?.naturalExample.jp ?? sense.collocations[0]?.jp ?? sense.lemma,
+        jp: correctJp,
+        jpOnly: stripInlineEnglishOptionGloss(correctJp),
         reading: ctx?.naturalExample.reading ?? sense.collocations[0]?.reading ?? sense.reading,
         sublabel: `${ctx?.register ?? 'natural'} · fits situation`,
         isCorrect: true,
       },
       {
         id: 'anti',
-        jp: anti?.wrongJp ?? peer.antiExamples[0]?.wrongJp ?? `${sense.lemma}ですか。`,
+        jp: antiJp,
+        jpOnly: stripInlineEnglishOptionGloss(antiJp),
         reading: '',
         sublabel: anti ? 'mismatched tone / grammar' : 'unnatural usage',
         isCorrect: false,
@@ -184,7 +207,8 @@ export function buildSenseCheckQuestion(
       },
       {
         id: 'peer',
-        jp: peer.contexts[0]?.naturalExample.jp ?? peer.collocations[0]?.jp ?? peer.lemma,
+        jp: peerJp,
+        jpOnly: stripInlineEnglishOptionGloss(peerJp),
         reading: peer.contexts[0]?.naturalExample.reading ?? peer.reading,
         sublabel: `different sense (${peer.senseLabel})`,
         isCorrect: false,
@@ -196,6 +220,7 @@ export function buildSenseCheckQuestion(
       senseId: sense.senseId,
       mode,
       prompt: `Pick the most natural response for: ${ctx?.socialRelation ?? sense.senseLabel} (${sense.coreMeaning})`,
+      promptJp: `${ctx?.register === 'formal' ? '丁寧な場面' : '日常の場面'}で、「${sense.lemma}」を使った最も自然な表現を選んでください。`,
       hint: ctx?.whenToUse ?? sense.nuanceNote,
       options: deterministicRotate(opts, seed + sense.senseId.length),
       explanation: anti
@@ -213,17 +238,22 @@ export function buildSenseCheckQuestion(
       peers[0];
     const altWrong = otherPeer.collocations[0];
 
+    const correctJp = coll?.jp ?? sense.particleFrames[0]?.frame ?? sense.lemma;
+    const antiJp = anti?.wrongJp ?? altWrong?.jp ?? `${sense.lemma}を`;
+    const otherJp = altWrong?.jp ?? otherPeer.lemma;
     const opts: SenseCheckOption[] = [
       {
         id: 'correct',
-        jp: coll?.jp ?? sense.particleFrames[0]?.frame ?? sense.lemma,
+        jp: correctJp,
+        jpOnly: stripInlineEnglishOptionGloss(correctJp),
         reading: coll?.reading ?? sense.reading,
         sublabel: coll?.en ?? sense.coreMeaning,
         isCorrect: true,
       },
       {
         id: 'anti',
-        jp: anti?.wrongJp ?? altWrong?.jp ?? `${sense.lemma}を`,
+        jp: antiJp,
+        jpOnly: stripInlineEnglishOptionGloss(antiJp),
         reading: '',
         sublabel: 'wrong particle or pairing',
         isCorrect: false,
@@ -231,7 +261,8 @@ export function buildSenseCheckQuestion(
       },
       {
         id: 'other',
-        jp: altWrong?.jp ?? otherPeer.lemma,
+        jp: otherJp,
+        jpOnly: stripInlineEnglishOptionGloss(otherJp),
         reading: altWrong?.reading ?? otherPeer.reading,
         sublabel: `${otherPeer.lemma} (${otherPeer.senseLabel})`,
         isCorrect: false,
@@ -243,6 +274,7 @@ export function buildSenseCheckQuestion(
       senseId: sense.senseId,
       mode,
       prompt: `Which natural collocation / particle frame expresses "${coll?.en ?? sense.coreMeaning}"?`,
+      promptJp: `「${sense.lemma}（${sense.reading}）」と自然に結びつく表現・助詞を選んでください。`,
       hint: sense.particleFrames[0]?.frame ?? sense.nuanceNote,
       options: deterministicRotate(opts, seed + 3),
       explanation: sense.particleFrames[0]
@@ -259,17 +291,22 @@ export function buildSenseCheckQuestion(
       (p) => p.senseId !== contrast?.otherSenseId && p.lemma !== contrast?.otherLemma
     ) ?? peers[3] ?? fallbackPeer;
 
+  const correctJp = contrast?.pairExampleA.jp ?? sense.contexts[0]?.naturalExample.jp ?? sense.lemma;
+  const contrastJp = contrast?.pairExampleB.jp ?? fallbackPeer.contexts[0]?.naturalExample.jp ?? fallbackPeer.lemma;
+  const thirdJp = thirdPeer.contexts[0]?.naturalExample.jp ?? thirdPeer.collocations[0]?.jp ?? thirdPeer.lemma;
   const opts: SenseCheckOption[] = [
     {
       id: 'correct',
-      jp: contrast?.pairExampleA.jp ?? sense.contexts[0]?.naturalExample.jp ?? sense.lemma,
+      jp: correctJp,
+      jpOnly: stripInlineEnglishOptionGloss(correctJp),
       reading: contrast?.pairExampleA.reading ?? sense.reading,
       sublabel: contrast?.pairExampleA.en ?? sense.coreMeaning,
       isCorrect: true,
     },
     {
       id: 'contrast',
-      jp: contrast?.pairExampleB.jp ?? fallbackPeer.contexts[0]?.naturalExample.jp ?? fallbackPeer.lemma,
+      jp: contrastJp,
+      jpOnly: stripInlineEnglishOptionGloss(contrastJp),
       reading: contrast?.pairExampleB.reading ?? fallbackPeer.reading,
       sublabel: contrast
         ? `actually ${contrast.otherLemma}`
@@ -279,7 +316,8 @@ export function buildSenseCheckQuestion(
     },
     {
       id: 'third',
-      jp: thirdPeer.contexts[0]?.naturalExample.jp ?? thirdPeer.collocations[0]?.jp ?? thirdPeer.lemma,
+      jp: thirdJp,
+      jpOnly: stripInlineEnglishOptionGloss(thirdJp),
       reading: thirdPeer.contexts[0]?.naturalExample.reading ?? thirdPeer.reading,
       sublabel: `unrelated (${thirdPeer.senseLabel})`,
       isCorrect: false,
@@ -293,6 +331,9 @@ export function buildSenseCheckQuestion(
     prompt: contrast
       ? `Choose the sentence using ${sense.lemma} (${sense.senseLabel}), NOT ${contrast.otherLemma}:`
       : `Choose the sentence that accurately demonstrates ${sense.lemma} (${sense.senseLabel}):`,
+    promptJp: contrast
+      ? `「${contrast.otherLemma}」ではなく、「${sense.lemma}」の使い方に合う自然な文を選んでください。`
+      : `「${sense.lemma}」を文脈に合わせて正しく使った文を選んでください。`,
     hint: contrast?.difference ?? sense.nuanceNote,
     options: deterministicRotate(opts, seed + 11),
     explanation: contrast?.difference ?? sense.nuanceNote,

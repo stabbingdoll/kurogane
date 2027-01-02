@@ -3280,6 +3280,10 @@ export function LivingJapanese({
   initialRouteId,
   initialSnippetId,
   initialView,
+  initialGrammarTab,
+  initialIndexMode,
+  initialListenFirst,
+  onOpenExtractedArena,
 }: Props & {
   onBack: () => void;
   close: () => void;
@@ -3289,6 +3293,10 @@ export function LivingJapanese({
   initialRouteId?: string;
   initialSnippetId?: string;
   initialView?: View;
+  initialGrammarTab?: GrammarStudioTab;
+  initialIndexMode?: 'kanji' | 'words' | 'senses';
+  initialListenFirst?: boolean;
+  onOpenExtractedArena?: (arena: 'conjugation_arena' | 'sentence_forge' | 'particle_arena' | 'sense_arena') => void;
 }) {
   const [now,setNow] = useState(Date.now);
   const {
@@ -3375,7 +3383,7 @@ export function LivingJapanese({
     }, 'the Observatory');
   }
 
-  const [grammarTab, setGrammarTab] = useState<GrammarStudioTab>('order');
+  const [grammarTab, setGrammarTab] = useState<GrammarStudioTab>(initialGrammarTab ?? 'order');
   const openGrammarTab = (t: GrammarStudioTab = 'order') => {
     requestLeave(() => {
       setGrammarTab(t);
@@ -3449,11 +3457,16 @@ export function LivingJapanese({
                   ? 'Skill Graph'
                   : 'Journal';
   const activeNavTarget = selected ?? next;
+  const isDedicatedLessonFocus = view === 'lesson' || view === 'summary';
+  const canResumeLesson = progressFor(save, activeNavTarget, now).ready;
+
   return <section aria-label="Living Japanese" style={combinedDesignVars} className="lj lj-screen w-full max-w-[1540px] min-h-screen mx-auto px-4 sm:px-6 xl:px-8 py-3 sm:py-4 animate-fade-up">
     {leaveDialog}
     <header className="lj-top">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="lj-exit" onClick={goBack}><ArrowLeft size={16}/> Back</button>
+        <button type="button" className="lj-exit" onClick={goBack}>
+          <ArrowLeft size={16}/> {isDedicatedLessonFocus ? 'Studio Home' : 'Back'}
+        </button>
         <button type="button" className="lj-exit" onClick={() => requestLeave(close, 'the Hub')}>Exit to Hub</button>
       </div>
       <div className="lj-header-brand">
@@ -3485,107 +3498,180 @@ export function LivingJapanese({
         <SoundToggle/><ThemeModeToggle compact/>
       </div>
     </header>
-    {/* Compact Flagship Studio Telemetry Ribbon */}
-    <div className="lj-telemetry-ribbon" data-testid="living-telemetry-ribbon">
-      <div className="lj-tele-stat">
-        <span className="lj-tele-label">Can-do Routes</span>
-        <strong>
-          <OdometerCounter value={exploredRoutesCount} suffix={`/${routes.length}`} />
-        </strong>
-        <div className="lj-tele-bar" aria-hidden="true">
-          <i style={{ width: `${Math.round((exploredRoutesCount / routes.length) * 100)}%` }} />
-        </div>
-      </div>
-      <button type="button" className="lj-tele-pill" onClick={() => setView('immersion')}>
-        <Newspaper size={14} />
-        <span>i+1 Feed</span>
-        <strong>
-          <OdometerCounter value={immersionReadCount} suffix={`/${ALL_IMMERSION_ENCOUNTERS.length}`} />
-        </strong>
-      </button>
-      <button type="button" className="lj-tele-pill" onClick={() => setView('index')}>
-        <Library size={14} />
-        <span>Recall Focus</span>
-        <strong>
-          <OdometerCounter value={focusCount} suffix=" kanji" />
-        </strong>
-      </button>
-      {dueRecallRoute && (
-        <button
-          type="button"
-          className="lj-tele-pill lj-tele-due"
-          onClick={() => choose(dueRecallRoute)}
-        >
-          <Flame size={14} />
-          <span>Recall Due: {dueRecallRoute.title}</span>
-          <ArrowRight size={13} />
-        </button>
-      )}
-    </div>
 
-    <nav aria-label="Living Japanese sections" className="lj-nav-pills">
-      <SegmentedPillTabs<'stories' | 'grammar' | 'lesson' | 'immersion' | 'index' | 'graph' | 'journal'>
-        data-testid="living-studio-nav-tabs"
-        ariaLabel="Living Japanese sections"
-        variant="glass"
-        size="md"
-        fullWidth
-        value={view === 'summary' ? 'lesson' : view === 'words' ? 'index' : view}
-        onChange={(nextTab) => {
-          playSound('uiClick');
-          if (nextTab === 'lesson') {
-            if (view !== 'lesson') choose(activeNavTarget);
-          } else {
-            setView(nextTab);
-          }
-        }}
-        items={[
-          {
-            id: 'stories',
-            label: 'Conversations',
-            icon: <MessagesSquare size={15} />,
-            testId: 'living-tab-home',
-          },
-          {
-            id: 'grammar',
-            label: 'Grammar Lab',
-            icon: <Layers size={15} />,
-            testId: 'living-tab-grammar',
-          },
-          {
-            id: 'lesson',
-            label: view === 'lesson' ? 'Active Lesson' : `Resume: ${activeNavTarget.title}`,
-            icon: <MapPin size={15} />,
-            disabled: !progressFor(save, activeNavTarget, now).ready,
-            testId: 'living-tab-active-lesson',
-          },
-          {
-            id: 'immersion',
-            label: 'Immersion',
-            icon: <Newspaper size={15} />,
-            testId: 'living-tab-immersion',
-          },
-          {
-            id: 'index',
-            label: 'Kanji Index',
-            icon: <Library size={15} />,
-            testId: 'living-tab-index',
-          },
-          {
-            id: 'graph',
-            label: 'Skill Graph',
-            icon: <Network size={15} />,
-            testId: 'living-tab-graph',
-          },
-          {
-            id: 'journal',
-            label: 'Journal',
-            icon: <BookOpen size={15} />,
-            testId: 'living-tab-journal',
-          },
-        ]}
-      />
-    </nav>
+    {/* Point 03: Hide studio chrome & peer tabs during Dedicated Full-Focus Active Lesson! */}
+    {!isDedicatedLessonFocus && (
+      <>
+        {/* Compact Flagship Studio Telemetry Ribbon + Resume Active Lesson Action */}
+        <div className="lj-telemetry-ribbon" data-testid="living-telemetry-ribbon">
+          <div className="lj-tele-stat">
+            <span className="lj-tele-label">Can-do Routes</span>
+            <strong>
+              <OdometerCounter value={exploredRoutesCount} suffix={`/${routes.length}`} />
+            </strong>
+            <div className="lj-tele-bar" aria-hidden="true">
+              <i style={{ width: `${Math.round((exploredRoutesCount / routes.length) * 100)}%` }} />
+            </div>
+          </div>
+          <button type="button" className="lj-tele-pill" onClick={() => setView('immersion')}>
+            <Newspaper size={14} />
+            <span>i+1 Feed</span>
+            <strong>
+              <OdometerCounter value={immersionReadCount} suffix={`/${ALL_IMMERSION_ENCOUNTERS.length}`} />
+            </strong>
+          </button>
+          <button type="button" className="lj-tele-pill" onClick={() => setView('index')}>
+            <Library size={14} />
+            <span>Recall Focus</span>
+            <strong>
+              <OdometerCounter value={focusCount} suffix=" kanji" />
+            </strong>
+          </button>
+          {canResumeLesson && (
+            <button
+              type="button"
+              data-testid="living-resume-lesson-cta"
+              className="lj-tele-pill lj-tele-due"
+              onClick={() => choose(activeNavTarget)}
+              title={`Enter dedicated full-focus session for ${activeNavTarget.title}`}
+            >
+              <MapPin size={14} />
+              <span>
+                {dueRecallRoute
+                  ? `Recall Due: ${dueRecallRoute.title}`
+                  : save.living?.current
+                    ? `Resume: ${activeNavTarget.title}`
+                    : `Start: ${activeNavTarget.title}`}
+              </span>
+              <ArrowRight size={13} />
+            </button>
+          )}
+        </div>
+
+        {/* Point 03: Two-zone navigation separating Playable Activities vs Supporting Reference (Active Lesson REMOVED from tabs!) */}
+        <nav
+          aria-label="Living Japanese sections"
+          data-testid="living-studio-nav-tabs"
+          className="rounded-[16px] border border-white/[0.08] bg-[#080a10]/90 p-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 mb-4"
+        >
+          <div data-testid="living-nav-activities" className="flex flex-wrap items-center gap-1.5">
+            <span className="px-2 text-[10px] font-mono uppercase tracking-[0.14em] text-[#7dd3fc]">
+              Activities
+            </span>
+            <button
+              type="button"
+              data-testid="living-tab-home"
+              aria-current={view === 'stories' ? 'page' : undefined}
+              onClick={() => {
+                playSound('uiClick');
+                setView('stories');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-xs font-semibold border transition-all cursor-pointer ${
+                view === 'stories'
+                  ? 'bg-[#38bdf8]/18 border-[#38bdf8]/60 text-white'
+                  : 'bg-white/[0.03] border-white/[0.08] text-[#9aa5ba] hover:text-white hover:bg-white/[0.07]'
+              }`}
+            >
+              <MessagesSquare size={14} />
+              <span>Conversations</span>
+            </button>
+            <button
+              type="button"
+              data-testid="living-tab-immersion"
+              aria-current={view === 'immersion' ? 'page' : undefined}
+              onClick={() => {
+                playSound('uiClick');
+                setView('immersion');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-xs font-semibold border transition-all cursor-pointer ${
+                view === 'immersion'
+                  ? 'bg-[#c084fc]/18 border-[#c084fc]/60 text-white'
+                  : 'bg-white/[0.03] border-white/[0.08] text-[#9aa5ba] hover:text-white hover:bg-white/[0.07]'
+              }`}
+            >
+              <Newspaper size={14} />
+              <span>Immersion Feed</span>
+            </button>
+
+            {onOpenExtractedArena && (
+              <div
+                data-testid="living-extracted-arena-links"
+                className="flex flex-wrap items-center gap-1 sm:pl-2 sm:ml-1 sm:border-l border-white/[0.08]"
+              >
+                <button
+                  type="button"
+                  data-testid="living-jump-conjugation"
+                  onClick={() => onOpenExtractedArena('conjugation_arena')}
+                  className="px-2.5 py-1.5 rounded-[8px] border border-white/[0.08] bg-white/[0.025] hover:border-[#a78bfa]/55 text-[11px] font-medium text-[#cbd5e1] hover:text-white cursor-pointer"
+                >
+                  Conjugation Forge ↗
+                </button>
+                <button
+                  type="button"
+                  data-testid="living-jump-sentence"
+                  onClick={() => onOpenExtractedArena('sentence_forge')}
+                  className="px-2.5 py-1.5 rounded-[8px] border border-white/[0.08] bg-white/[0.025] hover:border-[#34d399]/55 text-[11px] font-medium text-[#cbd5e1] hover:text-white cursor-pointer"
+                >
+                  Sentence Forge ↗
+                </button>
+                <button
+                  type="button"
+                  data-testid="living-jump-particle"
+                  onClick={() => onOpenExtractedArena('particle_arena')}
+                  className="px-2.5 py-1.5 rounded-[8px] border border-white/[0.08] bg-white/[0.025] hover:border-[#f59e0b]/55 text-[11px] font-medium text-[#cbd5e1] hover:text-white cursor-pointer"
+                >
+                  Particle Arena ↗
+                </button>
+                <button
+                  type="button"
+                  data-testid="living-jump-sense"
+                  onClick={() => onOpenExtractedArena('sense_arena')}
+                  className="px-2.5 py-1.5 rounded-[8px] border border-white/[0.08] bg-white/[0.025] hover:border-[#c084fc]/55 text-[11px] font-medium text-[#cbd5e1] hover:text-white cursor-pointer"
+                >
+                  Sense Drill ↗
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div data-testid="living-nav-reference" className="flex flex-wrap items-center gap-1.5">
+            <span className="px-2 text-[10px] font-mono uppercase tracking-[0.14em] text-[#8f99ad]">
+              Reference
+            </span>
+            {(
+              [
+                { id: 'grammar', label: 'Grammar Lab', icon: Layers, testId: 'living-tab-grammar' },
+                { id: 'index', label: 'Kanji & Sense Index', icon: Library, testId: 'living-tab-index' },
+                { id: 'graph', label: 'Skill Graph', icon: Network, testId: 'living-tab-graph' },
+                { id: 'journal', label: 'Journal', icon: BookOpen, testId: 'living-tab-journal' },
+              ] as const
+            ).map(({ id, label, icon: Icon, testId }) => {
+              const active = view === id || (id === 'index' && view === 'words');
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={testId}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => {
+                    playSound('uiClick');
+                    setView(id);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] text-xs font-medium border transition-all cursor-pointer ${
+                    active
+                      ? 'bg-white/[0.12] border-white/[0.28] text-white font-semibold'
+                      : 'bg-transparent border-white/[0.07] text-[#9aa5ba] hover:text-white hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <Icon size={13} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </>
+    )}
     <div key={view} className="animate-fade-up">
       {view==='stories' && <Conversations {...{save,update,choose,selected,select,now,practice}} onIndex={()=>setView('index')} onGrammar={openGrammarTab} onImmersion={()=>setView('immersion')}/>}
       {view==='grammar' && (
@@ -3597,6 +3683,7 @@ export function LivingJapanese({
           recommendedTitle={next.title}
           recommendedRoute={{ id: next.id, title: next.title }}
           onStartFirstLesson={()=>choose(next)}
+          onOpenExtractedArena={onOpenExtractedArena}
           onLaunchRoute={(routeId) => {
             const target = routes.find((rt) => rt.id === routeId) ?? next;
             choose(target);
@@ -3618,7 +3705,14 @@ export function LivingJapanese({
       )}
       {view==='graph' && <LivingSkillGraph save={save} now={now} choose={choose}/>}
       {view==='journal' && <Journal {...{save,update}} accentHex={activeAccentHex}/>}
-      {view==='index' && <LivingIndex {...{save,update,choose,openCodex,openFudeDojo}} start={practice}/>}
+      {view==='index' && (
+        <LivingIndex
+          {...{save,update,choose,openCodex,openFudeDojo}}
+          start={practice}
+          initialMode={initialIndexMode}
+          initialListenFirst={initialListenFirst}
+        />
+      )}
       {view==='words' && <WordPractice {...{save,update,deck,preview}} exit={goBack} onComplete={() => setWordsFinished(true)} pauseMs={pausedMs}/>}
       {view==='lesson' && <>
         <div className="lj-lesson-title">

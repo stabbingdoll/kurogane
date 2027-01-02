@@ -19,6 +19,7 @@ import {
   PORTFOLIO_FACET_IDS,
   type DailyCommissionSlotCounts,
   type DailyLedgerRollupV2,
+  type DailyRollupActivityEntryV1,
   type EpistemicTier,
   type ExpansionEvidencePayloadV1,
   type FacetClaimV2,
@@ -80,10 +81,12 @@ const ARENA_BIT: Record<string, number> = {
   living_immersion: 1 << 9,
   field_archive: 1 << 10,
   new_sekai: 1 << 11,
+  mode1_kana: 1 << 12,
+  talking_airi: 1 << 13,
 };
 
 function getArenaBit(arena: KuroganeArenaId): number {
-  return ARENA_BIT[arena] ?? (1 << 12);
+  return ARENA_BIT[arena] ?? (1 << 14);
 }
 
 /**
@@ -451,6 +454,7 @@ export function classifyLedgerEventCommissionSlots(ev: LedgerEventV2): DailyComm
     due:
       ev.arena === 'mode1_forge' ||
       ev.arena === 'mode1_golden_recall' ||
+      ev.arena === 'mode1_kana' ||
       ev.arena === 'field_archive' ||
       ev.tier === 'E4_DELAYED_RECALL'
         ? 1
@@ -467,6 +471,7 @@ export function classifyLedgerEventCommissionSlots(ev: LedgerEventV2): DailyComm
       ev.arena === 'living_vocab' ||
       ev.arena === 'mode1_golden_recall' ||
       ev.arena === 'mode3_kiwami' ||
+      ev.arena === 'talking_airi' ||
       ev.arena === 'new_sekai' ||
       ev.modality === 'kumi_tiles' ||
       ev.modality === 'typed_kana' ||
@@ -477,10 +482,116 @@ export function classifyLedgerEventCommissionSlots(ev: LedgerEventV2): DailyComm
     immersion:
       ev.arena === 'living_immersion' ||
       ev.arena === 'living_vocab' ||
+      ev.arena === 'talking_airi' ||
       ev.arena === 'field_archive'
         ? 1
         : 0,
   };
+}
+
+/**
+ * Single authoritative arena -> activity feed bucket ID classifier shared by
+ * `ingestLedgerEvent` (rollup persistence) and `evaluateDailyRituals` (display).
+ */
+export function classifyLedgerEventActivityBucketId(arena: LedgerEventV2['arena']): string {
+  switch (arena) {
+    case 'mode1_forge':
+      return 'mode1';
+    case 'mode1_kana':
+      return 'mode1_kana';
+    case 'mode1_golden_recall':
+      return 'typing_recall';
+    case 'mode4_fude':
+      return 'fude';
+    case 'specialized_rescue':
+      return 'rescue';
+    case 'mode3_kiwami':
+      return 'kiwami';
+    case 'field_archive':
+      return 'archive';
+    case 'living_immersion':
+      return 'living_adv';
+    case 'living_grammar':
+      return 'living_grammar';
+    case 'talking_airi':
+      return 'talking_airi';
+    default:
+      return 'living';
+  }
+}
+
+/**
+ * Single pure lossless Daily EXP classifier returning integer hundredths of EXP
+ * (100 subunits = 1.00 EXP). Shared identically across raw event evaluation,
+ * compacted DailyLedgerRollupV2 persistence, archive restore, and multi-device merge.
+ *
+ * - Strictly returns 0 for deprecated Mode 2 arenas and passive E0_EXPOSURE events.
+ * - Aggregates losslessly first; UI rounds to whole EXP only at final display.
+ */
+export function computeLedgerEventDailyExpSubunits(ev: LedgerEventV2): number {
+  if (isDeprecatedLegacyArena(ev.arena)) return 0;
+  if (ev.tier === 'E0_EXPOSURE') return 0;
+
+  const isClean = ev.outcome === 'clean';
+  const isAssistedOrRecovered = ev.outcome === 'assisted' || ev.outcome === 'recovered';
+  const isFailedAttempt = ev.outcome === 'failed';
+
+  const outcomeFactor = isClean ? 1.0 : isAssistedOrRecovered ? 0.5 : isFailedAttempt ? 0.2 : 0;
+  if (outcomeFactor <= 0) return 0;
+
+  const tierBoost =
+    ev.tier === 'E5_FAR_TRANSFER'
+      ? 1.35
+      : ev.tier === 'E4_DELAYED_RECALL'
+        ? 1.25
+        : ev.tier === 'E3_PRODUCTION'
+          ? 1.15
+          : ev.tier === 'E2_RECOGNITION'
+            ? 1.0
+            : 0.72;
+
+  let base = 4.5;
+  switch (ev.arena) {
+    case 'mode1_forge':
+      base = ev.tier === 'E3_PRODUCTION' || ev.tier === 'E4_DELAYED_RECALL' ? 5.2 : 4.2;
+      break;
+    case 'mode1_kana':
+      base = ev.tier === 'E3_PRODUCTION' ? 4.8 : 3.4;
+      break;
+    case 'mode1_golden_recall':
+      base = 7.5;
+      break;
+    case 'talking_airi':
+      base = 10.5;
+      break;
+    case 'mode4_fude':
+      base = ev.tier === 'E3_PRODUCTION' || ev.tier === 'E4_DELAYED_RECALL' ? 13.0 : 8.0;
+      break;
+    case 'mode3_kiwami':
+      base = 12.0;
+      break;
+    case 'specialized_rescue':
+      base = 9.0;
+      break;
+    case 'field_archive':
+      base = 5.0;
+      break;
+    case 'living_route':
+    case 'living_vocab':
+      base = 8.0;
+      break;
+    case 'living_grammar':
+      base = 9.5;
+      break;
+    case 'living_immersion':
+      base = 11.0;
+      break;
+    default:
+      base = 4.0;
+      break;
+  }
+
+  return Math.round(base * outcomeFactor * tierBoost * 100);
 }
 
 export function normalizeLedgerState(raw?: Partial<LearningLedgerStateV1>): LearningLedgerStateV1 {
@@ -540,6 +651,28 @@ export function normalizeLedgerState(raw?: Partial<LearningLedgerStateV1>): Lear
                 output: Math.max(0, Math.floor(Number(entry.commissionCounts.output) || 0)),
                 immersion: Math.max(0, Math.floor(Number(entry.commissionCounts.immersion) || 0)),
               },
+            }
+          : {}),
+        ...(entry.dailyExpVersion === 1 && typeof entry.dailyExpSubunits === 'number' && Number.isFinite(entry.dailyExpSubunits)
+          ? {
+              dailyExpVersion: 1 as const,
+              dailyExpSubunits: Math.max(0, Math.round(entry.dailyExpSubunits)),
+              ...(entry.dailyExpByActivity && typeof entry.dailyExpByActivity === 'object'
+                ? {
+                    dailyExpByActivity: Object.fromEntries(
+                      Object.entries(entry.dailyExpByActivity)
+                        .filter(([, v]) => v && typeof v === 'object')
+                        .map(([k, v]) => [
+                          k,
+                          {
+                            count: Math.max(0, Math.floor(Number(v.count) || 0)),
+                            cleanCount: Math.max(0, Math.floor(Number(v.cleanCount) || 0)),
+                            expSubunits: Math.max(0, Math.round(Number(v.expSubunits) || 0)),
+                          },
+                        ])
+                    ) as Record<string, DailyRollupActivityEntryV1>,
+                  }
+                : {}),
             }
           : {}),
         delayedRecalls:
@@ -940,6 +1073,17 @@ export function ingestLedgerEvent(
         ...(prevRollup.commissionCounts
           ? { commissionCounts: { ...prevRollup.commissionCounts } }
           : {}),
+        ...(prevRollup.dailyExpVersion === 1
+          ? {
+              dailyExpVersion: 1 as const,
+              dailyExpSubunits: prevRollup.dailyExpSubunits ?? 0,
+              dailyExpByActivity: prevRollup.dailyExpByActivity
+                ? Object.fromEntries(
+                    Object.entries(prevRollup.dailyExpByActivity).map(([k, v]) => [k, { ...v }])
+                  )
+                : {},
+            }
+          : {}),
         delayedRecalls: [...prevRollup.delayedRecalls] as DailyLedgerRollupV2['delayedRecalls'],
         delayedAttempts: [...prevRollup.delayedAttempts] as DailyLedgerRollupV2['delayedAttempts'],
         activeSecByArena: { ...(prevRollup.activeSecByArena ?? {}) },
@@ -973,6 +1117,27 @@ export function ingestLedgerEvent(
     output: prevComm.output + commDelta.output,
     immersion: prevComm.immersion + commDelta.immersion,
   };
+
+  // Lossless integer-subunit Daily EXP & per-activity rollup accounting (exact parity with raw events!)
+  const expSubunitsDelta = computeLedgerEventDailyExpSubunits(event);
+  if (rollup.dailyExpVersion !== 1 && rollup.provenance !== 'backfilled_estimate') {
+    rollup.dailyExpVersion = 1;
+    rollup.dailyExpSubunits = rollup.dailyExpSubunits ?? 0;
+    rollup.dailyExpByActivity = rollup.dailyExpByActivity ?? {};
+  }
+  if (rollup.dailyExpVersion === 1) {
+    rollup.dailyExpSubunits = (rollup.dailyExpSubunits ?? 0) + expSubunitsDelta;
+    if (expSubunitsDelta > 0) {
+      const bucketId = classifyLedgerEventActivityBucketId(event.arena);
+      rollup.dailyExpByActivity = rollup.dailyExpByActivity ?? {};
+      const prevAct = rollup.dailyExpByActivity[bucketId] ?? { count: 0, cleanCount: 0, expSubunits: 0 };
+      rollup.dailyExpByActivity[bucketId] = {
+        count: prevAct.count + 1,
+        cleanCount: prevAct.cleanCount + (event.outcome === 'clean' ? 1 : 0),
+        expSubunits: prevAct.expSubunits + expSubunitsDelta,
+      };
+    }
+  }
 
   // 3. Per-facet clean competence counts (STRICTLY active arenas & E2..E5 clean/recovered — NEVER E0/E1 or deprecated mode2_story!)
   const nextExposureClocks = { ...prevLedger.facetExposureClocks };

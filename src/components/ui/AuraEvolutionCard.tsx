@@ -29,12 +29,13 @@ import {
   getDefaultKintsugiPaths,
   type GlobalAuraConfig,
   type MercuryFontParams,
+  resolveAuraCompositePlan,
   useGlobalAuraConfig,
 } from '../../engine/globalAuraConfigStore';
 import { hexToNormalizedRgb } from '../../engine/solarisFlareStore';
 import { AetherCrystalCanvas } from './AetherCrystalCanvas';
 import { KintsugiGoldCanvas } from './KintsugiGoldCanvas';
-import { MercuryReflectivePlateCanvas } from './MercuryReflectivePlateCanvas';
+import { CANVAS_PAD as WEBGL_CANVAS_PAD, MercuryReflectivePlateCanvas } from './MercuryReflectivePlateCanvas';
 import { SingularityBlackHoleCanvas } from './SingularityBlackHoleCanvas';
 import { SolarFlareRimCanvas } from './SolarFlareRimCanvas';
 import { type WarpCard } from './WarpCarousel';
@@ -234,6 +235,8 @@ export interface AuraEvolutionCardProps {
   bypassAetherPoolLimit?: boolean;
   /** Bypasses the global WebGL2 context pool cap for Eclipse Kintsugi reflective gold previews. */
   bypassKintsugiPoolLimit?: boolean;
+  /** Bypasses the global WebGL2 context pool cap for Solaris VGPU flare rim previews. */
+  bypassSolarisPoolLimit?: boolean;
   /** Optional external pointer ref (used by StudioPreviewCard when wrapping with pointerEvents: none). */
   externalPointerRef?: React.MutableRefObject<{ x: number; y: number; active: boolean }>;
   onClick?: () => void;
@@ -505,6 +508,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
   bypassMercuryPoolLimit = false,
   bypassAetherPoolLimit = false,
   bypassKintsugiPoolLimit = false,
+  bypassSolarisPoolLimit = false,
   externalPointerRef,
   onClick,
 }) => {
@@ -529,7 +533,12 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
   const activePointerRef = externalPointerRef ?? flarePointerRef;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const midMotifCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const upperMotifCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const singularityElRef = useRef<HTMLCanvasElement | null>(null);
+  const kintsugiElRef = useRef<HTMLCanvasElement | null>(null);
+  const mercuryElRef = useRef<HTMLCanvasElement | null>(null);
   const meshCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const glyphCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const meshVersionRef = useRef<number>(0);
@@ -923,46 +932,95 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           }
         }
 
-        // In Mercury Anodized Material Modifier mode (After), Mercury's WebGL2 plate
-        // (zIndex: 1) transforms Layer 1's spatial mesh into anodized metal. Switch ctx
-        // to the transparent foreground canvas (zIndex: 3) BEFORE Layer 2 so ALL Aura
-        // particles, constellations, petals, ribbons, veins, ink & kanji sit crisply on top!
-        // In 'bevel_only' mode, the inner card stays completely untouched so Layer 2 stays here.
-        const isAnodizedMercuryActive = Boolean(
-          fgCanvasRef.current &&
-            (gc.mercuryMaterialMode ?? 'anodized') === 'anodized' &&
-            p.mercLive &&
-            tl.mercury >= 0.7
+        // Resolve normalized back-to-front Aura compositing plan for this frame
+        const frameEnabledMap: Partial<Record<EssenceId, boolean>> = {};
+        for (const id of CONDENSED_ESSENCE_ORDER) {
+          frameEnabledMap[id] = !gc.applyGlobally || Boolean(gc.auras[id]?.enabled);
+        }
+        const framePlan = resolveAuraCompositePlan({
+          layerOrder: gc.applyGlobally ? gc.layerOrder : undefined,
+          activeTiers: tl,
+          enabledMap: frameEnabledMap,
+          mercuryMaterialMode: gc.mercuryMaterialMode ?? 'anodized',
+          eclipseVisualVariant: gc.eclipseVisualVariant ?? 'classic',
+          liveWebgl: {
+            singularity: p.bhLive,
+            mercury: p.mercLive,
+            kotodama: p.aetherLive,
+            kintsugi: p.kintsugiLive,
+          },
+        });
+
+        const prepOverlayCanvas = (
+          cv: HTMLCanvasElement | null,
+          active: boolean
+        ): CanvasRenderingContext2D | null => {
+          if (!cv) return null;
+          if (!active) {
+            const c = cv.getContext('2d');
+            if (c) {
+              c.setTransform(1, 0, 0, 1, 0, 0);
+              c.clearRect(0, 0, cv.width, cv.height);
+            }
+            return null;
+          }
+          if (cv.width !== cw || cv.height !== ch) {
+            cv.width = cw;
+            cv.height = ch;
+          }
+          const c = cv.getContext('2d');
+          if (!c) return null;
+          c.setTransform(dpr, 0, 0, dpr, 0, 0);
+          c.clearRect(0, 0, p.width, p.height);
+          c.save();
+          c.beginPath();
+          c.roundRect(0, 0, p.width, p.height, radius);
+          c.clip();
+          return c;
+        };
+
+        const midCtx = prepOverlayCanvas(
+          midMotifCanvasRef.current,
+          framePlan.canvas2dMidAuras.length > 0
         );
-        let switchedToFg = false;
-        if (isAnodizedMercuryActive && fgCanvasRef.current) {
-          const fgCv = fgCanvasRef.current;
-          if (fgCv.width !== cw || fgCv.height !== ch) {
-            fgCv.width = cw;
-            fgCv.height = ch;
-          }
-          const fgCtx = fgCv.getContext('2d');
-          if (fgCtx) {
-            ctx.restore(); // release Layer 1 clip on baseCtx
-            fgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            fgCtx.clearRect(0, 0, p.width, p.height);
-            fgCtx.save();
-            fgCtx.beginPath();
-            fgCtx.roundRect(0, 0, p.width, p.height, radius);
-            fgCtx.clip();
-            ctx = fgCtx;
-            switchedToFg = true;
-          }
+        const upperCtx = prepOverlayCanvas(
+          upperMotifCanvasRef.current,
+          framePlan.canvas2dFrontAuras.length > 0
+        );
+
+        const rainbowHue = (a.phase * 58 * p.tuning.rainbowSpeed + ptr.curX * 105 + ptr.curY * 55) % 360;
+        const rb1 = hslToRgb(rainbowHue, 0.96, 0.65);
+        const rb2 = hslToRgb(rainbowHue + 95, 0.96, 0.67);
+        const rb3 = hslToRgb(rainbowHue + 195, 0.96, 0.65);
+        const rb4 = hslToRgb(rainbowHue + 285, 0.96, 0.67);
+
+        const motifBuckets: Array<[CanvasRenderingContext2D, EssenceId[]]> = [];
+        if (framePlan.canvas2dBackAuras.length > 0) {
+          motifBuckets.push([baseCtx, framePlan.canvas2dBackAuras]);
+        }
+        if (midCtx && framePlan.canvas2dMidAuras.length > 0) {
+          motifBuckets.push([midCtx, framePlan.canvas2dMidAuras]);
+        } else if (!midCtx && framePlan.canvas2dMidAuras.length > 0) {
+          motifBuckets.push([baseCtx, framePlan.canvas2dMidAuras]);
+        }
+        if (upperCtx && framePlan.canvas2dFrontAuras.length > 0) {
+          motifBuckets.push([upperCtx, framePlan.canvas2dFrontAuras]);
+        } else if (!upperCtx && framePlan.canvas2dFrontAuras.length > 0) {
+          motifBuckets.push([baseCtx, framePlan.canvas2dFrontAuras]);
         }
 
-        // Apply per-Aura FX intensity cleanly to Layer 2 signature motifs
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, domFxIntensity));
+        for (const [bucketCtx, bucketIds] of motifBuckets) {
+          ctx = bucketCtx;
+          // Apply per-Aura FX intensity cleanly to Layer 2 signature motifs
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, domFxIntensity));
+
+          for (const passAuraId of bucketIds) {
 
         // ---------------------------------------------------------------------
         // LAYER 2A: RANK I · STARLIGHT (Deep Cobalt, Dust, T3+ Constellation!)
         // ---------------------------------------------------------------------
-        if (tl.starlight >= 0.7 && p.tuning.foilAndMotes > 0.04) {
+        if (passAuraId === 'starlight' && tl.starlight >= 0.7 && p.tuning.foilAndMotes > 0.04) {
           const sTier = tl.starlight;
           const sAmt = Math.min(1, (sTier - 0.5) / 3.4) * p.tuning.foilAndMotes;
 
@@ -1030,7 +1088,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // ---------------------------------------------------------------------
         // LAYER 2B: RANK I · SAKURA (Layered Notched Petals + T4+ Blossom Crest)
         // ---------------------------------------------------------------------
-        if (tl.sakura >= 0.7 && p.tuning.foilAndMotes > 0.04) {
+        if (passAuraId === 'sakura' && tl.sakura >= 0.7 && p.tuning.foilAndMotes > 0.04) {
           const bTier = tl.sakura;
           const bAmt = Math.min(1, (bTier - 0.5) / 3.4) * p.tuning.foilAndMotes;
 
@@ -1096,7 +1154,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // ---------------------------------------------------------------------
         // LAYER 2C: RANK I · AURORA (Flowing Curtains, Vertical Filaments & Dial)
         // ---------------------------------------------------------------------
-        if (tl.aurora >= 0.7 && p.tuning.foilAndMotes > 0.04) {
+        if (passAuraId === 'aurora' && tl.aurora >= 0.7 && p.tuning.foilAndMotes > 0.04) {
           const aTier = tl.aurora;
           const aAmt = Math.min(1, (aTier - 0.5) / 3.4) * p.tuning.foilAndMotes;
           ctx.save();
@@ -1158,7 +1216,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // LAYER 2E: RANK II · TSUKIYOMI (Pure Lunar Indigo Enamel Crescent + Mist)
         // Strictly lunar & reading motifs (zero audio waves, distinct from Hibiki!)
         // ---------------------------------------------------------------------
-        if (tl.tsukiyomi >= 0.7 && p.tuning.foilAndMotes > 0.04) {
+        if (passAuraId === 'tsukiyomi' && tl.tsukiyomi >= 0.7 && p.tuning.foilAndMotes > 0.04) {
           const tTier = tl.tsukiyomi;
           const tAmt = Math.min(1, (tTier - 0.5) / 3.4) * p.tuning.foilAndMotes;
           const mx = cx + ptr.curX * p.width * 0.06;
@@ -1222,7 +1280,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // LAYER 2F: RANK II · HIBIKI 「響」 (Cymatic Nodal Rings + Waveform Ribbon)
         // Aqua-gold acoustic resonance (#06b6d4 + #fde68a). audioActive wakes live!
         // ---------------------------------------------------------------------
-        if (tl.hibiki >= 0.65 && p.tuning.foilAndMotes > 0.04) {
+        if (passAuraId === 'hibiki' && tl.hibiki >= 0.65 && p.tuning.foilAndMotes > 0.04) {
           const hTier = tl.hibiki;
           const hAmt = Math.min(1.15, (hTier - 0.4) / 3.4) * p.tuning.foilAndMotes;
           const liveBoost = a.audioBoost;
@@ -1346,7 +1404,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // When eclipseVisualVariant === 'kintsugi' and WebGL2 KintsugiGoldCanvas
         // is live, skip Canvas2D glow seams so pure physical inlaid gold shines.
         // ---------------------------------------------------------------------
-        if (tl.eclipse >= 0.7 && !(isKintsugiMode && p.kintsugiLive)) {
+        if (passAuraId === 'eclipse' && tl.eclipse >= 0.7 && !(isKintsugiMode && p.kintsugiLive)) {
           const eTier = tl.eclipse;
           const eAmt = Math.min(1, (eTier - 0.5) / 3.4);
 
@@ -1441,7 +1499,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // LAYER 2I: RANK III · SUMI 「墨流」 (Washi Grain + Brush + Vermilion Hanko)
         // Tactile pigment & paper depth, strictly NOT neon!
         // ---------------------------------------------------------------------
-        if (tl.sumi >= 0.7) {
+        if (passAuraId === 'sumi' && tl.sumi >= 0.7) {
           const sTier = tl.sumi;
           const sumiAmt = Math.min(1, (sTier - 0.5) / 3.4);
 
@@ -1515,7 +1573,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // ---------------------------------------------------------------------
         // LAYER 2J: RANK IV · QUASAR (Optical Prism Facets + Converging Beams)
         // ---------------------------------------------------------------------
-        if (tl.quasar >= 0.7) {
+        if (passAuraId === 'quasar' && tl.quasar >= 0.7) {
           const qTier = tl.quasar;
           const qAmt = Math.min(1, (qTier - 0.5) / 3.4);
 
@@ -1578,7 +1636,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // LAYER 2K: RANK IV · SINGULARITY (Event Horizon + Tilted Accretion Vortex)
         // Canvas2D fallback only runs when the real WebGL2 black hole shader is unavailable.
         // ---------------------------------------------------------------------
-        if (tl.singularity >= 0.6 && !p.bhLive) {
+        if (passAuraId === 'singularity' && tl.singularity >= 0.6 && !p.bhLive) {
           const sTier = tl.singularity;
           const sStr = Math.min(1, sTier / 3.8);
 
@@ -1645,7 +1703,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // Lightweight Canvas2D crystal-facet fallback renders ONLY when WebGL2
         // is unavailable (e.g. tiny badge or saturated context pool).
         // ---------------------------------------------------------------------
-        if (tl.kotodama >= 0.7 && !p.aetherLive) {
+        if (passAuraId === 'kotodama' && tl.kotodama >= 0.7 && !p.aetherLive) {
           const aTier = tl.kotodama;
           const aAmt = Math.min(1, (aTier - 0.5) / 3.5);
           const px = ptr.curX * p.width * 0.04;
@@ -1682,13 +1740,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
         // ---------------------------------------------------------------------
         // LAYER 2M: RANK V · CELESTIAL 「極」 (Luxury Stock + Diffraction Foil)
         // ---------------------------------------------------------------------
-        const rainbowHue = (a.phase * 58 * p.tuning.rainbowSpeed + ptr.curX * 105 + ptr.curY * 55) % 360;
-        const rb1 = hslToRgb(rainbowHue, 0.96, 0.65);
-        const rb2 = hslToRgb(rainbowHue + 95, 0.96, 0.67);
-        const rb3 = hslToRgb(rainbowHue + 195, 0.96, 0.65);
-        const rb4 = hslToRgb(rainbowHue + 285, 0.96, 0.67);
-
-        if (tl.celestial >= 0.7 && p.tuning.metallicReflection > 0.04) {
+        if (passAuraId === 'celestial' && tl.celestial >= 0.7 && p.tuning.metallicReflection > 0.04) {
           const cTier = tl.celestial;
           const hAmt = Math.min(1.15, ((cTier - 0.5) / 3.6) * p.tuning.metallicReflection);
           const tiltShift = (ptr.curX * 0.72 + ptr.curY * 0.42) * p.width;
@@ -1752,6 +1804,50 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           }
         }
 
+        // LAYER 2M-2: RANK II · REDSHIFT ANAMORPHIC FLARE (when ranked behind front/kanji)
+        if (
+          passAuraId === 'redshift' &&
+          bucketCtx !== upperCtx &&
+          tl.redshift >= 1.1 &&
+          p.tuning.lensFlareIntensity > 0.05
+        ) {
+          const rTier = tl.redshift;
+          const fStr = Math.min(1, (rTier - 0.9) / 3.0) * p.tuning.lensFlareIntensity;
+          const fx = cx + ptr.curX * p.width * 0.2;
+          const fy = cy - p.height * 0.13 + ptr.curY * p.height * 0.1;
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          const streakW = p.width * (0.94 + fStr * 0.22);
+          const streakH = Math.max(1.5, (p.compact ? 2.6 : 6.2) * fStr);
+          const streakGrad = ctx.createLinearGradient(fx - streakW * 0.5, fy, fx + streakW * 0.5, fy);
+          streakGrad.addColorStop(0, 'rgba(0,0,0,0)');
+          streakGrad.addColorStop(0.32, `rgba(255, 86, 140, ${(0.34 * fStr).toFixed(3)})`);
+          streakGrad.addColorStop(0.5, `rgba(255, 255, 255, ${Math.min(0.95, 0.74 * fStr).toFixed(3)})`);
+          streakGrad.addColorStop(0.68, `rgba(255, 86, 140, ${(0.34 * fStr).toFixed(3)})`);
+          streakGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = streakGrad;
+          ctx.beginPath();
+          ctx.ellipse(fx, fy, streakW * 0.5, streakH * 0.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          const starR = Math.max(2, (p.compact ? 10 : 24) * fStr);
+          const sg = ctx.createRadialGradient(fx, fy, 0, fx, fy, starR);
+          sg.addColorStop(0, `rgba(255,255,255,${Math.min(0.95, 0.85 * fStr).toFixed(3)})`);
+          sg.addColorStop(0.35, `rgba(244,63,94,${(0.45 * fStr).toFixed(3)})`);
+          sg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = sg;
+          ctx.beginPath();
+          ctx.arc(fx, fy, starR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+          } // end passAuraId loop
+          ctx.restore(); // close per-Aura FX intensity scope for this bucket
+        } // end motifBuckets loop
+
+        if (midCtx) midCtx.restore();
+        if (upperCtx) upperCtx.restore();
+        ctx = baseCtx;
+
         // ---------------------------------------------------------------------
         // LAYER 2N: T4+ DIRECTIONAL SPECULAR TILT-LIGHT (Grain Light Card!)
         // ---------------------------------------------------------------------
@@ -1792,47 +1888,42 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           ctx.fillText(p.reading ? `${p.reading} · ${activeLabels || 'Unearned'}` : activeLabels || 'Unearned', 18, p.height - 18);
         }
 
-        // Close per-Aura FX intensity scope before crisp kanji typography
-        ctx.restore();
-
-        // When either WebGL2 background shader (Singularity or Legacy Mercury) is active,
-        // redirect Layer 3 (exact kanji + ALL stacked Aura font effects) and Layer 4 onto
-        // the transparent foreground canvas (zIndex: 3) if we haven't already switched before Layer 2!
+        // Redirect Layer 3 (exact kanji + ALL stacked Aura font effects) and Layer 4 onto
+        // the transparent foreground canvas (zIndex: 50) whenever ANY WebGL2 layer or ordered
+        // mid/upper motif canvas sits above Layer 1 so kanji stays 100% razor-legible!
         const useFgLayer = Boolean(
           fgCanvasRef.current &&
             ((p.bhLive && tl.singularity >= 0.6) ||
               (p.aetherLive && tl.kotodama >= 0.7) ||
               (isKintsugiMode && p.kintsugiLive && tl.eclipse >= 0.7) ||
-              (p.mercLive &&
-                tl.mercury >= 0.7 &&
-                (gc.mercuryMaterialMode ?? 'anodized') !== 'bevel_only'))
+              (p.mercLive && tl.mercury >= 0.7) ||
+              framePlan.canvas2dMidAuras.length > 0 ||
+              framePlan.canvas2dFrontAuras.length > 0)
         );
-        if (!switchedToFg) {
-          if (useFgLayer && fgCanvasRef.current) {
-            const fgCv = fgCanvasRef.current;
-            if (fgCv.width !== cw || fgCv.height !== ch) {
-              fgCv.width = cw;
-              fgCv.height = ch;
-            }
-            const fgCtx = fgCv.getContext('2d');
-            if (fgCtx) {
-              // Release background clip before switching contexts
-              ctx.restore();
-              fgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-              fgCtx.clearRect(0, 0, p.width, p.height);
-              fgCtx.save();
-              fgCtx.beginPath();
-              fgCtx.roundRect(0, 0, p.width, p.height, radius);
-              fgCtx.clip();
-              ctx = fgCtx;
-            }
-          } else if (fgCanvasRef.current) {
-            const fgCv = fgCanvasRef.current;
-            const fgCtx = fgCv.getContext('2d');
-            if (fgCtx) {
-              fgCtx.setTransform(1, 0, 0, 1, 0, 0);
-              fgCtx.clearRect(0, 0, fgCv.width, fgCv.height);
-            }
+        if (useFgLayer && fgCanvasRef.current) {
+          const fgCv = fgCanvasRef.current;
+          if (fgCv.width !== cw || fgCv.height !== ch) {
+            fgCv.width = cw;
+            fgCv.height = ch;
+          }
+          const fgCtx = fgCv.getContext('2d');
+          if (fgCtx) {
+            // Release background clip before switching contexts
+            ctx.restore();
+            fgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            fgCtx.clearRect(0, 0, p.width, p.height);
+            fgCtx.save();
+            fgCtx.beginPath();
+            fgCtx.roundRect(0, 0, p.width, p.height, radius);
+            fgCtx.clip();
+            ctx = fgCtx;
+          }
+        } else if (fgCanvasRef.current) {
+          const fgCv = fgCanvasRef.current;
+          const fgCtx = fgCv.getContext('2d');
+          if (fgCtx) {
+            fgCtx.setTransform(1, 0, 0, 1, 0, 0);
+            fgCtx.clearRect(0, 0, fgCv.width, fgCv.height);
           }
         }
 
@@ -2358,8 +2449,15 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
 
         // ---------------------------------------------------------------------
         // LAYER 4A: REDSHIFT ANAMORPHIC CINEMA LENS FLARE + OPTICAL GHOSTS
+        // (Renders over kanji when Redshift sits in front bucket; skipped if already drawn behind!)
         // ---------------------------------------------------------------------
-        if (tl.redshift >= 1.1 && p.tuning.lensFlareIntensity > 0.05) {
+        if (
+          tl.redshift >= 1.1 &&
+          p.tuning.lensFlareIntensity > 0.05 &&
+          (framePlan.canvas2dFrontAuras.includes('redshift') ||
+            (!framePlan.canvas2dBackAuras.includes('redshift') &&
+              !framePlan.canvas2dMidAuras.includes('redshift')))
+        ) {
           const rTier = tl.redshift;
           const fStr = Math.min(1, (rTier - 0.9) / 3.0) * p.tuning.lensFlareIntensity;
           const fx = cx + ptr.curX * p.width * 0.2;
@@ -2685,6 +2783,53 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
   const readinessLabel =
     readinessState === 'sharp' ? 'Sharp' : readinessState === 'fading' ? 'Fading' : 'Rusty';
 
+  const enabledMapForPlan: Partial<Record<EssenceId, boolean>> = {};
+  for (const id of CONDENSED_ESSENCE_ORDER) {
+    enabledMapForPlan[id] = !gCfg.applyGlobally || Boolean(gCfg.auras[id]?.enabled);
+  }
+  const compositePlan = resolveAuraCompositePlan({
+    layerOrder: gCfg.applyGlobally ? gCfg.layerOrder : undefined,
+    activeTiers: tiers,
+    enabledMap: enabledMapForPlan,
+    mercuryMaterialMode: gCfg.mercuryMaterialMode ?? 'anodized',
+    eclipseVisualVariant: gCfg.eclipseVisualVariant ?? 'classic',
+    liveWebgl: {
+      singularity: bhLive,
+      mercury: mercLive,
+      kotodama: aetherLive,
+      kintsugi: kintsugiLive,
+    },
+  });
+  const layerOrderSignature = `${compositePlan.activeOrder.join(',')}|${compositePlan.aetherLowerWebglAuras.join(',')}|${compositePlan.aetherSamplesMidMotifs ? 1 : 0}|${bhLive ? 1 : 0}${mercLive ? 1 : 0}${kintsugiLive ? 1 : 0}`;
+  const aetherLowerSources: Array<{ ref: React.RefObject<HTMLCanvasElement | null>; padPx?: number }> = [];
+  if (tiers.kotodama >= 1) {
+    const midInserted = { done: false };
+    for (const lowerId of compositePlan.aetherLowerWebglAuras) {
+      if (lowerId === 'mercury') {
+        aetherLowerSources.push({ ref: mercuryElRef, padPx: WEBGL_CANVAS_PAD });
+        if (compositePlan.aetherSamplesMidMotifs && !midInserted.done) {
+          aetherLowerSources.push({ ref: midMotifCanvasRef, padPx: 0 });
+          midInserted.done = true;
+        }
+      } else if (lowerId === 'singularity') {
+        aetherLowerSources.push({ ref: singularityElRef, padPx: 0 });
+      } else if (lowerId === 'eclipse') {
+        aetherLowerSources.push({ ref: kintsugiElRef, padPx: WEBGL_CANVAS_PAD });
+      }
+    }
+    if (compositePlan.aetherSamplesMidMotifs && !midInserted.done) {
+      aetherLowerSources.push({ ref: midMotifCanvasRef, padPx: 0 });
+    }
+  }
+  const mountFgCanvas =
+    !isBadge &&
+    ((tiers.singularity >= 1 && (!gCfg.applyGlobally || gCfg.auras.singularity.enabled)) ||
+      (tiers.kotodama >= 1 && (!gCfg.applyGlobally || gCfg.auras.kotodama.enabled)) ||
+      isKintsugiActive ||
+      (tiers.mercury >= 1 && (!gCfg.applyGlobally || gCfg.auras.mercury.enabled)) ||
+      compositePlan.canvas2dMidAuras.length > 0 ||
+      compositePlan.canvas2dFrontAuras.length > 0);
+
   return (
     <div
       onClick={onClick}
@@ -2694,6 +2839,7 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
       data-detail={effectiveDetail}
       data-tier={maxT}
       data-readiness={readinessState ?? (maxT > 0 ? 'sharp' : 'unearned')}
+      data-layer-order={compositePlan.activeOrder.join(',')}
       className={`aura3-card-shell ${onClick ? 'cursor-pointer' : ''}`}
       style={{
         width,
@@ -2717,8 +2863,46 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
       <canvas
         ref={canvasRef}
         className="aura3-card-canvas"
-        style={{ width, height, borderRadius: radius }}
+        style={{ width, height, borderRadius: radius, zIndex: 1 }}
       />
+
+      {/* Mid-stack Canvas2D Aura motifs (above lower WebGL2 layers, below Aether) */}
+      {!isBadge && compositePlan.canvas2dMidAuras.length > 0 && (
+        <canvas
+          ref={midMotifCanvasRef}
+          aria-hidden="true"
+          data-aura-layer={`canvas2d-mid:${compositePlan.canvas2dMidAuras.join(',')}`}
+          data-layer-z={compositePlan.midMotifZIndex}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width,
+            height,
+            borderRadius: radius,
+            pointerEvents: 'none',
+            zIndex: compositePlan.midMotifZIndex,
+          }}
+        />
+      )}
+
+      {/* Upper-stack Canvas2D Aura motifs (ranked above lower WebGL2 surfaces) */}
+      {!isBadge && compositePlan.canvas2dFrontAuras.length > 0 && (
+        <canvas
+          ref={upperMotifCanvasRef}
+          aria-hidden="true"
+          data-aura-layer={`canvas2d-front:${compositePlan.canvas2dFrontAuras.join(',')}`}
+          data-layer-z={compositePlan.upperMotifZIndex}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width,
+            height,
+            borderRadius: radius,
+            pointerEvents: 'none',
+            zIndex: compositePlan.upperMotifZIndex,
+          }}
+        />
+      )}
 
       {/* Real VGPU `optimized-black-hole` WebGL2 gravitational-lensing shader for Singularity */}
       {!isBadge &&
@@ -2757,6 +2941,8 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
                 pointerRef={activePointerRef}
                 compact={isCompactRender}
                 bypassPoolLimit={bypassBhPoolLimit}
+                zIndex={compositePlan.zIndexByAura.singularity}
+                canvasElRef={singularityElRef}
                 onAvailabilityChange={setBhLive}
               />
             </>
@@ -2840,6 +3026,9 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
               pointerRef={activePointerRef}
               compact={isCompactRender}
               bypassPoolLimit={bypassMercuryPoolLimit}
+              plateZIndex={compositePlan.mercuryPlateZIndex}
+              fontZIndex={compositePlan.mercuryFontZIndex}
+              plateCanvasElRef={mercuryElRef}
               onAvailabilityChange={setMercLive}
             />
           );
@@ -2855,13 +3044,18 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
           const ap = gCfg.applyGlobally
             ? (aCfg.aether ?? createDefaultAetherShaderParams(aKey))
             : createDefaultAetherShaderParams(aKey);
-          const hasUnderlyingAura = CONDENSED_ESSENCE_ORDER.some(
+          const hasVisibleBaseMesh = CONDENSED_ESSENCE_ORDER.some(
             (id) =>
               id !== 'kotodama' &&
               id !== 'solaris' &&
+              id !== 'mercury' &&
+              !(isKintsugiActive && id === 'eclipse') &&
               (tiers[id] ?? 0) >= 1 &&
               (!gCfg.applyGlobally || gCfg.auras[id].enabled)
           );
+          const hasUnderlyingAura =
+            hasVisibleBaseMesh ||
+            aetherLowerSources.length > 0;
           return (
             <AetherCrystalCanvas
               width={width}
@@ -2869,6 +3063,9 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
               borderRadius={radius}
               tier={aKey}
               sourceCanvasRef={canvasRef}
+              extraLowerSources={aetherLowerSources}
+              layerSignature={layerOrderSignature}
+              zIndex={compositePlan.zIndexByAura.kotodama}
               hasUnderlyingAura={hasUnderlyingAura}
               intensity={gCfg.applyGlobally ? aCfg.intensity : 1.0}
               speed={gCfg.applyGlobally ? aCfg.speed : 1.0}
@@ -2961,40 +3158,39 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
               pointerRef={activePointerRef}
               compact={isCompactRender}
               bypassPoolLimit={bypassKintsugiPoolLimit}
+              zIndex={compositePlan.zIndexByAura.eclipse}
+              canvasElRef={kintsugiElRef}
               onAvailabilityChange={setKintsugiLive}
             />
           );
         })()}
 
       {/* Foreground Layer 3/4 canvas renders exact kanji + ALL stacked Aura font effects
-          cleanly IN FRONT of Singularity, Aether, Kintsugi & Mercury WebGL2 layers with zero doubling! */}
-      {!isBadge &&
-        ((tiers.singularity >= 1 && (!gCfg.applyGlobally || gCfg.auras.singularity.enabled)) ||
-          (tiers.kotodama >= 1 && (!gCfg.applyGlobally || gCfg.auras.kotodama.enabled)) ||
-          isKintsugiActive ||
-          (tiers.mercury >= 1 &&
-            (!gCfg.applyGlobally || gCfg.auras.mercury.enabled) &&
-            (gCfg.mercuryMaterialMode ?? 'anodized') !== 'bevel_only')) && (
-          <canvas
-            ref={fgCanvasRef}
-            aria-hidden="true"
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width,
-              height,
-              borderRadius: radius,
-              pointerEvents: 'none',
-              zIndex: 3,
-            }}
-          />
-        )}
+          cleanly IN FRONT of every surface Aura layer with zero doubling! */}
+      {mountFgCanvas && (
+        <canvas
+          ref={fgCanvasRef}
+          aria-hidden="true"
+          data-aura-layer="kanji-foreground"
+          data-layer-z={compositePlan.kanjiZIndex}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width,
+            height,
+            borderRadius: radius,
+            pointerEvents: 'none',
+            zIndex: compositePlan.kanjiZIndex,
+          }}
+        />
+      )}
 
       {/* Global VGPU Flare Rim: Solaris primary effect + optional on ANY of the other 13 Auras */}
       {!suppressSolarisRim &&
         !isBadge &&
         gCfg.applyGlobally &&
         (() => {
+          let chosenAuraId: EssenceId | null = null;
           let chosenTier: AuraTierKey | null = null;
           let chosenPreset = null;
           let bestRim = 0.01;
@@ -3009,11 +3205,12 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
             // Solaris takes precedence when tied; otherwise pick strongest active flare rim
             if (rimVal > bestRim || (id === 'solaris' && rimVal >= bestRim && rimVal > 0.01)) {
               bestRim = rimVal;
+              chosenAuraId = id;
               chosenTier = tKey;
               chosenPreset = preset;
             }
           }
-          if (!chosenTier || !chosenPreset || bestRim <= 0.01) return null;
+          if (!chosenAuraId || !chosenTier || !chosenPreset || bestRim <= 0.01) return null;
           return (
             <SolarFlareRimCanvas
               width={width}
@@ -3028,7 +3225,9 @@ export const AuraEvolutionCard: React.FC<AuraEvolutionCardProps> = ({
               fallbackHex={chosenPreset.hex}
               pointerRef={activePointerRef}
               compact={isCompactRender}
-              bleed={isCompactRender ? 18 : 96}
+              bleed={isCompactRender ? 18 : 112}
+              bypassPoolLimit={bypassSolarisPoolLimit}
+              zIndex={compositePlan.zIndexByAura[chosenAuraId]}
             />
           );
         })()}

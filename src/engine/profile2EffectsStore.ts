@@ -33,7 +33,7 @@ export interface GlowingEffectTuning {
 }
 
 export const DEFAULT_GLOW_DARK: GlowingEffectTuning = {
-  enabled: true,
+  enabled: false,
   variant: 'default',
   glow: false,
   blur: 0,
@@ -49,7 +49,7 @@ export const DEFAULT_GLOW_DARK: GlowingEffectTuning = {
 };
 
 export const DEFAULT_GLOW_LIGHT: GlowingEffectTuning = {
-  enabled: true,
+  enabled: false,
   variant: 'default',
   glow: false,
   blur: 0,
@@ -379,6 +379,190 @@ export interface CustomSavedPreset<T> {
   params: T;
 }
 
+// ---------------------------------------------------------------------------
+// 2b. Lumen Alchemy Icon Animation Tuning (Global, Live WebGL + CSS sync)
+// ---------------------------------------------------------------------------
+export interface LumenOrbTuning {
+  /** Keep all Lumen icons animating continuously (bypasses reduced-motion clamp & offscreen pause). */
+  alwaysAnimate: boolean;
+  /** Global animation tempo multiplier [0.1..8.0]. */
+  speed: number;
+  /** Global icon opacity / transparency [0.0..1.0]. */
+  opacity: number;
+  /** Luminous intensity multiplier [0.2..4.0]. */
+  intensity: number;
+  /** Atmospheric corona halo spread multiplier [0.0..4.0]. */
+  coronaStrength: number;
+  /** Supersampling anti-aliasing backing multiplier [1.0..4.0] (renders at crisp high-DPI before display). */
+  aaScale: number;
+  /** GPU mip-filter sharpness & edge crispness [0.0..1.0]. */
+  sharpness: number;
+  /** Inner seal geometry radius multiplier [0.5..2.0] (sharp vector SDF scaling). */
+  sealScale: number;
+  /** Scale multiplier for balance header orbs [0.5..3.5]. */
+  balanceScale: number;
+  /** Scale multiplier for hint-button price orbs [0.5..3.5]. */
+  priceScale: number;
+  /** 0 = price orbs animate freely like balance orbs; 1 = strongly slowed/restrained idle motion. */
+  priceRestraint: number;
+  /** Opt-in hover highlight & scale boost on Lumen orbs (defaults OFF). */
+  hoverBoost: boolean;
+  /** Toggle spend energy arc and earn/spend pulse rings. */
+  showRingOverlays: boolean;
+}
+
+export const DEFAULT_LUMEN_TUNING: LumenOrbTuning = {
+  alwaysAnimate: true,
+  speed: 1.0,
+  opacity: 1.0,
+  intensity: 1.0,
+  coronaStrength: 1.0,
+  aaScale: 3.0,
+  sharpness: 0.65,
+  sealScale: 1.0,
+  balanceScale: 1.0,
+  priceScale: 1.0,
+  priceRestraint: 0.0,
+  hoverBoost: false,
+  showRingOverlays: true,
+};
+
+export const LUMEN_TUNING_PRESETS: Record<
+  string,
+  { label: string; dot: string; params: Partial<LumenOrbTuning> }
+> = {
+  freeFloat: {
+    label: 'Free Float',
+    dot: '#7dd3fc',
+    params: { ...DEFAULT_LUMEN_TUNING },
+  },
+  highLuminous: {
+    label: 'High Luminous',
+    dot: '#fde68a',
+    params: {
+      alwaysAnimate: true,
+      speed: 1.4,
+      opacity: 1.0,
+      intensity: 1.85,
+      coronaStrength: 1.75,
+      aaScale: 3.5,
+      sharpness: 0.75,
+      sealScale: 1.12,
+      balanceScale: 1.2,
+      priceScale: 1.18,
+      priceRestraint: 0.0,
+      hoverBoost: false,
+      showRingOverlays: true,
+    },
+  },
+  subtleGlass: {
+    label: 'Subtle Glass',
+    dot: '#a5b4fc',
+    params: {
+      alwaysAnimate: true,
+      speed: 0.75,
+      opacity: 0.76,
+      intensity: 0.9,
+      coronaStrength: 0.7,
+      aaScale: 3.0,
+      sharpness: 0.55,
+      sealScale: 1.0,
+      balanceScale: 1.0,
+      priceScale: 0.96,
+      priceRestraint: 0.25,
+      hoverBoost: false,
+      showRingOverlays: true,
+    },
+  },
+  ultraCrisp: {
+    label: 'Ultra Crisp 4× AA',
+    dot: '#34d399',
+    params: {
+      alwaysAnimate: true,
+      speed: 1.15,
+      opacity: 1.0,
+      intensity: 1.35,
+      coronaStrength: 0.65,
+      aaScale: 4.0,
+      sharpness: 0.9,
+      sealScale: 1.15,
+      balanceScale: 1.25,
+      priceScale: 1.2,
+      priceRestraint: 0.0,
+      hoverBoost: false,
+      showRingOverlays: true,
+    },
+  },
+};
+
+export interface SpotlightCardTuning {
+  enabled: boolean;
+  alwaysLit: boolean;
+  preset: 'blue' | 'purple' | 'green' | 'red' | 'orange' | 'custom';
+  baseHue: number;
+  hueSpread: number;
+  saturation: number;
+  lightness: number;
+  spotlightSize: number;
+  borderWidth: number;
+  borderSpotOpacity: number;
+  borderLightOpacity: number;
+  bgSpotOpacity: number;
+  outerOpacity: number;
+  /** Fade-out transition duration in ms when mouse leaves the panel (60..1500ms, default 220ms). */
+  fadeOutMs?: number;
+}
+
+export interface LockedBoxSpotlightEntry {
+  label: string;
+  tuning: SpotlightCardTuning;
+}
+
+export const DEFAULT_SPOTLIGHT_DARK: SpotlightCardTuning = {
+  enabled: false,
+  alwaysLit: false,
+  preset: 'blue',
+  baseHue: 220,
+  hueSpread: 28,
+  saturation: 100,
+  lightness: 62,
+  spotlightSize: 220,
+  borderWidth: 2,
+  borderSpotOpacity: 1.0,
+  borderLightOpacity: 0.72,
+  bgSpotOpacity: 0.18,
+  outerOpacity: 0.65,
+  fadeOutMs: 220,
+};
+
+export const DEFAULT_SPOTLIGHT_LIGHT: SpotlightCardTuning = {
+  enabled: false,
+  alwaysLit: false,
+  preset: 'blue',
+  baseHue: 220,
+  hueSpread: 28,
+  saturation: 95,
+  lightness: 52,
+  spotlightSize: 220,
+  borderWidth: 2,
+  borderSpotOpacity: 0.95,
+  borderLightOpacity: 0.5,
+  bgSpotOpacity: 0.14,
+  outerOpacity: 0.45,
+  fadeOutMs: 220,
+};
+
+export const SPOTLIGHT_COLOR_PRESETS: Record<
+  'blue' | 'purple' | 'green' | 'red' | 'orange',
+  { label: string; dot: string; baseHue: number; hueSpread: number; saturation: number; lightness: number }
+> = {
+  blue: { label: 'Blue', dot: '#3b82f6', baseHue: 220, hueSpread: 28, saturation: 100, lightness: 62 },
+  purple: { label: 'Purple', dot: '#a855f7', baseHue: 278, hueSpread: 32, saturation: 100, lightness: 64 },
+  green: { label: 'Green', dot: '#22c55e', baseHue: 142, hueSpread: 26, saturation: 95, lightness: 54 },
+  red: { label: 'Red', dot: '#ef4444', baseHue: 0, hueSpread: 20, saturation: 100, lightness: 58 },
+  orange: { label: 'Orange', dot: '#f97316', baseHue: 26, hueSpread: 22, saturation: 100, lightness: 58 },
+};
+
 export type InspectableBoxKind = 'glow' | 'flame';
 
 export interface Profile2EffectsState {
@@ -400,10 +584,21 @@ export interface Profile2EffectsState {
       light: Record<string, LockedBoxFlameEntry>;
     };
   };
+  spotlight?: {
+    dark: {
+      global: SpotlightCardTuning;
+      boxes: Record<string, LockedBoxSpotlightEntry>;
+    };
+    light: {
+      global: SpotlightCardTuning;
+      boxes: Record<string, LockedBoxSpotlightEntry>;
+    };
+  };
   shader: {
     dark: ShaderTuningParams;
     light: ShaderTuningParams;
   };
+  lumen: LumenOrbTuning;
   neon: NeonKatakanaThemeConfig;
   customPresets: {
     glow: CustomSavedPreset<GlowingEffectTuning>[];
@@ -412,14 +607,17 @@ export interface Profile2EffectsState {
   };
 }
 
-export type EffectsEditorTab = 'glow' | 'flame' | 'shader' | 'banner';
+export type EffectsEditorTab = 'elements' | 'glow' | 'flame' | 'spotlight' | 'lumen' | 'shader' | 'banner';
 
 export interface EffectsUiRuntime {
   editorOpen: boolean;
   editorTab: EffectsEditorTab;
   pickMode: boolean;
+  multiPickMode: boolean;
   selectedBoxId: string | null;
   selectedBoxLabel: string | null;
+  selectedBoxIds: string[];
+  selectedBoxLabels: Record<string, string>;
   registeredBoxes: Record<string, string>;
   neonReplayKey: number;
   lastSavedAt: number | null;
@@ -452,9 +650,35 @@ function mergeEffectsState(
         light: { ...(base.flame.boxes?.light ?? {}), ...(override.flame?.boxes?.light ?? {}) },
       },
     },
+    spotlight: {
+      dark: {
+        global: {
+          ...(base.spotlight?.dark.global ?? DEFAULT_SPOTLIGHT_DARK),
+          ...(override.spotlight?.dark?.global ?? {}),
+        },
+        boxes: {
+          ...(base.spotlight?.dark.boxes ?? {}),
+          ...(override.spotlight?.dark?.boxes ?? {}),
+        },
+      },
+      light: {
+        global: {
+          ...(base.spotlight?.light.global ?? DEFAULT_SPOTLIGHT_LIGHT),
+          ...(override.spotlight?.light?.global ?? {}),
+        },
+        boxes: {
+          ...(base.spotlight?.light.boxes ?? {}),
+          ...(override.spotlight?.light?.boxes ?? {}),
+        },
+      },
+    },
     shader: {
       dark: { ...base.shader.dark, ...(override.shader?.dark ?? {}) },
       light: { ...base.shader.light, ...(override.shader?.light ?? {}) },
+    },
+    lumen: {
+      ...base.lumen,
+      ...(override.lumen ?? {}),
     },
     neon: {
       ...base.neon,
@@ -489,10 +713,15 @@ export function createDefaultEffectsState(): Profile2EffectsState {
       light: { ...DEFAULT_FLAME_LIGHT },
       boxes: { dark: {}, light: {} },
     },
+    spotlight: {
+      dark: { global: { ...DEFAULT_SPOTLIGHT_DARK }, boxes: {} },
+      light: { global: { ...DEFAULT_SPOTLIGHT_LIGHT }, boxes: {} },
+    },
     shader: {
       dark: { ...DEFAULT_SHADER_TUNING },
       light: { ...DEFAULT_SHADER_LIGHT },
     },
+    lumen: { ...DEFAULT_LUMEN_TUNING },
     neon: {
       ...DEFAULT_NEON_CONFIG,
       palettes: {
@@ -555,8 +784,11 @@ let currentRuntime: EffectsUiRuntime = {
   editorOpen: false,
   editorTab: 'glow',
   pickMode: false,
+  multiPickMode: false,
   selectedBoxId: null,
   selectedBoxLabel: null,
+  selectedBoxIds: [],
+  selectedBoxLabels: {},
   registeredBoxes: {},
   neonReplayKey: 0,
   lastSavedAt: null,
@@ -644,10 +876,377 @@ export function selectAndInspectBox(
   updateEffectsRuntime({
     selectedBoxId: boxId,
     selectedBoxLabel: label,
+    selectedBoxIds: [boxId],
+    selectedBoxLabels: { [boxId]: label },
     pickMode: false,
     editorOpen: true,
     editorTab: preferredTab,
   });
+}
+
+export function toggleBoxSelection(
+  boxId: string,
+  label: string,
+  keepPickOpen = true
+): void {
+  const exists = currentRuntime.selectedBoxIds.includes(boxId);
+  const nextIds = exists
+    ? currentRuntime.selectedBoxIds.filter((id) => id !== boxId)
+    : [...currentRuntime.selectedBoxIds, boxId];
+  const nextLabels = { ...currentRuntime.selectedBoxLabels };
+  if (exists) {
+    delete nextLabels[boxId];
+  } else {
+    nextLabels[boxId] = label;
+  }
+  const primaryId = nextIds[0] ?? null;
+  updateEffectsRuntime({
+    selectedBoxIds: nextIds,
+    selectedBoxLabels: nextLabels,
+    selectedBoxId: primaryId,
+    selectedBoxLabel: primaryId ? nextLabels[primaryId] ?? primaryId : null,
+    pickMode: keepPickOpen ? currentRuntime.pickMode : false,
+    editorOpen: true,
+  });
+}
+
+export function setBoxSelection(
+  entries: Array<{ id: string; label: string }>,
+  preferredTab?: EffectsEditorTab
+): void {
+  const nextIds: string[] = [];
+  const nextLabels: Record<string, string> = {};
+  for (const item of entries) {
+    if (!nextLabels[item.id]) {
+      nextIds.push(item.id);
+      nextLabels[item.id] = item.label;
+    }
+  }
+  const primaryId = nextIds[0] ?? null;
+  updateEffectsRuntime({
+    selectedBoxIds: nextIds,
+    selectedBoxLabels: nextLabels,
+    selectedBoxId: primaryId,
+    selectedBoxLabel: primaryId ? nextLabels[primaryId] ?? primaryId : null,
+    pickMode: false,
+    editorOpen: true,
+    ...(preferredTab ? { editorTab: preferredTab } : {}),
+  });
+}
+
+export function clearBoxSelection(): void {
+  updateEffectsRuntime({
+    selectedBoxId: null,
+    selectedBoxLabel: null,
+    selectedBoxIds: [],
+    selectedBoxLabels: {},
+    pickMode: false,
+  });
+}
+
+export function updateGlowForTargets(
+  theme: ResolvedTheme,
+  targets: Array<{ id: string; label: string }>,
+  patch: Partial<GlowingEffectTuning>
+): void {
+  if (targets.length === 0) return;
+  updateEffectsState((prev) => {
+    const bucket = prev.glow[theme];
+    const nextBoxes = { ...bucket.boxes };
+    for (const t of targets) {
+      const base = nextBoxes[t.id]?.tuning ?? bucket.global;
+      nextBoxes[t.id] = {
+        label: t.label || nextBoxes[t.id]?.label || t.id,
+        tuning: { ...base, ...patch },
+      };
+    }
+    return {
+      ...prev,
+      glow: {
+        ...prev.glow,
+        [theme]: { ...bucket, boxes: nextBoxes },
+      },
+    };
+  });
+}
+
+export function lockBoxesGlow(
+  theme: ResolvedTheme,
+  targets: Array<{ id: string; label: string }>,
+  tuning: GlowingEffectTuning
+): void {
+  if (targets.length === 0) return;
+  updateEffectsState((prev) => {
+    const bucket = prev.glow[theme];
+    const nextBoxes = { ...bucket.boxes };
+    for (const t of targets) {
+      nextBoxes[t.id] = { label: t.label, tuning: { ...tuning } };
+    }
+    return {
+      ...prev,
+      glow: {
+        ...prev.glow,
+        [theme]: { ...bucket, boxes: nextBoxes },
+      },
+    };
+  });
+  persistEffectsState(true);
+}
+
+export function unlockBoxesGlow(theme: ResolvedTheme, ids: string[]): void {
+  if (ids.length === 0) return;
+  updateEffectsState((prev) => {
+    const bucket = prev.glow[theme];
+    const nextBoxes = { ...bucket.boxes };
+    for (const id of ids) delete nextBoxes[id];
+    return {
+      ...prev,
+      glow: {
+        ...prev.glow,
+        [theme]: { ...bucket, boxes: nextBoxes },
+      },
+    };
+  });
+}
+
+export function updateFlameForTargets(
+  theme: ResolvedTheme,
+  targets: Array<{ id: string; label: string }>,
+  patch: Partial<FlameTuningParams>
+): void {
+  if (targets.length === 0) return;
+  updateEffectsState((prev) => {
+    const prevBoxes = prev.flame.boxes ?? { dark: {}, light: {} };
+    const bucket = { ...(prevBoxes[theme] ?? {}) };
+    for (const t of targets) {
+      const base = bucket[t.id]?.tuning ?? prev.flame[theme];
+      bucket[t.id] = {
+        label: t.label || bucket[t.id]?.label || t.id,
+        tuning: { ...base, ...patch },
+      };
+    }
+    return {
+      ...prev,
+      flame: {
+        ...prev.flame,
+        boxes: {
+          ...prevBoxes,
+          [theme]: bucket,
+        },
+      },
+    };
+  });
+}
+
+export function lockBoxesFlame(
+  theme: ResolvedTheme,
+  targets: Array<{ id: string; label: string }>,
+  tuning: FlameTuningParams
+): void {
+  if (targets.length === 0) return;
+  updateEffectsState((prev) => {
+    const prevBoxes = prev.flame.boxes ?? { dark: {}, light: {} };
+    const bucket = { ...(prevBoxes[theme] ?? {}) };
+    for (const t of targets) {
+      bucket[t.id] = { label: t.label, tuning: { ...tuning } };
+    }
+    return {
+      ...prev,
+      flame: {
+        ...prev.flame,
+        boxes: {
+          ...prevBoxes,
+          [theme]: bucket,
+        },
+      },
+    };
+  });
+  persistEffectsState(true);
+}
+
+export function unlockBoxesFlame(theme: ResolvedTheme, ids: string[]): void {
+  if (ids.length === 0) return;
+  updateEffectsState((prev) => {
+    const prevBoxes = prev.flame.boxes ?? { dark: {}, light: {} };
+    const bucket = { ...(prevBoxes[theme] ?? {}) };
+    for (const id of ids) delete bucket[id];
+    return {
+      ...prev,
+      flame: {
+        ...prev.flame,
+        boxes: {
+          ...prevBoxes,
+          [theme]: bucket,
+        },
+      },
+    };
+  });
+}
+
+export function getEffectiveSpotlightTuning(
+  state: Profile2EffectsState,
+  theme: ResolvedTheme,
+  boxId?: string
+): { tuning: SpotlightCardTuning; isLocked: boolean } {
+  const bucket = state.spotlight?.[theme] ?? {
+    global: theme === 'light' ? DEFAULT_SPOTLIGHT_LIGHT : DEFAULT_SPOTLIGHT_DARK,
+    boxes: {},
+  };
+  if (boxId && bucket.boxes[boxId]) {
+    return { tuning: bucket.boxes[boxId].tuning, isLocked: true };
+  }
+  return { tuning: bucket.global, isLocked: false };
+}
+
+export function updateSpotlightForTarget(
+  theme: ResolvedTheme,
+  boxId: string | null,
+  boxLabel: string | null,
+  patch: Partial<SpotlightCardTuning>
+): void {
+  updateEffectsState((prev) => {
+    const prevSpot = prev.spotlight ?? {
+      dark: { global: { ...DEFAULT_SPOTLIGHT_DARK }, boxes: {} },
+      light: { global: { ...DEFAULT_SPOTLIGHT_LIGHT }, boxes: {} },
+    };
+    const bucket = prevSpot[theme];
+    if (!boxId) {
+      return {
+        ...prev,
+        spotlight: {
+          ...prevSpot,
+          [theme]: {
+            ...bucket,
+            global: { ...bucket.global, ...patch },
+          },
+        },
+      };
+    }
+    const base = bucket.boxes[boxId]?.tuning ?? bucket.global;
+    return {
+      ...prev,
+      spotlight: {
+        ...prevSpot,
+        [theme]: {
+          ...bucket,
+          boxes: {
+            ...bucket.boxes,
+            [boxId]: {
+              label: boxLabel || bucket.boxes[boxId]?.label || boxId,
+              tuning: { ...base, ...patch },
+            },
+          },
+        },
+      },
+    };
+  });
+}
+
+export function updateSpotlightForTargets(
+  theme: ResolvedTheme,
+  targets: Array<{ id: string; label: string }>,
+  patch: Partial<SpotlightCardTuning>
+): void {
+  if (targets.length === 0) return;
+  updateEffectsState((prev) => {
+    const prevSpot = prev.spotlight ?? {
+      dark: { global: { ...DEFAULT_SPOTLIGHT_DARK }, boxes: {} },
+      light: { global: { ...DEFAULT_SPOTLIGHT_LIGHT }, boxes: {} },
+    };
+    const bucket = prevSpot[theme];
+    const nextBoxes = { ...bucket.boxes };
+    for (const t of targets) {
+      const base = nextBoxes[t.id]?.tuning ?? bucket.global;
+      nextBoxes[t.id] = {
+        label: t.label || nextBoxes[t.id]?.label || t.id,
+        tuning: { ...base, ...patch },
+      };
+    }
+    return {
+      ...prev,
+      spotlight: {
+        ...prevSpot,
+        [theme]: { ...bucket, boxes: nextBoxes },
+      },
+    };
+  });
+}
+
+export function lockBoxesSpotlight(
+  theme: ResolvedTheme,
+  targets: Array<{ id: string; label: string }>,
+  tuning: SpotlightCardTuning
+): void {
+  if (targets.length === 0) return;
+  updateEffectsState((prev) => {
+    const prevSpot = prev.spotlight ?? {
+      dark: { global: { ...DEFAULT_SPOTLIGHT_DARK }, boxes: {} },
+      light: { global: { ...DEFAULT_SPOTLIGHT_LIGHT }, boxes: {} },
+    };
+    const bucket = prevSpot[theme];
+    const nextBoxes = { ...bucket.boxes };
+    for (const t of targets) {
+      nextBoxes[t.id] = { label: t.label, tuning: { ...tuning } };
+    }
+    return {
+      ...prev,
+      spotlight: {
+        ...prevSpot,
+        [theme]: { ...bucket, boxes: nextBoxes },
+      },
+    };
+  });
+  persistEffectsState(true);
+}
+
+export function unlockBoxesSpotlight(theme: ResolvedTheme, ids: string[]): void {
+  if (ids.length === 0) return;
+  updateEffectsState((prev) => {
+    const prevSpot = prev.spotlight ?? {
+      dark: { global: { ...DEFAULT_SPOTLIGHT_DARK }, boxes: {} },
+      light: { global: { ...DEFAULT_SPOTLIGHT_LIGHT }, boxes: {} },
+    };
+    const bucket = prevSpot[theme];
+    const nextBoxes = { ...bucket.boxes };
+    for (const id of ids) delete nextBoxes[id];
+    return {
+      ...prev,
+      spotlight: {
+        ...prevSpot,
+        [theme]: { ...bucket, boxes: nextBoxes },
+      },
+    };
+  });
+}
+
+export function applySpotlightPatchGlobally(
+  theme: ResolvedTheme,
+  patch: Partial<SpotlightCardTuning>,
+  includeBothThemes = false
+): number {
+  let updatedLocked = 0;
+  const targetThemes: ResolvedTheme[] = includeBothThemes ? ['dark', 'light'] : [theme];
+  updateEffectsState((prev) => {
+    const prevSpot = prev.spotlight ?? {
+      dark: { global: { ...DEFAULT_SPOTLIGHT_DARK }, boxes: {} },
+      light: { global: { ...DEFAULT_SPOTLIGHT_LIGHT }, boxes: {} },
+    };
+    const nextSpot = { ...prevSpot };
+    for (const t of targetThemes) {
+      const bucket = prevSpot[t];
+      const nextBoxes: Record<string, LockedBoxSpotlightEntry> = {};
+      for (const [id, entry] of Object.entries(bucket.boxes)) {
+        updatedLocked += 1;
+        nextBoxes[id] = { ...entry, tuning: { ...entry.tuning, ...patch } };
+      }
+      nextSpot[t] = {
+        global: { ...bucket.global, ...patch },
+        boxes: nextBoxes,
+      };
+    }
+    return { ...prev, spotlight: nextSpot };
+  });
+  return updatedLocked;
 }
 
 export function getEffectiveFlameTuning(
@@ -918,6 +1517,31 @@ export function updateShaderForTheme(theme: ResolvedTheme, patch: Partial<Shader
       [theme]: { ...prev.shader[theme], ...patch },
     },
   }));
+}
+
+export function getLumenTuning(): LumenOrbTuning {
+  return currentState.lumen;
+}
+
+export function updateLumenTuning(patch: Partial<LumenOrbTuning>): void {
+  updateEffectsState((prev) => ({
+    ...prev,
+    lumen: { ...prev.lumen, ...patch },
+  }));
+}
+
+export function resetLumenTuning(): void {
+  updateEffectsState((prev) => ({
+    ...prev,
+    lumen: { ...DEFAULT_LUMEN_TUNING },
+  }));
+}
+
+export function subscribeLumenTuning(onUpdate: () => void): () => void {
+  listeners.add(onUpdate);
+  return () => {
+    listeners.delete(onUpdate);
+  };
 }
 
 // ---------------------------------------------------------------------------

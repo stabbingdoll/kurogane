@@ -1273,9 +1273,254 @@ export interface GlobalAuraConfig {
   tiltStrengthDeg: number; // Global 3D hover tilt strength across ALL Auras (0..25 deg)
   mercuryMaterialMode: MercuryMaterialMode; // Anodized material modifier vs legacy silver overlay
   eclipseVisualVariant: EclipseVisualVariant; // Original Eclipse vs Reflective Gold Kintsugi
+  /** Normalized back-to-front visual stacking order across all 14 Auras (index 0 = backmost, index 13 = frontmost). */
+  layerOrder: EssenceId[];
   updatedAt: number;
   globalTuning: PrototypeCardTuning;
   auras: Record<EssenceId, PerAuraGlobalConfig>;
+}
+
+/**
+ * Default visual stacking hierarchy (back -> front):
+ * ambient/atmospheric color & motif bases -> spatial/gravitational distortion ->
+ * optical crystal refraction (Aether) -> inlaid/reflective foreground material ->
+ * specular optical flare, celestial pinnacle foil & perimeter rim.
+ */
+export const DEFAULT_AURA_LAYER_ORDER: readonly EssenceId[] = [
+  'starlight',
+  'sakura',
+  'aurora',
+  'tsukiyomi',
+  'hibiki',
+  'sumi',
+  'quasar',
+  'singularity',
+  'kotodama',
+  'eclipse',
+  'mercury',
+  'redshift',
+  'celestial',
+  'solaris',
+];
+
+const VALID_ESSENCE_ID_SET = new Set<string>(CONDENSED_ESSENCE_ORDER);
+
+/**
+ * Normalizes any persisted, imported, partial, or legacy layerOrder array into a
+ * complete deduplicated 14-Aura back-to-front list. Missing Auras are appended in
+ * their default relative order without dropping any Aura or settings.
+ */
+export function normalizeAuraLayerOrder(raw: unknown): EssenceId[] {
+  const seen = new Set<EssenceId>();
+  const out: EssenceId[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && VALID_ESSENCE_ID_SET.has(item)) {
+        const id = item as EssenceId;
+        if (!seen.has(id)) {
+          seen.add(id);
+          out.push(id);
+        }
+      }
+    }
+  }
+  for (const id of DEFAULT_AURA_LAYER_ORDER) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+export function auraLayerOrderEqual(
+  a: ReadonlyArray<EssenceId> | undefined,
+  b: ReadonlyArray<EssenceId> | undefined
+): boolean {
+  const na = normalizeAuraLayerOrder(a);
+  const nb = normalizeAuraLayerOrder(b);
+  if (na.length !== nb.length) return false;
+  for (let i = 0; i < na.length; i++) {
+    if (na[i] !== nb[i]) return false;
+  }
+  return true;
+}
+
+export interface AuraCompositePlan {
+  /** Complete normalized back-to-front 14-Aura order. */
+  normalizedOrder: EssenceId[];
+  /** Active enabled Auras in effective back-to-front visual order. */
+  activeOrder: EssenceId[];
+  /** Back-to-front rank (0..13) for every Aura; higher = visually in front. */
+  rankByAura: Record<EssenceId, number>;
+  /** Strictly increasing non-colliding z-index for every Aura (10..36). */
+  zIndexByAura: Record<EssenceId, number>;
+  /** Canvas2D motif Auras rendered below the lowest active WebGL2 surface (on base canvasRef, zIndex 1). */
+  canvas2dBackAuras: EssenceId[];
+  /** Canvas2D motif Auras rendered above at least one WebGL2 surface AND below Aether (on midMotifCanvasRef). */
+  canvas2dMidAuras: EssenceId[];
+  /** Canvas2D motif Auras rendered above all WebGL2 surfaces below them (on upperMotifCanvasRef). */
+  canvas2dFrontAuras: EssenceId[];
+  /** Dynamic z-index for midMotifCanvasRef (below Aether, above lower WebGL2 layers). */
+  midMotifZIndex: number;
+  /** Dynamic z-index for upperMotifCanvasRef (above WebGL2 layers ranked below these motifs). */
+  upperMotifZIndex: number;
+  /** Active WebGL2 surface Auras ranked strictly below Aether, in back-to-front order, sampled by Aether refraction. */
+  aetherLowerWebglAuras: Array<'singularity' | 'eclipse' | 'mercury'>;
+  /** Effective z-index for Mercury's plate/bevel layer. */
+  mercuryPlateZIndex: number;
+  /** Kanji foreground canvas z-index (always legible above card surface Auras). */
+  kanjiZIndex: number;
+  /** Mercury WebGL2 Kanji Font z-index (always legible directly atop kanji back-glow). */
+  mercuryFontZIndex: number;
+  /** Whether midMotifCanvasRef is included in Aether's sampled lower composite. */
+  aetherSamplesMidMotifs: boolean;
+}
+
+const CANVAS2D_MOTIF_AURAS = new Set<EssenceId>([
+  'starlight',
+  'sakura',
+  'aurora',
+  'tsukiyomi',
+  'hibiki',
+  'sumi',
+  'quasar',
+  'redshift',
+  'celestial',
+  'eclipse',
+  'singularity',
+  'kotodama',
+]);
+
+/**
+ * Pure shared compositing planner consumed by BOTH AuraEvolutionCard and regression tests.
+ * Computes exact z-indices, Canvas2D bucket splits, and Aether's lower-layer refraction inputs
+ * directly from the normalized back-to-front layerOrder.
+ */
+export function resolveAuraCompositePlan(params: {
+  layerOrder: ReadonlyArray<EssenceId> | undefined;
+  activeTiers: Partial<Record<EssenceId, number>>;
+  enabledMap?: Partial<Record<EssenceId, boolean>>;
+  mercuryMaterialMode: MercuryMaterialMode;
+  eclipseVisualVariant: EclipseVisualVariant;
+  liveWebgl?: {
+    singularity?: boolean;
+    mercury?: boolean;
+    kotodama?: boolean;
+    kintsugi?: boolean;
+  };
+}): AuraCompositePlan {
+  const normalizedOrder = normalizeAuraLayerOrder(params.layerOrder);
+  const rankByAura = {} as Record<EssenceId, number>;
+  const zIndexByAura = {} as Record<EssenceId, number>;
+  normalizedOrder.forEach((id, idx) => {
+    rankByAura[id] = idx;
+    zIndexByAura[id] = 10 + idx * 2; // 10, 12, ..., 36
+  });
+
+  const isActive = (id: EssenceId): boolean => {
+    if (params.enabledMap && params.enabledMap[id] === false) return false;
+    return (params.activeTiers[id] ?? 0) >= 0.6;
+  };
+
+  const activeOrder = normalizedOrder.filter((id) => isActive(id));
+
+  const singularityWebgl = isActive('singularity') && (params.liveWebgl?.singularity ?? true);
+  const aetherWebgl = isActive('kotodama') && (params.liveWebgl?.kotodama ?? true);
+  const kintsugiWebgl =
+    isActive('eclipse') &&
+    params.eclipseVisualVariant === 'kintsugi' &&
+    (params.liveWebgl?.kintsugi ?? true);
+  const mercuryWebgl = isActive('mercury') && (params.liveWebgl?.mercury ?? true);
+  // In 'anodized' mode when stacked, Mercury modulates the base mesh substrate at zIndex 2
+  // so it never opaque-occludes Auras placed behind it; in 'bevel_only'/'legacy_overlay',
+  // Mercury's plate/bevel participates directly at its layerOrder zIndex!
+  const mercuryInterleaved =
+    mercuryWebgl && params.mercuryMaterialMode !== 'anodized';
+  const mercuryAnodizedSubstrate =
+    mercuryWebgl && params.mercuryMaterialMode === 'anodized';
+
+  const activeWebglRanks: number[] = [];
+  if (singularityWebgl) activeWebglRanks.push(rankByAura.singularity);
+  if (aetherWebgl) activeWebglRanks.push(rankByAura.kotodama);
+  if (kintsugiWebgl) activeWebglRanks.push(rankByAura.eclipse);
+  if (mercuryInterleaved) activeWebglRanks.push(rankByAura.mercury);
+
+  // When Mercury runs as an opaque 'anodized' metallic substrate at zIndex 2,
+  // Canvas2D motifs must never stay on zIndex 1 behind the opaque plate; promote
+  // them to mid/front buckets so particles/crescents stay visible and ordered!
+  const minWebglRank = mercuryAnodizedSubstrate
+    ? -1
+    : activeWebglRanks.length > 0
+      ? Math.min(...activeWebglRanks)
+      : Number.POSITIVE_INFINITY;
+  const aetherRank = aetherWebgl ? rankByAura.kotodama : -1;
+
+  const canvas2dBackAuras: EssenceId[] = [];
+  const canvas2dMidAuras: EssenceId[] = [];
+  const canvas2dFrontAuras: EssenceId[] = [];
+
+  for (const id of activeOrder) {
+    if (!CANVAS2D_MOTIF_AURAS.has(id)) continue;
+    // Skip Auras whose dedicated WebGL2 pass is live (avoid double-drawing)
+    if (id === 'singularity' && singularityWebgl) continue;
+    if (id === 'kotodama' && aetherWebgl) continue;
+    if (id === 'eclipse' && kintsugiWebgl) continue;
+
+    const r = rankByAura[id];
+    if (r < minWebglRank) {
+      canvas2dBackAuras.push(id);
+    } else if (aetherWebgl && r < aetherRank) {
+      canvas2dMidAuras.push(id);
+    } else if (mercuryAnodizedSubstrate && !aetherWebgl && activeWebglRanks.length > 0 && r < Math.min(...activeWebglRanks)) {
+      canvas2dMidAuras.push(id);
+    } else {
+      canvas2dFrontAuras.push(id);
+    }
+  }
+
+  const aetherLowerWebglAuras: Array<'singularity' | 'eclipse' | 'mercury'> = [];
+  if (aetherWebgl) {
+    // When anodized Mercury serves as the zIndex 2 metallic substrate, always sample it first!
+    if (mercuryAnodizedSubstrate) {
+      aetherLowerWebglAuras.push('mercury');
+    }
+    for (const id of activeOrder) {
+      if (rankByAura[id] >= aetherRank) break;
+      if (id === 'singularity' && singularityWebgl) aetherLowerWebglAuras.push('singularity');
+      else if (id === 'eclipse' && kintsugiWebgl) aetherLowerWebglAuras.push('eclipse');
+      else if (id === 'mercury' && mercuryInterleaved) aetherLowerWebglAuras.push('mercury');
+    }
+  }
+
+  const midMotifZIndex =
+    canvas2dMidAuras.length > 0
+      ? Math.max(...canvas2dMidAuras.map((id) => zIndexByAura[id])) + 1
+      : 9;
+  const upperMotifZIndex =
+    canvas2dFrontAuras.length > 0
+      ? Math.max(...canvas2dFrontAuras.map((id) => zIndexByAura[id])) + 1
+      : 39;
+
+  const mercuryPlateZIndex =
+    params.mercuryMaterialMode === 'anodized' ? 2 : zIndexByAura.mercury;
+
+  return {
+    normalizedOrder,
+    activeOrder,
+    rankByAura,
+    zIndexByAura,
+    canvas2dBackAuras,
+    canvas2dMidAuras,
+    canvas2dFrontAuras,
+    midMotifZIndex,
+    upperMotifZIndex,
+    aetherLowerWebglAuras,
+    mercuryPlateZIndex,
+    kanjiZIndex: 50,
+    mercuryFontZIndex: 52,
+    aetherSamplesMidMotifs: aetherWebgl && canvas2dMidAuras.length > 0,
+  };
 }
 
 export const GLOBAL_AURA_CONFIG_KEY = 'kurogane_global_aura_config_v1';
@@ -1393,6 +1638,7 @@ export function createDefaultGlobalAuraConfig(): GlobalAuraConfig {
     tiltStrengthDeg: 10,
     mercuryMaterialMode: 'anodized',
     eclipseVisualVariant: 'classic',
+    layerOrder: [...DEFAULT_AURA_LAYER_ORDER],
     updatedAt: 0,
     globalTuning: { ...DEFAULT_PROTOTYPE_TUNING },
     auras,
@@ -1999,6 +2245,7 @@ export function cloneGlobalAuraConfig(cfg: GlobalAuraConfig): GlobalAuraConfig {
     tiltStrengthDeg: clamp(cfg.tiltStrengthDeg, 0, 25, 10),
     mercuryMaterialMode: sanitizeMercuryMode(cfg.mercuryMaterialMode),
     eclipseVisualVariant: sanitizeEclipseVariant(cfg.eclipseVisualVariant),
+    layerOrder: normalizeAuraLayerOrder(cfg.layerOrder),
     updatedAt: cfg.updatedAt,
     globalTuning: { ...cfg.globalTuning },
     auras,
@@ -2117,6 +2364,7 @@ export function loadGlobalAuraConfig(): GlobalAuraConfig {
       tiltStrengthDeg: clamp(parsed.tiltStrengthDeg, 0, 25, 10),
       mercuryMaterialMode: sanitizeMercuryMode(parsed.mercuryMaterialMode),
       eclipseVisualVariant: sanitizeEclipseVariant(parsed.eclipseVisualVariant),
+      layerOrder: normalizeAuraLayerOrder(parsed.layerOrder),
       updatedAt:
         typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
           ? parsed.updatedAt
@@ -2150,6 +2398,7 @@ export function saveGlobalAuraConfig(next: GlobalAuraConfig): GlobalAuraConfig {
     tiltStrengthDeg: clamp(next.tiltStrengthDeg, 0, 25, 10),
     mercuryMaterialMode: sanitizeMercuryMode(next.mercuryMaterialMode),
     eclipseVisualVariant: sanitizeEclipseVariant(next.eclipseVisualVariant),
+    layerOrder: normalizeAuraLayerOrder(next.layerOrder),
     updatedAt: Date.now(),
     globalTuning: sanitizeTuning(next.globalTuning),
     auras: cleanAuras,
@@ -2409,6 +2658,18 @@ export function saveEclipseVisualVariant(eclipseVisualVariant: EclipseVisualVari
   });
 }
 
+export function saveAuraLayerOrder(layerOrder: ReadonlyArray<EssenceId>): GlobalAuraConfig {
+  const cur = loadGlobalAuraConfig();
+  return saveGlobalAuraConfig({
+    ...cur,
+    layerOrder: normalizeAuraLayerOrder(layerOrder),
+  });
+}
+
+export function resetAuraLayerOrder(): GlobalAuraConfig {
+  return saveAuraLayerOrder(DEFAULT_AURA_LAYER_ORDER);
+}
+
 /** Serializes the full GlobalAuraConfig (including Kintsugi, Aether, Mercury, etc.) as pretty JSON. */
 export function exportGlobalAuraConfigJson(cfg: GlobalAuraConfig): string {
   return JSON.stringify(cloneGlobalAuraConfig(cfg), null, 2);
@@ -2516,6 +2777,7 @@ export function importGlobalAuraConfigJson(
     tiltStrengthDeg: clamp(obj.tiltStrengthDeg, 0, 25, 10),
     mercuryMaterialMode: sanitizeMercuryMode(obj.mercuryMaterialMode),
     eclipseVisualVariant: sanitizeEclipseVariant(obj.eclipseVisualVariant),
+    layerOrder: normalizeAuraLayerOrder(obj.layerOrder),
     updatedAt: Date.now(),
     globalTuning: sanitizeTuning(obj.globalTuning),
     auras,

@@ -43,6 +43,7 @@ export const PORTFOLIO_FACET_IDS: readonly PortfolioFacetId[] = [
 export type KuroganeArenaId =
   | 'mode1_forge'
   | 'mode1_golden_recall'
+  | 'mode1_kana'
   | 'mode2_story'
   | 'mode3_kiwami'
   | 'mode4_fude'
@@ -52,6 +53,7 @@ export type KuroganeArenaId =
   | 'living_grammar'
   | 'living_immersion'
   | 'field_archive'
+  | 'talking_airi'
   | 'new_sekai'
   | `ext:${string}`;
 
@@ -339,6 +341,13 @@ export interface DailyCommissionSlotCounts {
   immersion: number;
 }
 
+export interface DailyRollupActivityEntryV1 {
+  count: number;
+  cleanCount: number;
+  /** Exact lossless integer hundredths of Daily EXP (100 subunits = 1.00 EXP). */
+  expSubunits: number;
+}
+
 export interface DailyLedgerRollupV2 {
   day: string;
   provenance: 'recorded' | 'backfilled_estimate' | 'mixed';
@@ -354,6 +363,12 @@ export interface DailyLedgerRollupV2 {
   facetCleanCounts: Record<PortfolioFacetId, number>;
   /** Authoritative per-slot daily commission credits maintained identically by ingestLedgerEvent & ritualEngine. */
   commissionCounts?: DailyCommissionSlotCounts;
+  /** Version marker for exact lossless integer-subunit Daily EXP accounting (1 = hundredths of EXP). */
+  dailyExpVersion?: 1;
+  /** Exact lossless integer hundredths of Daily EXP accumulated via idempotent ingestLedgerEvent. */
+  dailyExpSubunits?: number;
+  /** Exact lossless per-activity-bucket breakdown maintained identically to raw event aggregation. */
+  dailyExpByActivity?: Record<string, DailyRollupActivityEntryV1>;
   /** Passed delayed recalls in buckets: [>=18h, >=7d, >=30d, >=90d] */
   delayedRecalls: [number, number, number, number];
   /** Total delayed recall attempts (pass + fail) in buckets: [>=18h, >=7d, >=30d, >=90d] */
@@ -612,11 +627,24 @@ export type DailyCommissionSlotId =
   | 'immersion_harvest';
 
 export type ActiveLaunchTarget =
-  | { kind: 'mode1'; stage?: number; focusChars?: string[] }
-  | { kind: 'fude_dojo'; stage?: number; focusChar?: string }
+  | { kind: 'mode1'; stage?: number; focusChars?: string[]; script?: 'kanji' | 'hiragana' | 'katakana'; difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard' }
+  | { kind: 'fude_dojo'; stage?: number; focusChar?: string; customChars?: string[] }
   | { kind: 'mode3'; stage?: number; focusChar?: string }
   | { kind: 'specialized'; focusChars?: string[] }
-  | { kind: 'living'; routeId?: string; snippetId?: string; tab?: 'stories' | 'grammar' | 'immersion' | 'index' | 'senses' }
+  | { kind: 'conjugation_arena'; focusClass?: string }
+  | { kind: 'sentence_forge'; patternId?: string }
+  | { kind: 'particle_arena'; trapKey?: string }
+  | { kind: 'sense_arena'; senseId?: string }
+  | { kind: 'talking_airi'; mode?: 'free' | 'goal'; goalId?: string }
+  | {
+      kind: 'living';
+      routeId?: string;
+      snippetId?: string;
+      tab?: 'stories' | 'grammar' | 'immersion' | 'index' | 'senses' | 'graph' | 'journal';
+      grammarTab?: 'particles' | 'conjugation' | 'verbs' | 'build' | 'senses';
+      indexMode?: 'kanji' | 'words' | 'senses';
+      listenFirst?: boolean;
+    }
   | { kind: 'field_archive'; tab?: 'collection' | 'intake' | 'study' };
 
 export interface DailyCommissionRecord {
@@ -625,6 +653,25 @@ export interface DailyCommissionRecord {
   completedIds: DailyCommissionSlotId[];
   sealed: boolean;
   sealedAt?: number;
+  /** Locked Daily EXP target (whole EXP) active when this study day reached 100% Daily EXP. */
+  dailyExpTarget?: number;
+  /** Exact integer hundredths of Daily EXP recorded for this study day. */
+  dailyExpSubunits?: number;
+  /** Authoritative flag: true ONLY when genuine Daily EXP reached dailyExpTarget (never legacy 3-of-4 checklist). */
+  dailyGoalCompleted?: boolean;
+  /** Timestamp when genuine Daily EXP completion was first locked for this study day. */
+  dailyGoalCompletedAt?: number;
+  /** Historical flag preserving legacy 3-of-4 commission seals without counting toward 5-day weekly completion. */
+  legacyCommissionSealed?: boolean;
+}
+
+export interface WeeklyGoalBonusRecord {
+  weekKey: string;
+  profileId: string;
+  /** First 5 distinct qualifying study-day keys that completed this ISO study week. */
+  qualifyingDays: string[];
+  awardedAt: number;
+  xpBonus: number;
 }
 
 export interface WeeklySynthesisRecord {
@@ -646,12 +693,16 @@ export interface RitualStateV1 {
   restSealDays: string[];
   /** Week keys ('YYYY-Www') that have already granted their 4-active-day Rest Seal. */
   restSealAwardedWeeks: string[];
-  /** Study-day keys where >= 3 of 4 Daily Commissions were completed. */
+  /** Legacy study-day keys where >= 3 of 4 Daily Commissions were completed (preserved for history). */
   sealedDays: string[];
-  /** Per-day commission sealing archive. */
+  /** Per-day ritual & locked Daily EXP completion archive. */
   dailyHistory: Record<string, DailyCommissionRecord>;
   /** Completed AI.RI Weekly Synthesis vignettes keyed by ISO study-week. */
   weeklySynthesis: Record<string, WeeklySynthesisRecord>;
+  /** ISO study-week keys ('YYYY-Www') that have already granted the idempotent 5-daily completion bonus. */
+  weeklyBonusAwardedWeeks?: string[];
+  /** Durable per-week 5-daily completion bonus records keyed by ISO study-week. */
+  weeklyBonusRecords?: Record<string, WeeklyGoalBonusRecord>;
 }
 
 export interface ClaimedWaymarkRecord {

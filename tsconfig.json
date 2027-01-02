@@ -26,6 +26,7 @@
   },
   "exclude": [
     "dist",
+    "scratch",
     "src/vendor/nextjs-flare/index.tsx",
     "src/vendor/nextjs-flare/renderer.ts",
     "src/vendor/nextjs-flare/pipeline.ts",

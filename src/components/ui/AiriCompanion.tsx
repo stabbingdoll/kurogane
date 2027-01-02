@@ -68,7 +68,9 @@ import {
   subscribeJapaneseSpeechState,
 } from '../../utils/japaneseSpeech';
 import GlowingEffect from './GlowingEffect';
-import { LumenIcon } from './LumenIcon';
+import { FlameHoverOverlay } from './FlameButton';
+import { LumenCounter, LumenIcon } from './LumenIcon';
+import { getLumenHintSealTier } from '../../engine/lumenAlchemySeal';
 
 /**
  * Highlights inline Japanese kanji/kana runs cleanly (e.g. 「内」, 「金属」, うわさ)
@@ -487,7 +489,7 @@ export function AiriBoughtHintsTray({
                     )}
                   </button>
                 )}
-                {onToggleSaveNote && kanjiChar && (entry.isGeminiDeep || entry.actionId === 'scene_clue' || entry.actionId === 'word_sound') && (() => {
+                {onToggleSaveNote && kanjiChar && (entry.isGeminiDeep || entry.actionId === 'sense_map' || entry.actionId === 'scene_clue' || entry.actionId === 'word_sound') && (() => {
                   const isSaved = savedNotes.some(
                     (n) => n.char === kanjiChar && n.text.trim() === entry.text.trim()
                   );
@@ -629,7 +631,7 @@ interface AiriCompanionProps {
   insightPoints?: number;
   pointDeltaBanner?: { delta: number; label: string; key: number } | null;
   actionUseCounts?: Partial<Record<AiriShopActionId, number>>;
-  onBuyShopAction?: (actionId: AiriShopActionId) => void;
+  onBuyShopAction?: (actionId: AiriShopActionId, triggerEl?: HTMLElement | null) => void;
   canRuleOutDecoys?: boolean;
   deepGeminiAvailable?: boolean;
   deepGeminiLoading?: boolean;
@@ -640,6 +642,8 @@ interface AiriCompanionProps {
   isHiraganaPrompt?: boolean;
   freeFirstClueAvailable?: boolean;
   canStudyFirst?: boolean;
+  /** Exact Lumen spark awarded by Study First (0 in Discovery / repeat; 1 on first Guided/Adaptive study) */
+  studyFirstRewardAmount?: number;
   onOpenStudyFirst?: () => void;
   canTraceCharge?: boolean;
   traceChargeOpen?: boolean;
@@ -695,6 +699,7 @@ export function AiriCompanion({
   isHiraganaPrompt = false,
   freeFirstClueAvailable = false,
   canStudyFirst = false,
+  studyFirstRewardAmount = 0,
   onOpenStudyFirst,
   canTraceCharge = false,
   traceChargeOpen = false,
@@ -715,6 +720,7 @@ export function AiriCompanion({
   const [poseDrawerOpen, setPoseDrawerOpen] = useState(false);
   const [poseClickSeed, setPoseClickSeed] = useState(0);
   const [chibiBounce, setChibiBounce] = useState(false);
+  const [hoveredShopId, setHoveredShopId] = useState<string | null>(null);
   const [autoVoiceOn, setAutoVoiceOn] = useState<boolean>(() => loadAiriAutoVoiceEnabled());
   const [liveSpeech, setLiveSpeech] = useState<JapaneseSpeechLiveState>(() =>
     getJapaneseSpeechLiveState()
@@ -1372,7 +1378,7 @@ export function AiriCompanion({
             data-testid="airi-speech-bubble"
             data-airi-outcome={isThinking ? 'thinking' : speech?.reactionOutcome ?? 'neutral'}
             data-airi-thinking={isThinking ? 'true' : 'false'}
-            className={`rounded-[14px] border p-3.5 space-y-2 transition-all duration-200 ${
+            className={`relative rounded-[14px] border p-3.5 space-y-2 transition-all duration-200 ${
               isLight ? 'bg-slate-50/90' : 'bg-[#0a0d14]/92'
             } ${
               isThinking
@@ -1386,6 +1392,7 @@ export function AiriCompanion({
                       : moodMeta.borderClass
             }`}
           >
+            <GlowingEffect targetId="mode1-airi-speech-bubble" targetLabel="Mode 1 · AI.RI Speech Bubble" targetKind="glow" />
             {/* Telemetry Tag & Archetype */}
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span
@@ -1574,18 +1581,20 @@ export function AiriCompanion({
           {!resolved && shopMode && onBuyShopAction ? (
             <div
               data-testid="airi-tactical-shop"
-              className="rounded-[12px] border border-[#38bdf8]/20 bg-[#050811]/70 p-3 space-y-2.5"
+              className="relative rounded-[12px] border border-[#38bdf8]/20 bg-[#050811]/70 p-3 space-y-2.5 overflow-visible"
             >
+              <GlowingEffect targetId="airi-tactical-shop" targetLabel="Mode 1 · Hint Panel" targetKind="glow" />
               {hintsAllowed ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
                     <div className="inline-flex items-center gap-1.5">
-                      <LumenIcon className="w-4 h-4" />
+                      <LumenIcon variant="balance" balanceAnchorId="shop" size={32} />
                       <span
                         data-testid="airi-insight-points"
-                        className="text-xs font-bold text-[#bae6fd] tabular-nums"
+                        className="text-sm font-bold text-[#e0f2fe] tabular-nums inline-flex items-baseline gap-1"
                       >
-                        {insightPoints} {LUMEN_CURRENCY_NAME}
+                        <LumenCounter value={insightPoints} />
+                        <span className="text-[11px] font-semibold text-[#7dd3fc]">{LUMEN_CURRENCY_NAME}</span>
                       </span>
                       {pointDeltaBanner && (
                         <span
@@ -1615,11 +1624,11 @@ export function AiriCompanion({
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
-                        { id: 'sense_map' as AiriShopActionId, icon: Layers },
-                        { id: 'scene_clue' as AiriShopActionId, icon: Compass },
-                        { id: 'word_sound' as AiriShopActionId, icon: BookOpen },
-                        { id: 'rule_out' as AiriShopActionId, icon: EyeOff },
-                        { id: 'deep_gemini' as AiriShopActionId, icon: Sparkles },
+                        { id: 'sense_map', icon: Layers },
+                        { id: 'scene_clue', icon: Compass },
+                        { id: 'word_sound', icon: BookOpen },
+                        { id: 'rule_out', icon: EyeOff },
+                        { id: 'deep_gemini', icon: Sparkles },
                       ] as const
                     ).map(({ id, icon: Icon }) => {
                       const spec = AIRI_SHOP_ACTIONS[id];
@@ -1662,23 +1671,37 @@ export function AiriCompanion({
                           data-sfx="custom"
                           disabled={disabled}
                           title={`${displayLabel} (${isFreeFirst ? 'FREE' : `${effectiveCost} ${LUMEN_CURRENCY_NAME}`}): ${displayDesc}`}
-                          onClick={() => {
+                          onMouseEnter={() => setHoveredShopId(id)}
+                          onMouseLeave={() => setHoveredShopId((cur) => (cur === id ? null : cur))}
+                          onFocus={() => setHoveredShopId(id)}
+                          onBlur={() => setHoveredShopId((cur) => (cur === id ? null : cur))}
+                          onClick={(e) => {
                             setManualMood(null);
-                            onBuyShopAction(id);
+                            onBuyShopAction(id, e.currentTarget);
                           }}
-                          className={`rounded-[9px] px-2.5 py-2 border text-left transition-all cursor-pointer disabled:opacity-40 disabled:cursor-default overflow-hidden ${
+                          className={`relative isolate rounded-[9px] px-2.5 py-2 border text-left transition-opacity cursor-pointer disabled:opacity-40 disabled:cursor-default overflow-visible ${
                             isPremium ? 'col-span-2' : ''
                           } ${
                             isPremium
-                              ? 'bg-gradient-to-r from-[#a855f7]/22 via-[#6366f1]/18 to-[#38bdf8]/22 hover:from-[#a855f7]/32 hover:to-[#38bdf8]/32 border-[#c084fc]/55 text-[#f5f3ff] shadow-[0_0_16px_-6px_rgba(168,85,247,0.55)]'
+                              ? 'bg-gradient-to-r from-[#a855f7]/22 via-[#6366f1]/18 to-[#38bdf8]/22 border-[#c084fc]/55 text-[#f5f3ff] shadow-[0_0_16px_-6px_rgba(168,85,247,0.55)]'
                               : isFreeFirst
-                                ? 'bg-[#34d399]/12 hover:bg-[#34d399]/22 border-[#34d399]/45 text-[#d1fae5]'
+                                ? 'bg-[#34d399]/12 border-[#34d399]/45 text-[#d1fae5]'
                                 : usedCount > 0
-                                  ? 'bg-[#38bdf8]/10 hover:bg-[#38bdf8]/20 border-[#38bdf8]/38 text-white'
-                                  : 'bg-white/[0.04] hover:bg-[#38bdf8]/15 border-white/[0.11] hover:border-[#38bdf8]/45 text-[#dce3f0]'
+                                  ? 'bg-[#38bdf8]/10 border-[#38bdf8]/38 text-white'
+                                  : 'bg-white/[0.04] border-white/[0.11] text-[#dce3f0]'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <GlowingEffect
+                            targetId={`airi-shop-${id}`}
+                            targetLabel={`Hint · ${spec.shortLabel}`}
+                            targetKind="flame"
+                          />
+                          <FlameHoverOverlay
+                            targetId={`airi-shop-${id}`}
+                            disabled={disabled}
+                            optInOnly
+                          />
+                          <div className="relative z-10 flex items-center justify-between gap-1.5 min-w-0 overflow-visible">
                             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold min-w-0 truncate">
                               <Icon
                                 className={`w-3.5 h-3.5 shrink-0 ${
@@ -1705,27 +1728,30 @@ export function AiriCompanion({
                                 </span>
                               )}
                             </span>
-                            <span
-                              className={`inline-flex items-center gap-0.5 font-mono text-[10px] font-bold shrink-0 px-1.5 py-0.5 rounded ${
-                                isFreeFirst
-                                  ? 'text-[#052e16] bg-[#6ee7b7]'
-                                  : canAfford
-                                    ? isPremium
-                                      ? 'text-[#e9d5ff] bg-[#a855f7]/28'
-                                      : 'text-[#bae6fd] bg-[#38bdf8]/15'
-                                    : 'text-[#fb7185] bg-[#fb7185]/10'
-                              }`}
-                            >
+                            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold shrink-0 overflow-visible">
                               {isFreeFirst ? (
-                                'FREE'
+                                <span className="px-1.5 py-0.5 rounded text-[10px] text-[#052e16] bg-[#6ee7b7]">
+                                  FREE
+                                </span>
                               ) : (
-                                <>
+                                <span
+                                  className={
+                                    canAfford
+                                      ? isPremium
+                                        ? 'text-[#e9d5ff]'
+                                        : 'text-[#bae6fd]'
+                                      : 'text-[#fb7185]'
+                                  }
+                                >
                                   {effectiveCost}
-                                  <span aria-hidden="true" className="text-[9px] opacity-90">
-                                    {LUMEN_CURRENCY_SYMBOL}
-                                  </span>
-                                </>
+                                </span>
                               )}
+                              <LumenIcon
+                                variant="price"
+                                sealTier={getLumenHintSealTier(id)}
+                                size={24}
+                                hovered={hoveredShopId === id && !disabled}
+                              />
                             </span>
                           </div>
                         </button>
@@ -1745,11 +1771,30 @@ export function AiriCompanion({
                             type="button"
                             data-testid="airi-study-first-btn"
                             data-sfx="custom"
+                            onMouseEnter={() => setHoveredShopId('study_first')}
+                            onMouseLeave={() => setHoveredShopId((cur) => (cur === 'study_first' ? null : cur))}
+                            onFocus={() => setHoveredShopId('study_first')}
+                            onBlur={() => setHoveredShopId((cur) => (cur === 'study_first' ? null : cur))}
                             onClick={onOpenStudyFirst}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[10.5px] font-semibold bg-[#34d399]/14 hover:bg-[#34d399]/24 border border-[#34d399]/40 text-[#a7f3d0] cursor-pointer transition-colors"
+                            className="relative isolate inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[10.5px] font-semibold bg-[#34d399]/14 border border-[#34d399]/40 text-[#a7f3d0] cursor-pointer overflow-visible"
                           >
+                            <GlowingEffect targetId="airi-study-first-btn" targetLabel="Hint · Study First" targetKind="flame" />
+                            <FlameHoverOverlay targetId="airi-study-first-btn" optInOnly />
                             <BookOpen className="w-3 h-3" />
-                            <span>Study First &amp; Re-Queue (+4 ◆)</span>
+                            {studyFirstRewardAmount > 0 ? (
+                              <>
+                                <span>Study First &amp; Re-Queue (+{studyFirstRewardAmount}</span>
+                                <LumenIcon
+                                  variant="reward"
+                                  size={14}
+                                  phaseOffset={1.3}
+                                  hovered={hoveredShopId === 'study_first'}
+                                />
+                                <span>)</span>
+                              </>
+                            ) : (
+                              <span>Study First &amp; Re-Queue</span>
+                            )}
                           </button>
                         )}
                         {canTraceCharge && onToggleTraceCharge && (
@@ -1757,14 +1802,31 @@ export function AiriCompanion({
                             type="button"
                             data-testid="airi-trace-charge-btn"
                             data-sfx="custom"
+                            onMouseEnter={() => setHoveredShopId('trace_charge')}
+                            onMouseLeave={() => setHoveredShopId((cur) => (cur === 'trace_charge' ? null : cur))}
+                            onFocus={() => setHoveredShopId('trace_charge')}
+                            onBlur={() => setHoveredShopId((cur) => (cur === 'trace_charge' ? null : cur))}
                             onClick={onToggleTraceCharge}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[10.5px] font-semibold border cursor-pointer transition-colors ${
+                            className={`relative isolate inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[10.5px] font-semibold border cursor-pointer overflow-visible ${
                               traceChargeOpen
                                 ? 'bg-[#f5d076]/20 border-[#f5d076]/55 text-[#fef3c7]'
-                                : 'bg-white/[0.04] hover:bg-[#f5d076]/14 border-white/[0.12] hover:border-[#f5d076]/40 text-[#fde68a]'
+                                : 'bg-white/[0.04] border-white/[0.12] text-[#fde68a]'
                             }`}
                           >
-                            <span>✎ {traceChargeOpen ? 'Close Trace Pad' : 'Trace Kanji (+4 ◆)'}</span>
+                            <GlowingEffect targetId="airi-trace-charge-btn" targetLabel="Hint · Trace Kanji (+4)" targetKind="flame" />
+                            <FlameHoverOverlay targetId="airi-trace-charge-btn" optInOnly />
+                            <span>✎ {traceChargeOpen ? 'Close Trace Pad' : 'Trace Kanji (+4'}</span>
+                            {!traceChargeOpen && (
+                              <>
+                                <LumenIcon
+                                  variant="reward"
+                                  size={14}
+                                  phaseOffset={4.7}
+                                  hovered={hoveredShopId === 'trace_charge'}
+                                />
+                                <span>)</span>
+                              </>
+                            )}
                           </button>
                         )}
                       </div>

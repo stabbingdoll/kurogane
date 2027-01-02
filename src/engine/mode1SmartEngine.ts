@@ -15,7 +15,7 @@ import {
 } from './mode2Psychometrics';
 import { shuffleArray } from './scheduler';
 
-export type Mode1SessionDifficulty = 'guided' | 'adaptive' | 'hard';
+export type Mode1SessionDifficulty = 'discovery' | 'guided' | 'adaptive' | 'hard';
 export type Mode1ChoiceDensity = 'stage' | 12 | 16;
 export type Mode1FocusMode =
   | 'smart_fsrs'
@@ -63,6 +63,7 @@ export function loadMode1SessionPrefs(): Mode1SessionConfig {
       ? Number(parsed.roundCount)
       : DEFAULT_MODE1_SESSION_CONFIG.roundCount;
     const difficulty: Mode1SessionDifficulty =
+      parsed.difficulty === 'discovery' ||
       parsed.difficulty === 'guided' ||
       parsed.difficulty === 'adaptive' ||
       parsed.difficulty === 'hard'
@@ -117,6 +118,7 @@ export function resolveMode1ChoiceCount(stage: StageNumber, density: Mode1Choice
 }
 
 export function getMode1MaxAttempts(difficulty: Mode1SessionDifficulty): number {
+  if (difficulty === 'discovery') return 4;
   return difficulty === 'hard' ? 2 : 3;
 }
 
@@ -179,6 +181,8 @@ export function evaluateMode1PsychometricRound(params: {
   choiceCount: number;
   baselineChoiceCount: number;
   difficulty: Mode1SessionDifficulty;
+  /** True when the learner previewed/studied this card via Learn First & Re-Queue earlier in the session. */
+  studied?: boolean;
   partialMatchedCount?: number;
   totalTargetCount?: number;
   /** Optional typing-specific par override (used on Active Recall rounds instead of MCQ Hick-Hyman par). */
@@ -196,7 +200,13 @@ export function evaluateMode1PsychometricRound(params: {
     params.baselineChoiceCount
   );
   const difficultyMultiplier =
-    params.difficulty === 'hard' ? 1.35 : params.difficulty === 'guided' ? 0.92 : 1.0;
+    params.difficulty === 'hard'
+      ? 1.35
+      : params.difficulty === 'discovery'
+        ? 0.65
+        : params.difficulty === 'guided'
+          ? 0.92
+          : 1.0;
 
   const targetCount = Math.max(1, params.totalTargetCount ?? 1);
   const matchedCount = Math.max(0, Math.min(targetCount, params.partialMatchedCount ?? 0));
@@ -249,6 +259,7 @@ export function evaluateMode1PsychometricRound(params: {
     };
   }
 
+  const isStudied = Boolean(params.studied);
   const misses = Math.max(0, params.wrongAttempts);
   let baseScore =
     maxAttempts === 2
@@ -261,16 +272,21 @@ export function evaluateMode1PsychometricRound(params: {
           ? 65
           : 35;
 
+  if (isStudied) {
+    // Supported re-queued Learn First study recall: modest practice score, zero speed bonus
+    baseScore = misses === 0 ? 75 : Math.max(30, baseScore - 15);
+  }
+
   if (misses === 0 && params.hintsUsed > 0) {
     // Smooth 4-step AI.RI coaching curve: 90 -> 80 -> 70 -> 62 pts (rewards learning hard kanji!)
-    baseScore = Math.max(62, baseScore - params.hintsUsed * 10);
+    baseScore = Math.max(isStudied ? 52 : 62, baseScore - params.hintsUsed * 10);
   } else if (misses > 0 && params.hintsUsed > 0) {
     baseScore = Math.max(25, baseScore - params.hintsUsed * 5);
   }
 
-  // Speed Par Bonus (+0..20) awarded strictly on 1st-try hintless clean solves
+  // Speed Par Bonus (+0..20) awarded strictly on 1st-try hintless, non-studied independent solves
   let speedBonus = 0;
-  if (misses === 0 && params.hintsUsed === 0) {
+  if (!isStudied && misses === 0 && params.hintsUsed === 0) {
     const zeroMs = parMs * MODE2_PSYCHOMETRIC_CONFIG.speedZeroMultiplier;
     if (safeElapsed <= parMs) {
       speedBonus = MODE2_PSYCHOMETRIC_CONFIG.maxSpeedBonus;
@@ -282,11 +298,18 @@ export function evaluateMode1PsychometricRound(params: {
     }
   }
 
-  let label = misses === 1 ? 'Recovered (2nd Try)' : 'Clutch Save (3rd Try)';
+  let label = isStudied
+    ? 'Study Practice Recovery'
+    : misses === 1
+      ? 'Recovered (2nd Try)'
+      : 'Clutch Save (3rd Try)';
   let tier: Mode1PsychometricEvaluation['tier'] = misses === 1 ? 'good' : 'recover';
 
   if (misses === 0) {
-    if (speedBonus >= 14) {
+    if (isStudied) {
+      label = params.hintsUsed === 0 ? 'Study Recall Confirmed' : 'Guided Study Recall';
+      tier = 'great';
+    } else if (speedBonus >= 14) {
       label = 'Lightning Recall';
       tier = 'perfect';
     } else if (params.hintsUsed === 0) {

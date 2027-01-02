@@ -130,6 +130,8 @@ export interface KintsugiGoldCanvasProps {
   pointerRef?: React.MutableRefObject<{ x: number; y: number; active: boolean }>;
   compact?: boolean;
   bypassPoolLimit?: boolean;
+  zIndex?: number;
+  canvasElRef?: React.MutableRefObject<HTMLCanvasElement | null>;
   onAvailabilityChange?: (live: boolean) => void;
 }
 
@@ -173,6 +175,8 @@ export const KintsugiGoldCanvas: React.FC<KintsugiGoldCanvasProps> = ({
   pointerRef,
   compact = false,
   bypassPoolLimit = false,
+  zIndex,
+  canvasElRef,
   onAvailabilityChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -299,6 +303,7 @@ export const KintsugiGoldCanvas: React.FC<KintsugiGoldCanvasProps> = ({
       }
       releaseWebgl2ContextImmediately(gl);
       gl = null;
+      if (canvasElRef) canvasElRef.current = null;
       releaseSlot?.();
       releaseSlot = null;
       if (triggerFallback) {
@@ -314,6 +319,7 @@ export const KintsugiGoldCanvas: React.FC<KintsugiGoldCanvasProps> = ({
     }
 
     canvas.addEventListener('webglcontextlost', onContextLost, false);
+    if (canvasElRef) canvasElRef.current = canvas;
 
     gl = canvas.getContext('webgl2', {
       alpha: true,
@@ -321,6 +327,7 @@ export const KintsugiGoldCanvas: React.FC<KintsugiGoldCanvasProps> = ({
       antialias: true,
       depth: false,
       stencil: false,
+      preserveDrawingBuffer: true,
     });
     if (!gl) {
       teardown(true);
@@ -798,6 +805,8 @@ export const KintsugiGoldCanvas: React.FC<KintsugiGoldCanvasProps> = ({
       ref={canvasRef}
       aria-hidden="true"
       data-testid="kintsugi-gold-canvas"
+      data-aura-layer="eclipse"
+      data-layer-z={zIndex ?? 2}
       style={{
         position: 'absolute',
         left: -CANVAS_PAD,
@@ -805,7 +814,7 @@ export const KintsugiGoldCanvas: React.FC<KintsugiGoldCanvasProps> = ({
         width: canvasW,
         height: canvasH,
         pointerEvents: 'none',
-        zIndex: 2,
+        zIndex: zIndex ?? 2,
       }}
     />
   );

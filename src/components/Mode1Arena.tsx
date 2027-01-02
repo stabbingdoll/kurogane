@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  BookOpen,
   Brain,
   Check,
   CheckCircle2,
@@ -12,6 +13,8 @@ import {
   HelpCircle,
   Lock,
   PenTool,
+  RefreshCw,
+  Save,
   Shield,
   ShieldAlert,
   Sparkles,
@@ -101,6 +104,21 @@ import {
   evaluateKanjiFacetProfile,
   resolveCardPromptType,
 } from '../engine/kanjiFacetTracker';
+import {
+  buildKanjiNuanceGuide,
+} from '../engine/kanjiNuanceEngine';
+import {
+  buildNuanceGeminiRequestPayload,
+  buildTestedAnswerIdentities,
+  loadSavedGeminiNuance,
+  removeSavedGeminiNuance,
+  requestGeminiNuanceExplanation,
+  saveApprovedGeminiNuance,
+  type GeminiNuanceExplanationV1,
+} from '../engine/nuanceGeminiEngine';
+import {
+  useDisplayPrefs,
+} from '../engine/displayPrefs';
 import { useColorMode } from '../engine/colorMode';
 import { computeMode1MasteryXp } from '../engine/masteryXp';
 import {
@@ -210,6 +228,7 @@ function hashMode1PreviewSeed(parts: Array<string | number | boolean>): number {
   return h >>> 0;
 }
 import type { Mode1ActiveRecallTarget } from '../types/kanji';
+import { Mode1KanaPanel } from './Mode1KanaPanel';
 import {
   AiriBoughtHintsTray,
   AiriCompanion,
@@ -220,7 +239,12 @@ import { InteractiveLexiconToken } from './ui/LexiconWordPopover';
 import { AuraEvolutionCard } from './ui/AuraEvolutionCard';
 import { FlameButton, FlameInteractiveTile } from './ui/FlameButton';
 import GlowingEffect from './ui/GlowingEffect';
-import { LumenIcon } from './ui/LumenIcon';
+import {
+  emitLumenEarn,
+  emitLumenSpend,
+  LumenCounter,
+  LumenIcon,
+} from './ui/LumenIcon';
 import { StrokePracticePad } from './StrokePracticePad';
 import { computeLumenTraceTarget } from '../engine/kanjiStrokeEngine';
 import { areVisualTwinKanji } from '../engine/skillUriRegistry';
@@ -233,6 +257,25 @@ interface Mode1ArenaProps {
   roundCounter: number;
   /** Opens pre-game customizer by default; set 'playing' for ?autostart=1 or Follow-Up Drills */
   initialPhase?: 'setup' | 'playing';
+  /** Point 07: Optional initial Mode 1 script track ('kanji' | 'hiragana' | 'katakana') */
+  initialScript?: 'kanji' | 'hiragana' | 'katakana';
+  /** Point 06: Optional initial difficulty preset (e.g. 'discovery') */
+  initialDifficulty?: Mode1SessionDifficulty;
+  /** Point 07: Independent Hiragana & Katakana mastery state */
+  kanaProgress?: PlayerSaveData['kanaProgress'];
+  onRecordKanaOutcome?: (params: {
+    script: 'hiragana' | 'katakana';
+    symbol?: string;
+    isSentence?: boolean;
+    sentenceId?: string;
+    supportedPreview?: boolean;
+    correct: boolean;
+    clean: boolean;
+    wasTyped?: boolean;
+    confusedWithSymbol?: string;
+    sessionComplete?: boolean;
+    attemptId?: string;
+  }) => void;
   /** Optional launch straight into Iron Crucible Survival Lives Mode */
   initialSurvivalMode?: boolean;
   /** Persisted Crucible Badges & Survival clear counters for Setup showcase */
@@ -292,7 +335,7 @@ interface Mode1ArenaProps {
     missedTargets?: string[];
     masteredHiraganaWordKeys?: string[];
     studied?: boolean;
-    difficulty?: 'guided' | 'adaptive' | 'hard';
+    difficulty?: Mode1SessionDifficulty;
     isSurvivalMode?: boolean;
     evidenceWeight?: number;
     attemptId?: string;
@@ -315,11 +358,13 @@ interface Mode1ArenaProps {
     hadTypoBeforeSuccess?: boolean;
     wrongAttempts: number;
     elapsedMs: number;
-    difficulty?: 'guided' | 'adaptive' | 'hard';
+    difficulty?: Mode1SessionDifficulty;
     isSurvivalMode?: boolean;
     evidenceWeight?: number;
     resolvedTargetId?: string;
     resolvedForm?: string;
+    resolvedKind?: 'reading' | 'word' | 'meaning';
+    bonusAwarded?: boolean;
     attemptId?: string;
   }) => void;
   onRecordWritingOutcome?: (params: {
@@ -360,6 +405,10 @@ export function Mode1Arena({
   dailyStreak,
   roundCounter,
   initialPhase = 'setup',
+  initialScript = 'kanji',
+  initialDifficulty,
+  kanaProgress,
+  onRecordKanaOutcome,
   initialSurvivalMode = false,
   unlockedCrucibleBadges = [],
   survivalClears = 0,
@@ -388,13 +437,20 @@ export function Mode1Arena({
 }: Mode1ArenaProps) {
   const { resolvedTheme } = useColorMode();
   const isLight = resolvedTheme === 'light';
+  const displayPrefs = useDisplayPrefs();
+  const answerScale = displayPrefs.mode1AnswerScale;
+  const scaledTileMinHeight = Math.round(46 * Math.max(1, 0.4 + answerScale * 0.6));
 
   // Customizable Pre-Game Session Configuration (persisted locally)
   const [phase, setPhase] = useState<'setup' | 'playing'>(initialPhase);
+  const [selectedScript, setSelectedScript] = useState<'kanji' | 'hiragana' | 'katakana'>(initialScript);
   const [startedFromSetup, setStartedFromSetup] = useState(initialPhase === 'setup');
   const [activeStage, setActiveStage] = useState<StageNumber>(stage);
   const [activeAct, setActiveAct] = useState<0 | 1 | 2 | 3 | 4>(0);
-  const [config, setConfig] = useState<Mode1SessionConfig>(() => loadMode1SessionPrefs());
+  const [config, setConfig] = useState<Mode1SessionConfig>(() => {
+    const base = loadMode1SessionPrefs();
+    return initialDifficulty ? { ...base, difficulty: initialDifficulty } : base;
+  });
   const [activeQueue, setActiveQueue] = useState<KanjiEntry[]>(initialQueue);
 
   const [index, setIndex] = useState(0);
@@ -407,6 +463,22 @@ export function Mode1Arena({
   const [hintsRevealed, setHintsRevealed] = useState<number>(0); // 0..4
   const [usedIDontKnow, setUsedIDontKnow] = useState(false);
   const [showIDontKnowPrompt, setShowIDontKnowPrompt] = useState(false);
+  const [openRecallOutcomeNote, setOpenRecallOutcomeNote] = useState<{
+    resolvedTargetId?: string;
+    resolvedForm: string;
+    resolvedKind?: 'reading' | 'word' | 'meaning';
+    resolvedGloss?: string;
+    bonusAwarded: boolean;
+    bonusPoints: number;
+    coachingTip?: string;
+  } | null>(null);
+  // Section 01: Optional Post-Round Gemini Usage & Nuance state (zero auto-fetch, explicit Save-to-cache)
+  const [geminiNuanceResult, setGeminiNuanceResult] = useState<GeminiNuanceExplanationV1 | null>(null);
+  const [geminiNuanceSaved, setGeminiNuanceSaved] = useState(false);
+  const [geminiNuanceLoading, setGeminiNuanceLoading] = useState(false);
+  const [geminiNuanceError, setGeminiNuanceError] = useState<string | null>(null);
+  const geminiNuanceAbortRef = useRef<AbortController | null>(null);
+  const geminiNuanceReqIdRef = useRef(0);
   const [lastWrongShake, setLastWrongShake] = useState<string | null>(null);
   const [cardHadFastSlip, setCardHadFastSlip] = useState(false);
   const [resolved, setResolved] = useState<{
@@ -486,8 +558,10 @@ export function Mode1Arena({
     });
   });
   const [insightPoints, setInsightPoints] = useState<number>(() => sessionBudget.startingPoints);
-  const sessionMaxBankRef = useRef<number>(sessionBudget.maxBankCap);
-  sessionMaxBankRef.current = sessionBudget.maxBankCap;
+  const sessionMaxBankRef = useRef<number>(
+    sessionBudget.shopLocked ? 0 : sessionBudget.maxBankCap
+  );
+  sessionMaxBankRef.current = sessionBudget.shopLocked ? 0 : sessionBudget.maxBankCap;
   const [pointDeltaBanner, setPointDeltaBanner] = useState<{
     delta: number;
     label: string;
@@ -561,15 +635,33 @@ export function Mode1Arena({
   const airiMemoryRef = useRef(airiMemory);
   airiMemoryRef.current = airiMemory;
 
-  const adjustInsightPoints = (delta: number, label: string) => {
+  const adjustInsightPoints = (
+    delta: number,
+    label: string,
+    fx?: { targetEl?: HTMLElement | null; sourceId?: 'shop' | 'hud'; suppressBurst?: boolean }
+  ) => {
     if (delta === 0) return;
     if (config.difficulty === 'hard' || sessionBudget.shopLocked) return;
     const cap = sessionMaxBankRef.current;
     if (cap <= 0) return;
-    const nextVal = Math.max(0, Math.min(cap, insightPointsRef.current + delta));
+    const prevVal = insightPointsRef.current;
+    const nextVal = Math.max(0, Math.min(cap, prevVal + delta));
+    const realizedDelta = nextVal - prevVal;
     insightPointsRef.current = nextVal;
     setInsightPoints(nextVal);
-    setPointDeltaBanner({ delta, label, key: Date.now() + Math.random() });
+    if (realizedDelta !== 0) {
+      setPointDeltaBanner({ delta: realizedDelta, label, key: Date.now() + Math.random() });
+    }
+    if (fx?.suppressBurst) return;
+    if (realizedDelta > 0) {
+      emitLumenEarn({ amount: realizedDelta });
+    } else if (realizedDelta < 0) {
+      emitLumenSpend({
+        amount: -realizedDelta,
+        targetEl: fx?.targetEl ?? null,
+        sourceId: fx?.sourceId ?? 'hud',
+      });
+    }
   };
 
   const buildPointContext = (overrides?: Partial<AiriPointContext>): AiriPointContext => {
@@ -640,7 +732,7 @@ export function Mode1Arena({
         setSpentThisSession(spentThisSessionRef.current);
         spentOnCardRef.current = Math.max(0, spentOnCardRef.current - pendingCost);
         setSpentOnCard(spentOnCardRef.current);
-        adjustInsightPoints(pendingCost, opts.reasonLabel ?? 'Cancelled');
+        adjustInsightPoints(pendingCost, opts.reasonLabel ?? 'Cancelled', { suppressBurst: true });
       }
     }
   };
@@ -905,9 +997,11 @@ export function Mode1Arena({
     setLockedSessionStakes(stakes);
     activeRecallCountRef.current = 0;
     setSessionBudget(budget);
-    sessionMaxBankRef.current = budget.maxBankCap;
-    insightPointsRef.current = budget.startingPoints;
-    setInsightPoints(budget.startingPoints);
+    const sessionCap = budget.shopLocked ? 0 : budget.maxBankCap;
+    const sessionStart = budget.shopLocked ? 0 : budget.startingPoints;
+    sessionMaxBankRef.current = sessionCap;
+    insightPointsRef.current = sessionStart;
+    setInsightPoints(sessionStart);
     hintlessStreakRef.current = 0;
     setHintlessStreak(0);
     spentThisSessionRef.current = 0;
@@ -1123,6 +1217,130 @@ export function Mode1Arena({
     if (!currentKanji) return [];
     return getUnifiedReadings(currentKanji, 5);
   }, [currentKanji]);
+
+  const currentNuanceGuide = useMemo(
+    () => (currentKanji ? buildKanjiNuanceGuide(currentKanji) : null),
+    [currentKanji]
+  );
+
+  // Section 01: Canonical post-round Usage & Nuance request payload & opt-in cache lookup
+  const geminiNuanceRequestPayload = useMemo(() => {
+    if (!currentKanji || !question || !resolved) return null;
+    const isOpenRecallRound = Boolean(question.variant === 'active-recall' && question.activeRecallTarget?.openRecallMode);
+    const promptKind: 'english' | 'hiragana' | 'open_recall' = isOpenRecallRound
+      ? 'open_recall'
+      : question.promptType === 'hiragana'
+        ? 'hiragana'
+        : 'english';
+    const testedAnswers = buildTestedAnswerIdentities({
+      kanji: currentKanji,
+      promptType: promptKind,
+      targetAnswers: question.targetMeanings,
+      resolvedOpenRecall: isOpenRecallRound && openRecallOutcomeNote
+        ? {
+            targetId: openRecallOutcomeNote.resolvedTargetId,
+            form: openRecallOutcomeNote.resolvedForm,
+            kind: openRecallOutcomeNote.resolvedKind,
+            gloss: openRecallOutcomeNote.resolvedGloss,
+          }
+        : undefined,
+    });
+    return buildNuanceGeminiRequestPayload({
+      kanji: currentKanji,
+      promptType: promptKind,
+      answers: testedAnswers,
+      focusForm: isOpenRecallRound ? openRecallOutcomeNote?.resolvedForm : undefined,
+    });
+  }, [currentKanji, question, resolved, openRecallOutcomeNote]);
+
+  // Load saved opt-in cache cleanly when round resolves; abort & discard any in-flight request on round change
+  useEffect(() => {
+    geminiNuanceAbortRef.current?.abort();
+    geminiNuanceAbortRef.current = null;
+    geminiNuanceReqIdRef.current += 1;
+    setGeminiNuanceLoading(false);
+    setGeminiNuanceError(null);
+    if (!geminiNuanceRequestPayload) {
+      setGeminiNuanceResult(null);
+      setGeminiNuanceSaved(false);
+      return;
+    }
+    const cached = loadSavedGeminiNuance(geminiNuanceRequestPayload.cacheKey);
+    if (cached) {
+      setGeminiNuanceResult(cached);
+      setGeminiNuanceSaved(true);
+    } else {
+      setGeminiNuanceResult(null);
+      setGeminiNuanceSaved(false);
+    }
+    return () => {
+      geminiNuanceAbortRef.current?.abort();
+      geminiNuanceAbortRef.current = null;
+    };
+  }, [geminiNuanceRequestPayload?.cacheKey]);
+
+  const handleRequestGeminiNuance = async () => {
+    if (!geminiNuanceRequestPayload) return;
+    geminiNuanceAbortRef.current?.abort();
+    const controller = new AbortController();
+    geminiNuanceAbortRef.current = controller;
+    const reqId = ++geminiNuanceReqIdRef.current;
+    const expectedKey = geminiNuanceRequestPayload.cacheKey;
+
+    setGeminiNuanceLoading(true);
+    setGeminiNuanceError(null);
+    playSound('uiClick');
+
+    const res = await requestGeminiNuanceExplanation({
+      payload: geminiNuanceRequestPayload,
+      signal: controller.signal,
+    });
+
+    // Guard against stale delayed responses after changing rounds!
+    if (reqId !== geminiNuanceReqIdRef.current || controller.signal.aborted) {
+      return;
+    }
+    setGeminiNuanceLoading(false);
+    if (!res.ok || !res.explanation) {
+      if (!res.aborted) {
+        setGeminiNuanceError(res.error ?? 'Could not reach Gemini right now. Standard explanation remains intact.');
+      }
+      return;
+    }
+    if (res.explanation.cacheKey !== expectedKey) return;
+    // Keep result ephemeral until learner explicitly clicks Save!
+    setGeminiNuanceResult(res.explanation);
+    setGeminiNuanceSaved(false);
+  };
+
+  const handleSaveGeminiNuance = () => {
+    if (!geminiNuanceResult) return;
+    saveApprovedGeminiNuance(geminiNuanceResult);
+    setGeminiNuanceSaved(true);
+    playSound('learned');
+  };
+
+  const handleUnsaveGeminiNuance = () => {
+    if (!geminiNuanceRequestPayload) return;
+    removeSavedGeminiNuance(geminiNuanceRequestPayload.cacheKey);
+    setGeminiNuanceSaved(false);
+    playSound('uiClick');
+  };
+
+  // Escape key returns safely from the "I don't know / Skip" confirmation prompt
+  useEffect(() => {
+    if (!showIDontKnowPrompt || resolved) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        playSound('uiClick');
+        setShowIDontKnowPrompt(false);
+        setUsedIDontKnow(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [showIDontKnowPrompt, resolved]);
 
   const totalSessionXp = results.reduce((sum, r) => sum + (r.xpEarned ?? 0), 0);
   const totalSessionPoints = results.reduce((sum, r) => sum + r.score, 0);
@@ -1439,7 +1657,7 @@ export function Mode1Arena({
    * - Cut 2 Decoys stays reusable as long as wrong decoys remain on the board
    * - Upgraded Gemini Hint stays reusable, forwarding prior hints + remaining targets for fresh angles
    */
-  const handleBuyShopAction = (actionId: AiriShopActionId) => {
+  const handleBuyShopAction = (actionId: AiriShopActionId, triggerEl?: HTMLElement | null) => {
     if (resolved || !effectiveHintsAllowed || !currentKanji) return;
     const spec = AIRI_SHOP_ACTIONS[actionId];
     const prevUses = actionUseCounts[actionId] ?? 0;
@@ -1466,6 +1684,18 @@ export function Mode1Arena({
       voisonaPresetId: shopVoice.voisonaPresetId,
     });
 
+    // Helper: fire the supernova burst ONLY after final paid hint delivery is confirmed,
+    // scaled strictly to the actual final net Lumen cost (never on FREE, exhausted, cancelled, or pending!)
+    const fireConfirmedHintBurst = (paidAmount: number, sealTierOverride?: 1 | 2 | 3 | 4 | 5) => {
+      if (paidAmount <= 0) return;
+      emitLumenSpend({
+        amount: paidAmount,
+        targetEl: triggerEl ?? null,
+        sourceId: 'shop',
+        sealTier: sealTierOverride,
+      });
+    };
+
     const nextUses = prevUses + 1;
     const nextHintsCount = hintsRevealed + 1;
     setHintsRevealed(nextHintsCount);
@@ -1476,7 +1706,12 @@ export function Mode1Arena({
       setSpentThisSession(spentThisSessionRef.current);
       spentOnCardRef.current += effectiveCost;
       setSpentOnCard(spentOnCardRef.current);
-      adjustInsightPoints(-effectiveCost, spec.shortLabel);
+      // Reserve balance silently first; supernova burst fires ONLY on confirmed paid delivery!
+      adjustInsightPoints(-effectiveCost, spec.shortLabel, {
+        targetEl: triggerEl ?? null,
+        sourceId: 'shop',
+        suppressBurst: true,
+      });
     }
 
     const ctx = buildAiriContext({ hintsRevealed: nextHintsCount });
@@ -1552,7 +1787,7 @@ export function Mode1Arena({
         setSpentThisSession(spentThisSessionRef.current);
         spentOnCardRef.current = Math.max(0, spentOnCardRef.current - effectiveCost);
         setSpentOnCard(spentOnCardRef.current);
-        adjustInsightPoints(effectiveCost, 'Refund');
+        adjustInsightPoints(effectiveCost, 'Refund', { suppressBurst: true });
       }
       const exhaustedSpeech: AiriSpeechPacket = {
         mood: 'curious_tilt',
@@ -1641,6 +1876,7 @@ export function Mode1Arena({
           costPaid: effectiveCost,
         };
         const nextCount = boughtHintsRef.current.length + 1;
+        fireConfirmedHintBurst(effectiveCost, 1);
         setBoughtHints((prev) => [...prev, entry]);
         commitOfflineSpeech(speech, (s) =>
           onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
@@ -1653,19 +1889,6 @@ export function Mode1Arena({
       let fullText = '';
 
       const sensePass0 = (() => {
-        let relationLine = '';
-        if (remCount <= 1) {
-          relationLine =
-            lockedCorrectMulti.length > 0
-              ? `1 final valid meaning remains for 「${currentKanji.char}」 after locking "${lockedCorrectMulti[lockedCorrectMulti.length - 1]}".`
-              : `There is 1 valid meaning for 「${currentKanji.char}」 on this board.`;
-        } else if (gt.targetRelation === 'close_nuances') {
-          relationLine = `${remCount} valid answers remain, and they are near-synonyms sharing one core idea with slight English phrasing differences.`;
-        } else if (gt.targetRelation === 'related_meanings') {
-          relationLine = `${remCount} valid answers remain, and they are related angles of one underlying domain rather than unrelated definitions.`;
-        } else {
-          relationLine = `${remCount} valid answers remain, and they point to genuinely distinct meanings of 「${currentKanji.char}」.`;
-        }
         const usageNote = remainingList[0]
           ? buildEnglishRemainingUsageNote({
               kanji: currentKanji,
@@ -1674,26 +1897,32 @@ export function Mode1Arena({
               hasLeak: spoiler.hasLeak,
             }).summarySentence
           : posInfo.summaryLine;
+        const multiPrefix =
+          remCount > 1
+            ? gt.targetRelation === 'close_nuances'
+              ? `${remCount} close nuances left. `
+              : `${remCount} meanings left. `
+            : '';
         const trapLine = gt.liveBoardTrap
-          ? ` Watch out for 「${gt.liveBoardTrap.twinChar}」 bait ("${gt.liveBoardTrap.distractorChoice}") nearby.`
+          ? ` Avoid 「${gt.liveBoardTrap.twinChar}」 ("${gt.liveBoardTrap.distractorChoice}").`
           : '';
-        return `${relationLine} ${usageNote}${trapLine}`;
+        return `${multiPrefix}${usageNote}${trapLine}`;
       })();
 
       const sensePass1 = (() => {
         const perSlot =
           remCount > 1
             ? remainingList
-                .map((m, idx) => `Sense #${idx + 1} acts as ${POS_TAG_META[classifyMeaningPos(m, currentKanji)].shortLabel}`)
-                .join('; ')
-            : `The remaining answer acts strictly as ${POS_TAG_META[classifyMeaningPos(remainingList[0], currentKanji)].shortLabel}`;
+                .map((m, idx) => `#${idx + 1}: ${POS_TAG_META[classifyMeaningPos(m, currentKanji)].shortLabel}`)
+                .join(' · ')
+            : `Word class: ${POS_TAG_META[classifyMeaningPos(remainingList[0], currentKanji)].shortLabel}`;
         const trapDetail = gt.liveBoardTrap
-          ? ` Do not confuse 「${currentKanji.char}」 with its look-alike 「${gt.liveBoardTrap.twinChar}」 ("${gt.liveBoardTrap.distractorChoice}").`
-          : ` Core theme: ${currentKanji.category} (${currentKanji.jlpt}).`;
+          ? ` Watch look-alike 「${gt.liveBoardTrap.twinChar}」.`
+          : ` Domain: ${currentKanji.category} (${currentKanji.jlpt}).`;
         return `${perSlot}.${trapDetail}`;
       })();
 
-      const sensePass2 = `Spoken anchor for 「${currentKanji.char}」: commonly read 「${gt.spokenKana}」 (${gt.spokenRomaji}) across ${currentKanji.category} contexts (${currentKanji.jlpt}).`;
+      const sensePass2 = `Reading anchor: 「${gt.spokenKana}」 (${gt.spokenRomaji}) · ${currentKanji.category}.`;
 
       for (const candidate of [sensePass0, sensePass1, sensePass2]) {
         if (!existingHintKeys.has(normalizeHintKey(candidate))) {
@@ -1731,6 +1960,7 @@ export function Mode1Arena({
         costPaid: effectiveCost,
       };
       const nextCount = boughtHintsRef.current.length + 1;
+      fireConfirmedHintBurst(effectiveCost, 1);
       setBoughtHints((prev) => [...prev, entry]);
       commitOfflineSpeech(speech, (s) =>
         onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
@@ -1806,6 +2036,7 @@ export function Mode1Arena({
           costPaid: effectiveCost,
         };
         const nextCount = boughtHintsRef.current.length + 1;
+        fireConfirmedHintBurst(effectiveCost, 2);
         setBoughtHints((prev) => [...prev, entry]);
         commitOfflineSpeech(speech, (s) =>
           onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
@@ -1884,6 +2115,7 @@ export function Mode1Arena({
         compoundChip: speech.compoundChip,
       };
       const nextCount = boughtHintsRef.current.length + 1;
+      fireConfirmedHintBurst(effectiveCost, 2);
       setBoughtHints((prev) => [...prev, entry]);
       commitOfflineSpeech(speech, (s) =>
         onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
@@ -1952,6 +2184,7 @@ export function Mode1Arena({
           costPaid: effectiveCost,
         };
         const nextCount = boughtHintsRef.current.length + 1;
+        fireConfirmedHintBurst(effectiveCost, 3);
         setBoughtHints((prev) => [...prev, entry]);
         commitOfflineSpeech(speech, (s) =>
           onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
@@ -2031,6 +2264,7 @@ export function Mode1Arena({
         compoundChip,
       };
       const nextCount = boughtHintsRef.current.length + 1;
+      fireConfirmedHintBurst(effectiveCost, 3);
       setBoughtHints((prev) => [...prev, entry]);
       commitOfflineSpeech(speech, (s) =>
         onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
@@ -2044,12 +2278,15 @@ export function Mode1Arena({
       const elimCount = Math.min(2, activeWrongRemainingCount);
       const elim = synthesizeAiriSelectiveElimination(ctx, elimCount);
       if (!elim || elim.eliminatedChoices.length === 0) {
-        adjustInsightPoints(spec.cost, 'Refund');
+        adjustInsightPoints(spec.cost, 'Refund', { suppressBurst: true });
         spentThisSessionRef.current = Math.max(0, spentThisSessionRef.current - spec.cost);
         setSpentThisSession(spentThisSessionRef.current);
+        spentOnCardRef.current = Math.max(0, spentOnCardRef.current - spec.cost);
+        setSpentOnCard(spentOnCardRef.current);
         setActionUseCounts((prev) => ({ ...prev, rule_out: prevUses }));
         return;
       }
+      fireConfirmedHintBurst(effectiveCost, 4);
       const nextEliminated = Array.from(
         new Set([...airiEliminatedChoices, ...elim.eliminatedChoices])
       );
@@ -2317,6 +2554,7 @@ export function Mode1Arena({
                 modelLabel: `${modelNice}${lvl}`,
                 compoundChip: offlineFallbackStep.speech.compoundChip,
               };
+              fireConfirmedHintBurst(effectiveCost, 5);
               setBoughtHints((prev) => [...prev, entry]);
               commitOfflineSpeech(liveSpeech, (s) =>
                 onRecordAiriTelemetry?.({ hintsDelta: 1, phraseUsed: s.jpLead })
@@ -2328,7 +2566,14 @@ export function Mode1Arena({
               });
               maybeApplyThirdHintAutoDecoyBonus(nextCount, 'deep_gemini', airiEliminatedChoices);
             } else {
-              adjustInsightPoints(3, 'Deep Refund');
+              const netFallbackCost = Math.max(0, effectiveCost - 3);
+              spentThisSessionRef.current = Math.max(0, spentThisSessionRef.current - 3);
+              setSpentThisSession(spentThisSessionRef.current);
+              spentOnCardRef.current = Math.max(0, spentOnCardRef.current - 3);
+              setSpentOnCard(spentOnCardRef.current);
+              adjustInsightPoints(3, 'Deep Refund', { suppressBurst: true });
+              // Section B: burst scales strictly to actual final net paid cost (3 Lumen), never speculative 6!
+              fireConfirmedHintBurst(netFallbackCost, 3);
               const fallbackSpeech: AiriSpeechPacket = {
                 ...offlineFallbackStep.speech,
                 tag: 'Board Contrast (3◆ refunded)',
@@ -2341,7 +2586,7 @@ export function Mode1Arena({
                 text: offlineFallbackStep.hintText,
                 speech: fallbackSpeech,
                 posTags: posInfo.tags,
-                costPaid: 3,
+                costPaid: netFallbackCost,
               };
               setBoughtHints((prev) => [...prev, entry]);
               commitOfflineSpeech(fallbackSpeech, (s) =>
@@ -2366,7 +2611,13 @@ export function Mode1Arena({
           deepGeminiPendingCostRef.current = 0;
           setDeepGeminiLoading(false);
           setAiriThinking(null);
-          adjustInsightPoints(3, 'Deep Refund');
+          const netErrCost = Math.max(0, effectiveCost - 3);
+          spentThisSessionRef.current = Math.max(0, spentThisSessionRef.current - 3);
+          setSpentThisSession(spentThisSessionRef.current);
+          spentOnCardRef.current = Math.max(0, spentOnCardRef.current - 3);
+          setSpentOnCard(spentOnCardRef.current);
+          adjustInsightPoints(3, 'Deep Refund', { suppressBurst: true });
+          fireConfirmedHintBurst(netErrCost, 3);
           const entry: AiriBoughtHintEntry = {
             id: `deep_gemini_err_${nextUses}_${Date.now()}`,
             actionId: 'deep_gemini',
@@ -2374,7 +2625,7 @@ export function Mode1Arena({
             text: offlineFallbackStep.hintText,
             speech: offlineFallbackStep.speech,
             posTags: posInfo.tags,
-            costPaid: 3,
+            costPaid: netErrCost,
           };
           setBoughtHints((prev) => [...prev, entry]);
           commitOfflineSpeech(offlineFallbackStep.speech);
@@ -2400,6 +2651,7 @@ export function Mode1Arena({
     setAiriEliminatedChoices([]);
     setUsedIDontKnow(false);
     setShowIDontKnowPrompt(false);
+    setOpenRecallOutcomeNote(null);
     setLastWrongShake(null);
     setCardHadFastSlip(false);
     setResolved(null);
@@ -2432,6 +2684,7 @@ export function Mode1Arena({
     partialMatchedMeanings?: string[];
     elapsedMsOverride?: number;
     parMsOverride?: number;
+    diversityBonusPoints?: number;
   }) => {
     if (!currentKanji || !question || questionFinalized.current) return;
     // Multiple controls can submit before React renders the resolved state.
@@ -2454,6 +2707,8 @@ export function Mode1Arena({
       matchedMeanings.length > 0 &&
       matchedMeanings.length < targetMeanings.length;
 
+    const isStudiedCard = studiedInSessionChars.includes(currentKanji.char);
+
     const evaluation = evaluateMode1PsychometricRound({
       wrongAttempts: params.wrongAttempts,
       hintsUsed: params.hintsUsed,
@@ -2463,10 +2718,18 @@ export function Mode1Arena({
       choiceCount: effectiveChoiceCount,
       baselineChoiceCount: stageMeta.mode1ChoiceCount,
       difficulty: config.difficulty,
+      studied: isStudiedCard,
       partialMatchedCount: isPartialCandidate ? matchedMeanings.length : undefined,
       totalTargetCount: isPartialCandidate ? targetMeanings.length : undefined,
       parMsOverride: params.parMsOverride,
     });
+    const diversityBonusPts =
+      !evaluation.lost && !isStudiedCard && typeof params.diversityBonusPoints === 'number' && params.diversityBonusPoints > 0
+        ? params.diversityBonusPoints
+        : 0;
+    if (diversityBonusPts > 0) {
+      evaluation.totalScore += diversityBonusPts;
+    }
 
     const isPartialCredit = Boolean(evaluation.partialCredit);
     const testedForXp = isPartialCredit ? matchedMeanings : question.targetMeanings;
@@ -2483,6 +2746,8 @@ export function Mode1Arena({
       testedMeanings: testedForXp,
       prevProgress,
       dailyStreak: Math.max(1, dailyStreak),
+      studied: isStudiedCard,
+      difficulty: config.difficulty,
     });
 
     // Apply Shannon Choice Density, Difficulty & Iron Crucible Survival (×1.45) scaling cleanly
@@ -2499,9 +2764,12 @@ export function Mode1Arena({
       : 1;
     const scaledTotalXp = evaluation.lost
       ? 0
-      : Math.max(1, Math.round(baseXpBreakdown.totalXp * scaledMult * partialXpFactor) + speedXpBonus);
+      : Math.max(1, Math.round(baseXpBreakdown.totalXp * scaledMult * partialXpFactor) + speedXpBonus + diversityBonusPts);
 
     const notes = [...baseXpBreakdown.notes];
+    if (diversityBonusPts > 0) {
+      notes.push(`Meaning-Diversity Bonus +${diversityBonusPts} pts`);
+    }
     if (isPartialCredit) {
       notes.splice(
         0,
@@ -2541,17 +2809,19 @@ export function Mode1Arena({
     };
 
     const newlyAcquainted =
-      !evaluation.lost && !wasAcquainted && (prevProgress?.correctCount ?? 0) + 1 >= 2;
+      !evaluation.lost && !isStudiedCard && !wasAcquainted && (prevProgress?.correctCount ?? 0) + 1 >= 2;
     const newlyMastered =
       !evaluation.lost &&
       !isPartialCredit &&
+      !isStudiedCard &&
+      config.difficulty !== 'discovery' &&
       (prevProgress?.correctCount ?? 0) < 5 &&
       (prevProgress?.correctCount ?? 0) + 1 >= 5 &&
       evaluation.totalScore >= 90;
 
     const wasSlumpingBefore = lossStreakRef.current >= 2;
     const nextComboForAiri =
-      evaluation.lost || isPartialCredit
+      evaluation.lost || isPartialCredit || isStudiedCard
         ? 0
         : params.wrongAttempts === 0
           ? liveCombo + 1
@@ -2573,8 +2843,12 @@ export function Mode1Arena({
     } else {
       const wasSlumping = lossStreakRef.current >= 2;
       lossStreakRef.current = 0;
-      const isCleanPerfect = params.wrongAttempts === 0 && params.hintsUsed === 0;
-      const nextCombo = params.wrongAttempts === 0 ? liveCombo + 1 : 0;
+      const isCleanPerfect = params.wrongAttempts === 0 && params.hintsUsed === 0 && !isStudiedCard;
+      const nextCombo = isStudiedCard
+        ? liveCombo
+        : params.wrongAttempts === 0
+          ? liveCombo + 1
+          : 0;
       setLiveCombo(nextCombo);
 
       // Compute evolving bonus points magnitude (Tier 1 -> Tier 5 Jackpot)
@@ -2744,6 +3018,8 @@ export function Mode1Arena({
       isEarlyOrShaky,
       isHiraganaPrompt: cardPromptType === 'hiragana',
       currentPoints: insightPointsRef.current,
+      studied: isStudiedCard,
+      difficulty: config.difficulty,
     });
     if (solveReward.earned > 0) {
       adjustInsightPoints(solveReward.earned, solveReward.label.replace(/^\+\d+\s*/, '') || 'Solve');
@@ -3230,11 +3506,13 @@ export function Mode1Arena({
   };
 
   /**
-   * Study First & Re-Queue (+4 ◆):
+   * Study First & Re-Queue (Section E):
    * Research-backed Pre-Study + Lagged Retrieval Practice!
-   * Lets learners genuinely study an unseen/unfamiliar kanji (meanings, kun/on readings with TTS,
-   * and 2 everyday words), earns +4 ◆ Lumen, avoids a discouraging loss, and re-inserts the exact
-   * kanji 3 cards ahead in the current session to verify real memory retention!
+   * Lets learners genuinely study an unseen/unfamiliar kanji without harsh penalties and
+   * re-inserts the exact kanji 3 cards ahead to verify real memory retention.
+   * Supported study reveals NEVER inflate Lumen above independent recall:
+   * - Discovery awards 0 ◆ (clean Discovery recall awards +1 ◆)
+   * - Guided/Adaptive awards at most +1 ◆ on the first study reveal of the session only (0 ◆ thereafter)
    */
   const handleCompleteStudyFirstAndRequeue = () => {
     if (!currentKanji || resolved) return;
@@ -3247,10 +3525,14 @@ export function Mode1Arena({
       emotion: 'normal',
       voisonaPresetId: 'dictionary_crisp',
     });
+    const firstStudyThisSession = studiedInSessionChars.length === 0;
     setStudiedInSessionChars((prev) =>
       prev.includes(currentKanji.char) ? prev : [...prev, currentKanji.char]
     );
-    adjustInsightPoints(4, 'Study Spark');
+    // Strict Section E balance: 0 Lumen on Discovery reveals; at most +1 once per Guided/Adaptive session
+    if (config.difficulty !== 'discovery' && firstStudyThisSession) {
+      adjustInsightPoints(1, 'Study Spark');
+    }
 
     // Insert this exact kanji 3 cards ahead (or at the end if < 3 cards remain)
     const nextQueue = [...activeQueue];
@@ -3472,6 +3754,12 @@ export function Mode1Arena({
       accent: string;
     }> = [
       {
+        id: 'discovery',
+        label: 'Discovery · Learn First',
+        sub: '4 attempts · Study First upfront · 0 ◆ penalty · Lower rewards',
+        accent: '#67e8f9',
+      },
+      {
         id: 'guided',
         label: 'Guided',
         sub: '3 attempts · Hints & Give Up anytime',
@@ -3486,7 +3774,7 @@ export function Mode1Arena({
       {
         id: 'hard',
         label: 'Hard Crucible',
-        sub: '2 attempts max · Hints locked · More Select-All',
+        sub: '2 attempts max · Hints locked · Highest Aura weight',
         accent: '#fb7185',
       },
     ];
@@ -3564,6 +3852,56 @@ export function Mode1Arena({
             </div>
           </div>
 
+          {/* Point 07: Top-Level Mode 1 Script Selector (Kanji | Hiragana | Katakana) */}
+          <div
+            data-testid="mode1-script-selector"
+            className="grid grid-cols-3 gap-2 rounded-[13px] border border-white/[0.10] bg-black/45 p-1.5"
+          >
+            {(
+              [
+                { id: 'kanji', label: 'Kanji Forge', jp: '漢字', sub: '2,227 Joyo + Auras' },
+                { id: 'hiragana', label: 'Hiragana', jp: 'ひらがな', sub: '104 kana + sentences' },
+                { id: 'katakana', label: 'Katakana', jp: 'カタカナ', sub: '118 kana + loanwords' },
+              ] as const
+            ).map((sc) => {
+              const active = selectedScript === sc.id;
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  data-testid={`mode1-script-${sc.id}`}
+                  aria-pressed={active}
+                  onClick={() => {
+                    playSound('uiClick');
+                    setSelectedScript(sc.id);
+                  }}
+                  className={`rounded-[10px] px-3 py-2.5 text-left border transition-all cursor-pointer ${
+                    active
+                      ? sc.id === 'katakana'
+                        ? 'bg-[#f472b6]/18 border-[#f472b6]/60 text-white'
+                        : 'bg-[#38bdf8]/18 border-[#38bdf8]/60 text-white'
+                      : 'bg-transparent border-transparent text-[#9aa5ba] hover:bg-white/[0.04] hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs sm:text-sm font-bold">{sc.label}</span>
+                    <span className="font-[var(--font-jp)] text-xs opacity-85">{sc.jp}</span>
+                  </div>
+                  <div className="text-[10px] font-mono opacity-75 mt-0.5 truncate">{sc.sub}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedScript !== 'kanji' ? (
+            <Mode1KanaPanel
+              script={selectedScript}
+              kanaProgress={kanaProgress}
+              onRecordKanaOutcome={(p) => onRecordKanaOutcome?.(p)}
+              onExitToHub={onExitToMenu}
+            />
+          ) : (
+          <>
           {/* RECOMMENDED FOR YOU — Smart Guided Setup Advisor (1-Click Launch or Apply!) */}
           <div
             data-testid="mode1-recommended-card"
@@ -3663,6 +4001,27 @@ export function Mode1Arena({
                   className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#f472b6]/12 hover:bg-[#f472b6]/22 border border-[#f472b6]/35 text-[#fbcfe8] cursor-pointer transition-colors"
                 >
                   Pure かな Immersion
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode1-preset-discovery"
+                  data-sfx="custom"
+                  onClick={() => {
+                    playSound('uiClick');
+                    updateConfig({
+                      roundCount: 8,
+                      difficulty: 'discovery',
+                      choiceDensity: 'stage',
+                      focusMode: 'new_discovery',
+                      selectAllEnabled: false,
+                      answerTrack: 'english',
+                      showKanaKindTags: false,
+                    });
+                    setIsSurvivalMode(false);
+                  }}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#67e8f9]/14 hover:bg-[#67e8f9]/24 border border-[#67e8f9]/45 text-[#cffafe] cursor-pointer transition-colors"
+                >
+                  Discovery · Learn First
                 </button>
                 <button
                   type="button"
@@ -4063,11 +4422,11 @@ export function Mode1Arena({
               </span>
               <span
                 data-testid="setup-adaptive-budget-pill"
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-[#38bdf8]/12 border border-[#38bdf8]/40 text-[#bae6fd]"
+                className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-0.5 rounded-full text-[10px] font-mono bg-[#38bdf8]/12 border border-[#38bdf8]/40 text-[#bae6fd]"
               >
-                <LumenIcon className="w-3.5 h-3.5" />
+                <LumenIcon variant="balance" balanceAnchorId="setup" size={20} />
                 <span>
-                  {setupPreviewBudget.startingPoints} {LUMEN_CURRENCY_NAME} · {setupPreviewBudget.calibrationLabel}
+                  <LumenCounter value={setupPreviewBudget.startingPoints} className="font-bold text-[#e0f2fe]" /> {LUMEN_CURRENCY_NAME} · {setupPreviewBudget.calibrationLabel}
                 </span>
               </span>
             </div>
@@ -4245,8 +4604,8 @@ export function Mode1Arena({
                   · {config.roundCount} rounds ·{' '}
                   {effectiveChoiceCount} choices ·{' '}
                   <span className="inline-flex items-center gap-1 text-[#bae6fd] align-baseline">
-                    <LumenIcon className="w-3 h-3 inline" />
-                    {setupPreviewBudget.startingPoints} {LUMEN_CURRENCY_NAME}
+                    <LumenIcon variant="inline" size={14} phaseOffset={2.4} />
+                    <LumenCounter value={setupPreviewBudget.startingPoints} /> {LUMEN_CURRENCY_NAME}
                   </span>
                   {isSurvivalMode && <span className="text-[#fb7185]"> · {SURVIVAL_STARTING_LIVES} ♥ Lives</span>}
                 </div>
@@ -4268,6 +4627,8 @@ export function Mode1Arena({
               onClick={launchCustomizedSession}
             />
           </div>
+          </>
+          )}
         </div>
       </div>
     );
@@ -4391,10 +4752,10 @@ export function Mode1Arena({
           <span
             data-testid="hud-insight-points"
             title={`${LUMEN_CURRENCY_NAME} (${LUMEN_CURRENCY_SYMBOL}) — spendable hint currency (${sessionBudget.calibrationLabel})`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/45 text-[#bae6fd] text-xs shadow-[0_0_12px_-4px_rgba(56,189,248,0.5)]"
+            className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full bg-[#38bdf8]/12 border border-[#38bdf8]/45 text-[#bae6fd] text-xs shadow-[0_0_16px_-4px_rgba(56,189,248,0.55)]"
           >
-            <LumenIcon className="w-3.5 h-3.5" />
-            <span>{insightPoints}</span>
+            <LumenIcon variant="balance" balanceAnchorId="hud" size={22} />
+            <LumenCounter value={insightPoints} className="font-bold text-[#e0f2fe] text-[13px]" />
             <span className="text-[10px] font-normal text-[#7dd3fc]">{LUMEN_CURRENCY_NAME}</span>
           </span>
           <span className="text-[#9ad8ff]">{totalSessionPoints} pts</span>
@@ -4778,30 +5139,476 @@ export function Mode1Arena({
                 </div>
               )}
 
-              {!forgeActive && (
-                <>
-                  <div className="text-xs">
-                    <div className="flex items-center justify-between gap-2 mb-0.5">
-                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#8994a9]">
-                        Common Readings
+              {/* Betterment 2.0 #01: Contextual Meaning & Nuance Guide beneath EVERY completed round */}
+              {currentNuanceGuide && (
+                <div
+                  data-testid="mode1-kanji-nuance-card"
+                  className="rounded-[14px] bg-gradient-to-br from-[#0b101b] via-[#090c14] to-[#0a0b10] border border-[#38bdf8]/28 px-3.5 py-3 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-[0.14em] text-[#7dd3fc]">
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>Usage &amp; Nuance</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[9.5px] font-mono bg-[#38bdf8]/12 border border-[#38bdf8]/30 text-[#bae6fd]">
+                      {currentNuanceGuide.usageModeTag}
+                    </span>
+                  </div>
+                  <div className="text-xs sm:text-[13px] font-semibold text-white leading-snug">
+                    {currentNuanceGuide.headline}
+                  </div>
+                  <p className="text-xs text-[#cbd5e1] leading-relaxed">
+                    {currentNuanceGuide.teacherNote}
+                  </p>
+                  {currentNuanceGuide.cautionNote && (
+                    <div
+                      data-testid="mode1-kanji-nuance-caution"
+                      className="rounded-[10px] bg-[#f59e0b]/[0.08] border border-[#f59e0b]/28 px-2.5 py-1.5 text-[11px] text-[#fde68a] leading-relaxed"
+                    >
+                      <span className="font-mono uppercase text-[9.5px] tracking-wider text-[#fbbf24] mr-1.5">
+                        Note:
                       </span>
-                      {isJapaneseSpeechSupported() && unifiedReadings[0] && (
-                        <button
-                          type="button"
-                          onClick={() => speakJapanese(unifiedReadings[0])}
-                          className="inline-flex items-center gap-1 text-[10px] font-mono text-[#7dd3fc] hover:text-white cursor-pointer"
+                      {currentNuanceGuide.cautionNote}
+                    </div>
+                  )}
+
+                  {/* Section 01: Optional Gemini-Enhanced Teacher Nuance (Zero auto-call; opt-in Save to Cache) */}
+                  {geminiNuanceRequestPayload && (
+                    <div
+                      data-testid="mode1-gemini-nuance-section"
+                      className="pt-2 border-t border-white/[0.08] space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {!geminiNuanceResult && !geminiNuanceLoading && (
+                            <button
+                              type="button"
+                              data-testid="nuance-gemini-trigger-btn"
+                              onClick={handleRequestGeminiNuance}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#38bdf8]/18 via-[#818cf8]/18 to-[#c084fc]/18 hover:brightness-125 border border-[#7dd3fc]/38 text-[11px] font-semibold text-white cursor-pointer transition-all"
+                            >
+                              <Sparkles className="w-3.5 h-3.5 text-[#7dd3fc]" />
+                              <span>Deepen with Gemini Teacher</span>
+                            </button>
+                          )}
+                          {geminiNuanceLoading && (
+                            <div
+                              data-testid="nuance-gemini-loading"
+                              className="inline-flex items-center gap-2 text-[11px] font-mono text-[#7dd3fc]"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                              <span>Asking Japanese teacher...</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  geminiNuanceAbortRef.current?.abort();
+                                  setGeminiNuanceLoading(false);
+                                }}
+                                className="px-2 py-0.5 rounded bg-white/[0.07] hover:bg-white/[0.14] text-[#cbd5e1] text-[10px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
+                          {geminiNuanceResult && (
+                            <span
+                              data-testid="nuance-gemini-status-badge"
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border ${
+                                geminiNuanceSaved
+                                  ? 'bg-emerald-500/16 border-emerald-400/40 text-emerald-200'
+                                  : 'bg-purple-500/16 border-purple-400/35 text-purple-200'
+                              }`}
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              <span>{geminiNuanceSaved ? 'Saved Gemini Nuance (Cached)' : 'Gemini Teacher · Unsaved'}</span>
+                            </span>
+                          )}
+                        </div>
+
+                        {geminiNuanceResult && !geminiNuanceLoading && (
+                          <div className="flex items-center gap-1.5">
+                            {!geminiNuanceSaved ? (
+                              <button
+                                type="button"
+                                data-testid="nuance-gemini-save-btn"
+                                onClick={handleSaveGeminiNuance}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-[10.5px] font-semibold text-emerald-100 cursor-pointer"
+                              >
+                                <Save className="w-3 h-3" />
+                                <span>Save for Reuse</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                data-testid="nuance-gemini-unsave-btn"
+                                onClick={handleUnsaveGeminiNuance}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] text-[10px] font-mono text-[#94a3b8] hover:text-white cursor-pointer"
+                              >
+                                Remove Saved
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-testid="nuance-gemini-regen-btn"
+                              onClick={handleRequestGeminiNuance}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-[10px] font-mono text-[#cbd5e1] cursor-pointer"
+                              title="Generate a fresh explanation without overwriting saved cache until you save"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Regenerate</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {geminiNuanceError && (
+                        <div
+                          data-testid="nuance-gemini-error"
+                          className="rounded-xl bg-rose-500/[0.09] border border-rose-400/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-rose-200"
                         >
-                          <Volume2 className="w-3 h-3" />
-                          <span>Listen</span>
-                        </button>
+                          <span>{geminiNuanceError}</span>
+                          <button
+                            type="button"
+                            data-testid="nuance-gemini-retry-btn"
+                            onClick={handleRequestGeminiNuance}
+                            className="px-2.5 py-0.5 rounded bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/40 text-white text-[10.5px] font-semibold cursor-pointer"
+                          >
+                            Retry
+                          </button>
+                        </div>
+                      )}
+
+                      {geminiNuanceResult && (
+                        <div
+                          data-testid="nuance-gemini-body"
+                          className="rounded-xl bg-[#070a14]/90 border border-[#818cf8]/28 p-3 space-y-2.5"
+                        >
+                          <p className="text-xs text-[#e2e8f0] leading-relaxed">
+                            {geminiNuanceResult.intro}
+                          </p>
+                          {geminiNuanceResult.usageInRealLife && (
+                            <p className="text-[11.5px] text-[#b8c4d9] leading-relaxed">
+                              {geminiNuanceResult.usageInRealLife}
+                            </p>
+                          )}
+
+                          <div className="space-y-2">
+                            {geminiNuanceResult.answerSections.map((sec) => {
+                              const wasMatched =
+                                !resolved.evaluation.lost &&
+                                (lockedCorrectMulti.includes(sec.label) ||
+                                  openRecallOutcomeNote?.resolvedForm === sec.label ||
+                                  (!resolved.evaluation.partialCredit && question?.variant === 'single'));
+                              const wasMissed =
+                                question?.variant !== 'active-recall' &&
+                                (resolved.evaluation.lost ||
+                                  (resolved.evaluation.partialCredit && !lockedCorrectMulti.includes(sec.label)));
+                              return (
+                                <div
+                                  key={sec.answerId}
+                                  data-testid={`nuance-gemini-answer-${sec.answerId}`}
+                                  className="rounded-lg bg-white/[0.03] border border-white/[0.08] px-3 py-2 space-y-1.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span
+                                        className="text-xs font-bold text-white"
+                                        style={{ fontFamily: 'var(--font-jp)' }}
+                                      >
+                                        {sec.label}
+                                      </span>
+                                      <span className="px-1.5 py-0.2 rounded bg-sky-500/15 border border-sky-400/30 text-[9.5px] font-mono text-sky-200">
+                                        {sec.commonnessLabel}
+                                      </span>
+                                      <span className="text-[10px] text-[#94a3b8]">
+                                        {sec.register}
+                                      </span>
+                                    </div>
+                                    {wasMissed ? (
+                                      <span className="px-1.5 py-0.2 rounded-full bg-amber-500/15 border border-amber-400/35 text-[9.5px] font-mono text-amber-200">
+                                        Missed this round
+                                      </span>
+                                    ) : wasMatched ? (
+                                      <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/14 border border-emerald-400/30 text-[9.5px] font-mono text-emerald-200">
+                                        Matched
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <p className="text-[11.5px] text-[#cbd5e1] leading-relaxed">
+                                    {sec.explanation}
+                                  </p>
+                                  {sec.examples.length > 0 && (
+                                    <div className="space-y-1 pt-0.5">
+                                      {sec.examples.map((ex, i) => (
+                                        <div
+                                          key={`${sec.answerId}-ex-${i}`}
+                                          className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] bg-black/40 rounded px-2 py-1"
+                                        >
+                                          <span
+                                            className="font-semibold text-white"
+                                            style={{ fontFamily: 'var(--font-jp)' }}
+                                            lang="ja"
+                                          >
+                                            {ex.japanese}
+                                          </span>
+                                          <span className="font-mono text-[10px] text-[#7dd3fc]">
+                                            ({ex.reading})
+                                          </span>
+                                          <span className="text-[#cbd5e1]">{ex.english}</span>
+                                          {ex.contextNote && (
+                                            <span className="text-[10px] text-[#8d98ad]">
+                                              · {ex.contextNote}
+                                            </span>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {geminiNuanceResult.comparisonNote && (
+                            <div
+                              data-testid="nuance-gemini-comparison"
+                              className="rounded-lg bg-[#818cf8]/[0.08] border border-[#818cf8]/28 px-3 py-2 text-[11.5px] text-[#e0e7ff] leading-relaxed"
+                            >
+                              <span className="font-mono uppercase text-[9.5px] tracking-wider text-[#a5b4fc] mr-1.5">
+                                How They Compare:
+                              </span>
+                              {geminiNuanceResult.comparisonNote}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
-                    <div className="text-[#eef2f8] font-[var(--font-jp)] leading-snug break-words" lang="ja">
-                      {unifiedReadings.length > 0
-                        ? unifiedReadings.map((r) => `${r} (${kanaToRomaji(r)})`).join(' · ')
-                        : '—'}
+                  )}
+                </div>
+              )}
+
+              {!forgeActive && (
+                <>
+                  {/* Betterment 2.0 #08: Clear, Color-Coded Kun'yomi vs On'yomi Breakdown */}
+                  {currentNuanceGuide && (
+                    <div
+                      data-testid="mode1-onkun-clarity-panel"
+                      className="space-y-2.5"
+                    >
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {/* Kun'yomi (Native Japanese) */}
+                        <div
+                          data-testid="mode1-kun-group"
+                          className="rounded-[13px] bg-[#070b14] border border-[#38bdf8]/24 p-2.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.12em] text-[#7dd3fc]">
+                              <span className="px-1.5 py-0.5 rounded bg-[#38bdf8]/15 border border-[#38bdf8]/35 text-[#bae6fd] font-[var(--font-jp)]">
+                                訓読み
+                              </span>
+                              <span>Kun&apos;yomi · Native</span>
+                            </span>
+                            <span className="text-[9.5px] font-mono text-[#64748b]">
+                              {currentNuanceGuide.kunReadings.length}
+                            </span>
+                          </div>
+                          {currentNuanceGuide.kunReadings.length > 0 ? (
+                            <div className="space-y-1.5">
+                              {currentNuanceGuide.kunReadings.slice(0, 4).map((item) => {
+                                const isTested =
+                                  isHiraganaPrompt && targetMeanings.includes(item.reading);
+                                const isMissed =
+                                  isTested &&
+                                  (resolved.evaluation.partialCredit || resolved.evaluation.lost) &&
+                                  !lockedCorrectMulti.includes(item.reading);
+                                const isLocked =
+                                  isTested && !isMissed;
+                                return (
+                                  <div
+                                    key={`kun-${item.reading}`}
+                                    data-rare={item.isRareOrHyogai ? 'true' : 'false'}
+                                    className={`rounded-[10px] px-2.5 py-1.5 border text-xs transition-colors ${
+                                      isMissed
+                                        ? 'bg-[#f59e0b]/10 border-[#f59e0b]/45'
+                                        : isLocked
+                                          ? 'bg-[#2ec486]/10 border-[#2ec486]/40'
+                                          : item.isRareOrHyogai
+                                            ? 'bg-white/[0.02] border-dashed border-white/[0.12] opacity-80'
+                                            : 'bg-[#38bdf8]/[0.06] border-[#38bdf8]/22'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-baseline gap-1.5 min-w-0">
+                                        <span
+                                          className="font-[var(--font-jp)] text-sm font-semibold text-white"
+                                          lang="ja"
+                                        >
+                                          {item.annotatedReading}
+                                        </span>
+                                        <span className="text-[10.5px] font-mono text-[#94a3b8]">
+                                          {item.romaji}
+                                        </span>
+                                        <span
+                                          className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded ${
+                                            item.isRareOrHyogai
+                                              ? 'bg-white/[0.06] text-[#94a3b8]'
+                                              : 'bg-[#38bdf8]/15 text-[#7dd3fc]'
+                                          }`}
+                                        >
+                                          {item.usageBadge}
+                                        </span>
+                                        {isMissed && (
+                                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#f59e0b]/20 text-[#fde68a]">
+                                            Missed
+                                          </span>
+                                        )}
+                                        {isLocked && (
+                                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#2ec486]/20 text-[#6ee7b7]">
+                                            Tested
+                                          </span>
+                                        )}
+                                      </div>
+                                      {isJapaneseSpeechSupported() && !item.isRareOrHyogai && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            speakJapanese(item.reading, {
+                                              voisonaPresetId: 'dictionary_crisp',
+                                              speechKind: 'isolated_vocab',
+                                            })
+                                          }
+                                          title={`Listen to ${item.reading}`}
+                                          className="p-1 rounded hover:bg-white/10 text-[#7dd3fc] cursor-pointer shrink-0"
+                                        >
+                                          <Volume2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-[#b4bfd2] mt-0.5 leading-snug">
+                                      {item.meaningGloss}
+                                    </div>
+                                    {item.example && (
+                                      <div className="text-[10.5px] text-[#89a0c4] mt-0.5 font-[var(--font-jp)]" lang="ja">
+                                        {item.example.word} ({item.example.reading}) ·{' '}
+                                        <span className="font-sans text-[#94a3b8]">
+                                          {item.example.english}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-[#7c869b] italic">
+                              No everyday standalone kun&apos;yomi; learn through on&apos;yomi compounds.
+                            </p>
+                          )}
+                        </div>
+
+                        {/* On'yomi (Sino-Japanese Compounds) */}
+                        <div
+                          data-testid="mode1-on-group"
+                          className="rounded-[13px] bg-[#0b0815] border border-[#a855f7]/24 p-2.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.12em] text-[#d8b4fe]">
+                              <span className="px-1.5 py-0.5 rounded bg-[#a855f7]/16 border border-[#a855f7]/35 text-[#e9d5ff] font-[var(--font-jp)]">
+                                音読み
+                              </span>
+                              <span>On&apos;yomi · Compounds</span>
+                            </span>
+                            <span className="text-[9.5px] font-mono text-[#64748b]">
+                              {currentNuanceGuide.onReadings.length}
+                            </span>
+                          </div>
+                          {currentNuanceGuide.onReadings.length > 0 ? (
+                            <div className="space-y-1.5">
+                              {currentNuanceGuide.onReadings.slice(0, 4).map((item) => {
+                                const isTested =
+                                  isHiraganaPrompt && targetMeanings.includes(item.reading);
+                                const isMissed =
+                                  isTested &&
+                                  (resolved.evaluation.partialCredit || resolved.evaluation.lost) &&
+                                  !lockedCorrectMulti.includes(item.reading);
+                                const isLocked =
+                                  isTested && !isMissed;
+                                return (
+                                  <div
+                                    key={`on-${item.reading}`}
+                                    className={`rounded-[10px] px-2.5 py-1.5 border text-xs transition-colors ${
+                                      isMissed
+                                        ? 'bg-[#f59e0b]/10 border-[#f59e0b]/45'
+                                        : isLocked
+                                          ? 'bg-[#2ec486]/10 border-[#2ec486]/40'
+                                          : 'bg-[#a855f7]/[0.06] border-[#a855f7]/22'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-baseline gap-1.5 min-w-0">
+                                        <span
+                                          className="font-[var(--font-jp)] text-sm font-semibold text-white"
+                                          lang="ja"
+                                        >
+                                          {item.annotatedReading}
+                                        </span>
+                                        <span className="text-[10.5px] font-mono text-[#94a3b8]">
+                                          {item.romaji}
+                                        </span>
+                                        <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#a855f7]/16 text-[#d8b4fe]">
+                                          {item.usageBadge}
+                                        </span>
+                                        {isMissed && (
+                                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#f59e0b]/20 text-[#fde68a]">
+                                            Missed
+                                          </span>
+                                        )}
+                                        {isLocked && (
+                                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#2ec486]/20 text-[#6ee7b7]">
+                                            Tested
+                                          </span>
+                                        )}
+                                      </div>
+                                      {isJapaneseSpeechSupported() && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            speakJapanese(item.reading, {
+                                              voisonaPresetId: 'dictionary_crisp',
+                                              speechKind: 'isolated_vocab',
+                                            })
+                                          }
+                                          title={`Listen to ${item.reading}`}
+                                          className="p-1 rounded hover:bg-white/10 text-[#d8b4fe] cursor-pointer shrink-0"
+                                        >
+                                          <Volume2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-[#b4bfd2] mt-0.5 leading-snug">
+                                      {item.meaningGloss}
+                                    </div>
+                                    {item.example && (
+                                      <div className="text-[10.5px] text-[#c4b5fd] mt-0.5 font-[var(--font-jp)]" lang="ja">
+                                        {item.example.word} ({item.example.reading}) ·{' '}
+                                        <span className="font-sans text-[#94a3b8]">
+                                          {item.example.english}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-[#7c869b] italic">
+                              Uses native kun&apos;yomi readings rather than Sino-Japanese on&apos;yomi.
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div
                     data-testid="mode1-reading-matched-examples"
@@ -4982,11 +5789,15 @@ export function Mode1Arena({
                       className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f5d076] mb-0.5"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Active Recall · Independent Typing</span>
+                      <span>
+                        {question?.activeRecallTarget?.openRecallMode
+                          ? 'Typing Bar 2.0 · Open Japanese Recall'
+                          : 'Active Recall · Independent Typing'}
+                      </span>
                     </div>
                     <h2 className="font-[var(--font-display)] text-base sm:text-lg font-medium text-white">
-                      {question?.activeRecallTarget?.kind === 'meaning'
-                        ? `Type an English meaning of 「${currentKanji.char}」 from memory`
+                      {question?.activeRecallTarget?.openRecallMode
+                        ? `Type any valid Japanese reading or word for 「${currentKanji.char}」`
                         : question?.activeRecallTarget?.kind === 'word'
                           ? `Type the Japanese word using 「${currentKanji.char}」 from memory`
                           : `Type the Japanese reading of 「${currentKanji.char}」 from memory`}
@@ -5032,6 +5843,42 @@ export function Mode1Arena({
               )}
             </div>
 
+            {/* Point 06: Discovery · Learn First prompt banner on unfamiliar/weak kanji */}
+            {!resolved &&
+              config.difficulty === 'discovery' &&
+              !studyFirstOpen &&
+              !studiedInSessionChars.includes(currentKanji.char) &&
+              (!currentProgress ||
+                currentProgress.seenCount <= 1 ||
+                currentDiag.status === 'failing' ||
+                currentDiag.status === 'shaky') && (
+                <div
+                  data-testid="mode1-discovery-banner"
+                  className="mb-3.5 rounded-[13px] border border-[#67e8f9]/40 bg-[#081620]/90 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5 min-w-0 flex-1">
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[#67e8f9]">
+                      <BookOpen className="w-3 h-3" />
+                      <span>Discovery · Unfamiliar Kanji (0 ◆ Miss Penalty)</span>
+                    </div>
+                    <p className="text-xs text-[#cbd5e1]">
+                      Haven&apos;t met 「{currentKanji.char}」 yet? Preview its core meaning &amp; reading first, then re-test it cleanly in 3 cards.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="mode1-discovery-study-first-btn"
+                    onClick={() => {
+                      playSound('uiClick');
+                      setStudyFirstOpen(true);
+                    }}
+                    className="px-3.5 py-2 rounded-[9px] text-xs font-bold bg-[#67e8f9] text-[#04141c] hover:brightness-110 cursor-pointer shrink-0"
+                  >
+                    Learn First &amp; Re-Queue
+                  </button>
+                </div>
+              )}
+
             {question?.variant === 'active-recall' && question.activeRecallTarget && resolved ? (
               <div
                 data-testid="active-recall-resolved-summary"
@@ -5039,26 +5886,38 @@ export function Mode1Arena({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-[0.12em] text-[#f5d076]">
                   <span>
-                    {question.activeRecallTarget.kind === 'meaning'
-                      ? 'Tested Meaning'
+                    {question.activeRecallTarget.openRecallMode
+                      ? 'Open Japanese Recall'
                       : question.activeRecallTarget.kind === 'word'
                         ? 'Tested Word'
                         : question.activeRecallTarget.readingKind === 'on'
                           ? "Tested On'yomi"
                           : "Tested Kun'yomi"}
                   </span>
-                  <span className="text-[#94a3b8]">
-                    Typing Par {(activeParMs / 1000).toFixed(1)}s
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {openRecallOutcomeNote?.bonusAwarded && (
+                      <span
+                        data-testid="open-recall-bonus-earned-badge"
+                        className="px-2 py-0.5 rounded-full bg-[#f5d076]/20 border border-[#f5d076]/45 text-[#fde68a] font-semibold"
+                      >
+                        Diversity Bonus +{openRecallOutcomeNote.bonusPoints} pts
+                      </span>
+                    )}
+                    <span className="text-[#94a3b8]">
+                      Typing Par {(activeParMs / 1000).toFixed(1)}s
+                    </span>
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-baseline gap-2.5">
                   <span
                     className="text-xl font-semibold text-white"
                     style={{ fontFamily: 'var(--font-jp)' }}
                   >
-                    {lockedCorrectMulti[0] ?? question.activeRecallTarget.expectedCanonical}
+                    {openRecallOutcomeNote?.resolvedForm ??
+                      lockedCorrectMulti[0] ??
+                      question.activeRecallTarget.expectedCanonical}
                   </span>
-                  {question.activeRecallTarget.exampleWord && (
+                  {question.activeRecallTarget.exampleWord && !question.activeRecallTarget.openRecallMode && (
                     <span
                       className="text-sm text-[#cbd5e1]"
                       style={{ fontFamily: 'var(--font-jp)' }}
@@ -5072,9 +5931,14 @@ export function Mode1Arena({
                     </span>
                   )}
                   <span className="text-xs text-[#94a3b8]">
-                    {question.activeRecallTarget.meaningGloss}
+                    {openRecallOutcomeNote?.resolvedGloss ?? question.activeRecallTarget.meaningGloss}
                   </span>
                 </div>
+                {openRecallOutcomeNote?.coachingTip && (
+                  <p className="text-xs text-[#fde68a]/90 leading-snug">
+                    {openRecallOutcomeNote.coachingTip}
+                  </p>
+                )}
               </div>
             ) : question?.variant === 'active-recall' && question.activeRecallTarget && !resolved ? (
               <GoldenTypingBar
@@ -5093,10 +5957,30 @@ export function Mode1Arena({
                       answerTrack: config.answerTrack,
                       format: 'active_recall',
                     });
+                  const isClean =
+                    outcome.clean &&
+                    !outcome.gaveUp &&
+                    !outcome.hadTypoBeforeSuccess &&
+                    outcome.wrongAttempts === 0;
                   const resolvedForm =
                     outcome.evalResult?.resolvedForm ??
                     outcome.evalResult?.matchedForm ??
                     question.activeRecallTarget!.expectedCanonical;
+                  const bonusAwarded = Boolean(isClean && outcome.evalResult?.bonusAwarded);
+                  const bonusPts = bonusAwarded ? (outcome.evalResult?.bonusPoints ?? 20) : 0;
+                  setOpenRecallOutcomeNote(
+                    outcome.clean
+                      ? {
+                          resolvedTargetId: outcome.evalResult?.resolvedTargetId,
+                          resolvedForm,
+                          resolvedKind: outcome.evalResult?.resolvedKind,
+                          resolvedGloss: outcome.evalResult?.resolvedGloss,
+                          bonusAwarded,
+                          bonusPoints: bonusPts,
+                          coachingTip: outcome.evalResult?.coachingTip,
+                        }
+                      : null
+                  );
                   onActiveRecallOutcome?.({
                     target: question.activeRecallTarget!,
                     clean: outcome.clean,
@@ -5109,14 +5993,11 @@ export function Mode1Arena({
                     evidenceWeight: lockedTypingWeight,
                     resolvedTargetId: outcome.evalResult?.resolvedTargetId,
                     resolvedForm,
+                    resolvedKind: outcome.evalResult?.resolvedKind,
+                    bonusAwarded,
                     attemptId: question.attemptId,
                   });
                   const parTarget = computeTypingParMs(question.activeRecallTarget!);
-                  const isClean =
-                    outcome.clean &&
-                    !outcome.gaveUp &&
-                    !outcome.hadTypoBeforeSuccess &&
-                    outcome.wrongAttempts === 0;
                   setLockedCorrectMulti(outcome.clean ? [resolvedForm] : []);
                   finalizeQuestion({
                     wrongAttempts: outcome.wrongAttempts,
@@ -5127,6 +6008,7 @@ export function Mode1Arena({
                     partialMatchedMeanings: outcome.clean ? [resolvedForm] : [],
                     elapsedMsOverride: outcome.elapsedMs,
                     parMsOverride: parTarget,
+                    diversityBonusPoints: bonusPts,
                   });
                   if (isClean && outcome.elapsedMs <= parTarget) {
                     playSound('perfect');
@@ -5188,7 +6070,8 @@ export function Mode1Arena({
                     data-choice-target={isTarget ? 'true' : 'false'}
                     data-airi-ruled-out={isAiriRuledOut ? 'true' : undefined}
                     onClick={() => handleSelectChoice(choice)}
-                    className={`w-full min-w-0 min-h-[46px] px-3.5 py-2.5 border text-center cursor-pointer disabled:cursor-default ${stateClasses} ${
+                    style={{ minHeight: `${scaledTileMinHeight}px` }}
+                    className={`w-full min-w-0 px-3.5 py-2.5 border text-center cursor-pointer disabled:cursor-default ${stateClasses} ${
                       isShaking ? 'animate-shake' : ''
                     }`}
                   >
@@ -5196,10 +6079,15 @@ export function Mode1Arena({
                       <div className="flex items-center justify-center gap-1.5">
                         <span
                           lang={isHiraganaPrompt ? 'ja' : undefined}
+                          style={{
+                            fontSize: isHiraganaPrompt
+                              ? `${(18 * answerScale).toFixed(1)}px`
+                              : `${(13 * answerScale).toFixed(1)}px`,
+                          }}
                           className={
                             isHiraganaPrompt
-                              ? 'font-[var(--font-jp)] text-base sm:text-lg font-medium tracking-wide leading-snug break-words'
-                              : 'text-xs sm:text-[13px] font-semibold uppercase tracking-wide leading-snug break-words'
+                              ? 'font-[var(--font-jp)] font-medium tracking-wide leading-snug break-words'
+                              : 'font-semibold uppercase tracking-wide leading-snug break-words'
                           }
                         >
                           {choice}
@@ -5264,7 +6152,7 @@ export function Mode1Arena({
               </div>
             )}
 
-            {/* Instant Zero-Scroll Verdict + Next Kanji Bar right inside the Choices Panel */}
+            {/* Instant Zero-Scroll Verdict Bar right inside the Choices Panel (primary Next Kanji button lives on the left beneath the kanji card) */}
             {resolved && (
               <div
                 data-testid="mode1-inline-next-bar"
@@ -5289,30 +6177,6 @@ export function Mode1Arena({
                     {resolved.evaluation.totalScore} pts
                   </span>
                 </div>
-
-                <button
-                  type="button"
-                  data-testid="next-kanji-btn"
-                  data-sfx="custom"
-                  onClick={handleNext}
-                  data-keep-white="true"
-                  style={{
-                    background: 'linear-gradient(90deg, #38bdf8 0%, #67e8f9 52%, #68e6b0 100%)',
-                    color: '#041019',
-                    boxShadow: '0 0 22px -6px rgba(56, 189, 248, 0.72)',
-                  }}
-                  className="relative rounded-[14px] inline-flex items-center gap-2 px-5 py-2.5 font-[var(--font-display)] font-bold text-xs sm:text-sm hover:brightness-110 active:scale-[0.98] whitespace-nowrap cursor-pointer transition-all border border-[#a5f3fc]/60"
-                >
-                  <GlowingEffect targetId="mode1-next-btn" targetLabel="Mode 1 · Next Kanji Button" />
-                  <span>
-                    {survivalFallen
-                      ? 'Crucible Fallen · Report'
-                      : index + 1 >= activeQueue.length
-                        ? 'Finish & View Report'
-                        : 'Next Kanji'}
-                  </span>
-                  <ArrowRight className="w-4 h-4 shrink-0" />
-                </button>
               </div>
             )}
 
@@ -5354,9 +6218,11 @@ export function Mode1Arena({
 
                 <div className="flex items-center gap-2">
                   {effectiveHintsAllowed ? (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-[#38bdf8]/10 border border-[#38bdf8]/35 text-[#bae6fd]">
-                      <LumenIcon className="w-3.5 h-3.5" />
-                      <span>{insightPoints} {LUMEN_CURRENCY_NAME} ready in AI.RI Shop ↓</span>
+                    <span className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full text-[11px] font-mono bg-[#38bdf8]/10 border border-[#38bdf8]/35 text-[#bae6fd]">
+                      <LumenIcon variant="inline" size={16} phaseOffset={4.2} />
+                      <span>
+                        <LumenCounter value={insightPoints} className="font-bold text-[#e0f2fe]" /> {LUMEN_CURRENCY_NAME} ready in AI.RI Shop ↓
+                      </span>
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-mono border border-[#fb7185]/35 bg-[#fb7185]/10 text-[#fda4af]">
@@ -5377,7 +6243,12 @@ export function Mode1Arena({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#6ee7b7] font-bold">
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Study First · Lagged Retrieval (+4 {LUMEN_CURRENCY_NAME})</span>
+                    <span>
+                      Study First · Lagged Retrieval
+                      {config.difficulty !== 'discovery' && studiedInSessionChars.length === 0
+                        ? ` (+1 ${LUMEN_CURRENCY_NAME})`
+                        : ' (No Penalty)'}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -5449,7 +6320,10 @@ export function Mode1Arena({
                     onClick={handleCompleteStudyFirstAndRequeue}
                     className="squircle-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-[#34d399] text-[#052e16] hover:brightness-110 whitespace-nowrap cursor-pointer"
                   >
-                    <span>Got It · Re-Queue in 3 Cards (+4 ◆)</span>
+                    <span>
+                      Got It · Re-Queue in 3 Cards
+                      {config.difficulty !== 'discovery' && studiedInSessionChars.length === 0 ? ' (+1 ◆)' : ''}
+                    </span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -5536,8 +6410,10 @@ export function Mode1Arena({
                       data-testid="mode1-trace-reward-banner"
                       className="rounded-[12px] px-3.5 py-2.5 bg-[#052e16]/85 border border-[#34d399]/55 flex flex-wrap items-center justify-between gap-2 text-xs animate-pop"
                     >
-                      <span className="font-bold text-[#6ee7b7]">
-                        ✓ +{traceRewardBanner.amount} {LUMEN_CURRENCY_NAME} Recharged ({traceRewardBanner.label})
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#6ee7b7]">
+                        <span>✓ +{traceRewardBanner.amount}</span>
+                        <LumenIcon variant="reward" size={15} phaseOffset={3.1} />
+                        <span>{LUMEN_CURRENCY_NAME} Recharged ({traceRewardBanner.label})</span>
                       </span>
                       <button
                         type="button"
@@ -5599,48 +6475,104 @@ export function Mode1Arena({
               );
             })()}
 
-            {/* "I Don't Know" / Partial Credit Interactive Confirmation Prompt */}
+            {/* Betterment 2.0 #11: Polished Skip / I Don't Know Confirmation Drawer */}
             {showIDontKnowPrompt && !resolved && (
               <div
-                className={`mt-4 p-4 rounded-[18px] bg-[#0a0a0f] border animate-pop ${
+                role="dialog"
+                aria-label="Confirm reveal or return to round"
+                data-testid="mode1-idk-confirm-panel"
+                className={`mt-4 rounded-[18px] bg-gradient-to-b from-[#0d1018] to-[#08090e] border shadow-xl shadow-black/50 p-4 sm:p-5 space-y-3.5 animate-pop ${
                   isSelectAll && lockedCorrectMulti.length > 0
-                    ? 'border-[#f59e0b]/40'
-                    : 'border-[#fb7185]/35'
+                    ? 'border-[#f59e0b]/45'
+                    : 'border-[#fb7185]/40'
                 }`}
               >
-                <p className="text-sm text-[#e8ecf2] font-medium mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`inline-flex items-center justify-center w-6 h-6 rounded-full border ${
+                        isSelectAll && lockedCorrectMulti.length > 0
+                          ? 'bg-[#f59e0b]/15 border-[#f59e0b]/40 text-[#fbbf24]'
+                          : 'bg-[#f43f5e]/15 border-[#fb7185]/40 text-[#fda4af]'
+                      }`}
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="text-xs font-mono uppercase tracking-[0.14em] text-white font-semibold">
+                      {isSelectAll && lockedCorrectMulti.length > 0
+                        ? 'Confirm Partial Credit'
+                        : 'Confirm Skip & Reveal'}
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono border ${
+                      isSelectAll && lockedCorrectMulti.length > 0
+                        ? 'bg-[#f59e0b]/12 border-[#f59e0b]/35 text-[#fde68a]'
+                        : 'bg-[#f43f5e]/12 border-[#fb7185]/35 text-[#fda4af]'
+                    }`}
+                  >
+                    {isSelectAll && lockedCorrectMulti.length > 0
+                      ? `${lockedCorrectMulti.length}/${targetMeanings.length} Locked · Partial Credit`
+                      : 'Logs as Loss · 0 pts'}
+                  </span>
+                </div>
+
+                <p className="text-xs sm:text-sm text-[#d4dce8] leading-relaxed">
                   {isSelectAll && lockedCorrectMulti.length > 0
-                    ? `You already nailed ${lockedCorrectMulti.length} of ${targetMeanings.length} ${isHiraganaPrompt ? 'Japanese readings' : 'meanings'}. Spend ${LUMEN_CURRENCY_NAME} on an AI.RI clue to finish the rest, or claim Partial Credit now?`
+                    ? `You already locked ${lockedCorrectMulti.length} of ${targetMeanings.length} ${isHiraganaPrompt ? 'Japanese readings' : 'meanings'}. Return to finish the rest, use an AI.RI clue, or reveal the remaining answers for Partial Credit.`
                     : hintsAllowed && insightPoints >= 2
-                      ? `Spend ${LUMEN_CURRENCY_NAME} on an AI.RI clue to keep trying, or reveal the answer as a Loss (0 pts)?`
-                      : `Reveal the correct ${isHiraganaPrompt ? 'Japanese reading' : 'meaning'} and log this round as a Loss (0 pts)?`}
+                      ? `Returning to the round costs nothing. You can also spend ${LUMEN_CURRENCY_NAME} on an AI.RI clue, or confirm below to reveal the answer as a Loss (0 pts).`
+                      : `Returning to the round keeps your current progress intact. Confirm below only if you want to skip this kanji and reveal the answer (0 pts).`}
                 </p>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {hintsAllowed && insightPoints >= 2 && (
+
+                <div className="pt-1 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.07]">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      data-testid="mode1-idk-return-btn"
                       data-sfx="custom"
-                      onClick={handleTakeHintFromPrompt}
-                      className="squircle-btn inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-[#38bdf8] text-[#061018] hover:brightness-110 whitespace-nowrap cursor-pointer"
+                      onClick={() => {
+                        playSound('uiClick');
+                        setShowIDontKnowPrompt(false);
+                        setUsedIDontKnow(false);
+                      }}
+                      className="squircle-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-white/[0.09] hover:bg-white/[0.16] border border-white/20 whitespace-nowrap cursor-pointer"
                     >
-                      <LumenIcon className="w-4 h-4" />
-                      Buy Next Tactical Clue
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Return to Round</span>
+                      <span className="ml-1 text-[10px] font-mono text-[#94a3b8]">Esc</span>
                     </button>
-                  )}
+
+                    {hintsAllowed && insightPoints >= 2 && (
+                      <button
+                        type="button"
+                        data-sfx="custom"
+                        onClick={handleTakeHintFromPrompt}
+                        className="squircle-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold bg-[#38bdf8]/18 hover:bg-[#38bdf8]/28 text-[#bae6fd] border border-[#38bdf8]/40 whitespace-nowrap cursor-pointer"
+                      >
+                        <LumenIcon variant="inline" size={15} phaseOffset={5.1} />
+                        <span>Use AI.RI Clue</span>
+                      </button>
+                    )}
+                  </div>
+
                   <button
                     type="button"
                     data-testid="mode1-confirm-giveup-btn"
                     data-sfx="custom"
                     onClick={handleGiveUpLoss}
-                    className={`squircle-btn inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium border whitespace-nowrap cursor-pointer ${
+                    className={`squircle-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold border whitespace-nowrap cursor-pointer ${
                       isSelectAll && lockedCorrectMulti.length > 0
-                        ? 'text-[#fde68a] bg-[#f59e0b]/15 hover:bg-[#f59e0b]/25 border-[#f59e0b]/40'
-                        : 'text-[#fda4af] bg-[#f43f5e]/15 hover:bg-[#f43f5e]/25 border-[#f43f5e]/35'
+                        ? 'text-[#fef3c7] bg-[#d97706]/25 hover:bg-[#d97706]/40 border-[#f59e0b]/55'
+                        : 'text-[#ffe4e6] bg-[#e11d48]/25 hover:bg-[#e11d48]/40 border-[#fb7185]/55'
                     }`}
                   >
-                    {isSelectAll && lockedCorrectMulti.length > 0
-                      ? `Claim Partial Credit (${lockedCorrectMulti.length}/${targetMeanings.length})`
-                      : 'Reveal Answer (0 pts)'}
+                    <XCircle className="w-3.5 h-3.5" />
+                    <span>
+                      {isSelectAll && lockedCorrectMulti.length > 0
+                        ? `Confirm Partial (${lockedCorrectMulti.length}/${targetMeanings.length})`
+                        : 'Confirm Reveal (0 pts)'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -5678,6 +6610,9 @@ export function Mode1Arena({
               isHiraganaPrompt={isHiraganaPrompt}
               freeFirstClueAvailable={freeFirstClueAvailable}
               canStudyFirst={canStudyFirst}
+              studyFirstRewardAmount={
+                config.difficulty === 'discovery' || studiedInSessionChars.length > 0 ? 0 : 1
+              }
               onOpenStudyFirst={() => {
                 playSound('uiClick');
                 setTraceChargeOpen(false);

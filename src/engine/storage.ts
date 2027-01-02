@@ -1,11 +1,17 @@
 import {
+  AiriChatTurnRecordV1,
   AiriConfusionRecord,
+  AiriConversationAssessmentSummaryV1,
+  AiriConversationReportV1,
   AiriDebriefSnapshot,
   AiriKanjiEncounterRecord,
   AiriMemoryProfile,
   AiriOutfitId,
   AiriSessionKanjiHighlight,
+  AiriTurnAssessmentV1,
   GameMode,
+  KanaItemProgress,
+  KanaProgressStateV1,
   KanjiProgress,
   Mode1ActiveRecallTarget,
   Mode1TargetHistoryEntry,
@@ -18,6 +24,8 @@ import {
   SessionRecord,
   StageNumber,
 } from '../types/kanji';
+import { KANA_REPEAT_WINDOW_MS, recordKanaRoundOutcome } from './mode1KanaEngine';
+import { kanaUri } from './skillUriRegistry';
 import { KANJI_BY_CHAR } from '../data/kanjiCatalog';
 import {
   classifyRescueConfusionKind,
@@ -159,6 +167,9 @@ const KNOWN_SAVE_KEYS = new Set<string>([
   'unknownExtensions',
   'living',
   'fieldArchive',
+  'lumenWallet',
+  'kanaProgress',
+  'airiConversations',
   'rescueHistory',
   'rescueSentences',
   'career',
@@ -270,10 +281,254 @@ const KNOWN_KANJI_PROGRESS_KEYS = new Set<string>([
   'livingRoutesCompleted',
   'livingImmersionReads',
   'livingVocabIndependent',
+  'targetHistory',
   'aura3',
   'lastExposedByFacet',
   'unknownExtensions',
 ]);
+
+export function createEmptyKanaProgressState(): KanaProgressStateV1 {
+  return {
+    schema: 1,
+    hiragana: {},
+    katakana: {},
+    sentencesCompleted: 0,
+    sessionsCompleted: 0,
+    lastPracticedAt: 0,
+  };
+}
+
+export function normalizeKanaProgressState(
+  raw?: Partial<KanaProgressStateV1> | null
+): KanaProgressStateV1 {
+  if (!raw || typeof raw !== 'object') return createEmptyKanaProgressState();
+  const normBucket = (
+    src: Record<string, KanaItemProgress> | undefined,
+    script: 'hiragana' | 'katakana'
+  ): Record<string, KanaItemProgress> => {
+    const out: Record<string, KanaItemProgress> = {};
+    if (!src || typeof src !== 'object') return out;
+    for (const [sym, item] of Object.entries(src)) {
+      if (!item || typeof item !== 'object' || !sym) continue;
+      const confusedWith: Record<string, number> = {};
+      if (item.confusedWith && typeof item.confusedWith === 'object') {
+        for (const [k, v] of Object.entries(item.confusedWith)) {
+          if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+            confusedWith[k] = Math.floor(v);
+          }
+        }
+      }
+      out[sym] = {
+        symbol: typeof item.symbol === 'string' && item.symbol ? item.symbol : sym,
+        script,
+        seenCount: Math.max(0, Math.floor(Number(item.seenCount) || 0)),
+        correctCount: Math.max(0, Math.floor(Number(item.correctCount) || 0)),
+        wrongCount: Math.max(0, Math.floor(Number(item.wrongCount) || 0)),
+        cleanCount: Math.max(0, Math.floor(Number(item.cleanCount) || 0)),
+        typedCleanCount: Math.max(0, Math.floor(Number(item.typedCleanCount) || 0)),
+        streak: Math.max(0, Math.floor(Number(item.streak) || 0)),
+        lastSeenAt: typeof item.lastSeenAt === 'number' && Number.isFinite(item.lastSeenAt) ? item.lastSeenAt : 0,
+        ...(typeof item.lastCleanAt === 'number' && Number.isFinite(item.lastCleanAt) && item.lastCleanAt > 0
+          ? { lastCleanAt: item.lastCleanAt }
+          : {}),
+        ...(Object.keys(confusedWith).length > 0 ? { confusedWith } : {}),
+      };
+    }
+    return out;
+  };
+  const solvedSentenceIds = Array.isArray(raw.solvedSentenceIds)
+    ? Array.from(
+        new Set(
+          raw.solvedSentenceIds.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        )
+      )
+    : [];
+  const recentAttemptIds = Array.isArray(raw.recentAttemptIds)
+    ? Array.from(
+        new Set(
+          raw.recentAttemptIds.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        )
+      ).slice(-120)
+    : [];
+  return {
+    schema: 1,
+    hiragana: normBucket(raw.hiragana, 'hiragana'),
+    katakana: normBucket(raw.katakana, 'katakana'),
+    sentencesCompleted: Math.max(0, Math.floor(Number(raw.sentencesCompleted) || 0)),
+    sessionsCompleted: Math.max(0, Math.floor(Number(raw.sessionsCompleted) || 0)),
+    lastPracticedAt:
+      typeof raw.lastPracticedAt === 'number' && Number.isFinite(raw.lastPracticedAt)
+        ? raw.lastPracticedAt
+        : 0,
+    ...(solvedSentenceIds.length ? { solvedSentenceIds } : {}),
+    ...(recentAttemptIds.length ? { recentAttemptIds } : {}),
+  };
+}
+
+const VALID_AIRI_CONTRIBUTION_CATEGORIES: ReadonlySet<string> = new Set([
+  'meaningful_independent',
+  'assisted',
+  'partial_learning',
+  'no_demonstrated_skill',
+]);
+
+const VALID_AIRI_DEMONSTRATED_LEVELS: ReadonlySet<string> = new Set([
+  'none',
+  'scaffolded',
+  'basic_production',
+  'sustained_transfer',
+]);
+
+function normalizeAiriTurnAssessment(raw: unknown): AiriTurnAssessmentV1 | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<AiriTurnAssessmentV1>;
+  if (
+    typeof obj.turnId !== 'string' ||
+    !obj.turnId.trim() ||
+    typeof obj.quotedUserText !== 'string' ||
+    !VALID_AIRI_CONTRIBUTION_CATEGORIES.has(String(obj.category))
+  ) {
+    return null;
+  }
+  return {
+    turnId: obj.turnId.trim(),
+    quotedUserText: obj.quotedUserText,
+    category: obj.category as AiriTurnAssessmentV1['category'],
+    meaningful: Boolean(obj.meaningful),
+    contextuallyAppropriate: Boolean(obj.contextuallyAppropriate),
+    assisted: Boolean(obj.assisted),
+    ...(typeof obj.demonstratesTransfer === 'boolean'
+      ? { demonstratesTransfer: obj.demonstratesTransfer }
+      : {}),
+    reasonEn: typeof obj.reasonEn === 'string' ? obj.reasonEn : '',
+  };
+}
+
+function normalizeAiriAssessmentSummary(
+  raw: unknown
+): AiriConversationAssessmentSummaryV1 | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Partial<AiriConversationAssessmentSummaryV1>;
+  const turnAssessments = Array.isArray(obj.turnAssessments)
+    ? obj.turnAssessments
+        .map(normalizeAiriTurnAssessment)
+        .filter((x): x is AiriTurnAssessmentV1 => Boolean(x))
+    : [];
+  const demonstratedLevel = VALID_AIRI_DEMONSTRATED_LEVELS.has(String(obj.demonstratedLevel))
+    ? (obj.demonstratedLevel as AiriConversationAssessmentSummaryV1['demonstratedLevel'])
+    : 'none';
+  const earnedTier =
+    obj.earnedTier === 'E1_SCAFFOLDED' ||
+    obj.earnedTier === 'E3_PRODUCTION' ||
+    obj.earnedTier === 'E5_FAR_TRANSFER' ||
+    obj.earnedTier === 'none'
+      ? obj.earnedTier
+      : 'none';
+  const earnedOutcome =
+    obj.earnedOutcome === 'clean' ||
+    obj.earnedOutcome === 'assisted' ||
+    obj.earnedOutcome === 'recovered' ||
+    obj.earnedOutcome === 'none'
+      ? obj.earnedOutcome
+      : 'none';
+  return {
+    turnAssessments,
+    independentMeaningfulCount: Math.max(0, Math.floor(Number(obj.independentMeaningfulCount) || 0)),
+    assistedMeaningfulCount: Math.max(0, Math.floor(Number(obj.assistedMeaningfulCount) || 0)),
+    partialLearningCount: Math.max(0, Math.floor(Number(obj.partialLearningCount) || 0)),
+    noSkillCount: Math.max(0, Math.floor(Number(obj.noSkillCount) || 0)),
+    demonstratedLevel,
+    earnedTier,
+    earnedOutcome,
+    earnedXp: Math.max(0, Math.floor(Number(obj.earnedXp) || 0)),
+  };
+}
+
+export function normalizeAiriConversations(
+  raw?: unknown
+): AiriConversationReportV1[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: AiriConversationReportV1[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<AiriConversationReportV1>;
+    if (typeof rec.id !== 'string' || !rec.id || typeof rec.overallSummaryEn !== 'string') continue;
+    valid.push({
+      id: rec.id,
+      createdAt: typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) ? rec.createdAt : Date.now(),
+      mode: rec.mode === 'goal' ? 'goal' : 'free',
+      level: rec.level === 'intermediate' || rec.level === 'natural' ? rec.level : 'beginner',
+      ...(typeof rec.goalTitle === 'string' ? { goalTitle: rec.goalTitle } : {}),
+      ...(typeof rec.goalDescription === 'string' ? { goalDescription: rec.goalDescription } : {}),
+      ...(rec.goalStatus ? { goalStatus: rec.goalStatus } : {}),
+      ...(typeof rec.goalSummaryEn === 'string' ? { goalSummaryEn: rec.goalSummaryEn } : {}),
+      ...(rec.analysisStatus === 'completed' ||
+      rec.analysisStatus === 'unavailable' ||
+      rec.analysisStatus === 'empty'
+        ? { analysisStatus: rec.analysisStatus }
+        : {}),
+      ...(typeof rec.analysisError === 'string' ? { analysisError: rec.analysisError } : {}),
+      userTurnCount: Math.max(0, Math.floor(Number(rec.userTurnCount) || 0)),
+      ...(typeof rec.validJapaneseTurnCount === 'number'
+        ? { validJapaneseTurnCount: Math.max(0, Math.floor(rec.validJapaneseTurnCount)) }
+        : {}),
+      ...(typeof rec.assistedTurnsCount === 'number'
+        ? { assistedTurnsCount: Math.max(0, Math.floor(rec.assistedTurnsCount)) }
+        : {}),
+      ...(typeof rec.rewardCommitted === 'boolean' ? { rewardCommitted: rec.rewardCommitted } : {}),
+      ...(Array.isArray(rec.turnAssessments)
+        ? {
+            turnAssessments: rec.turnAssessments
+              .map(normalizeAiriTurnAssessment)
+              .filter((x): x is AiriTurnAssessmentV1 => Boolean(x)),
+          }
+        : {}),
+      ...(rec.assessmentSummary
+        ? { assessmentSummary: normalizeAiriAssessmentSummary(rec.assessmentSummary) }
+        : {}),
+      totalTurnCount: Math.max(0, Math.floor(Number(rec.totalTurnCount) || 0)),
+      provider: rec.provider === 'gemini' ? 'gemini' : 'offline_fallback',
+      ...(typeof rec.modelLabel === 'string' ? { modelLabel: rec.modelLabel } : {}),
+      overallSummaryEn: rec.overallSummaryEn,
+      airiClosingJp: typeof rec.airiClosingJp === 'string' ? rec.airiClosingJp : '',
+      airiClosingEn: typeof rec.airiClosingEn === 'string' ? rec.airiClosingEn : '',
+      quotedStrengths: Array.isArray(rec.quotedStrengths) ? rec.quotedStrengths : [],
+      corrections: Array.isArray(rec.corrections) ? rec.corrections : [],
+      naturalAlternatives: Array.isArray(rec.naturalAlternatives) ? rec.naturalAlternatives : [],
+      vocabularyObserved: Array.isArray(rec.vocabularyObserved)
+        ? rec.vocabularyObserved.filter((v): v is string => typeof v === 'string')
+        : [],
+      nextFocusEn: typeof rec.nextFocusEn === 'string' ? rec.nextFocusEn : '',
+      // Preserve complete session transcripts without silent turn truncation
+      transcript: Array.isArray(rec.transcript)
+        ? rec.transcript
+            .filter(
+              (t): t is AiriChatTurnRecordV1 =>
+                Boolean(
+                  t &&
+                    typeof t === 'object' &&
+                    typeof (t as { textJp?: unknown }).textJp === 'string'
+                )
+            )
+            .map((t) => {
+              const normAssessment = normalizeAiriTurnAssessment(t.turnAssessment);
+              return {
+                id: typeof t.id === 'string' && t.id ? t.id : `turn_${Date.now()}`,
+                role: t.role === 'user' ? 'user' : 'airi',
+                textJp: t.textJp,
+                ...(typeof t.textEn === 'string' ? { textEn: t.textEn } : {}),
+                ts: typeof t.ts === 'number' && Number.isFinite(t.ts) ? t.ts : Date.now(),
+                ...(typeof t.assisted === 'boolean' ? { assisted: t.assisted } : {}),
+                ...(normAssessment ? { turnAssessment: normAssessment } : {}),
+              };
+            })
+        : [],
+    });
+  }
+  return valid
+    .sort((a, b) => (b.createdAt !== a.createdAt ? b.createdAt - a.createdAt : a.id.localeCompare(b.id)))
+    .slice(0, 100);
+}
 
 function extractUnknownFields(
   obj: Record<string, unknown>,
@@ -795,6 +1050,131 @@ export function normalizeKanjiProgress(char: string, raw?: Partial<KanjiProgress
   };
 }
 
+export function recordMode1KanaAttempt(
+  save: PlayerSaveData,
+  params: {
+    script: 'hiragana' | 'katakana';
+    symbol?: string;
+    isSentence?: boolean;
+    sentenceId?: string;
+    supportedPreview?: boolean;
+    correct: boolean;
+    clean: boolean;
+    wasTyped?: boolean;
+    confusedWithSymbol?: string;
+    sessionComplete?: boolean;
+    attemptId?: string;
+    nowMs?: number;
+  }
+): PlayerSaveData {
+  const now = params.nowMs ?? Date.now();
+  const baseKana = normalizeKanaProgressState(save.kanaProgress);
+  const cleanAttemptId = params.attemptId?.trim() || undefined;
+  if (cleanAttemptId && baseKana.recentAttemptIds?.includes(cleanAttemptId)) {
+    return save;
+  }
+
+  const prevItem = params.symbol ? baseKana[params.script]?.[params.symbol] : undefined;
+  const isImmediateRepeat = Boolean(
+    !params.sessionComplete &&
+      !params.isSentence &&
+      prevItem?.lastCleanAt &&
+      now >= prevItem.lastCleanAt &&
+      now - prevItem.lastCleanAt < KANA_REPEAT_WINDOW_MS
+  );
+  const cleanSentenceId = params.sentenceId?.trim() || '';
+  const isRepeatedSentence = Boolean(
+    params.isSentence &&
+      cleanSentenceId &&
+      baseKana.solvedSentenceIds?.includes(cleanSentenceId)
+  );
+  const isPracticeOrExposure = Boolean(
+    params.supportedPreview || isImmediateRepeat || isRepeatedSentence
+  );
+
+  const nextKana = params.sessionComplete
+    ? {
+        ...baseKana,
+        sessionsCompleted: baseKana.sessionsCompleted + 1,
+        lastPracticedAt: now,
+      }
+    : recordKanaRoundOutcome(baseKana, {
+        script: params.script,
+        symbol: params.symbol,
+        isSentence: params.isSentence,
+        sentenceId: cleanSentenceId || undefined,
+        supportedPreview: params.supportedPreview,
+        correct: params.correct,
+        clean: params.clean,
+        wasTyped: params.wasTyped,
+        confusedWithSymbol: params.confusedWithSymbol,
+        attemptId: cleanAttemptId,
+        nowMs: now,
+      });
+
+  const xpGain =
+    params.sessionComplete || isPracticeOrExposure
+      ? 0
+      : params.correct
+        ? params.clean
+          ? 14
+          : 8
+        : 2;
+  const { dailyStreak, activeDate } = computeNextDailyStreak(save.lastActiveDate, save.dailyStreak, now);
+  const nextSave: PlayerSaveData = {
+    ...save,
+    kanaProgress: nextKana,
+    totalXp: save.totalXp + xpGain,
+    ...(xpGain > 0 ? { dailyStreak, lastActiveDate: activeDate } : {}),
+  };
+
+  if (!params.sessionComplete) {
+    const uri = kanaUri(
+      params.script,
+      params.isSentence
+        ? cleanSentenceId
+          ? `sent:${cleanSentenceId}`
+          : 'sentence'
+        : params.symbol || 'item'
+    );
+    const ledgerTier = isPracticeOrExposure
+      ? 'E0_EXPOSURE'
+      : params.correct && !params.clean
+        ? 'E1_SCAFFOLDED'
+        : params.wasTyped || params.isSentence
+          ? 'E3_PRODUCTION'
+          : 'E2_RECOGNITION';
+    const ledgerOutcome = isPracticeOrExposure
+      ? 'exposed'
+      : params.correct
+        ? params.clean
+          ? 'clean'
+          : 'recovered'
+        : 'failed';
+    attachLedgerDrafts(nextSave, [{
+      sessionId: `m1_kana_${params.script}_${Math.floor(now / 600000)}`,
+      attemptIndexInSession: 0,
+      attemptNumberOnItem: (prevItem?.seenCount ?? 0) + 1,
+      ts: now,
+      arena: 'mode1_kana',
+      contentRevision: 1,
+      modality: params.wasTyped ? 'typed_kana' : params.isSentence ? 'kumi_tiles' : 'mcq_k',
+      tier: ledgerTier,
+      outcome: ledgerOutcome,
+      wrongAttempts: params.correct ? (params.clean ? 0 : 1) : 2,
+      aidsUsed: params.supportedPreview ? ['preview'] : [],
+      primaryUri: uri,
+      facets: [{ facet: params.isSentence ? 'grammar' : 'reading', uri, weight: 1 }],
+      activeMs: 4200,
+      elapsedMs: 4500,
+      timingProvenance: 'measured_fg',
+      ...(cleanAttemptId ? { dedupNonce: cleanAttemptId } : {}),
+    }]);
+  }
+
+  return nextSave;
+}
+
 export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | undefined): PlayerSaveData {
   if (!parsed || typeof parsed !== 'object') return createEmptySaveData();
   const normalizedProgress: Record<string, KanjiProgress> = {};
@@ -895,6 +1275,10 @@ export function normalizePlayerSave(parsed: Partial<PlayerSaveData> | null | und
     profileMeta,
     living: restoreLiving(parsed.living),
     fieldArchive: restoreFieldArchive(parsed.fieldArchive),
+    ...(parsed.kanaProgress ? { kanaProgress: normalizeKanaProgressState(parsed.kanaProgress) } : {}),
+    ...(Array.isArray(parsed.airiConversations) && parsed.airiConversations.length > 0
+      ? { airiConversations: normalizeAiriConversations(parsed.airiConversations) }
+      : {}),
     ...(parsed.rescueHistory
       ? { rescueHistory: normalizeRescueHistoryMap(parsed.rescueHistory) }
       : {}),
@@ -1519,7 +1903,7 @@ export function applyMode1Outcome(
     missedTargets?: string[];
     masteredHiraganaWordKeys?: string[];
     studied?: boolean;
-    difficulty?: 'guided' | 'adaptive' | 'hard';
+    difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
     isSurvivalMode?: boolean;
     evidenceWeight?: number;
     attemptId?: string;
@@ -1661,12 +2045,13 @@ export function applyMode1Outcome(
   );
 
   const facet = isHiraganaPrompt ? 'reading' : 'meaning';
+  const isDiscoveryMode = params.difficulty === 'discovery';
   const psychoNext = updateMode1KanjiPsychometrics({
     nowMs: now, facet,
     prev,
-    wrongAttempts: params.wrongAttempts,
-    lost: isLost,
-    gaveUp: isGaveUp,
+    wrongAttempts: isDiscoveryMode && isLost && prev.seenCount <= 1 ? 0 : params.wrongAttempts,
+    lost: isDiscoveryMode && prev.seenCount <= 1 ? false : isLost,
+    gaveUp: isDiscoveryMode && prev.seenCount <= 1 ? false : isGaveUp,
     hintsUsed: isNoAidClean ? 0 : Math.max(1, params.hintsUsed),
     paceRatio: params.paceRatio ?? 1.0,
   });
@@ -2145,14 +2530,18 @@ export function applyActiveRecallOutcome(
     hadTypoBeforeSuccess?: boolean;
     wrongAttempts: number;
     elapsedMs: number;
-    difficulty?: 'guided' | 'adaptive' | 'hard';
+    difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
     isSurvivalMode?: boolean;
     /** Optional locked session stakes evidence weight (synced to Setup Preview!). */
     evidenceWeight?: number;
-    /** Authoritative resolved target ID actually answered (e.g. "生:meaning:live" if user typed "live"). */
+    /** Authoritative resolved target ID actually answered (e.g. "生:kun:いきる" or "生:word:生活"). */
     resolvedTargetId?: string;
     /** Authoritative canonical form actually answered (preserves typed sense identity!). */
     resolvedForm?: string;
+    /** Authoritative association kind actually submitted by the learner (open recall). */
+    resolvedKind?: 'reading' | 'word' | 'meaning';
+    /** True when the learner unambiguously hit the optional Meaning-Diversity Bonus. */
+    bonusAwarded?: boolean;
     attemptId?: string;
     nowMs?: number;
   }
@@ -2177,11 +2566,13 @@ export function applyActiveRecallOutcome(
   const isLost = Boolean(!params.clean || params.gaveUp);
 
   const effectiveTargetId =
-    isCleanIndependent && params.resolvedTargetId ? params.resolvedTargetId : target.targetId;
+    params.clean && params.resolvedTargetId ? params.resolvedTargetId : target.targetId;
   const effectiveForm =
-    isCleanIndependent && params.resolvedForm ? params.resolvedForm : target.expectedCanonical;
+    params.clean && params.resolvedForm ? params.resolvedForm : target.expectedCanonical;
+  const effectiveKind =
+    params.clean && params.resolvedKind ? params.resolvedKind : target.kind;
 
-  const facet: 'reading' | 'meaning' = target.kind === 'meaning' ? 'meaning' : 'reading';
+  const facet: 'reading' | 'meaning' = effectiveKind === 'meaning' ? 'meaning' : 'reading';
   const prevClock = prev.retrievalV1?.[facet];
   const elapsedDays =
     prevClock?.tested && now >= prevClock.tested
@@ -2202,7 +2593,7 @@ export function applyActiveRecallOutcome(
   const prevHist = prev.targetHistory ?? {};
   const prevEntry: Mode1TargetHistoryEntry = prevHist[effectiveTargetId] ?? {
     targetId: effectiveTargetId,
-    kind: target.kind,
+    kind: effectiveKind,
     attempts: 0,
     recognitionPasses: 0,
     independentRecallPasses: 0,
@@ -2242,8 +2633,8 @@ export function applyActiveRecallOutcome(
         timestamp: now,
         clean: true,
         targetKey: effectiveTargetId,
-        readingKey: target.kind === 'reading' ? effectiveForm : undefined,
-        wordKey: target.kind === 'word' ? effectiveForm : undefined,
+        readingKey: effectiveKind === 'reading' ? effectiveForm : undefined,
+        wordKey: effectiveKind === 'word' ? effectiveForm : undefined,
         paceRatio,
         elapsedDays,
         evidenceWeight: effectiveWeight,
@@ -2251,7 +2642,7 @@ export function applyActiveRecallOutcome(
       })
     : recordAura3Mode1Evidence(baseAura, {
         timestamp: now,
-        promptType: target.kind === 'meaning' ? 'english' : 'hiragana',
+        promptType: effectiveKind === 'meaning' ? 'english' : 'hiragana',
         clean: false,
         usedHint: isRecovered,
         lost: isLost,
@@ -2264,31 +2655,32 @@ export function applyActiveRecallOutcome(
       });
 
   const typedReadings =
-    isCleanIndependent && target.kind === 'reading' && !prev.typedReadings.includes(effectiveForm)
+    isCleanIndependent && effectiveKind === 'reading' && !prev.typedReadings.includes(effectiveForm)
       ? [...prev.typedReadings, effectiveForm]
       : prev.typedReadings;
   const masteredReadings =
-    isCleanIndependent && target.kind === 'reading' && !(prev.masteredReadings ?? []).includes(effectiveForm)
+    isCleanIndependent && effectiveKind === 'reading' && !(prev.masteredReadings ?? []).includes(effectiveForm)
       ? [...(prev.masteredReadings ?? []), effectiveForm]
       : (prev.masteredReadings ?? []);
   const typedWordIds =
-    isCleanIndependent && target.kind === 'word' && !prev.typedWordIds.includes(effectiveForm)
+    isCleanIndependent && effectiveKind === 'word' && !prev.typedWordIds.includes(effectiveForm)
       ? [...prev.typedWordIds, effectiveForm]
       : prev.typedWordIds;
   const masteredHiraganaWords =
-    isCleanIndependent && target.kind === 'word' && !(prev.masteredHiraganaWords ?? []).includes(effectiveForm)
+    isCleanIndependent && effectiveKind === 'word' && !(prev.masteredHiraganaWords ?? []).includes(effectiveForm)
       ? [...(prev.masteredHiraganaWords ?? []), effectiveForm]
       : (prev.masteredHiraganaWords ?? []);
   const masteredMeaningsLower = new Set(prev.masteredMeanings.map((m) => m.toLowerCase().trim()));
   const masteredMeanings =
     isCleanIndependent &&
-    target.kind === 'meaning' &&
+    effectiveKind === 'meaning' &&
     !masteredMeaningsLower.has(effectiveForm.toLowerCase().trim())
       ? [...prev.masteredMeanings, effectiveForm]
       : prev.masteredMeanings;
 
+  const diversityBonusXp = isCleanIndependent && params.bonusAwarded ? 20 : 0;
   const xpDelta = isCleanIndependent
-    ? applyRankXpBonus(Math.round(80 * effectiveWeight), save, 'forge')
+    ? applyRankXpBonus(Math.round(80 * effectiveWeight) + diversityBonusXp, save, 'forge')
     : isRecovered
       ? applyRankXpBonus(20, save, 'forge')
       : 0;
@@ -2343,6 +2735,20 @@ export function applyActiveRecallOutcome(
   };
   const engaged = computeEngagedActiveMs({ rawElapsedMs: realElapsed, modality: 'typed_kana' });
   const primary = kanjiUri(target.kanjiChar);
+  const demonstratedWordUri =
+    effectiveKind === 'word' && effectiveForm && effectiveForm !== target.kanjiChar
+      ? wordUri(effectiveForm)
+      : null;
+  const skillUris = demonstratedWordUri ? [primary, demonstratedWordUri] : [primary];
+  const facets: Array<{ facet: 'vocabulary' | 'reading'; uri: string }> = [
+    {
+      facet: effectiveKind === 'meaning' ? 'vocabulary' : 'reading',
+      uri: primary,
+    },
+  ];
+  if (demonstratedWordUri) {
+    facets.push({ facet: 'vocabulary', uri: demonstratedWordUri });
+  }
   return attachLedgerDrafts(nextSave, {
     sessionId: `m1_recall_${Math.floor(now / 1_800_000)}`,
     attemptIndexInSession: 1,
@@ -2356,13 +2762,8 @@ export function applyActiveRecallOutcome(
     wrongAttempts: params.wrongAttempts,
     aidsUsed: isRecovered ? ['typo_suggestion'] : [],
     primaryUri: primary,
-    skillUris: [primary],
-    facets: [
-      {
-        facet: target.kind === 'meaning' ? 'vocabulary' : 'reading',
-        uri: primary,
-      },
-    ],
+    skillUris,
+    facets,
     activeMs: engaged.activeMs,
     elapsedMs: realElapsed,
     parMs,

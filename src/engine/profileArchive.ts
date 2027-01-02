@@ -66,6 +66,7 @@ export const BUNDLED_PREFERENCE_KEYS: readonly string[] = Object.freeze([
   'kurogane_r2_live_keys_v1',
   'kurogane_sound_prefs_v1',
   'kurogane_quicknote_v1',
+  'kurogane_gemini_nuance_cache_v1',
 ]);
 
 const EXCLUDED_STORAGE_KEYS = new Set<string>([

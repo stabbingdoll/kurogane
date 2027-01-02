@@ -123,7 +123,7 @@ export interface SessionStakesProfile {
   settingsSnapshot: {
     stage: number;
     roundCount: number;
-    difficulty: 'guided' | 'adaptive' | 'hard';
+    difficulty: 'discovery' | 'guided' | 'adaptive' | 'hard';
     choiceCount: number;
     selectAllEnabled: boolean;
     answerTrack: Mode1AnswerTrack;
@@ -261,7 +261,7 @@ export function predictItemDifficulty(params: {
   format: Mode1RoundFormat;
   targetKey?: string;
   choiceCount: number;
-  difficulty: 'guided' | 'adaptive' | 'hard';
+  difficulty: 'discovery' | 'guided' | 'adaptive' | 'hard';
   isSurvivalMode?: boolean;
   nowMs?: number;
 }): ItemExpectedDifficulty {
@@ -354,6 +354,8 @@ export function predictItemDifficulty(params: {
   if (difficulty === 'hard') {
     // 2 attempts, zero hints
     z -= 0.32;
+  } else if (difficulty === 'discovery') {
+    z += 0.24;
   } else if (difficulty === 'guided') {
     z += 0.14;
   }
@@ -406,7 +408,7 @@ export function computeCalibratedLumenBudget(
   progressMap: Record<string, KanjiProgress>,
   isSurvivalMode = false,
   opts?: {
-    difficulty?: 'guided' | 'adaptive' | 'hard';
+    difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
     choiceCount?: number;
     stage?: number;
     selectAllEnabled?: boolean;
@@ -492,15 +494,15 @@ export function computeCalibratedLumenBudget(
   const densityW = 1 + 0.16 * Math.max(0, Math.log2(choiceCount) / Math.log2(6) - 1);
   const trackW = answerTrack === 'hiragana' ? 1.12 : answerTrack === 'dual' ? 1.06 : 1.0;
   const selectW = selectAllEnabled ? 1.05 : 1.0;
-  const diffW = difficulty === 'guided' ? 1.38 : 1.0;
+  const diffW = difficulty === 'discovery' ? 1.45 : difficulty === 'guided' ? 1.38 : 1.0;
   const survW = isSurvivalMode ? 0.78 : 1.0;
 
   const baseReserve = 3.2 + Math.pow(Math.max(1, demandUnits), 0.74) * 1.42;
   const rawStart = baseReserve * stageW * densityW * trackW * selectW * diffW * survW;
 
-  const minFloor = difficulty === 'guided' ? 8 : 6;
+  const minFloor = difficulty === 'discovery' ? 10 : difficulty === 'guided' ? 8 : 6;
   const dynamicCeiling =
-    difficulty === 'guided'
+    difficulty === 'discovery' || difficulty === 'guided'
       ? Math.round(12 + queue.length * 1.2)
       : Math.round(9 + queue.length * 0.9);
   const startingPoints = Math.round(clamp(rawStart, minFloor, dynamicCeiling));
@@ -530,7 +532,10 @@ export function computeCalibratedLumenBudget(
   let calibrationLabel = 'Tactical Reserve';
   let calibrationNote =
     'Balanced scarcity. Spending on hints consumes real margin; clean independent solves slowly replenish up to cap.';
-  if (difficulty === 'guided' && (freshCount + shakyCount) / total >= 0.55) {
+  if (difficulty === 'discovery') {
+    calibrationLabel = 'Discovery · Learn First';
+    calibrationNote = `Low-pressure introduction for ${freshCount} unseen and ${shakyCount} developing kanji. Zero Lumen miss penalty, Study First upfront, and smaller rewards than independent recall.`;
+  } else if (difficulty === 'guided' && (freshCount + shakyCount) / total >= 0.55) {
     calibrationLabel = 'Guided Learning Support';
     calibrationNote = `${freshCount} unseen and ${shakyCount} shaky kanji across ${queue.length} rounds. Ample Lumen for learning aids, 0 ◆ miss risk on new items, and Study First re-queueing.`;
   } else if (estimatedHintCoveragePct < 75 || isSurvivalMode) {
@@ -563,7 +568,7 @@ export function computeMode1SessionStakes(params: {
   queue: KanjiEntry[];
   progressMap: Record<string, KanjiProgress>;
   stage: number;
-  difficulty: 'guided' | 'adaptive' | 'hard';
+  difficulty: 'discovery' | 'guided' | 'adaptive' | 'hard';
   choiceCount: number;
   selectAllEnabled: boolean;
   answerTrack: Mode1AnswerTrack;
@@ -718,13 +723,15 @@ export function computeMode1SessionStakes(params: {
 
   const auraPotentialSummary: AuraPotentialSummary = {
     label:
-      stakesBand === 'extreme'
-        ? 'Crucible Stakes'
-        : stakesBand === 'high'
-          ? 'High Stakes'
-          : stakesBand === 'standard'
-            ? 'Standard Stakes'
-            : 'Guided Practice',
+      difficulty === 'discovery'
+        ? 'Discovery · Learn First'
+        : stakesBand === 'extreme'
+          ? 'Crucible Stakes'
+          : stakesBand === 'high'
+            ? 'High Stakes'
+            : stakesBand === 'standard'
+              ? 'Standard Stakes'
+              : 'Guided Practice',
     rateLabel:
       typingWeight !== null && activeRecallCount > 0
         ? `${stakesMultiplier.toFixed(2)}× avg (${choiceWeight.toFixed(2)}× MCQ · ${typingWeight.toFixed(2)}× Typing)`
@@ -732,11 +739,13 @@ export function computeMode1SessionStakes(params: {
     multiplier: stakesMultiplier,
     eligibleAuras,
     note:
-      stakesBand === 'low'
-        ? 'Low-pressure learning path with ample support. Clean independent answers still advance Auras at baseline pace.'
-        : stakesBand === 'standard'
-          ? 'Tactical Lumen balance with standard-to-boosted Aura weight for clean independent solves.'
-          : 'Tighter support and higher accountability. Only clean first-try recalls earn accelerated evidence weight (never Singularity time gaps).',
+      difficulty === 'discovery'
+        ? 'Approachable Learn First pathway for unfamiliar kanji. Smaller evidence and Lumen rewards than independent recall; studied or hinted rounds never farm mastery.'
+        : stakesBand === 'low'
+          ? 'Low-pressure learning path with ample support. Clean independent answers still advance Auras at baseline pace.'
+          : stakesBand === 'standard'
+            ? 'Tactical Lumen balance with standard-to-boosted Aura weight for clean independent solves.'
+            : 'Tighter support and higher accountability. Only clean first-try recalls earn accelerated evidence weight (never Singularity time gaps).',
   };
 
   const factorBullets: string[] = [
@@ -784,13 +793,19 @@ export function computeMode1SessionStakes(params: {
  * Mode 1 / Active Recall reducers so displayed stakes and realized Aura evidence agree exactly.
  */
 export function resolveMode1RoundEvidenceWeight(params: {
-  difficulty: 'guided' | 'adaptive' | 'hard';
+  difficulty: 'discovery' | 'guided' | 'adaptive' | 'hard';
   choiceCount: number;
   isSurvivalMode: boolean;
   answerTrack?: Mode1AnswerTrack;
   format: Mode1RoundFormat;
   expectedChallenge?: number;
 }): number {
+  if (params.difficulty === 'discovery') {
+    let dw = 0.55;
+    if (params.format === 'active_recall') dw += 0.08;
+    if (params.answerTrack === 'hiragana') dw += 0.03;
+    return Number(clamp(dw, 0.45, 0.68).toFixed(2));
+  }
   let w = params.difficulty === 'hard' ? 1.38 : params.difficulty === 'guided' ? 0.90 : 1.08;
   if (params.format === 'active_recall') {
     w += 0.22;
@@ -813,7 +828,7 @@ export function resolveMode1RoundEvidenceWeight(params: {
 
 export function resolveEvidenceQualityWeight(params: {
   mode: ActiveEvidenceMode;
-  difficulty?: 'guided' | 'adaptive' | 'hard';
+  difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
   choiceCount?: number;
   isSurvivalMode?: boolean;
   isSelectAll?: boolean;
@@ -898,6 +913,13 @@ export function resolveEvidenceQualityWeight(params: {
   }
 
   // Standard Mode 1 MCQ
+  if (params.difficulty === 'discovery') {
+    return {
+      weight: 0.55,
+      realizedIndependence: 0.75,
+      reason: 'Mode 1 Discovery unaided retrieval (lower stakes than independent recall)',
+    };
+  }
   let w = params.difficulty === 'hard' ? 1.38 : params.difficulty === 'guided' ? 0.9 : 1.08;
   const k = params.choiceCount ?? 6;
   if (k >= 16) w += 0.16;

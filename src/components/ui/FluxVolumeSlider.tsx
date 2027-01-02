@@ -207,11 +207,11 @@ export function FluxVolumeSlider({
 
       {showScale && (
         <div className="lui-fvs-scale" aria-hidden="true">
-          <span>{min}%</span>
+          <span>{formatValue ? formatValue(min) : `${min}%`}</span>
           {unityMark !== undefined && unityMark > min && unityMark < max && (
-            <span>{unityMark}%</span>
+            <span>{formatValue ? formatValue(unityMark) : `${unityMark}%`}</span>
           )}
-          <span>{max}%</span>
+          <span>{formatValue ? formatValue(max) : `${max}%`}</span>
         </div>
       )}
     </div>

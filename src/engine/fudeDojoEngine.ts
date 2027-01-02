@@ -4,6 +4,34 @@ import { shuffleArray } from './scheduler';
 
 export type FudeDojoMode = 'practice_drill' | 'blind_exam';
 
+export type FudeSelectionMode = 'smart' | 'custom';
+
+/**
+ * Real-evidence learning status buckets for Fude Custom Kanji Selection (Point 02).
+ * Strictly distinguishes recognition-only familiarity (`known`) from genuine
+ * blind handwriting mastery (`mastered`).
+ */
+export type FudeKanjiLearningStatus =
+  | 'struggling'
+  | 'relapsing'
+  | 'improving'
+  | 'new'
+  | 'known'
+  | 'mastered';
+
+export interface FudeKanjiStatusEntry {
+  kanji: KanjiEntry;
+  status: FudeKanjiLearningStatus;
+  statusLabel: string;
+  writingBadge: string;
+  recognitionNote: string;
+  drillReps: number;
+  examPasses: number;
+  examAttempts: number;
+  graduated: boolean;
+  examReady: boolean;
+}
+
 export type FudeDojoFocusMode =
   | 'smart_writing_fsrs'
   | 'known_unwritten'
@@ -23,6 +51,10 @@ export type FudeDrillScaffoldMode = 'progressive' | 'guided' | 'ghost' | 'start_
 export interface FudeDojoSessionConfig {
   /** Practice Workbook Grind (no Sumi aura) vs. Totally Blind Graduation Exam (awakens Sumi!) */
   dojoMode: FudeDojoMode;
+  /** Smart FSRS queue vs exact user-selected Custom Kanji set (Point 02) */
+  selectionMode?: FudeSelectionMode;
+  /** Ordered list of chosen kanji characters when selectionMode === 'custom' */
+  customKanjiChars?: string[];
   roundCount: number; // 5, 8, 10, 15, 20
   focusMode: FudeDojoFocusMode;
   /** Practice drill scaffolding (never blind — blind belongs strictly to the Exam!) */
@@ -41,6 +73,8 @@ export const DRILL_REPS_FOR_EXAM_READY = 3;
 
 export const DEFAULT_FUDE_DOJO_CONFIG: FudeDojoSessionConfig = {
   dojoMode: 'practice_drill',
+  selectionMode: 'smart',
+  customKanjiChars: [],
   roundCount: 8,
   focusMode: 'smart_writing_fsrs',
   scaffoldMode: 'progressive',
@@ -60,6 +94,10 @@ export function loadFudeDojoPrefs(): FudeDojoSessionConfig {
     const parsed = JSON.parse(raw) as Partial<FudeDojoSessionConfig>;
     return {
       dojoMode: parsed.dojoMode === 'blind_exam' ? 'blind_exam' : 'practice_drill',
+      selectionMode: parsed.selectionMode === 'custom' ? 'custom' : 'smart',
+      customKanjiChars: Array.isArray(parsed.customKanjiChars)
+        ? Array.from(new Set(parsed.customKanjiChars.filter((c): c is string => typeof c === 'string' && c.length > 0)))
+        : [],
       roundCount:
         typeof parsed.roundCount === 'number' && parsed.roundCount >= 5 && parsed.roundCount <= 30
           ? parsed.roundCount
@@ -119,6 +157,168 @@ export function isKanjiWritingExamReady(progress?: KanjiProgress): boolean {
 /** True ONLY once the learner has passed at least 1 Totally Blind Kanken Exam on this kanji. */
 export function isKanjiWritingGraduated(progress?: KanjiProgress): boolean {
   return (progress?.writingBlindExamPasses ?? 0) >= 1;
+}
+
+const FUDE_STATUS_LABELS: Record<FudeKanjiLearningStatus, string> = {
+  struggling: 'Struggling',
+  relapsing: 'Relapsing',
+  improving: 'Improving',
+  new: 'New',
+  known: 'Known (Recognition)',
+  mastered: 'Mastered (Written)',
+};
+
+/**
+ * Classifies a kanji into an honest, real-evidence learning status for Fude Dojo
+ * custom kanji selection (Point 02).
+ *
+ * Critical truthfulness contract:
+ *  - Recognition-only mastery (`progress.mastered`, high Mode 1 score) NEVER classifies
+ *    a kanji as handwriting `mastered` without genuine blind writing passes!
+ *  - `mastered` requires verified Blind Exam graduation with clean accuracy/dual prompt
+ *    or repeated blind passes and no current relapse.
+ *  - `relapsing` detects kanji that had prior success (recognition or writing) and
+ *    subsequently lapsed, failed an exam rematch, or decayed significantly past stability.
+ */
+export function classifyFudeKanjiStatus(
+  kanji: KanjiEntry,
+  progress: KanjiProgress | undefined,
+  nowMs: number = Date.now()
+): FudeKanjiStatusEntry {
+  const drillReps = progress?.writingDrillReps ?? 0;
+  const writingSeen = progress?.writingSeenCount ?? 0;
+  const writingMistakes = progress?.writingMistakeCount ?? 0;
+  const writingBestAcc = progress?.writingBestAccuracy ?? 0;
+  const examAttempts = progress?.writingBlindExamAttempts ?? 0;
+  const examPasses = progress?.writingBlindExamPasses ?? 0;
+  const flawlessPasses = progress?.writingBlindFlawlessPasses ?? 0;
+  const meaningPasses = progress?.writingBlindMeaningPasses ?? 0;
+  const kanaPasses = progress?.writingBlindKanaPasses ?? 0;
+  const graduated = isKanjiWritingGraduated(progress);
+  const examReady = isKanjiWritingExamReady(progress);
+  const examFailed = examAttempts > examPasses;
+
+  const recogSeen = progress?.seenCount ?? 0;
+  const recogCorrect = (progress?.correctCount ?? 0) + (progress?.readingCorrectCount ?? 0);
+  const recogWrong = (progress?.wrongCount ?? 0) + (progress?.readingWrongCount ?? 0);
+  const consecFail = Math.max(
+    progress?.consecutiveFailures ?? 0,
+    progress?.mode1ConsecutiveLosses ?? 0
+  );
+  const lastWrittenMs = progress?.writingLastAt ?? 0;
+  const lastSeenMs = Math.max(progress?.lastSeenAt ?? 0, lastWrittenMs);
+  const writingDaysAgo =
+    lastWrittenMs > 0 ? Math.max(0, (nowMs - lastWrittenMs) / 86_400_000) : Infinity;
+  const recogDaysAgo =
+    (progress?.lastSeenAt ?? 0) > 0
+      ? Math.max(0, (nowMs - (progress?.lastSeenAt ?? 0)) / 86_400_000)
+      : Infinity;
+  const stabDays = Math.max(1, progress?.mode1FsrsStabilityDays ?? 1);
+
+  let writingBadge = 'Unwritten';
+  if (graduated) {
+    const dualDone = meaningPasses > 0 && kanaPasses > 0;
+    writingBadge = dualDone
+      ? `Graduated · Dual (${examPasses}×)`
+      : `Graduated (${examPasses}×)`;
+  } else if (examFailed) {
+    writingBadge = `Blind Failed (${examAttempts - examPasses}×)`;
+  } else if (examReady) {
+    writingBadge = `Exam Ready (${drillReps}×)`;
+  } else if (drillReps > 0 || writingSeen > 0) {
+    writingBadge = `Drilled ${Math.max(drillReps, writingSeen)}×`;
+  }
+
+  let recognitionNote = 'Unseen in Mode 1';
+  if (progress?.mastered) {
+    recognitionNote = 'Recognized well in Mode 1';
+  } else if (recogCorrect > 0) {
+    recognitionNote = `${recogCorrect} recognition recalls`;
+  } else if (recogSeen > 0) {
+    recognitionNote = `${recogSeen} Mode 1 attempts`;
+  }
+
+  let status: FudeKanjiLearningStatus;
+
+  const untouched = recogSeen === 0 && writingSeen === 0 && drillReps === 0 && examAttempts === 0;
+  const hasPriorSuccess =
+    graduated ||
+    Boolean(progress?.mastered) ||
+    recogCorrect >= 3 ||
+    (progress?.writingCleanSolves ?? 0) >= 2;
+
+  const writingDecayed = graduated && writingDaysAgo >= 21;
+  const recogRelapsed =
+    hasPriorSuccess &&
+    (consecFail >= 1 ||
+      (progress?.mode1LastLossAt ?? 0) > (progress?.lastStruggleClearedAt ?? 0) ||
+      (recogDaysAgo > Math.max(14, stabDays * 1.45) && recogCorrect >= 2));
+
+  if (untouched) {
+    status = 'new';
+  } else if (
+    (graduated && examFailed) ||
+    writingDecayed ||
+    (hasPriorSuccess && (consecFail >= 1 || recogRelapsed) && !(!graduated && examFailed))
+  ) {
+    status = 'relapsing';
+  } else if (
+    examFailed ||
+    consecFail >= 2 ||
+    (writingSeen > 0 && (writingMistakes >= 3 || writingBestAcc < 72)) ||
+    (recogSeen >= 2 && recogWrong > recogCorrect)
+  ) {
+    status = 'struggling';
+  } else if (
+    graduated &&
+    !examFailed &&
+    (flawlessPasses >= 1 || examPasses >= 2 || (meaningPasses > 0 && kanaPasses > 0)) &&
+    writingBestAcc >= 80
+  ) {
+    status = 'mastered';
+  } else if (
+    graduated ||
+    (drillReps > 0 && !examReady) ||
+    (examReady && !graduated) ||
+    (recogCorrect > 0 && recogCorrect < 3)
+  ) {
+    status = 'improving';
+  } else if (recogCorrect >= 3 || Boolean(progress?.mastered)) {
+    // Known via recognition, NOT yet handwriting-mastered!
+    status = 'known';
+  } else {
+    status = 'improving';
+  }
+
+  return {
+    kanji,
+    status,
+    statusLabel: FUDE_STATUS_LABELS[status],
+    writingBadge,
+    recognitionNote,
+    drillReps,
+    examPasses,
+    examAttempts,
+    graduated,
+    examReady,
+  };
+}
+
+export function summarizeFudeKanjiBuckets(
+  entries: readonly FudeKanjiStatusEntry[]
+): Record<FudeKanjiLearningStatus, number> {
+  const counts: Record<FudeKanjiLearningStatus, number> = {
+    struggling: 0,
+    relapsing: 0,
+    improving: 0,
+    new: 0,
+    known: 0,
+    mastered: 0,
+  };
+  for (const e of entries) {
+    counts[e.status] += 1;
+  }
+  return counts;
 }
 
 /**
@@ -186,8 +386,29 @@ export function buildFudeDojoQueue(
   progressMap: Record<string, KanjiProgress>,
   config: FudeDojoSessionConfig,
   nowMs: number = Date.now(),
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  allKanjiPool?: KanjiEntry[]
 ): KanjiEntry[] {
+  // Point 02: Custom Kanji selection launches ONLY on the exact selected kanji set
+  // in exact selected order, never quietly substituting random items.
+  if (config.selectionMode === 'custom' && Array.isArray(config.customKanjiChars) && config.customKanjiChars.length > 0) {
+    const lookupPool = allKanjiPool && allKanjiPool.length > 0 ? allKanjiPool : stageKanji;
+    const byChar = new Map<string, KanjiEntry>();
+    for (const k of lookupPool) byChar.set(k.char, k);
+    for (const k of stageKanji) byChar.set(k.char, k);
+    const chosen: KanjiEntry[] = [];
+    const seen = new Set<string>();
+    for (const ch of config.customKanjiChars) {
+      if (seen.has(ch)) continue;
+      const entry = byChar.get(ch);
+      if (entry) {
+        seen.add(ch);
+        chosen.push(entry);
+      }
+    }
+    if (chosen.length > 0) return chosen;
+  }
+
   const count = config.endless
     ? Math.min(40, stageKanji.length)
     : Math.min(config.roundCount, stageKanji.length);

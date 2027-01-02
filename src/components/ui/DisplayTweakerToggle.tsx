@@ -68,6 +68,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
   const uiPct = Math.round(prefs.uiScale * 100);
   const kanjiPct = Math.round(prefs.kanjiScale * 100);
   const textPct = Math.round(prefs.textScale * 100);
+  const answerPct = Math.round(prefs.mode1AnswerScale * 100);
   const chibiPct = Math.round(prefs.chibiScale * 100);
 
   return (
@@ -187,6 +188,7 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
                 Math.abs(prefs.uiScale - preset.prefs.uiScale) < 0.01 &&
                 Math.abs(prefs.kanjiScale - preset.prefs.kanjiScale) < 0.01 &&
                 Math.abs(prefs.textScale - preset.prefs.textScale) < 0.01 &&
+                Math.abs(prefs.mode1AnswerScale - preset.prefs.mode1AnswerScale) < 0.01 &&
                 Math.abs(prefs.chibiScale - preset.prefs.chibiScale) < 0.01 &&
                 prefs.jpFont === preset.prefs.jpFont;
               return (
@@ -334,7 +336,48 @@ export const DisplayTweakerToggle: React.FC<DisplayTweakerToggleProps> = ({
               </button>
             </div>
 
-            {/* Slider 4: Chibi Companion Size (AI.RI + Mode 2 Bishoujo Chibis) */}
+            {/* Slider 4: Mode 1 Answer Choice Size */}
+            <div className="flex items-end gap-2">
+              <button
+                type="button"
+                data-testid="display-answer-scale-minus"
+                aria-label="Decrease Mode 1 answer size"
+                onClick={() => updateDisplayPrefs({ mode1AnswerScale: prefs.mode1AnswerScale - 0.05 })}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <div className="flex-1 min-w-0">
+                <FluxVolumeSlider
+                  label="Mode 1 Answer Size"
+                  value={answerPct}
+                  min={85}
+                  max={180}
+                  step={5}
+                  unityMark={100}
+                  size="sm"
+                  showBoostBadge={false}
+                  showScale={false}
+                  fluxFrom="#0891b2"
+                  fluxTo="#67e8f9"
+                  data-testid="display-answer-scale-slider"
+                  readoutTestId="display-answer-scale-val"
+                  onChange={(pct) => updateDisplayPrefs({ mode1AnswerScale: pct / 100 })}
+                  onDoubleClickReset={() => updateDisplayPrefs({ mode1AnswerScale: 1.0 })}
+                />
+              </div>
+              <button
+                type="button"
+                data-testid="display-answer-scale-plus"
+                aria-label="Increase Mode 1 answer size"
+                onClick={() => updateDisplayPrefs({ mode1AnswerScale: prefs.mode1AnswerScale + 0.05 })}
+                className={`mb-0.5 p-1.5 rounded-[8px] border cursor-pointer shrink-0 ${isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.09] text-[#d4d4d8]'}`}
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
+
+            {/* Slider 5: Chibi Companion Size (AI.RI + Mode 2 Bishoujo Chibis) */}
             <div className="flex items-end gap-2">
               <button
                 type="button"

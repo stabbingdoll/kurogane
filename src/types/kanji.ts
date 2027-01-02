@@ -18,7 +18,18 @@ export type KanjiCategory =
   | 'Motion & Craft'
   | 'Fantasy & Sci-Fi';
 
-export type GameMode = 'mode1' | 'mode2' | 'mode2_5' | 'mode3' | 'specialized' | 'fude_dojo';
+export type GameMode =
+  | 'mode1'
+  | 'mode2'
+  | 'mode2_5'
+  | 'mode3'
+  | 'specialized'
+  | 'fude_dojo'
+  | 'conjugation_arena'
+  | 'sentence_forge'
+  | 'particle_arena'
+  | 'sense_arena'
+  | 'talking_airi';
 
 export type AuraType =
   | 'sparkle'
@@ -143,10 +154,32 @@ export interface Mode1TargetHistoryEntry {
   ewmaPaceRatio?: number;
 }
 
+export interface Mode1OpenRecallBonusTarget {
+  targetId: string;
+  kind: 'reading' | 'word';
+  expectedKana: string;
+  expectedSurface?: string;
+  readingKind: 'kun' | 'on' | 'word';
+  /** Short English meaning / usage cue shown to the learner (NEVER leaks Japanese reading/word!). */
+  meaningCue: string;
+  /** Concise non-spoilering AI.RI hint pointing toward this optional bonus sense. */
+  airiHint: string;
+  exampleWord?: string;
+  exampleReading?: string;
+  /** True when another distinct sense of this kanji shares the exact same Japanese reading. */
+  isAmbiguousWithOtherSenses?: boolean;
+}
+
 export interface Mode1ActiveRecallTarget {
   targetId: string;
   kanjiChar: string;
   kind: 'reading' | 'word' | 'meaning';
+  /** True for Betterment 2.0 Typing Bar 2.0: Japanese-only open recall with optional diversity bonus. */
+  openRecallMode?: boolean;
+  /** Optional targeted weaker/alternative association awarding extra points when unambiguously recalled. */
+  bonusTarget?: Mode1OpenRecallBonusTarget;
+  /** Any Japanese text visible in the prompt cue so verbatim copy exploits are always rejected. */
+  displayedCueWords?: string[];
   /** Narrow, unambiguous prompt cue shown from the start of the round (never reveals answer!). */
   cuePrimary: string;
   cueSublabel?: string;
@@ -751,10 +784,143 @@ export interface RescueItemHistoryV1 {
   lastSentenceGenre?: RescueGenre;
 }
 
+export type KanaScriptKind = 'hiragana' | 'katakana';
+
+export interface KanaItemProgress {
+  symbol: string;
+  script: KanaScriptKind;
+  seenCount: number;
+  correctCount: number;
+  wrongCount: number;
+  cleanCount: number;
+  typedCleanCount: number;
+  streak: number;
+  lastSeenAt: number;
+  /** Timestamp of most recent clean mastery pass (guards against immediate repeat XP farming) */
+  lastCleanAt?: number;
+  /** Distinct confuser symbols mistakenly chosen for this kana */
+  confusedWith?: Record<string, number>;
+}
+
+export interface KanaProgressStateV1 {
+  schema: 1;
+  hiragana: Record<string, KanaItemProgress>;
+  katakana: Record<string, KanaItemProgress>;
+  sentencesCompleted: number;
+  sessionsCompleted: number;
+  lastPracticedAt: number;
+  /** Specific solved kana sentence IDs (e.g. ks_hira_01) for readiness & dedup */
+  solvedSentenceIds?: string[];
+  /** Recent attempt IDs for strict idempotent recording */
+  recentAttemptIds?: string[];
+}
+
+export type AiriContributionCategory =
+  | 'meaningful_independent'
+  | 'assisted'
+  | 'partial_learning'
+  | 'no_demonstrated_skill';
+
+export type AiriDemonstratedLevel =
+  | 'none'
+  | 'scaffolded'
+  | 'basic_production'
+  | 'sustained_transfer';
+
+export interface AiriTurnAssessmentV1 {
+  /** Exact ID of the learner's AiriChatTurnRecordV1 in the transcript */
+  turnId: string;
+  /** Verbatim text from that learner turn */
+  quotedUserText: string;
+  category: AiriContributionCategory;
+  meaningful: boolean;
+  contextuallyAppropriate: boolean;
+  assisted: boolean;
+  /** Explicit per-turn evidence of unassisted multi-clause / adaptive Japanese transfer (never inferred from turn count or 0 corrections). */
+  demonstratesTransfer?: boolean;
+  reasonEn: string;
+}
+
+export interface AiriConversationAssessmentSummaryV1 {
+  turnAssessments: AiriTurnAssessmentV1[];
+  independentMeaningfulCount: number;
+  assistedMeaningfulCount: number;
+  partialLearningCount: number;
+  noSkillCount: number;
+  demonstratedLevel: AiriDemonstratedLevel;
+  earnedTier: 'none' | 'E1_SCAFFOLDED' | 'E3_PRODUCTION' | 'E5_FAR_TRANSFER';
+  earnedOutcome: 'none' | 'clean' | 'assisted' | 'recovered';
+  earnedXp: number;
+}
+
+export interface AiriChatTurnRecordV1 {
+  id: string;
+  role: 'airi' | 'user';
+  textJp: string;
+  textEn?: string;
+  ts: number;
+  /** True when the learner purchased an in-session chat hint before sending this turn. */
+  assisted?: boolean;
+  /** Live transcript-grounded assessment returned by /api/airi/chat-turn for this exact turnId. */
+  turnAssessment?: AiriTurnAssessmentV1;
+}
+
+export interface AiriChatFeedbackNoteV1 {
+  turnId?: string;
+  quotedUserText: string;
+  kind: 'strength' | 'correction' | 'natural_alternative';
+  explanationEn: string;
+  suggestedJp?: string;
+}
+
+export interface AiriConversationReportV1 {
+  id: string;
+  createdAt: number;
+  mode: 'free' | 'goal';
+  level: 'beginner' | 'intermediate' | 'natural';
+  goalTitle?: string;
+  goalDescription?: string;
+  goalStatus?: 'achieved' | 'partial' | 'in_progress' | 'not_applicable';
+  goalSummaryEn?: string;
+  /** Explicit grading status so unavailable/offline sessions never fabricate success or earn mastery. */
+  analysisStatus?: 'completed' | 'unavailable' | 'empty';
+  analysisError?: string;
+  userTurnCount: number;
+  /** Count of assessed learner turns demonstrating meaningful or partial Japanese communication (never raw script presence). */
+  validJapaneseTurnCount?: number;
+  /** Count of turns where the learner purchased an in-session chat hint. */
+  assistedTurnsCount?: number;
+  /** Idempotency lock: true once XP & ledger evidence have been committed for this report ID. */
+  rewardCommitted?: boolean;
+  /** Structured per-turn contribution assessments linked to the learner's actual turn IDs. */
+  turnAssessments?: AiriTurnAssessmentV1[];
+  /** Aggregate assessment summary governing XP and mastery tier (kept strictly separate from goalStatus). */
+  assessmentSummary?: AiriConversationAssessmentSummaryV1;
+  totalTurnCount: number;
+  provider: 'gemini' | 'offline_fallback';
+  modelLabel?: string;
+  overallSummaryEn: string;
+  airiClosingJp: string;
+  airiClosingEn: string;
+  /** Grounded strictly in actual user utterances from the transcript */
+  quotedStrengths: AiriChatFeedbackNoteV1[];
+  corrections: AiriChatFeedbackNoteV1[];
+  naturalAlternatives: AiriChatFeedbackNoteV1[];
+  vocabularyObserved: string[];
+  nextFocusEn: string;
+  transcript: AiriChatTurnRecordV1[];
+}
+
 export interface PlayerSaveData {
   living?: import('../engine/livingJapanese').LivingRecord;
   /** Personal Field Archive (言葉の採集) collected words, kanji & FSRS review state */
   fieldArchive?: import('../engine/fieldArchiveEngine').FieldArchiveRecord;
+  /** @deprecated Legacy passive field; active Lumen is strictly session-only (Section A). */
+  lumenWallet?: import('../engine/universalLumenEngine').UniversalLumenWallet;
+  /** Independent Hiragana & Katakana mastery state for Mode 1 Kana tracks (strictly separate from Kanji Auras) */
+  kanaProgress?: KanaProgressStateV1;
+  /** Saved personalized reports from Talking with AI.RI conversations */
+  airiConversations?: AiriConversationReportV1[];
   /** Rescue Mode 2.0 per-kanji genre, meaning, clue, anti-repeat & confusion history */
   rescueHistory?: Record<string, RescueItemHistoryV1>;
   /** Lifelong personal Rescue sentence collection (variants, revisions, feedback, recallStats) */

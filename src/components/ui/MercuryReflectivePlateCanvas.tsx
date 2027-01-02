@@ -1339,6 +1339,9 @@ export interface MercuryReflectivePlateCanvasProps {
   pointerRef: React.MutableRefObject<{ x: number; y: number; active: boolean }>;
   compact?: boolean;
   bypassPoolLimit?: boolean;
+  plateZIndex?: number;
+  fontZIndex?: number;
+  plateCanvasElRef?: React.MutableRefObject<HTMLCanvasElement | null>;
   onAvailabilityChange?: (available: boolean) => void;
 }
 
@@ -1376,6 +1379,9 @@ export const MercuryReflectivePlateCanvas: React.FC<MercuryReflectivePlateCanvas
   pointerRef,
   compact = false,
   bypassPoolLimit = false,
+  plateZIndex,
+  fontZIndex,
+  plateCanvasElRef,
   onAvailabilityChange,
 }) => {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -1497,6 +1503,7 @@ export const MercuryReflectivePlateCanvas: React.FC<MercuryReflectivePlateCanvas
         cv.remove();
         cv = null;
       }
+      if (plateCanvasElRef) plateCanvasElRef.current = null;
       if (fontOutCanvasRef.current) {
         const fCtx = fontOutCanvasRef.current.getContext('2d');
         fCtx?.clearRect(0, 0, fontOutCanvasRef.current.width, fontOutCanvasRef.current.height);
@@ -1524,6 +1531,7 @@ export const MercuryReflectivePlateCanvas: React.FC<MercuryReflectivePlateCanvas
     cv.style.pointerEvents = 'none';
     cv.addEventListener('webglcontextlost', onContextLost, false);
     host.replaceChildren(cv);
+    if (plateCanvasElRef) plateCanvasElRef.current = cv;
 
     gl = cv.getContext('webgl2', {
       alpha: true,
@@ -1531,6 +1539,7 @@ export const MercuryReflectivePlateCanvas: React.FC<MercuryReflectivePlateCanvas
       antialias: true,
       depth: false,
       stencil: false,
+      preserveDrawingBuffer: true,
     });
     if (!gl) {
       teardown(true);
@@ -2210,10 +2219,12 @@ export const MercuryReflectivePlateCanvas: React.FC<MercuryReflectivePlateCanvas
 
   return (
     <>
-      {/* Pass 2 output: WebGL2 Plate & Bevel (zIndex: 1 anodized/legacy, zIndex: 2 bevel_only) */}
+      {/* Pass 2 output: WebGL2 Plate & Bevel */}
       <div
         ref={hostRef}
         aria-hidden="true"
+        data-aura-layer="mercury"
+        data-layer-z={plateZIndex ?? (materialMode === 'bevel_only' ? 2 : 1)}
         style={{
           position: 'absolute',
           left: -CANVAS_PAD,
@@ -2222,13 +2233,15 @@ export const MercuryReflectivePlateCanvas: React.FC<MercuryReflectivePlateCanvas
           height: canvasH,
           pointerEvents: 'none',
           mixBlendMode: useScreenBlend ? 'screen' : 'normal',
-          zIndex: materialMode === 'bevel_only' ? 2 : 1,
+          zIndex: plateZIndex ?? (materialMode === 'bevel_only' ? 2 : 1),
         }}
       />
       {/* Pass 1 output: Unified WebGL2 Kanji Font blitted cleanly above particles & back-glow */}
       <canvas
         ref={fontOutCanvasRef}
         aria-hidden="true"
+        data-aura-layer="mercury-font"
+        data-layer-z={fontZIndex ?? 4}
         style={{
           position: 'absolute',
           left: -CANVAS_PAD,
@@ -2236,7 +2249,7 @@ export const MercuryReflectivePlateCanvas: React.FC<MercuryReflectivePlateCanvas
           width: canvasW,
           height: canvasH,
           pointerEvents: 'none',
-          zIndex: 4,
+          zIndex: fontZIndex ?? 4,
         }}
       />
     </>

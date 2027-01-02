@@ -42,6 +42,11 @@ const MODE_LABELS: Record<GameMode, { label: string; color: string }> = {
   specialized: { label: 'Specialized Rescue', color: '#f59e0b' },
   mode3: { label: 'Mode 3 · Kiwami', color: '#f5d076' },
   fude_dojo: { label: 'Mode 4 · Fude Dojo', color: '#e63946' },
+  conjugation_arena: { label: 'Conjugation Forge', color: '#fb7185' },
+  sentence_forge: { label: 'Sentence Forge', color: '#f59e0b' },
+  particle_arena: { label: 'Particle Arena', color: '#38bdf8' },
+  sense_arena: { label: 'Sense & Nuance', color: '#c084fc' },
+  talking_airi: { label: 'Talking with AI.RI', color: '#34d399' },
 };
 
 function gradeAccent(grade?: string): string {

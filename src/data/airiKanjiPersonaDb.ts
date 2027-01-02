@@ -1168,7 +1168,40 @@ export function buildPersonalizedWordStory(params: {
   }
 
   // 4. Safe reading + partner kanji clue when every compound gloss directly spells the target word
-  const partnerLink = allLinks.find((l) => l.partnerChars.length > 0) ?? allLinks[0] ?? null;
+  // Section G fix: NEVER bind an unrelated spoken reading (e.g. なおす for 直) to a compound that
+  // does not actually use that reading (e.g. 素直 すなお), and never describe the partner kanji as
+  // the featured kanji!
+  const normalizeKana = (s: string) =>
+    s
+      .replace(/[・.。\-\s]/g, '')
+      .replace(/[\u30A1-\u30F6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+      .trim();
+  const spokenNorm = normalizeKana(spokenKana || '');
+  const spokenStem =
+    spokenNorm.length >= 2 && /[うくぐすつぬぶむるい]$/.test(spokenNorm)
+      ? spokenNorm.slice(0, -1)
+      : spokenNorm;
+
+  const linkMatchesReading = (link: (typeof allLinks)[number]): boolean => {
+    if (!spokenNorm || !link.reading) return false;
+    const rNorm = normalizeKana(link.reading);
+    if (!rNorm) return false;
+    if (rNorm.includes(spokenNorm)) return true;
+    // Only allow stem match when the kanji actually carries okurigana (e.g. 直す -> なおす)
+    if (spokenStem.length >= 2 && link.word.includes(kanji.char) && link.word.length >= 2) {
+      const hasHiraganaTail = /[\u3041-\u3096]/.test(link.word);
+      if (hasHiraganaTail && rNorm.includes(spokenStem)) return true;
+    }
+    return false;
+  };
+
+  // Prefer a compound that actually uses the featured kanji's spoken reading; otherwise pick cleanly without false reading attribution
+  const readingMatchedLink = allLinks.find((l) => linkMatchesReading(l)) ?? null;
+  const partnerLink =
+    readingMatchedLink ??
+    allLinks.find((l) => l.word.includes(kanji.char) && l.partnerChars.length > 0) ??
+    allLinks.find((l) => l.word.includes(kanji.char)) ??
+    null;
   const readingDisplay =
     spokenKana && spokenRomaji && !hasLeak(spokenRomaji)
       ? `「${spokenKana}」 (${spokenRomaji})`
@@ -1177,18 +1210,29 @@ export function buildPersonalizedWordStory(params: {
         : '';
 
   if (partnerLink) {
-    const p = partnerLink.partnerChars[0];
+    const partnerOther = partnerLink.partnerChars.find((c) => c.char !== kanji.char) ?? null;
     const shortPartner =
-      p && !hasLeak(p.meaning)
-        ? p.meaning.split('/')[0].split(',')[0].trim().toLowerCase()
+      partnerOther && !hasLeak(partnerOther.meaning)
+        ? partnerOther.meaning.split('/')[0].split(',')[0].trim().toLowerCase()
         : null;
     const partnerNote =
-      shortPartner && !hasLeak(shortPartner)
-        ? ` Here 「${p.char}」 contributes "${shortPartner}" to the compound.`
-        : ' Recall where you have heard that word spoken.';
-    const spokenPart = readingDisplay ? `Read aloud as ${readingDisplay}, it ` : 'It ';
+      partnerOther && shortPartner && !hasLeak(shortPartner)
+        ? ` Its partner kanji 「${partnerOther.char}」 adds "${shortPartner}" alongside 「${kanji.char}」.`
+        : ` Recall how 「${kanji.char}」 functions inside that everyday word.`;
+
+    if (readingMatchedLink && readingDisplay) {
+      return {
+        text: `Read aloud as ${readingDisplay}, 「${kanji.char}」 appears in 「${partnerLink.word}」 (${partnerLink.reading}).${partnerNote}`,
+        compoundChip: { word: partnerLink.word, reading: partnerLink.reading },
+      };
+    }
+
+    const independentReadNote =
+      readingDisplay
+        ? ` (Standalone/core reading of 「${kanji.char}」 is ${readingDisplay}.)`
+        : '';
     return {
-      text: `${spokenPart}appears in 「${partnerLink.word}」 (${partnerLink.reading}).${partnerNote}`,
+      text: `「${kanji.char}」 appears in the compound 「${partnerLink.word}」 (${partnerLink.reading}).${partnerNote}${independentReadNote}`,
       compoundChip: { word: partnerLink.word, reading: partnerLink.reading },
     };
   }

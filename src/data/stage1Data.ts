@@ -36,7 +36,7 @@ export const STAGE_1_RAW = `
 足|foot, leg, suffice|あし・た.りる|ソク|7|5|P|足跡|あしあと|footprint|満足|まんぞく|satisfaction
 力|power, strength|ちから|リョク・リキ|2|5|A|実力|じつりょく|true strength|努力|どりょく|effort
 心|heart, spirit|こころ|シン|4|5|E|安心|あんしん|relief|本心|ほんしん|true feelings
-気|spirit, air, mood|き|キ・ケ|6|5|A|元気|げんき|energetic|天気|てんき|weather
+気|spirit, air, mood|-|キ・ケ|6|5|A|元気|げんき|energetic|天気|てんき|weather
 体|body, form|からだ|タイ・テイ|7|5|P|体力|たいりょく|stamina|正体|しょうたい|true identity
 頭|head, leader|あたま|トウ・ズ|16|4|P|頭脳|ずのう|brains, intellect|先頭|せんとう|front of the line
 顔|face, expression|かお|ガン|18|4|P|笑顔|えがお|smiling face|洗顔|せんがん|washing face

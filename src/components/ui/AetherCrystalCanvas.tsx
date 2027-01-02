@@ -651,6 +651,14 @@ export interface AetherCrystalCanvasProps {
   borderRadius: number;
   tier: EvolutionTier;
   sourceCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
+  /** Additional lower-layer canvases ranked strictly below Aether, composited back-to-front before refraction. */
+  extraLowerSources?: ReadonlyArray<{
+    ref: React.RefObject<HTMLCanvasElement | null>;
+    padPx?: number;
+  }>;
+  /** Serialized ordering key so Aether refreshes its sampled lower composite whenever layer order changes. */
+  layerSignature?: string;
+  zIndex?: number;
   hasUnderlyingAura?: boolean;
   intensity?: number;
   speed?: number;
@@ -677,6 +685,9 @@ export const AetherCrystalCanvas: React.FC<AetherCrystalCanvasProps> = ({
   borderRadius,
   tier,
   sourceCanvasRef,
+  extraLowerSources,
+  layerSignature = '',
+  zIndex,
   hasUnderlyingAura = false,
   intensity = 1.0,
   speed = 1.0,
@@ -715,6 +726,7 @@ export const AetherCrystalCanvas: React.FC<AetherCrystalCanvasProps> = ({
     parallax,
     customShards,
     customFlares,
+    extraLowerSources,
   });
   propsRef.current = {
     borderRadius,
@@ -732,6 +744,7 @@ export const AetherCrystalCanvas: React.FC<AetherCrystalCanvasProps> = ({
     parallax,
     customShards,
     customFlares,
+    extraLowerSources,
   };
 
   const [unavailable, setUnavailable] = useState(false);
@@ -941,19 +954,61 @@ export const AetherCrystalCanvas: React.FC<AetherCrystalCanvasProps> = ({
       gl.deleteProgram(finalProg);
     };
 
+    let compositeCv: HTMLCanvasElement | null = null;
+    let compositeCtx: CanvasRenderingContext2D | null = null;
+
     const renderFrame = (uploadBg: boolean) => {
       if (disposed || !gl || gl.isContextLost()) return;
       const p = propsRef.current;
       const cardScale = Math.max(0.42, Math.min(1.35, width / 264));
 
-      // Upload live underlying Aura canvas when stacked
+      // Upload live underlying composite strictly from layers ranked BELOW Aether
       if (p.hasUnderlyingAura && uploadBg && sourceCanvasRef?.current) {
         const srcCv = sourceCanvasRef.current;
-        if (srcCv.width > 0 && srcCv.height > 0) {
+        const extras = (p.extraLowerSources ?? []).filter(
+          (item) => item.ref.current && item.ref.current.width > 0 && item.ref.current.height > 0
+        );
+        let uploadSource: HTMLCanvasElement | null = null;
+        if (extras.length > 0 && srcCv.width > 0 && srcCv.height > 0) {
+          if (!compositeCv) {
+            compositeCv = document.createElement('canvas');
+            compositeCtx = compositeCv.getContext('2d');
+          }
+          if (compositeCv && compositeCtx) {
+            if (compositeCv.width !== srcCv.width || compositeCv.height !== srcCv.height) {
+              compositeCv.width = srcCv.width;
+              compositeCv.height = srcCv.height;
+            }
+            compositeCtx.clearRect(0, 0, compositeCv.width, compositeCv.height);
+            compositeCtx.drawImage(srcCv, 0, 0, compositeCv.width, compositeCv.height);
+            for (const extra of extras) {
+              const exCv = extra.ref.current;
+              if (!exCv || exCv.width <= 0 || exCv.height <= 0) continue;
+              const pad = extra.padPx ?? 0;
+              if (pad > 0) {
+                const scaleX = compositeCv.width / Math.max(1, width);
+                const scaleY = compositeCv.height / Math.max(1, height);
+                compositeCtx.drawImage(
+                  exCv,
+                  -pad * scaleX,
+                  -pad * scaleY,
+                  (width + pad * 2) * scaleX,
+                  (height + pad * 2) * scaleY
+                );
+              } else {
+                compositeCtx.drawImage(exCv, 0, 0, compositeCv.width, compositeCv.height);
+              }
+            }
+            uploadSource = compositeCv;
+          }
+        } else if (srcCv.width > 0 && srcCv.height > 0) {
+          uploadSource = srcCv;
+        }
+        if (uploadSource) {
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, bgTex);
           gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCv);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, uploadSource);
           gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
         }
       }
@@ -1142,6 +1197,7 @@ export const AetherCrystalCanvas: React.FC<AetherCrystalCanvasProps> = ({
     parallax,
     customShards,
     customFlares,
+    layerSignature,
   ]);
 
   if (unavailable) return null;
@@ -1152,6 +1208,8 @@ export const AetherCrystalCanvas: React.FC<AetherCrystalCanvasProps> = ({
       aria-hidden="true"
       data-aether-engine="static-glass-refract"
       data-aether-tier={tier}
+      data-aura-layer="kotodama"
+      data-layer-z={zIndex ?? 2}
       style={{
         position: 'absolute',
         left: -CANVAS_PAD,
@@ -1159,7 +1217,7 @@ export const AetherCrystalCanvas: React.FC<AetherCrystalCanvasProps> = ({
         width: canvasW,
         height: canvasH,
         pointerEvents: 'none',
-        zIndex: 2,
+        zIndex: zIndex ?? 2,
       }}
     />
   );

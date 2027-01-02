@@ -11,6 +11,7 @@ import type { PortfolioFacetId } from '../types/lifelongProfile';
 
 export type SkillUriKind =
   | 'kanji'
+  | 'kana'
   | 'facet'
   | 'reading'
   | 'word'
@@ -18,10 +19,14 @@ export type SkillUriKind =
   | 'grammar'
   | 'immersion'
   | 'fa'
+  | 'airi_chat'
   | 'sekai'
   | 'ext';
 
 export const kanjiUri = (char: string): string => `kanji:${char.trim()}`;
+export const kanaUri = (script: 'hiragana' | 'katakana', symbol: string): string =>
+  `kana:${script}:${symbol.trim()}`;
+export const airiChatUri = (sessionId: string): string => `airi_chat:${sessionId.trim()}`;
 export const facetUri = (char: string, facet: PortfolioFacetId | 'meaning' | 'reading_kun' | 'reading_on'): string =>
   `facet:${char.trim()}:${facet}`;
 export const readingUri = (char: string, kind: 'kun' | 'on' | 'word', kana: string): string =>
@@ -85,6 +90,7 @@ export function parseSkillUri(rawUri: string): {
   const head = parts[0];
   const knownKinds: ReadonlySet<string> = new Set([
     'kanji',
+    'kana',
     'facet',
     'reading',
     'word',
@@ -92,6 +98,7 @@ export function parseSkillUri(rawUri: string): {
     'grammar',
     'immersion',
     'fa',
+    'airi_chat',
     'sekai',
     'ext',
   ]);

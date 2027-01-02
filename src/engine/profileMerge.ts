@@ -49,7 +49,8 @@ import {
   type LifelongVault,
 } from './lifelongIdb';
 import { boundedStability, recordClock } from './retrieval';
-import { createEmptyKanjiProgress } from './storage';
+import { syncRitualMilestones } from './ritualEngine';
+import { createEmptyKanjiProgress, normalizeAiriConversations, normalizeKanaProgressState } from './storage';
 import { resolveCanonicalSkillUri } from './skillUriRegistry';
 import type { CognitiveObservation } from './viterbiCognitiveEngine';
 import {
@@ -847,14 +848,34 @@ export function mergeProfileArchives(
               else if (!hB) out[d] = hA;
               else {
                 const completedIds = Array.from(new Set([...hA.completedIds, ...hB.completedIds])).sort() as typeof hA.completedIds;
+                const dailyGoalCompleted = Boolean(hA.dailyGoalCompleted || hB.dailyGoalCompleted);
+                const lockedTarget =
+                  hA.dailyGoalCompleted && hA.dailyExpTarget
+                    ? hA.dailyExpTarget
+                    : hB.dailyGoalCompleted && hB.dailyExpTarget
+                      ? hB.dailyExpTarget
+                      : (hA.dailyExpTarget ?? hB.dailyExpTarget);
+                const maxSubunits = Math.max(hA.dailyExpSubunits ?? 0, hB.dailyExpSubunits ?? 0);
                 out[d] = {
                   day: d,
-                  tier: hA.tier,
+                  tier: hA.dailyGoalCompleted ? hA.tier : hB.dailyGoalCompleted ? hB.tier : hA.tier,
                   completedIds,
-                  sealed: hA.sealed || hB.sealed || completedIds.length >= 3,
+                  sealed: hA.sealed || hB.sealed || dailyGoalCompleted,
                   ...((hA.sealedAt || hB.sealedAt)
                     ? { sealedAt: Math.min(hA.sealedAt ?? Number.MAX_SAFE_INTEGER, hB.sealedAt ?? Number.MAX_SAFE_INTEGER) }
                     : {}),
+                  ...(typeof lockedTarget === 'number' ? { dailyExpTarget: lockedTarget } : {}),
+                  ...(maxSubunits > 0 ? { dailyExpSubunits: maxSubunits } : {}),
+                  ...(dailyGoalCompleted
+                    ? {
+                        dailyGoalCompleted: true,
+                        dailyGoalCompletedAt: Math.min(
+                          hA.dailyGoalCompletedAt ?? Number.MAX_SAFE_INTEGER,
+                          hB.dailyGoalCompletedAt ?? Number.MAX_SAFE_INTEGER
+                        ),
+                      }
+                    : {}),
+                  ...(hA.legacyCommissionSealed || hB.legacyCommissionSealed ? { legacyCommissionSealed: true } : {}),
                 };
               }
             }
@@ -864,6 +885,26 @@ export function mergeProfileArchives(
             ...(rA?.weeklySynthesis ?? {}),
             ...(rB?.weeklySynthesis ?? {}),
           },
+          weeklyBonusAwardedWeeks: Array.from(
+            new Set([...(rA?.weeklyBonusAwardedWeeks ?? []), ...(rB?.weeklyBonusAwardedWeeks ?? [])])
+          ).sort(),
+          weeklyBonusRecords: (() => {
+            const out: NonNullable<NonNullable<PlayerSaveData['rituals']>['weeklyBonusRecords']> = {};
+            const wks = Array.from(
+              new Set([
+                ...Object.keys(rA?.weeklyBonusRecords ?? {}),
+                ...Object.keys(rB?.weeklyBonusRecords ?? {}),
+              ])
+            ).sort();
+            for (const wk of wks) {
+              const recA = rA?.weeklyBonusRecords?.[wk];
+              const recB = rB?.weeklyBonusRecords?.[wk];
+              if (!recA) out[wk] = recB!;
+              else if (!recB) out[wk] = recA;
+              else out[wk] = recA.awardedAt <= recB.awardedAt ? recA : recB;
+            }
+            return out;
+          })(),
         }
       : undefined;
 
@@ -930,6 +971,7 @@ export function mergeProfileArchives(
 
   const baseLedger = createEmptyLedgerState();
   baseLedger.migrationAnchors = commonAnchor;
+  const eventDaySet = new Set(mergedEvents.map((e) => e.studyDay));
   const backfillDays = Array.from(
     new Set([
       ...Object.keys(localSave.ledger?.rollups ?? {}),
@@ -937,11 +979,22 @@ export function mergeProfileArchives(
     ])
   ).sort();
   for (const day of backfillDays) {
-    const bf = mergeBackfilledRollup(
-      localSave.ledger?.rollups[day],
-      remoteSave.ledger?.rollups[day]
-    );
-    if (bf) baseLedger.rollups[day] = bf;
+    const rA = localSave.ledger?.rollups[day];
+    const rB = remoteSave.ledger?.rollups[day];
+    const bf = mergeBackfilledRollup(rA, rB);
+    if (bf) {
+      baseLedger.rollups[day] = bf;
+    } else if (!eventDaySet.has(day)) {
+      const exactA = rA?.dailyExpVersion === 1 ? rA : undefined;
+      const exactB = rB?.dailyExpVersion === 1 ? rB : undefined;
+      if (exactA && !exactB) baseLedger.rollups[day] = JSON.parse(JSON.stringify(exactA));
+      else if (exactB && !exactA) baseLedger.rollups[day] = JSON.parse(JSON.stringify(exactB));
+      else if (exactA && exactB) {
+        baseLedger.rollups[day] = JSON.parse(
+          JSON.stringify((exactA.dailyExpSubunits ?? 0) >= (exactB.dailyExpSubunits ?? 0) ? exactA : exactB)
+        );
+      }
+    }
   }
 
   // Merge monthly snapshots deterministically
@@ -1022,6 +1075,83 @@ export function mergeProfileArchives(
     mode2WordMemory: mergedMode2WordMemory,
     crucibleBadges: mergedBadges,
     savedAiriNotes: hotNotes,
+    ...(localSave.kanaProgress || remoteSave.kanaProgress
+      ? {
+          kanaProgress: (() => {
+            const kA = normalizeKanaProgressState(localSave.kanaProgress);
+            const kB = normalizeKanaProgressState(remoteSave.kanaProgress);
+            const mergeScriptBucket = (
+              bA: typeof kA.hiragana,
+              bB: typeof kB.hiragana,
+              script: 'hiragana' | 'katakana'
+            ) => {
+              const out: typeof kA.hiragana = {};
+              const syms = Array.from(new Set([...Object.keys(bA), ...Object.keys(bB)])).sort();
+              for (const sym of syms) {
+                const a = bA[sym];
+                const b = bB[sym];
+                if (!a) out[sym] = { ...b! };
+                else if (!b) out[sym] = { ...a };
+                else {
+                  const confused: Record<string, number> = {};
+                  const cKeys = Array.from(
+                    new Set([...Object.keys(a.confusedWith ?? {}), ...Object.keys(b.confusedWith ?? {})])
+                  ).sort();
+                  for (const ck of cKeys) {
+                    const v = Math.max(a.confusedWith?.[ck] ?? 0, b.confusedWith?.[ck] ?? 0);
+                    if (v > 0) confused[ck] = v;
+                  }
+                  out[sym] = {
+                    symbol: sym,
+                    script,
+                    seenCount: Math.max(a.seenCount, b.seenCount),
+                    correctCount: Math.max(a.correctCount, b.correctCount),
+                    wrongCount: Math.max(a.wrongCount, b.wrongCount),
+                    cleanCount: Math.max(a.cleanCount, b.cleanCount),
+                    typedCleanCount: Math.max(a.typedCleanCount, b.typedCleanCount),
+                    streak:
+                      a.lastSeenAt > b.lastSeenAt
+                        ? a.streak
+                        : b.lastSeenAt > a.lastSeenAt
+                          ? b.streak
+                          : Math.max(a.streak, b.streak),
+                    lastSeenAt: Math.max(a.lastSeenAt, b.lastSeenAt),
+                    ...(Object.keys(confused).length > 0 ? { confusedWith: confused } : {}),
+                  };
+                }
+              }
+              return out;
+            };
+            return {
+              schema: 1 as const,
+              hiragana: mergeScriptBucket(kA.hiragana, kB.hiragana, 'hiragana'),
+              katakana: mergeScriptBucket(kA.katakana, kB.katakana, 'katakana'),
+              sentencesCompleted: Math.max(kA.sentencesCompleted, kB.sentencesCompleted),
+              sessionsCompleted: Math.max(kA.sessionsCompleted, kB.sessionsCompleted),
+              lastPracticedAt: Math.max(kA.lastPracticedAt, kB.lastPracticedAt),
+            };
+          })(),
+        }
+      : {}),
+    ...(localSave.airiConversations || remoteSave.airiConversations
+      ? {
+          airiConversations: (() => {
+            const byId = new Map<string, NonNullable<PlayerSaveData['airiConversations']>[number]>();
+            for (const rec of [
+              ...normalizeAiriConversations(localSave.airiConversations),
+              ...normalizeAiriConversations(remoteSave.airiConversations),
+            ]) {
+              const prev = byId.get(rec.id);
+              if (!prev || rec.createdAt > prev.createdAt || (rec.createdAt === prev.createdAt && rec.totalTurnCount > prev.totalTurnCount)) {
+                byId.set(rec.id, rec);
+              }
+            }
+            return Array.from(byId.values())
+              .sort((a, b) => (b.createdAt !== a.createdAt ? b.createdAt - a.createdAt : a.id.localeCompare(b.id)))
+              .slice(0, 25);
+          })(),
+        }
+      : {}),
     totalXp: Math.max(localSave.totalXp, remoteSave.totalXp),
     totalSessionsCompleted: Math.max(localSave.totalSessionsCompleted, remoteSave.totalSessionsCompleted),
     ...(localSave.career || remoteSave.career
@@ -1221,10 +1351,12 @@ export function mergeProfileArchives(
                   }
                 }
               }
+              const mergedRecentIds = unionArr(gA?.recentAttemptIds, gB?.recentAttemptIds).slice(-120);
               mergedGrammar = {
                 quizzes: mergeNumRec(gA?.quizzes, gB?.quizzes),
                 puzzles: mergeNumRec(gA?.puzzles, gB?.puzzles),
                 ...(mergedTraps ? { lastTrapRemediation: mergedTraps } : {}),
+                ...(mergedRecentIds.length ? { recentAttemptIds: mergedRecentIds } : {}),
                 ...(cA || cB
                   ? {
                       conjugation: {
@@ -1251,10 +1383,81 @@ export function mergeProfileArchives(
               };
             }
 
+            // Commutative merge of learnedWords, learnedSenses & grammarWeaknesses
+            const lwA = lA?.learnedWords;
+            const lwB = lB?.learnedWords;
+            let mergedLearnedWords: typeof lwA;
+            if (lwA || lwB) {
+              mergedLearnedWords = {};
+              for (const k of Array.from(new Set([...Object.keys(lwA ?? {}), ...Object.keys(lwB ?? {})])).sort()) {
+                mergedLearnedWords[k] = Math.max(lwA?.[k] ?? 0, lwB?.[k] ?? 0);
+              }
+            }
+
+            const lsA = lA?.learnedSenses;
+            const lsB = lB?.learnedSenses;
+            let mergedLearnedSenses: typeof lsA;
+            if (lsA || lsB) {
+              mergedLearnedSenses = {};
+              for (const k of Array.from(new Set([...Object.keys(lsA ?? {}), ...Object.keys(lsB ?? {})])).sort()) {
+                const a = lsA?.[k];
+                const b = lsB?.[k];
+                if (!a) mergedLearnedSenses[k] = { ...b! };
+                else if (!b) mergedLearnedSenses[k] = { ...a };
+                else {
+                  const latestClean = Math.max(a.lastCleanAt ?? 0, b.lastCleanAt ?? 0);
+                  const latestFailed = Math.max(a.lastFailedAt ?? 0, b.lastFailedAt ?? 0);
+                  const lastOutcome = mergeLastOutcome(a.lastSeen, a.lastOutcome, b.lastSeen, b.lastOutcome);
+                  const latestId = a.lastSeen >= b.lastSeen ? (a.lastAttemptId ?? b.lastAttemptId) : (b.lastAttemptId ?? a.lastAttemptId);
+                  mergedLearnedSenses[k] = {
+                    attempts: Math.max(a.attempts, b.attempts),
+                    cleanPasses: Math.max(a.cleanPasses, b.cleanPasses),
+                    lastSeen: Math.max(a.lastSeen, b.lastSeen),
+                    ...(latestClean > 0 ? { lastCleanAt: latestClean } : {}),
+                    ...(Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) > 0
+                      ? { recoveredPasses: Math.max(a.recoveredPasses ?? 0, b.recoveredPasses ?? 0) }
+                      : {}),
+                    ...(Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) > 0
+                      ? { practiceRepeats: Math.max(a.practiceRepeats ?? 0, b.practiceRepeats ?? 0) }
+                      : {}),
+                    ...(a.hasFailed || b.hasFailed ? { hasFailed: true } : {}),
+                    ...(latestFailed > 0 ? { lastFailedAt: latestFailed } : {}),
+                    ...(lastOutcome ? { lastOutcome } : {}),
+                    ...(latestId ? { lastAttemptId: latestId } : {}),
+                  };
+                }
+              }
+            }
+
+            const gwA = lA?.grammarWeaknesses;
+            const gwB = lB?.grammarWeaknesses;
+            let mergedGrammarWeaknesses: typeof gwA;
+            if (gwA || gwB) {
+              mergedGrammarWeaknesses = {};
+              for (const k of Array.from(new Set([...Object.keys(gwA ?? {}), ...Object.keys(gwB ?? {})])).sort()) {
+                const a = gwA?.[k];
+                const b = gwB?.[k];
+                if (!a) mergedGrammarWeaknesses[k] = { ...b! };
+                else if (!b) mergedGrammarWeaknesses[k] = { ...a };
+                else {
+                  const newer = a.lastSeen >= b.lastSeen ? a : b;
+                  mergedGrammarWeaknesses[k] = {
+                    ...newer,
+                    misses: Math.max(a.misses, b.misses),
+                    recoveries: Math.max(a.recoveries, b.recoveries),
+                    lastSeen: Math.max(a.lastSeen, b.lastSeen),
+                  };
+                }
+              }
+            }
+
             return {
               ...baseLiving,
               serial: Math.max(localSave.living?.serial ?? 0, remoteSave.living?.serial ?? 0),
               items: mergedLivingItems,
+              ...(mergedLearnedWords ? { learnedWords: mergedLearnedWords } : {}),
+              ...(mergedLearnedSenses ? { learnedSenses: mergedLearnedSenses } : {}),
+              ...(mergedGrammarWeaknesses ? { grammarWeaknesses: mergedGrammarWeaknesses } : {}),
               ...(mergedIq ? { immersionQuestions: mergedIq } : {}),
               ...(mergedIt ? { immersionTransfers: mergedIt } : {}),
               ...(mergedGrammar ? { grammar: mergedGrammar } : {}),
@@ -1560,6 +1763,9 @@ export async function commitSaveMutation(
     // Advance HLC even on non-event profile mutations (e.g. preference/rollover/outfit edit)
     if (finalizedEvents.length === 0) {
       ctx.advanceHlc(Date.now());
+    } else {
+      const syncNow = finalizedEvents[finalizedEvents.length - 1]?.ts ?? Date.now();
+      working = syncRitualMilestones(working, [], syncNow);
     }
 
     // Auto-capture MonthlyObservatorySnapshotV1 when crossing a month boundary

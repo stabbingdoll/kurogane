@@ -41,6 +41,7 @@ import {
   createEmptySaveData,
   encodeLocalSave,
   readPlayerSave,
+  recordMode1KanaAttempt,
   decodeLocalSave,
   removeSavedAiriNote,
   setAiriPreferredOutfit,
@@ -104,6 +105,11 @@ const ObservatoryStudio = lazy(() =>
     default: m.ObservatoryStudio,
   }))
 );
+const AiriWeeklyReportModal = lazy(() =>
+  import('./components/observatory/AiriWeeklyReportModal').then((m) => ({
+    default: m.AiriWeeklyReportModal,
+  }))
+);
 const FieldArchiveStudio = lazy(() =>
   import('./components/FieldArchiveStudio').then((m) => ({ default: m.FieldArchiveStudio }))
 );
@@ -124,6 +130,21 @@ const Mode3Arena = lazy(() =>
 );
 const FudeDojoArena = lazy(() =>
   import('./components/FudeDojoArena').then((m) => ({ default: m.FudeDojoArena }))
+);
+const ConjugationArena = lazy(() =>
+  import('./components/ConjugationArena').then((m) => ({ default: m.ConjugationArena }))
+);
+const SentenceForgeArena = lazy(() =>
+  import('./components/SentenceForgeArena').then((m) => ({ default: m.SentenceForgeArena }))
+);
+const ParticleGrammarArena = lazy(() =>
+  import('./components/ParticleGrammarArena').then((m) => ({ default: m.ParticleGrammarArena }))
+);
+const SenseNuanceArena = lazy(() =>
+  import('./components/SenseNuanceArena').then((m) => ({ default: m.SenseNuanceArena }))
+);
+const TalkingWithAiriArena = lazy(() =>
+  import('./components/TalkingWithAiriArena').then((m) => ({ default: m.TalkingWithAiriArena }))
 );
 const SpecializedLessonArena = lazy(() =>
   import('./components/SpecializedLessonArena').then((m) => ({ default: m.SpecializedLessonArena }))
@@ -150,6 +171,11 @@ const AuraMilestoneCelebrationOverlay = lazy(() =>
 );
 const GlobalEffectsEditor = lazy(() =>
   import('./components/ui/GlobalEffectsEditor').then((m) => ({ default: m.GlobalEffectsEditor }))
+);
+const UiElementEditorDockButton = lazy(() =>
+  import('./components/ui/GlobalEffectsEditor').then((m) => ({
+    default: m.UiElementEditorDockButton,
+  }))
 );
 const ReflectStageHub = lazy(() =>
   import('./components/ReflectStageHub').then((m) => ({ default: m.ReflectStageHub }))
@@ -204,7 +230,20 @@ type ActiveScreen =
       view: 'living';
       initialRouteId?: string;
       initialSnippetId?: string;
-      initialView?: 'stories' | 'grammar' | 'immersion' | 'index';
+      initialView?: 'stories' | 'grammar' | 'immersion' | 'index' | 'graph' | 'journal';
+      initialGrammarTab?: 'order' | 'contrast' | 'particles' | 'blocks' | 'conjugation' | 'forge' | 'sandbox';
+      initialIndexMode?: 'kanji' | 'words' | 'senses';
+      initialListenFirst?: boolean;
+      launchNonce?: number;
+    }
+  | { view: 'conjugation_arena'; launchNonce?: number }
+  | { view: 'sentence_forge'; launchNonce?: number }
+  | { view: 'particle_arena'; launchNonce?: number }
+  | { view: 'sense_arena'; launchNonce?: number }
+  | {
+      view: 'talking_airi';
+      initialMode?: 'free' | 'goal';
+      initialGoalId?: string;
       launchNonce?: number;
     }
   | { view: 'mode2_workspace'; initialTab: Mode2WorkspaceTab; focusKanjiChar?: string | null }
@@ -214,6 +253,8 @@ type ActiveScreen =
       queue: KanjiEntry[];
       roundCount: number;
       initialPhase?: 'setup' | 'playing';
+      initialScript?: 'kanji' | 'hiragana' | 'katakana';
+      initialDifficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
       initialSurvivalMode?: boolean;
       launchNonce?: number;
     }
@@ -224,7 +265,13 @@ type ActiveScreen =
       roundCount: number;
     }
   | { view: 'mode3'; stage: StageNumber; queue: KanjiEntry[]; roundCount: number }
-  | { view: 'fude_dojo'; stage: StageNumber; focusKanji?: KanjiEntry | null; launchNonce?: number }
+  | {
+      view: 'fude_dojo';
+      stage: StageNumber;
+      focusKanji?: KanjiEntry | null;
+      initialCustomChars?: string[];
+      launchNonce?: number;
+    }
   | { view: 'specialized'; queue: KanjiEntry[]; focusChars?: string[] }
   | {
       view: 'summary';
@@ -278,6 +325,7 @@ export default function App() {
   const [codexTab, setCodexTab] = useState<'kanji' | 'lexicon'>('kanji');
   const [codexStageFilter, setCodexStageFilter] = useState<StageNumber | 0>(0);
   const [auraShowcaseOpen, setAuraShowcaseOpen] = useState(false);
+  const [weeklyReportOpen, setWeeklyReportOpen] = useState(false);
   const [auraShowcaseInitialChar, setAuraShowcaseInitialChar] = useState<string | undefined>(undefined);
   const [auraShowcaseInitialAuraId, setAuraShowcaseInitialAuraId] = useState<EssenceId | undefined>(undefined);
   const [aura3MilestoneQueue, setAura3MilestoneQueue] = useState<Aura3MilestoneEvent[]>([]);
@@ -677,13 +725,51 @@ export default function App() {
       const toStage = (n?: number): StageNumber =>
         n && n >= 1 && n <= 7 ? (n as StageNumber) : selectedStage;
 
+      if (target.kind === 'conjugation_arena') {
+        setScreen({ view: 'conjugation_arena', launchNonce: Date.now() });
+        return;
+      }
+      if (target.kind === 'sentence_forge') {
+        setScreen({ view: 'sentence_forge', launchNonce: Date.now() });
+        return;
+      }
+      if (target.kind === 'particle_arena') {
+        setScreen({ view: 'particle_arena', launchNonce: Date.now() });
+        return;
+      }
+      if (target.kind === 'sense_arena') {
+        setScreen({ view: 'sense_arena', launchNonce: Date.now() });
+        return;
+      }
+      if (target.kind === 'talking_airi') {
+        setScreen({
+          view: 'talking_airi',
+          initialMode: target.mode,
+          initialGoalId: target.goalId,
+          launchNonce: Date.now(),
+        });
+        return;
+      }
       if (target.kind === 'living') {
         const normalizedTab = target.tab === 'senses' ? 'index' : target.tab;
+        const gTab =
+          target.grammarTab === 'particles'
+            ? 'particles'
+            : target.grammarTab === 'verbs'
+              ? 'contrast'
+              : target.grammarTab === 'conjugation'
+                ? 'conjugation'
+                : target.grammarTab === 'build'
+                  ? 'sandbox'
+                  : undefined;
         setScreen({
           view: 'living',
           initialRouteId: target.routeId,
           initialSnippetId: target.snippetId,
           initialView: normalizedTab,
+          initialGrammarTab: gTab,
+          initialIndexMode: target.tab === 'senses' ? 'senses' : target.indexMode,
+          initialListenFirst: target.listenFirst,
           launchNonce: Date.now(),
         });
         return;
@@ -706,6 +792,7 @@ export default function App() {
           view: 'fude_dojo',
           stage: st,
           focusKanji: entry,
+          initialCustomChars: target.customChars,
           launchNonce: Date.now(),
         });
         return;
@@ -719,7 +806,7 @@ export default function App() {
         startMode(st, 'mode3', 3);
         return;
       }
-      // Mode 1 Kanji Forge (with optional focus kanji queued front-of-line)
+      // Mode 1 Kanji / Hiragana / Katakana Forge
       const firstFocus = target.focusChars?.[0];
       const entry = firstFocus ? ALL_KANJI.find((k) => k.char === firstFocus) ?? null : null;
       const st = entry?.stage ?? toStage(target.stage);
@@ -746,6 +833,8 @@ export default function App() {
         queue,
         roundCount: queue.length,
         initialPhase: 'setup',
+        initialScript: target.script ?? 'kanji',
+        initialDifficulty: target.difficulty,
         launchNonce: Date.now(),
       });
     },
@@ -775,7 +864,7 @@ export default function App() {
 
   // Enter key on hub starts Mode 1 for selected stage
   useEffect(() => {
-    if (screen.view !== 'hub' || codexOpen || auraShowcaseOpen || historyOpen || feedbackOpen) return;
+    if (screen.view !== 'hub' || codexOpen || auraShowcaseOpen || weeklyReportOpen || historyOpen || feedbackOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
@@ -795,7 +884,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen.view, codexOpen, auraShowcaseOpen, historyOpen, feedbackOpen, selectedStage, startMode]);
+  }, [screen.view, codexOpen, auraShowcaseOpen, weeklyReportOpen, historyOpen, feedbackOpen, selectedStage, startMode]);
 
   const handleSelectAiriOutfit = useCallback((outfit: AiriOutfitId) => {
     setSave((prev) => setAiriPreferredOutfit(prev, outfit));
@@ -837,6 +926,13 @@ export default function App() {
     []
   );
 
+  const handleRecordKanaOutcome = useCallback(
+    (params: Parameters<typeof recordMode1KanaAttempt>[1]) => {
+      setSave((prev) => recordMode1KanaAttempt(prev, params));
+    },
+    []
+  );
+
   const handleMode1Answer = useCallback(
     (params: {
       char: string;
@@ -857,7 +953,7 @@ export default function App() {
       missedTargets?: string[];
       masteredHiraganaWordKeys?: string[];
       studied?: boolean;
-      difficulty?: 'guided' | 'adaptive' | 'hard';
+      difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
       isSurvivalMode?: boolean;
       evidenceWeight?: number;
       attemptId?: string;
@@ -894,11 +990,13 @@ export default function App() {
       hadTypoBeforeSuccess?: boolean;
       wrongAttempts: number;
       elapsedMs: number;
-      difficulty?: 'guided' | 'adaptive' | 'hard';
+      difficulty?: 'discovery' | 'guided' | 'adaptive' | 'hard';
       isSurvivalMode?: boolean;
       evidenceWeight?: number;
       resolvedTargetId?: string;
       resolvedForm?: string;
+      resolvedKind?: 'reading' | 'word' | 'meaning';
+      bonusAwarded?: boolean;
       attemptId?: string;
     }) => {
       setSave((prev) => applyActiveRecallOutcome(prev, params));
@@ -1432,11 +1530,15 @@ export default function App() {
               onResetProgress: handleResetProgress,
             };
             if (uiSkin === 'reflect') return <ReflectStageHub {...hubProps} />;
-            if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} ledgerEvents={ledgerEvents} promotion={() => (
+            if (uiSkin === 'profile2') return <OgProfile2Hub {...hubProps} ledgerEvents={ledgerEvents} onLaunchActiveTarget={handleLaunchActiveTarget} promotion={() => (
               <ObservatoryLaunchCard
                 save={save}
                 ledgerEvents={ledgerEvents}
                 onOpenObservatory={(tab) => openObservatory(tab)}
+                onOpenWeeklyReport={() => {
+                  playSound('modalOpen');
+                  setWeeklyReportOpen(true);
+                }}
                 onLaunchTarget={handleLaunchActiveTarget}
               />
             )} />;
@@ -1495,6 +1597,10 @@ export default function App() {
           initialRouteId={screen.initialRouteId}
           initialSnippetId={screen.initialSnippetId}
           initialView={screen.initialView}
+          initialGrammarTab={screen.initialGrammarTab}
+          initialIndexMode={screen.initialIndexMode}
+          initialListenFirst={screen.initialListenFirst}
+          onOpenExtractedArena={(arena) => setScreen({ view: arena, launchNonce: Date.now() })}
           openObservatory={openObservatory}
           onBack={back}
           close={exitToHub}
@@ -1505,6 +1611,48 @@ export default function App() {
             setSelectedStage(entry.stage);
             setScreen({ view: 'fude_dojo', stage: entry.stage, focusKanji: entry, launchNonce: Date.now() });
           }}/>}
+        {screen.view === 'conjugation_arena' && (
+          <ConjugationArena
+            key={screen.launchNonce ?? 0}
+            save={save}
+            update={setSave}
+            onBack={exitToHub}
+          />
+        )}
+        {screen.view === 'sentence_forge' && (
+          <SentenceForgeArena
+            key={screen.launchNonce ?? 0}
+            save={save}
+            update={setSave}
+            onBack={exitToHub}
+          />
+        )}
+        {screen.view === 'particle_arena' && (
+          <ParticleGrammarArena
+            key={screen.launchNonce ?? 0}
+            save={save}
+            update={setSave}
+            onBack={exitToHub}
+          />
+        )}
+        {screen.view === 'sense_arena' && (
+          <SenseNuanceArena
+            key={screen.launchNonce ?? 0}
+            save={save}
+            update={setSave}
+            onBack={exitToHub}
+          />
+        )}
+        {screen.view === 'talking_airi' && (
+          <TalkingWithAiriArena
+            key={screen.launchNonce ?? 0}
+            save={save}
+            update={setSave}
+            initialMode={screen.initialMode}
+            initialGoalId={screen.initialGoalId}
+            onBack={exitToHub}
+          />
+        )}
         {screen.view === 'mode2_workspace' && (
           <Mode2Workspace
             save={save}
@@ -1530,6 +1678,10 @@ export default function App() {
             dailyStreak={save.dailyStreak}
             roundCounter={save.roundCounter}
             initialPhase={screen.initialPhase ?? 'setup'}
+            initialScript={screen.initialScript ?? 'kanji'}
+            initialDifficulty={screen.initialDifficulty}
+            kanaProgress={save.kanaProgress}
+            onRecordKanaOutcome={handleRecordKanaOutcome}
             initialSurvivalMode={Boolean(screen.initialSurvivalMode)}
             unlockedCrucibleBadges={save.crucibleBadges ?? []}
             survivalClears={save.survivalClears ?? 0}
@@ -1613,7 +1765,10 @@ export default function App() {
             key={screen.launchNonce ?? 0}
             initialStage={screen.stage}
             initialFocusKanji={screen.focusKanji ?? null}
+            initialCustomChars={screen.initialCustomChars}
             progressMap={save.progress}
+            fieldArchive={save.fieldArchive}
+            savedAiriNotes={save.savedAiriNotes ?? []}
             airiMemory={save.airiMemory}
             sessionCount={save.sessions.length}
             onSelectAiriOutfit={handleSelectAiriOutfit}
@@ -1800,6 +1955,20 @@ export default function App() {
         />
       )}
 
+      {weeklyReportOpen && (
+        <Suspense fallback={null}>
+          <AiriWeeklyReportModal
+            save={save}
+            ledgerEvents={ledgerEvents}
+            onClose={() => setWeeklyReportOpen(false)}
+            onLaunchTarget={(target) => {
+              setWeeklyReportOpen(false);
+              handleLaunchActiveTarget(target);
+            }}
+          />
+        </Suspense>
+      )}
+
       {auraShowcaseOpen && (
         <AuraShowcaseModal
           progressMap={save.progress}
@@ -1858,26 +2027,30 @@ export default function App() {
         />
       )}
 
-      {/* Universal User Display & Kanji Size Tweaker Pill + Japanese Voice Cast Pill + Volume */}
-      {screen.view !== 'living' &&
-        screen.view !== 'field_archive' &&
-        screen.view !== 'observatory' &&
-        screen.view !== 'specialized' && (
-          <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2">
-            {screen.view !== 'hub' && (
-              <DisplayTweakerToggle popoverDirection="up" popoverAlign="left" variant="pill" />
-            )}
-            <SoundToggle />
-            <VoiceCastToggle popoverDirection="up" popoverAlign="left" />
-          </div>
-        )}
+      {/* Universal Bottom-Left Dock: Display Tweaker, Volume, Voice Cast & Global UI Element Editor */}
+      <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2 flex-wrap max-w-[calc(100vw-16rem)]">
+        {screen.view !== 'living' &&
+          screen.view !== 'field_archive' &&
+          screen.view !== 'observatory' &&
+          screen.view !== 'specialized' && (
+            <>
+              {screen.view !== 'hub' && (
+                <DisplayTweakerToggle popoverDirection="up" popoverAlign="left" variant="pill" />
+              )}
+              <SoundToggle />
+              <VoiceCastToggle popoverDirection="up" popoverAlign="left" />
+            </>
+          )}
+        <Suspense fallback={null}>
+          <UiElementEditorDockButton />
+        </Suspense>
+      </div>
 
-      {/* Persistent In-Editor Studio across Main Menu AND All Kanji Lessons on Profile 2 & Saved Snapshots #2–#5 */}
-      {(uiSkin === 'profile2' ||
-        uiSkin === 'profile2_bs2' ||
-        uiSkin === 'profile2_bs3' ||
-        uiSkin === 'profile2_bs4' ||
-        uiSkin === 'profile2_bs5') && <GlobalEffectsEditor screenLabel={activeScreenLabel} />}
+      {/* Persistent Global UI Element & Special Effects Editor across ALL screens and skins */}
+      <GlobalEffectsEditor
+        screenLabel={activeScreenLabel}
+        onOpenAuraShowcase={() => setAuraShowcaseOpen(true)}
+      />
       </Suspense>
 
       {/* Global Persistent Feedback Studio Modal & Floating Draggable/Resizable QuickNote Notepad */}

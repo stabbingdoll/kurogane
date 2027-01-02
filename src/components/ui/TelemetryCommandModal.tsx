@@ -48,6 +48,11 @@ const MODE_LABELS: Record<GameMode, string> = {
   mode3: 'Mode 3 · Kiwami',
   fude_dojo: 'Mode 4 · Fude Dojo',
   specialized: 'Rescue Sprint',
+  conjugation_arena: 'Conjugation Forge',
+  sentence_forge: 'Sentence Forge',
+  particle_arena: 'Particle Arena',
+  sense_arena: 'Sense & Nuance',
+  talking_airi: 'Talking with AI.RI',
 };
 
 function formatRelativeTime(timestamp: number): string {

@@ -289,8 +289,15 @@ function parseStageRaw(raw: string, stage: StageNumber, startId: number): KanjiE
       }
     }
 
-    const kun = rawKun && rawKun !== '-' ? rawKun.split('・').map((s) => s.trim()).filter(Boolean) : [];
+    const rawKunList = rawKun && rawKun !== '-' ? rawKun.split('・').map((s) => s.trim()).filter(Boolean) : [];
     const on = rawOn && rawOn !== '-' ? rawOn.split('・').map((s) => s.trim()).filter(Boolean) : [];
+    const onNormSet = new Set(on.map((r) => katakanaToHiragana(cleanReading(r))));
+    // Strip pure on-only duplicate readings misfiled in kun (e.g. 校:こう, 駅:えき, 気:き),
+    // while keeping genuine kun/on homophones like 州 (す kun sandbank vs シュウ on state).
+    const kun = rawKunList.filter((r) => {
+      if (r.includes('.') || char === '州') return true;
+      return !onNormSet.has(katakanaToHiragana(cleanReading(r)));
+    });
 
     const inferred1 = inferTargetPronunciation(char, w1, w1Kana, kun, on);
     const inferred2 = inferTargetPronunciation(char, w2, w2Kana, kun, on);
@@ -442,10 +449,19 @@ function parseStage5Expansion(baseCharSet: Set<string>, startId: number): KanjiE
     const kun: string[] = [];
     const on: string[] = [];
     if (readingParts.length === 1) {
-      on.push(readingParts[0]);
+      if (readingParts[0].includes('.')) {
+        kun.push(readingParts[0]);
+      } else {
+        on.push(readingParts[0]);
+      }
     } else if (readingParts.length >= 2) {
-      kun.push(readingParts[0]);
-      on.push(...readingParts.slice(1));
+      const first = readingParts[0];
+      const rest = readingParts.slice(1);
+      const restNorm = new Set(rest.map((r) => katakanaToHiragana(cleanReading(r))));
+      if (first.includes('.') || char === '州' || !restNorm.has(katakanaToHiragana(cleanReading(first)))) {
+        kun.push(first);
+      }
+      on.push(...rest);
     }
 
     const baseMeanings = (rawMeaning || '')

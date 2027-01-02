@@ -1,11 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  ArrowUpToLine,
   Check,
   Copy,
   Download,
   Eye,
   EyeOff,
   Globe,
+  GripVertical,
   Layers,
   Play,
   RotateCcw,
@@ -38,6 +43,7 @@ import {
   AURA_TIER_KEYS,
   type AuraTierCustomSettings,
   type AuraTierKey,
+  auraLayerOrderEqual,
   auraTierSettingsEqual,
   cloneGlobalAuraConfig,
   cloneTierSettings,
@@ -49,6 +55,7 @@ import {
   createKintsugiFromMercuryFont,
   DEFAULT_AETHER_SHADER_PARAMS,
   DEFAULT_AETHER_STATIC_SHARDS,
+  DEFAULT_AURA_LAYER_ORDER,
   DEFAULT_MERCURY_SHADER_PARAMS,
   DEFAULT_SINGULARITY_SHADER_PARAMS,
   type EclipseVisualVariant,
@@ -67,11 +74,14 @@ import {
   type MercuryFontParams,
   type MercuryMaterialMode,
   type MercuryShaderParams,
+  normalizeAuraLayerOrder,
   perAuraConfigEqual,
+  resetAuraLayerOrder,
   resetEntireGlobalAuraConfig,
   resetGlobalMixerTuning,
   resetSingleAura,
   resetSingleAuraTier,
+  saveAuraLayerOrder,
   saveEclipseVisualVariant,
   saveGlobalAuraConfig,
   saveGlobalMixerTuning,
@@ -83,7 +93,6 @@ import {
   useGlobalAuraConfig,
   GLOBAL_AURA_CONFIG_KEY,
 } from '../../engine/globalAuraConfigStore';
-import { hexToNormalizedRgb } from '../../engine/solarisFlareStore';
 import { playSound } from '../../engine/soundEngine';
 import { AuraEvolutionCard } from './AuraEvolutionCard';
 import {
@@ -96,17 +105,16 @@ import {
   KintsugiPathInspector,
   KintsugiPathOverlay,
 } from './KintsugiPathEditor';
-import { SolarFlareRimCanvas } from './SolarFlareRimCanvas';
 import { SolarisColorWheel } from './SolarisColorWheel';
 
 // =============================================================================
 // GLOBAL 14-AURA & VGPU FLARE STUDIO
 // Admin designer for ALL 14 Auras with per-tier (T1-T5) color wheel presets,
-// optional VGPU Flare Rim on any card, full manual Global Mixer sliders, and
-// cross-profile localStorage persistence.
+// Aura Superimposer visual hierarchy, optional VGPU Flare Rim on any card,
+// full manual Global Mixer sliders, and cross-profile localStorage persistence.
 // =============================================================================
 
-type InspectorTab = 'aura' | 'mixer';
+type InspectorTab = 'aura' | 'superimposer' | 'mixer';
 
 const KANJI_SAMPLES: Array<{ char: string; meaning: string; reading: string }> = [
   { char: '父', meaning: 'father', reading: 'ちち' },
@@ -265,30 +273,6 @@ const StudioPreviewCard: React.FC<StudioPreviewCardProps> = ({
     });
   }, [compact, extraTiers, selectedAura, tier]);
 
-  // Pick the strongest active VGPU flare rim across selected Aura + stacked Auras
-  const activeRim = useMemo(() => {
-    if (!draftConfig.applyGlobally) return null;
-    let bestTier: AuraTierKey | null = null;
-    let bestPreset: AuraTierCustomSettings | null = null;
-    let bestVal = 0.01;
-    for (const id of CONDENSED_ESSENCE_ORDER) {
-      const tVal = effectiveTiers[id] ?? 0;
-      if (tVal < 1) continue;
-      const aCfg = draftConfig.auras[id];
-      if (!aCfg?.enabled) continue;
-      const tKey = Math.min(5, Math.max(1, Math.round(tVal))) as AuraTierKey;
-      const preset = aCfg.tiers[tKey];
-      const rimVal = id === 'solaris' ? preset.intensity : preset.rimIntensity;
-      if (rimVal > bestVal || (id === 'solaris' && rimVal >= bestVal && rimVal > 0.01)) {
-        bestVal = rimVal;
-        bestTier = tKey;
-        bestPreset = preset;
-      }
-    }
-    if (!bestTier || !bestPreset || bestVal <= 0.01) return null;
-    return { tier: bestTier, preset: bestPreset, intensity: bestVal };
-  }, [draftConfig, effectiveTiers]);
-
   const applyTilt = (el: HTMLDivElement, nx: number, ny: number, active: boolean) => {
     const tiltDeg = draftConfig.globalTuning.tilt3D
       ? (draftConfig.applyGlobally ? draftConfig.tiltStrengthDeg : 10)
@@ -369,34 +353,15 @@ const StudioPreviewCard: React.FC<StudioPreviewCardProps> = ({
           height={height}
           compact={compact}
           detailLevel={compact ? 'compact' : 'inspect'}
-          suppressSolarisRim
           bypassBhPoolLimit={!compact || selectedAura === 'singularity'}
           bypassMercuryPoolLimit={!compact || selectedAura === 'mercury'}
           bypassAetherPoolLimit={!compact || selectedAura === 'kotodama'}
           bypassKintsugiPoolLimit={!compact || selectedAura === 'eclipse'}
+          bypassSolarisPoolLimit
           externalPointerRef={pointerRef}
           overrideGlobalAuraConfig={draftConfig}
         />
       </div>
-
-      {activeRim && (
-        <SolarFlareRimCanvas
-          width={width}
-          height={height}
-          borderRadius={activeMercuryRadius}
-          tier={activeRim.tier}
-          intensity={activeRim.intensity}
-          spread={activeRim.preset.spread}
-          speed={activeRim.preset.speed}
-          flareColor={hexToNormalizedRgb(activeRim.preset.hex)}
-          fallbackHex={activeRim.preset.hex}
-          pointerRef={pointerRef}
-          compact={compact}
-          centerClear={activeRim.preset.centerClear}
-          bleed={compact ? 18 : 112}
-          bypassPoolLimit
-        />
-      )}
 
       {overlay}
     </div>
@@ -431,6 +396,9 @@ export const SolarisMockSandbox: React.FC = () => {
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [showTierSavePicker, setShowTierSavePicker] = useState(false);
   const [saveTargetTiers, setSaveTargetTiers] = useState<AuraTierKey[]>([5]);
+  const [superimposerActiveOnly, setSuperimposerActiveOnly] = useState(false);
+  const [draggedLayerId, setDraggedLayerId] = useState<EssenceId | null>(null);
+  const [compactNarrowPreview, setCompactNarrowPreview] = useState(false);
 
   React.useEffect(() => {
     if (!autoCycle) return;
@@ -879,6 +847,10 @@ export const SolarisMockSandbox: React.FC = () => {
   const isTierDirty =
     !auraTierSettingsEqual(activeTierDraft, activeTierSaved) ||
     activeAuraDraft.enabled !== savedConfig.auras[selectedAura].enabled;
+  const isLayerOrderDirty = !auraLayerOrderEqual(
+    draftConfig.layerOrder,
+    savedConfig.layerOrder
+  );
   const isMixerDirty =
     !tuningEqual(draftConfig.globalTuning, savedConfig.globalTuning) ||
     Math.abs(draftConfig.tiltStrengthDeg - savedConfig.tiltStrengthDeg) > 0.01 ||
@@ -887,7 +859,94 @@ export const SolarisMockSandbox: React.FC = () => {
   const dirtyAuras = CONDENSED_ESSENCE_ORDER.filter(
     (id) => !perAuraConfigEqual(draftConfig.auras[id], savedConfig.auras[id])
   );
-  const totalDirtyCount = dirtyAuras.length + (isMixerDirty ? 1 : 0);
+  const totalDirtyCount =
+    dirtyAuras.length + (isMixerDirty ? 1 : 0) + (isLayerOrderDirty ? 1 : 0);
+
+  // Normalized back-to-front order (index 0 = backmost, index 13 = frontmost)
+  const normalizedDraftOrder = useMemo(
+    () => normalizeAuraLayerOrder(draftConfig.layerOrder),
+    [draftConfig.layerOrder]
+  );
+  // Display order in Superimposer inspector: Front (top) -> Back (bottom)
+  const frontToBackOrder = useMemo(
+    () => [...normalizedDraftOrder].reverse(),
+    [normalizedDraftOrder]
+  );
+
+  const reorderDraftLayer = (id: EssenceId, direction: 'forward' | 'backward' | 'front' | 'back') => {
+    playSound('uiClick');
+    setDraftConfig((prev) => {
+      const order = normalizeAuraLayerOrder(prev.layerOrder);
+      const idx = order.indexOf(id);
+      if (idx === -1) return prev;
+      const next = [...order];
+      if (direction === 'forward') {
+        if (idx >= next.length - 1) return prev;
+        [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+      } else if (direction === 'backward') {
+        if (idx <= 0) return prev;
+        [next[idx], next[idx - 1]] = [next[idx - 1], next[idx]];
+      } else if (direction === 'front') {
+        next.splice(idx, 1);
+        next.push(id);
+      } else {
+        next.splice(idx, 1);
+        next.unshift(id);
+      }
+      return { ...prev, layerOrder: next };
+    });
+  };
+
+  const reorderDraftLayerToTarget = (sourceId: EssenceId, targetId: EssenceId) => {
+    if (sourceId === targetId) return;
+    playSound('uiClick');
+    setDraftConfig((prev) => {
+      const order = normalizeAuraLayerOrder(prev.layerOrder);
+      const fromIdx = order.indexOf(sourceId);
+      const toIdx = order.indexOf(targetId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      const next = [...order];
+      next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, sourceId);
+      return { ...prev, layerOrder: next };
+    });
+  };
+
+  const handleSaveLayerOrder = () => {
+    playSound('uiClick');
+    const saved = saveAuraLayerOrder(draftConfig.layerOrder);
+    setDraftConfig((prev) => ({
+      ...prev,
+      layerOrder: normalizeAuraLayerOrder(saved.layerOrder),
+    }));
+    flashNotice('Saved Aura Superimposer visual hierarchy globally across all profiles');
+  };
+
+  const handleResetLayerOrder = () => {
+    playSound('uiClick');
+    const saved = resetAuraLayerOrder();
+    setDraftConfig((prev) => ({
+      ...prev,
+      layerOrder: normalizeAuraLayerOrder(saved.layerOrder),
+    }));
+    flashNotice('Reset Aura Superimposer hierarchy to default order');
+  };
+
+  const handleApplyReferenceStack = () => {
+    playSound('uiClick');
+    setSelectedAura('mercury');
+    setTier(1);
+    setExtraTiers(
+      createTierMap({
+        solaris: 3,
+        tsukiyomi: 3,
+        eclipse: 4,
+        singularity: 3,
+        kotodama: 5,
+      })
+    );
+    flashNotice('Loaded reference preview stack (Mercury T1 + Solaris T3 + Tsukiyomi T3 + Eclipse T4 + Singularity T3 + Aether T5)');
+  };
 
   const flashNotice = (msg: string) => {
     setSaveNotice(msg);
@@ -1501,27 +1560,28 @@ export const SolarisMockSandbox: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Split: Live Stage (left) + Tabbed Inspector (right) */}
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-4 items-start">
-        {/* LEFT: Hero Card + T1..T5 Strip + Stack Mixer */}
-        <div className="space-y-4">
-          <div className={`rounded-[12px] border p-5 ${panelCls}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <div className="flex items-center gap-2 text-[11px] font-mono text-[#9aa5ba]">
+      {/* Main Viewport-Aware Split Workspace: Pinned Live Hero Card (left) + Scrollable Inspector (right) */}
+      <div
+        data-testid="studio-editor-workspace"
+        className="grid grid-cols-1 lg:grid-cols-[minmax(340px,430px)_minmax(0,1fr)] gap-4 items-start"
+      >
+        {/* LEFT: Pinned Live Hero Card & Tier Controls (stays visible throughout all slider edits!) */}
+        <div
+          data-testid="studio-hero-sticky-pane"
+          className="sticky top-2 lg:top-3 z-30 lg:self-start space-y-2.5"
+        >
+          <div className={`rounded-[12px] border p-3.5 sm:p-4 ${panelCls} shadow-xl shadow-black/40`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono text-[#9aa5ba] min-w-0">
                 <span
-                  className="w-2.5 h-2.5 rounded-full border border-white/30"
+                  className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
                   style={{ backgroundColor: activeTierDraft.hex }}
                 />
-                <span className="font-semibold text-white">
+                <span className="font-semibold text-white truncate">
                   {activeDef.name} · T{tier} ({EVOLUTION_TIERS[tier]?.name ?? 'Apex'})
                 </span>
-                <span>·</span>
-                <span>{activeTierDraft.hex}</span>
                 {activeOtherCount > 0 && (
-                  <>
-                    <span>·</span>
-                    <span className="text-sky-300">+{activeOtherCount} stacked</span>
-                  </>
+                  <span className="text-sky-300 shrink-0">+{activeOtherCount}</span>
                 )}
               </div>
 
@@ -1534,7 +1594,7 @@ export const SolarisMockSandbox: React.FC = () => {
                       setSampleIdx(idx);
                       setCustomChar('');
                     }}
-                    className={`w-7 h-7 rounded-md text-sm font-serif border cursor-pointer ${
+                    className={`w-6 h-6 rounded-md text-xs font-serif border cursor-pointer ${
                       !customChar && sampleIdx === idx
                         ? 'bg-white text-black border-white font-bold'
                         : 'bg-white/[0.04] text-[#cbd5e1] border-white/[0.12] hover:bg-white/[0.1]'
@@ -1551,289 +1611,196 @@ export const SolarisMockSandbox: React.FC = () => {
                   onChange={(e) => setCustomChar(e.target.value)}
                   placeholder="字"
                   aria-label="Custom kanji"
-                  className="w-8 h-7 text-center rounded-md bg-[#040406] border border-white/[0.15] text-sm font-serif text-white placeholder:text-[#52525b] outline-none focus:border-amber-400"
+                  className="w-7 h-6 text-center rounded-md bg-[#040406] border border-white/[0.15] text-xs font-serif text-white placeholder:text-[#52525b] outline-none focus:border-amber-400"
                 />
+                <button
+                  type="button"
+                  data-testid="studio-narrow-preview-toggle"
+                  onClick={() => setCompactNarrowPreview((v) => !v)}
+                  className="lg:hidden px-2 py-0.5 rounded border border-white/[0.15] bg-white/[0.05] text-[10px] font-mono text-[#cbd5e1] cursor-pointer"
+                >
+                  {compactNarrowPreview ? 'Full' : 'Compact'}
+                </button>
               </div>
             </div>
 
-            {/* Mercury Before / After A/B Comparison & Quick Stack Bar */}
-            {isMercuryVisibleInPreview && (
-              <div className="mb-3 p-2.5 rounded-lg bg-[#040406] border border-white/[0.1] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#94a3b8]">
-                    Mercury Compare
-                  </span>
-                  <div
-                    className="inline-flex rounded-md border border-white/[0.14] bg-black p-0.5"
-                    role="group"
-                    aria-label="Mercury shader before and after comparison"
-                  >
-                    <button
-                      type="button"
-                      data-testid="mercury-mode-legacy"
-                      onClick={() => setMercuryMode('legacy_overlay')}
-                      className={`px-2.5 py-1 rounded text-[10px] font-mono cursor-pointer transition-colors ${
-                        draftConfig.mercuryMaterialMode === 'legacy_overlay'
-                          ? 'bg-amber-400/20 text-amber-200 border border-amber-400/40 font-semibold'
-                          : 'text-[#8994a9] hover:text-white border border-transparent'
-                      }`}
-                    >
-                      Before · Silver Overlay
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="mercury-mode-anodized"
-                      onClick={() => setMercuryMode('anodized')}
-                      className={`px-2.5 py-1 rounded text-[10px] font-mono cursor-pointer transition-colors ${
-                        draftConfig.mercuryMaterialMode === 'anodized'
-                          ? 'bg-sky-400/20 text-sky-100 border border-sky-400/45 font-semibold'
-                          : 'text-[#8994a9] hover:text-white border border-transparent'
-                      }`}
-                    >
-                      After · Anodized Metal
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="mercury-mode-bevel"
-                      onClick={() => setMercuryMode('bevel_only')}
-                      className={`px-2.5 py-1 rounded text-[10px] font-mono cursor-pointer transition-colors ${
-                        draftConfig.mercuryMaterialMode === 'bevel_only'
-                          ? 'bg-slate-200/20 text-white border border-slate-300/50 font-semibold'
-                          : 'text-[#8994a9] hover:text-white border border-transparent'
-                      }`}
-                    >
-                      Bevel Only · Frame
-                    </button>
-                  </div>
-                </div>
-
-                {isMercury && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {(
-                      [
-                        { id: 'solo', label: 'Solo', tiers: {} },
-                        { id: 'starlight', label: '+ Starlight', tiers: { starlight: 4 } },
-                        { id: 'sakura', label: '+ Sakura', tiers: { sakura: 4 } },
-                        { id: 'aurora', label: '+ Aurora', tiers: { aurora: 4 } },
-                        { id: 'redshift', label: '+ Redshift', tiers: { redshift: 4 } },
-                        { id: 'solaris', label: '+ Solaris', tiers: { solaris: 4 } },
-                        {
-                          id: 'multi',
-                          label: '+ Multi-Stack',
-                          tiers: { starlight: 4, sakura: 4, aurora: 4, solaris: 3 },
-                        },
-                      ] as const
-                    ).map((combo) => (
-                      <button
-                        key={combo.id}
-                        type="button"
-                        data-testid={`mercury-compare-${combo.id}`}
-                        onClick={() => {
-                          playSound('uiClick');
-                          setExtraTiers(createTierMap(combo.tiers));
-                        }}
-                        className="px-2 py-0.5 rounded border border-white/[0.1] bg-white/[0.03] hover:bg-white/[0.1] hover:border-white/25 text-[10px] font-mono text-[#cbd5e1] cursor-pointer transition-colors"
-                      >
-                        {combo.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Quick Aether Optical Refraction Stack Presets */}
-            {isAether && (
-              <div className="mb-3 p-2.5 rounded-lg bg-[#040406] border border-sky-400/20 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-sky-300">
-                      Aether · Faceted Optical Crystal
-                    </span>
-                    <span className="text-[10px] font-mono text-[#7c869b]">
-                      (Static T1-T5 Cut Crystal Planes · glass-refract Snell Optics)
-                    </span>
-                  </div>
+            {/* Mercury Before / After A/B Comparison Bar */}
+            {isMercuryVisibleInPreview && !compactNarrowPreview && (
+              <div className="mb-2.5 p-2 rounded-lg bg-[#040406] border border-white/[0.1] flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-[9.5px] font-mono uppercase tracking-[0.12em] text-[#94a3b8]">
+                  Mercury
+                </span>
+                <div
+                  className="inline-flex rounded-md border border-white/[0.14] bg-black p-0.5"
+                  role="group"
+                  aria-label="Mercury shader before and after comparison"
+                >
                   <button
                     type="button"
-                    data-testid="aether-quick-edit-shapes-btn"
-                    onClick={() => {
-                      playSound('uiClick');
-                      const turningOn = !aetherEditOverlay;
-                      setAetherEditOverlay(turningOn);
-                      if (turningOn) setAetherSubTab('shapes');
-                    }}
-                    className={`px-2.5 py-1 rounded-md border text-[10px] font-mono cursor-pointer transition-colors ${
-                      aetherEditOverlay
-                        ? 'bg-sky-500/25 border-sky-400/60 text-sky-100 font-semibold'
-                        : 'bg-white/[0.05] border-white/[0.15] text-sky-200 hover:bg-sky-400/15 hover:border-sky-300/45'
+                    data-testid="mercury-mode-legacy"
+                    onClick={() => setMercuryMode('legacy_overlay')}
+                    className={`px-2 py-0.5 rounded text-[9.5px] font-mono cursor-pointer transition-colors ${
+                      draftConfig.mercuryMaterialMode === 'legacy_overlay'
+                        ? 'bg-amber-400/20 text-amber-200 border border-amber-400/40 font-semibold'
+                        : 'text-[#8994a9] hover:text-white border border-transparent'
                     }`}
                   >
-                    {aetherEditOverlay
-                      ? `Editing Shapes (${activeAetherShards.length}) · Done`
-                      : `Edit Shapes (${activeAetherShards.length})`}
+                    Before
                   </button>
-                </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  {(
-                    [
-                      { id: 'solo', label: 'Solo Crystal', tiers: {} },
-                      { id: 'starlight', label: '+ Starlight', tiers: { starlight: 4 } },
-                      { id: 'sakura', label: '+ Sakura', tiers: { sakura: 4 } },
-                      { id: 'aurora', label: '+ Aurora', tiers: { aurora: 4 } },
-                      { id: 'redshift', label: '+ Redshift', tiers: { redshift: 4 } },
-                      { id: 'eclipse', label: '+ Eclipse', tiers: { eclipse: 4 } },
-                      { id: 'mercury', label: '+ Mercury', tiers: { mercury: 4 } },
-                      {
-                        id: 'multi',
-                        label: '+ Multi-Stack',
-                        tiers: { starlight: 4, sakura: 4, aurora: 4, solaris: 3 },
-                      },
-                    ] as const
-                  ).map((combo) => (
-                    <button
-                      key={combo.id}
-                      type="button"
-                      data-testid={`aether-compare-${combo.id}`}
-                      onClick={() => {
-                        playSound('uiClick');
-                        setExtraTiers(createTierMap(combo.tiers));
-                      }}
-                      className="px-2 py-0.5 rounded border border-white/[0.1] bg-white/[0.03] hover:bg-sky-400/15 hover:border-sky-300/35 text-[10px] font-mono text-[#cbd5e1] cursor-pointer transition-colors"
-                    >
-                      {combo.label}
-                    </button>
-                  ))}
+                  <button
+                    type="button"
+                    data-testid="mercury-mode-anodized"
+                    onClick={() => setMercuryMode('anodized')}
+                    className={`px-2 py-0.5 rounded text-[9.5px] font-mono cursor-pointer transition-colors ${
+                      draftConfig.mercuryMaterialMode === 'anodized'
+                        ? 'bg-sky-400/20 text-sky-100 border border-sky-400/45 font-semibold'
+                        : 'text-[#8994a9] hover:text-white border border-transparent'
+                    }`}
+                  >
+                    Anodized
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="mercury-mode-bevel"
+                    onClick={() => setMercuryMode('bevel_only')}
+                    className={`px-2 py-0.5 rounded text-[9.5px] font-mono cursor-pointer transition-colors ${
+                      draftConfig.mercuryMaterialMode === 'bevel_only'
+                        ? 'bg-slate-200/20 text-white border border-slate-300/50 font-semibold'
+                        : 'text-[#8994a9] hover:text-white border border-transparent'
+                    }`}
+                  >
+                    Bevel Only
+                  </button>
                 </div>
               </div>
             )}
 
-            {/* Quick Eclipse Variant Switcher (Original vs Reflective Gold Kintsugi) */}
-            {isEclipse && (
-              <div className="mb-3 p-2.5 rounded-lg bg-[#040406] border border-amber-400/25 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-amber-300">
-                      Eclipse Variant
-                    </span>
-                    <div
-                      className="inline-flex rounded-md border border-white/[0.14] bg-black p-0.5"
-                      role="group"
-                      aria-label="Eclipse visual variant switcher"
-                    >
-                      <button
-                        type="button"
-                        data-testid="eclipse-variant-classic"
-                        onClick={() => setEclipseVariant('classic')}
-                        className={`px-2.5 py-1 rounded text-[10px] font-mono cursor-pointer transition-colors ${
-                          !isKintsugiSelected
-                            ? 'bg-white/15 text-white border border-white/30 font-semibold'
-                            : 'text-[#8994a9] hover:text-white border border-transparent'
-                        }`}
-                      >
-                        Original Eclipse
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="eclipse-variant-kintsugi"
-                        onClick={() => setEclipseVariant('kintsugi')}
-                        className={`px-2.5 py-1 rounded text-[10px] font-mono cursor-pointer transition-colors ${
-                          isKintsugiSelected
-                            ? 'bg-amber-400/25 text-amber-100 border border-amber-400/55 font-semibold'
-                            : 'text-[#8994a9] hover:text-amber-200 border border-transparent'
-                        }`}
-                      >
-                        Kintsugi · Reflective Gold
-                      </button>
-                    </div>
-                  </div>
-                  {isKintsugiSelected && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        data-testid="kintsugi-quick-save-variant-btn"
-                        onClick={() => {
-                          playSound('uiClick');
-                          const saved = saveEclipseVisualVariant(draftConfig.eclipseVisualVariant);
-                          setDraftConfig((prev) => ({
-                            ...prev,
-                            eclipseVisualVariant: saved.eclipseVisualVariant,
-                          }));
-                          flashNotice(
-                            `Set global Eclipse variant to ${saved.eclipseVisualVariant === 'kintsugi' ? 'Kintsugi (Reflective Gold)' : 'Original Eclipse'}`
-                          );
-                        }}
-                        className="px-2 py-1 rounded-md border border-emerald-400/40 bg-emerald-500/14 hover:bg-emerald-500/24 text-[10px] font-mono text-emerald-100 cursor-pointer"
-                      >
-                        Use Globally
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="kintsugi-quick-edit-paths-btn"
-                        onClick={() => {
-                          playSound('uiClick');
-                          const turningOn = !kintsugiEditOverlay;
-                          setKintsugiEditOverlay(turningOn);
-                          if (turningOn) setEclipseSubTab('fractures');
-                        }}
-                        className={`px-2.5 py-1 rounded-md border text-[10px] font-mono cursor-pointer transition-colors ${
-                          kintsugiEditOverlay
-                            ? 'bg-amber-400/25 border-amber-400/65 text-amber-100 font-semibold'
-                            : 'bg-white/[0.05] border-white/[0.15] text-amber-200 hover:bg-amber-400/15 hover:border-amber-300/45'
-                        }`}
-                      >
-                        {kintsugiEditOverlay
-                          ? `Editing Fractures (${activeKintsugiPaths.length}) · Done`
-                          : `Edit Fractures (${activeKintsugiPaths.length})`}
-                      </button>
-                    </div>
-                  )}
+            {/* Quick Aether Shape Edit Bar */}
+            {isAether && !compactNarrowPreview && (
+              <div className="mb-2.5 p-2 rounded-lg bg-[#040406] border border-sky-400/20 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[9.5px] font-mono uppercase tracking-[0.12em] text-sky-300">
+                  Aether · Optical Crystal
+                </span>
+                <button
+                  type="button"
+                  data-testid="aether-quick-edit-shapes-btn"
+                  onClick={() => {
+                    playSound('uiClick');
+                    const turningOn = !aetherEditOverlay;
+                    setAetherEditOverlay(turningOn);
+                    if (turningOn) {
+                      setInspectorTab('aura');
+                      setAetherSubTab('shapes');
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded-md border text-[9.5px] font-mono cursor-pointer transition-colors ${
+                    aetherEditOverlay
+                      ? 'bg-sky-500/25 border-sky-400/60 text-sky-100 font-semibold'
+                      : 'bg-white/[0.05] border-white/[0.15] text-sky-200 hover:bg-sky-400/15'
+                  }`}
+                >
+                  {aetherEditOverlay
+                    ? `Editing Shapes (${activeAetherShards.length}) · Done`
+                    : `Edit Shapes (${activeAetherShards.length})`}
+                </button>
+              </div>
+            )}
+
+            {/* Quick Eclipse Variant Switcher */}
+            {isEclipse && !compactNarrowPreview && (
+              <div className="mb-2.5 p-2 rounded-lg bg-[#040406] border border-amber-400/25 flex flex-wrap items-center justify-between gap-1.5">
+                <div
+                  className="inline-flex rounded-md border border-white/[0.14] bg-black p-0.5"
+                  role="group"
+                  aria-label="Eclipse visual variant switcher"
+                >
+                  <button
+                    type="button"
+                    data-testid="eclipse-variant-classic"
+                    onClick={() => setEclipseVariant('classic')}
+                    className={`px-2 py-0.5 rounded text-[9.5px] font-mono cursor-pointer transition-colors ${
+                      !isKintsugiSelected
+                        ? 'bg-white/15 text-white border border-white/30 font-semibold'
+                        : 'text-[#8994a9] hover:text-white border border-transparent'
+                    }`}
+                  >
+                    Original
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="eclipse-variant-kintsugi"
+                    onClick={() => setEclipseVariant('kintsugi')}
+                    className={`px-2 py-0.5 rounded text-[9.5px] font-mono cursor-pointer transition-colors ${
+                      isKintsugiSelected
+                        ? 'bg-amber-400/25 text-amber-100 border border-amber-400/55 font-semibold'
+                        : 'text-[#8994a9] hover:text-amber-200 border border-transparent'
+                    }`}
+                  >
+                    Kintsugi Gold
+                  </button>
                 </div>
                 {isKintsugiSelected && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {(
-                      [
-                        { id: 'solo', label: 'Solo Kintsugi', tiers: {} },
-                        { id: 'starlight', label: '+ Starlight', tiers: { starlight: 4 } },
-                        { id: 'sakura', label: '+ Sakura', tiers: { sakura: 4 } },
-                        { id: 'aurora', label: '+ Aurora', tiers: { aurora: 4 } },
-                        { id: 'mercury', label: '+ Mercury', tiers: { mercury: 4 } },
-                        { id: 'aether', label: '+ Aether', tiers: { kotodama: 4 } },
-                        { id: 'solaris', label: '+ Solaris', tiers: { solaris: 4 } },
-                        {
-                          id: 'multi',
-                          label: '+ Multi-Stack',
-                          tiers: { starlight: 4, sakura: 4, aurora: 4, solaris: 3 },
-                        },
-                      ] as const
-                    ).map((combo) => (
-                      <button
-                        key={combo.id}
-                        type="button"
-                        data-testid={`kintsugi-compare-${combo.id}`}
-                        onClick={() => {
-                          playSound('uiClick');
-                          setExtraTiers(createTierMap(combo.tiers));
-                        }}
-                        className="px-2 py-0.5 rounded border border-white/[0.1] bg-white/[0.03] hover:bg-amber-400/15 hover:border-amber-300/35 text-[10px] font-mono text-[#cbd5e1] cursor-pointer transition-colors"
-                      >
-                        {combo.label}
-                      </button>
-                    ))}
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      data-testid="kintsugi-quick-save-variant-btn"
+                      onClick={() => {
+                        playSound('uiClick');
+                        const saved = saveEclipseVisualVariant(draftConfig.eclipseVisualVariant);
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          eclipseVisualVariant: saved.eclipseVisualVariant,
+                        }));
+                        flashNotice(
+                          `Set global Eclipse variant to ${saved.eclipseVisualVariant === 'kintsugi' ? 'Kintsugi (Reflective Gold)' : 'Original Eclipse'}`
+                        );
+                      }}
+                      className="px-2 py-0.5 rounded-md border border-emerald-400/40 bg-emerald-500/14 hover:bg-emerald-500/24 text-[9.5px] font-mono text-emerald-100 cursor-pointer"
+                    >
+                      Use Globally
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="kintsugi-quick-edit-paths-btn"
+                      onClick={() => {
+                        playSound('uiClick');
+                        const turningOn = !kintsugiEditOverlay;
+                        setKintsugiEditOverlay(turningOn);
+                        if (turningOn) {
+                          setInspectorTab('aura');
+                          setEclipseSubTab('fractures');
+                        }
+                      }}
+                      className={`px-2 py-0.5 rounded-md border text-[9.5px] font-mono cursor-pointer transition-colors ${
+                        kintsugiEditOverlay
+                          ? 'bg-amber-400/25 border-amber-400/65 text-amber-100 font-semibold'
+                          : 'bg-white/[0.05] border-white/[0.15] text-amber-200 hover:bg-amber-400/15'
+                      }`}
+                    >
+                      {kintsugiEditOverlay
+                        ? `Fractures (${activeKintsugiPaths.length}) · Done`
+                        : `Edit Fractures`}
+                    </button>
                   </div>
                 )}
               </div>
             )}
 
-            <div className="flex items-center justify-center py-16 px-10 rounded-[10px] bg-black border border-white/[0.06] overflow-visible">
-              <div className="flex flex-col items-center gap-3">
+            {/* Live Hero Stage (sized cleanly so full card + flare + tier controls stay 100% in viewport) */}
+            <div
+              data-testid="studio-hero-card-stage"
+              className={`flex items-center justify-center rounded-[10px] bg-black border border-white/[0.06] overflow-visible ${
+                compactNarrowPreview ? 'py-3 px-4' : 'py-5 lg:py-8 px-6'
+              }`}
+            >
+              <div className="flex flex-col items-center gap-2">
                 <StudioPreviewCard
                   char={activeChar}
                   meaning={sample.meaning}
                   reading={sample.reading}
-                  width={264}
-                  height={348}
-                  borderRadius={14}
+                  width={compactNarrowPreview ? 156 : 248}
+                  height={compactNarrowPreview ? 206 : 328}
+                  borderRadius={compactNarrowPreview ? 11 : 14}
                   selectedAura={selectedAura}
                   tier={tier}
                   extraTiers={extraTiers}
@@ -1842,8 +1809,8 @@ export const SolarisMockSandbox: React.FC = () => {
                   overlay={
                     isAether && aetherEditOverlay ? (
                       <AetherShapeOverlay
-                        width={264}
-                        height={348}
+                        width={compactNarrowPreview ? 156 : 248}
+                        height={compactNarrowPreview ? 206 : 328}
                         shards={activeAetherShards}
                         selectedIdx={Math.max(0, Math.min(activeAetherShards.length - 1, selectedShardIdx))}
                         onSelect={setSelectedShardIdx}
@@ -1856,8 +1823,8 @@ export const SolarisMockSandbox: React.FC = () => {
                       />
                     ) : isKintsugiSelected && kintsugiEditOverlay ? (
                       <KintsugiPathOverlay
-                        width={264}
-                        height={348}
+                        width={compactNarrowPreview ? 156 : 248}
+                        height={compactNarrowPreview ? 206 : 328}
                         paths={activeKintsugiPaths}
                         selectedIdx={Math.max(0, Math.min(activeKintsugiPaths.length - 1, selectedCrackIdx))}
                         weldAndSnap={kintsugiWeldSnap}
@@ -1873,32 +1840,30 @@ export const SolarisMockSandbox: React.FC = () => {
                     style={{ color: isKintsugiSelected ? activeKintsugiParams.tintHex : activeTierDraft.hex }}
                   >
                     {isKintsugiSelected
-                    ? `Kintsugi · ${activeKintsugiPatternMeta.shortLabel} · T${tier} ${EVOLUTION_TIERS[tier]?.name}`
-                    : `${activeDef.name} ${activeDef.jpName} · T${tier} ${EVOLUTION_TIERS[tier]?.name}`}
+                      ? `Kintsugi · ${activeKintsugiPatternMeta.shortLabel} · T${tier}`
+                      : `${activeDef.name} ${activeDef.jpName} · T${tier} ${EVOLUTION_TIERS[tier]?.name}`}
                   </div>
-                  <div className="text-[11px] text-[#9aa5ba]">
-                    {isAether
-                      ? aetherEditOverlay
+                  {!compactNarrowPreview && (
+                    <div className="text-[10px] text-[#9aa5ba]">
+                      {isAether && aetherEditOverlay
                         ? aetherSubTab === 'flares'
-                          ? 'Click anywhere on card to place a starflare, or drag gold star handles'
-                          : 'Drag numbered vertices, shard body, or gold diamond flare to edit'
-                        : 'Static cut crystal planes · Open Shapes or Flares tab to edit'
-                      : isKintsugiSelected
-                        ? kintsugiEditOverlay
-                          ? 'Drag diamond junctions (welded), circular knees, or click + to sculpt porcelain shards'
-                          : 'Hover & tilt card to inspect physical gold-repaired porcelain'
-                        : 'Hover & tilt card to inspect specular & flare motion'}
-                  </div>
+                          ? 'Click card to place starflare or drag handles'
+                          : 'Drag numbered vertices or diamond flare to edit'
+                        : isKintsugiSelected && kintsugiEditOverlay
+                          ? 'Drag junctions or knees to sculpt porcelain shards'
+                          : 'Live pinned preview · hover to inspect 3D tilt'}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* Tier Selector */}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            {/* Tier Selector directly pinned beneath the Hero Card */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#8994a9]">
-                Edit Tier
+                Tier
               </span>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1">
                 {AURA_TIER_KEYS.map((lv) => {
                   const tDraft = activeAuraDraft.tiers[lv];
                   const tDirty = !auraTierSettingsEqual(
@@ -1914,7 +1879,7 @@ export const SolarisMockSandbox: React.FC = () => {
                         playSound('uiClick');
                         setTier(lv);
                       }}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-mono cursor-pointer transition-colors ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-mono cursor-pointer transition-colors ${
                         tier === lv
                           ? 'bg-white text-black border-white font-bold'
                           : 'bg-white/[0.04] text-[#cbd5e1] border-white/[0.12] hover:bg-white/[0.09]'
@@ -1932,123 +1897,14 @@ export const SolarisMockSandbox: React.FC = () => {
               </div>
             </div>
           </div>
-
-          {/* T1..T5 Strip */}
-          <div className={`rounded-[12px] border p-4 ${panelCls}`}>
-            <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#8994a9] mb-3">
-              {activeDef.name} Progression Strip · T1 → T5
-            </div>
-            <div className="grid grid-cols-5 gap-2.5">
-              {AURA_TIER_KEYS.map((lv) => {
-                const tDraft = activeAuraDraft.tiers[lv];
-                const tDirty = !auraTierSettingsEqual(
-                  tDraft,
-                  savedConfig.auras[selectedAura].tiers[lv]
-                );
-                return (
-                  <button
-                    key={lv}
-                    type="button"
-                    onClick={() => {
-                      playSound('uiClick');
-                      setTier(lv);
-                    }}
-                    className={`flex flex-col items-center gap-1.5 p-2 rounded-lg border cursor-pointer transition-colors ${
-                      tier === lv
-                        ? 'border-white/55 bg-white/[0.07]'
-                        : 'border-white/[0.07] bg-[#040406] hover:border-white/[0.18]'
-                    }`}
-                  >
-                    <StudioPreviewCard
-                      char={activeChar}
-                      meaning={sample.meaning}
-                      reading={sample.reading}
-                      width={96}
-                      height={128}
-                      borderRadius={11}
-                      selectedAura={selectedAura}
-                      tier={lv}
-                      extraTiers={extraTiers}
-                      draftConfig={draftConfig}
-                      compact
-                    />
-                    <span className="text-[10px] font-mono text-[#cbd5e1] whitespace-nowrap inline-flex items-center gap-1">
-                      <span
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: tDraft.hex }}
-                      />
-                      T{lv} {EVOLUTION_TIERS[lv].name.split('·')[0].trim()}
-                      {tDirty ? '*' : ''}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Live Stack Mixer (Preview alongside any other Auras) */}
-          <div className={`rounded-[12px] border p-4 space-y-2.5 ${panelCls}`}>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#8994a9] flex items-center gap-1.5">
-                <Layers className="w-3 h-3 text-sky-300" /> Preview Stack (Layer Other Auras)
-              </span>
-              {activeOtherCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setExtraTiers(createEmptyTierMap())}
-                  className="text-[10px] font-mono text-[#9aa5ba] hover:text-white cursor-pointer"
-                >
-                  Clear Stack
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
-              {otherAuras.map((id) => {
-                const def = CONDENSED_ESSENCES[id];
-                const lv = extraTiers[id];
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      playSound('uiClick');
-                      setExtraTiers((prev) => ({
-                        ...prev,
-                        [id]: (prev[id] >= 5 ? 0 : prev[id] + 1) as EvolutionTier,
-                      }));
-                    }}
-                    className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-md border text-[10px] font-mono cursor-pointer transition-colors ${
-                      lv > 0
-                        ? 'bg-white/[0.08] text-white'
-                        : 'bg-[#040406] text-[#8994a9] border-white/[0.08] hover:border-white/[0.18]'
-                    }`}
-                    style={
-                      lv > 0 ? { borderColor: draftConfig.auras[id].tiers[lv as AuraTierKey].hex } : undefined
-                    }
-                  >
-                    <span className="inline-flex items-center gap-1.5 truncate">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{
-                          backgroundColor: draftConfig.auras[id].tiers[Math.max(1, lv) as AuraTierKey].hex,
-                          opacity: lv > 0 ? 1 : 0.45,
-                        }}
-                      />
-                      <span className="truncate">{def.name}</span>
-                    </span>
-                    <span className={lv > 0 ? 'font-bold text-white' : 'opacity-50'}>
-                      {lv > 0 ? `T${lv}` : 'off'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </div>
 
-        {/* RIGHT: Inspector Tabs (Per-Aura Preset vs Global Mixer) */}
-        <div className="space-y-4">
-          <div className="flex gap-1.5 p-1 rounded-[10px] bg-[#040406] border border-white/[0.08]">
+        {/* RIGHT: Independently Scrollable Tabbed Inspector starting at exact same top edge */}
+        <div
+          data-testid="studio-inspector-pane"
+          className="space-y-4 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto lg:pr-1.5"
+        >
+          <div className="sticky top-0 z-20 flex flex-wrap items-center gap-1.5 p-1 rounded-[10px] bg-[#040406]/95 backdrop-blur border border-white/[0.1]">
             <button
               type="button"
               data-testid="studio-inspector-aura-tab"
@@ -2056,17 +1912,36 @@ export const SolarisMockSandbox: React.FC = () => {
                 playSound('uiClick');
                 setInspectorTab('aura');
               }}
-              className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+              className={`flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                 inspectorTab === 'aura'
-                  ? 'bg-white/[0.12] text-white'
+                  ? 'bg-white/[0.14] text-white'
                   : 'text-[#8994a9] hover:text-white'
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>
+              <span className="truncate">
                 {activeDef.name} (T{tier})
               </span>
               {isTierDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />}
+            </button>
+            <button
+              type="button"
+              data-testid="studio-inspector-superimposer-tab"
+              onClick={() => {
+                playSound('uiClick');
+                setInspectorTab('superimposer');
+                setAetherEditOverlay(false);
+                setKintsugiEditOverlay(false);
+              }}
+              className={`flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                inspectorTab === 'superimposer'
+                  ? 'bg-sky-500/20 text-sky-100 border border-sky-400/35'
+                  : 'text-[#8994a9] hover:text-white'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Superimposer</span>
+              {isLayerOrderDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />}
             </button>
             <button
               type="button"
@@ -2077,9 +1952,9 @@ export const SolarisMockSandbox: React.FC = () => {
                 setAetherEditOverlay(false);
                 setKintsugiEditOverlay(false);
               }}
-              className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+              className={`flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                 inspectorTab === 'mixer'
-                  ? 'bg-white/[0.12] text-white'
+                  ? 'bg-white/[0.14] text-white'
                   : 'text-[#8994a9] hover:text-white'
               }`}
             >
@@ -2089,7 +1964,263 @@ export const SolarisMockSandbox: React.FC = () => {
             </button>
           </div>
 
-          {inspectorTab === 'aura' ? (
+          {inspectorTab === 'superimposer' ? (
+            <div
+              data-testid="aura-superimposer-panel"
+              className={`rounded-[12px] border p-4 space-y-3.5 ${panelCls}`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-sky-300 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5" /> Aura Superimposer · Visual Layer Hierarchy
+                  </div>
+                  <p className="text-[11px] text-[#9aa5ba] mt-0.5">
+                    Top rows render <strong className="text-white">in front</strong>; bottom rows render <strong className="text-white">behind</strong>. Reordering updates the live composite &amp; refraction inputs immediately.
+                  </p>
+                </div>
+                <span
+                  data-testid="superimposer-dirty-status"
+                  className={`px-2 py-0.5 rounded border text-[10px] font-mono ${
+                    isLayerOrderDirty
+                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                      : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  }`}
+                >
+                  {isLayerOrderDirty ? 'Unsaved Order' : 'Order Saved'}
+                </span>
+              </div>
+
+              {/* Quick Stack Presets + Filter */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-[#040406] border border-white/[0.08]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="superimposer-load-reference-mix"
+                    onClick={handleApplyReferenceStack}
+                    className="px-2.5 py-1 rounded-md border border-sky-400/35 bg-sky-500/12 hover:bg-sky-500/22 text-[10px] font-mono text-sky-100 cursor-pointer"
+                  >
+                    Load 6-Aura Reference Mix
+                  </button>
+                  {activeOtherCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound('uiClick');
+                        setExtraTiers(createEmptyTierMap());
+                      }}
+                      className="px-2 py-1 rounded-md border border-white/[0.1] bg-white/[0.03] hover:bg-white/[0.08] text-[10px] font-mono text-[#9aa5ba] hover:text-white cursor-pointer"
+                    >
+                      Clear Stack
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="superimposer-filter-active"
+                  onClick={() => setSuperimposerActiveOnly((v) => !v)}
+                  className={`px-2 py-1 rounded-md border text-[10px] font-mono cursor-pointer ${
+                    superimposerActiveOnly
+                      ? 'bg-white/15 border-white/35 text-white'
+                      : 'bg-black border-white/[0.1] text-[#8994a9] hover:text-white'
+                  }`}
+                >
+                  {superimposerActiveOnly ? 'Showing Active Stack' : 'Showing All 14'}
+                </button>
+              </div>
+
+              {/* Explicit Front -> Back Header */}
+              <div className="flex items-center justify-between px-2 text-[9.5px] font-mono uppercase tracking-[0.14em] text-[#7c869b]">
+                <span>▲ Front (Topmost Overlay)</span>
+                <span>Preview Tier · Reorder</span>
+              </div>
+
+              {/* Reorderable Layer List (Front at Top -> Back at Bottom) */}
+              <div className="space-y-1.5" data-testid="superimposer-layer-list">
+                {frontToBackOrder
+                  .filter((id) => {
+                    if (!superimposerActiveOnly) return true;
+                    return id === selectedAura || (extraTiers[id] ?? 0) > 0;
+                  })
+                  .map((id) => {
+                    const def = CONDENSED_ESSENCES[id];
+                    const isEditing = id === selectedAura;
+                    const effectiveLv = isEditing ? tier : (extraTiers[id] ?? 0);
+                    const isActiveInStack = effectiveLv > 0;
+                    const backToFrontIdx = normalizedDraftOrder.indexOf(id);
+                    const isFrontmost = backToFrontIdx === normalizedDraftOrder.length - 1;
+                    const isBackmost = backToFrontIdx === 0;
+                    const dotHex =
+                      draftConfig.auras[id].tiers[Math.max(1, effectiveLv) as AuraTierKey].hex;
+                    const isEnabled = draftConfig.auras[id].enabled;
+
+                    return (
+                      <div
+                        key={id}
+                        draggable
+                        data-testid={`superimposer-row-${id}`}
+                        data-layer-rank={backToFrontIdx}
+                        onDragStart={() => setDraggedLayerId(id)}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={() => {
+                          if (draggedLayerId) {
+                            reorderDraftLayerToTarget(draggedLayerId, id);
+                            setDraggedLayerId(null);
+                          }
+                        }}
+                        onDragEnd={() => setDraggedLayerId(null)}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border transition-colors ${
+                          isEditing
+                            ? 'bg-sky-500/12 border-sky-400/45'
+                            : isActiveInStack
+                              ? 'bg-white/[0.06] border-white/[0.16]'
+                              : 'bg-[#040406] border-white/[0.07] opacity-65 hover:opacity-95'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <GripVertical className="w-3.5 h-3.5 text-[#64748b] shrink-0 cursor-grab" />
+                          <span className="text-[10px] font-mono text-[#64748b] w-5 text-right shrink-0">
+                            #{backToFrontIdx + 1}
+                          </span>
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/25 shrink-0"
+                            style={{ backgroundColor: dotHex }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSound('uiClick');
+                              setSelectedAura(id);
+                            }}
+                            className="text-left min-w-0 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-semibold text-white truncate">
+                                {def.name}
+                              </span>
+                              <span className="text-[10px] font-serif text-[#8994a9]">
+                                {def.jpName}
+                              </span>
+                              {isEditing && (
+                                <span className="px-1.5 py-0.2 rounded bg-sky-500/25 border border-sky-400/45 text-[9px] font-mono text-sky-100">
+                                  Editing
+                                </span>
+                              )}
+                              {!isEnabled && (
+                                <span className="px-1 rounded bg-rose-500/20 text-[9px] font-mono text-rose-200">
+                                  Hidden
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {/* Preview Tier Cycle Toggle */}
+                          {isEditing ? (
+                            <span
+                              className="px-2 py-0.5 rounded border border-white/25 bg-white/10 text-[10px] font-mono font-bold text-white"
+                              title="Currently edited Aura tier"
+                            >
+                              T{tier}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid={`superimposer-tier-${id}`}
+                              onClick={() => {
+                                playSound('uiClick');
+                                setExtraTiers((prev) => ({
+                                  ...prev,
+                                  [id]: (prev[id] >= 5 ? 0 : prev[id] + 1) as EvolutionTier,
+                                }));
+                              }}
+                              title="Click to cycle preview tier (T0–T5)"
+                              className={`px-2 py-0.5 rounded border text-[10px] font-mono cursor-pointer transition-colors ${
+                                effectiveLv > 0
+                                  ? 'bg-white/[0.12] border-white/30 text-white font-bold'
+                                  : 'bg-black border-white/[0.1] text-[#64748b] hover:text-white'
+                              }`}
+                            >
+                              {effectiveLv > 0 ? `T${effectiveLv}` : 'off'}
+                            </button>
+                          )}
+
+                          {/* Bring to Front / Move Forward / Move Backward / Send to Back */}
+                          <button
+                            type="button"
+                            disabled={isFrontmost}
+                            data-testid={`superimposer-front-${id}`}
+                            title="Bring to Front"
+                            onClick={() => reorderDraftLayer(id, 'front')}
+                            className="p-1 rounded border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.12] disabled:opacity-25 text-[#cbd5e1] cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowUpToLine className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isFrontmost}
+                            data-testid={`superimposer-up-${id}`}
+                            title="Move Forward"
+                            onClick={() => reorderDraftLayer(id, 'forward')}
+                            className="p-1 rounded border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.12] disabled:opacity-25 text-[#cbd5e1] cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBackmost}
+                            data-testid={`superimposer-down-${id}`}
+                            title="Move Backward"
+                            onClick={() => reorderDraftLayer(id, 'backward')}
+                            className="p-1 rounded border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.12] disabled:opacity-25 text-[#cbd5e1] cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBackmost}
+                            data-testid={`superimposer-back-${id}`}
+                            title="Send to Back"
+                            onClick={() => reorderDraftLayer(id, 'back')}
+                            className="p-1 rounded border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.12] disabled:opacity-25 text-[#cbd5e1] cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowDownToLine className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+
+              <div className="flex items-center justify-between px-2 text-[9.5px] font-mono uppercase tracking-[0.14em] text-[#7c869b]">
+                <span>▼ Back (Base Layer)</span>
+                <span>Kanji always stays legible above surface layers</span>
+              </div>
+
+              {/* Explicit Save Order / Reset Default Order Controls */}
+              <div className="pt-2 border-t border-white/[0.08] flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="superimposer-save-order-btn"
+                  onClick={handleSaveLayerOrder}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-emerald-500/22 hover:bg-emerald-500/32 border border-emerald-400/55 text-xs font-semibold text-emerald-100 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save Order Globally</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="superimposer-reset-order-btn"
+                  onClick={handleResetLayerOrder}
+                  disabled={auraLayerOrderEqual(draftConfig.layerOrder, DEFAULT_AURA_LAYER_ORDER)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.09] disabled:opacity-40 text-xs text-[#cbd5e1] cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Default</span>
+                </button>
+              </div>
+            </div>
+          ) : inspectorTab === 'aura' ? (
             <>
               {/* Color Wheel Card */}
               <div className={`rounded-[12px] border p-4 space-y-3 ${panelCls}`}>
@@ -4179,6 +4310,133 @@ export const SolarisMockSandbox: React.FC = () => {
               </div>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* LOWER FULL-WIDTH DOCK: T1-T5 Progression Strip + Quick Preview Stack Toggles */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        {/* T1..T5 Progression Strip */}
+        <div className={`rounded-[12px] border p-4 ${panelCls}`}>
+          <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#8994a9] mb-3">
+            {activeDef.name} Progression Strip · T1 → T5
+          </div>
+          <div className="grid grid-cols-5 gap-2">
+            {AURA_TIER_KEYS.map((lv) => {
+              const tDraft = activeAuraDraft.tiers[lv];
+              const tDirty = !auraTierSettingsEqual(
+                tDraft,
+                savedConfig.auras[selectedAura].tiers[lv]
+              );
+              return (
+                <button
+                  key={lv}
+                  type="button"
+                  onClick={() => {
+                    playSound('uiClick');
+                    setTier(lv);
+                  }}
+                  className={`flex flex-col items-center gap-1.5 p-2 rounded-lg border cursor-pointer transition-colors ${
+                    tier === lv
+                      ? 'border-white/55 bg-white/[0.07]'
+                      : 'border-white/[0.07] bg-[#040406] hover:border-white/[0.18]'
+                  }`}
+                >
+                  <StudioPreviewCard
+                    char={activeChar}
+                    meaning={sample.meaning}
+                    reading={sample.reading}
+                    width={88}
+                    height={118}
+                    borderRadius={11}
+                    selectedAura={selectedAura}
+                    tier={lv}
+                    extraTiers={extraTiers}
+                    draftConfig={draftConfig}
+                    compact
+                  />
+                  <span className="text-[10px] font-mono text-[#cbd5e1] whitespace-nowrap inline-flex items-center gap-1">
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: tDraft.hex }}
+                    />
+                    T{lv} {EVOLUTION_TIERS[lv].name.split('·')[0].trim()}
+                    {tDirty ? '*' : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Quick Stack Mixer (Layer Other Auras + Jump to Superimposer) */}
+        <div className={`rounded-[12px] border p-4 space-y-2.5 ${panelCls}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#8994a9] flex items-center gap-1.5">
+              <Layers className="w-3 h-3 text-sky-300" /> Quick Stack Toggles (Layer Other Auras)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('uiClick');
+                  setInspectorTab('superimposer');
+                }}
+                className="text-[10px] font-mono text-sky-300 hover:text-sky-200 cursor-pointer"
+              >
+                Reorder in Superimposer →
+              </button>
+              {activeOtherCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setExtraTiers(createEmptyTierMap())}
+                  className="text-[10px] font-mono text-[#9aa5ba] hover:text-white cursor-pointer"
+                >
+                  Clear Stack
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+            {otherAuras.map((id) => {
+              const def = CONDENSED_ESSENCES[id];
+              const lv = extraTiers[id];
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    playSound('uiClick');
+                    setExtraTiers((prev) => ({
+                      ...prev,
+                      [id]: (prev[id] >= 5 ? 0 : prev[id] + 1) as EvolutionTier,
+                    }));
+                  }}
+                  className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-md border text-[10px] font-mono cursor-pointer transition-colors ${
+                    lv > 0
+                      ? 'bg-white/[0.08] text-white'
+                      : 'bg-[#040406] text-[#8994a9] border-white/[0.08] hover:border-white/[0.18]'
+                  }`}
+                  style={
+                    lv > 0 ? { borderColor: draftConfig.auras[id].tiers[lv as AuraTierKey].hex } : undefined
+                  }
+                >
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: draftConfig.auras[id].tiers[Math.max(1, lv) as AuraTierKey].hex,
+                        opacity: lv > 0 ? 1 : 0.45,
+                      }}
+                    />
+                    <span className="truncate">{def.name}</span>
+                  </span>
+                  <span className={lv > 0 ? 'font-bold text-white' : 'opacity-50'}>
+                    {lv > 0 ? `T${lv}` : 'off'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

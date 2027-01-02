@@ -264,14 +264,16 @@ export const Profile2TelemetryStrip: React.FC<Profile2TelemetryStripProps> = ({
           >
             <span className="truncate">
               {rituals ? (
-                rituals.daySealed ? (
-                  <span className="font-semibold text-[#34d399]">Daily Seal Complete ✓</span>
+                rituals.dailyGoalComplete ? (
+                  <span className="font-semibold text-[#34d399]">
+                    Daily EXP 100% ✓ · Wk {rituals.weeklyPct}%
+                  </span>
                 ) : (
                   <>
                     <span className="font-semibold" style={{ color: rankAccent }}>
-                      {rituals.completedCount}/3
+                      Daily {rituals.dailyExpPct}%
                     </span>{' '}
-                    Daily Commissions
+                    · Wk {rituals.weeklyPct}%
                   </>
                 )
               ) : (

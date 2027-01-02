@@ -688,6 +688,7 @@ export function LivingGrammarStudio({
   initialTab = 'order',
   onStartFirstLesson,
   onLaunchRoute,
+  onOpenExtractedArena,
   onActivityChange,
   recommendedTitle,
   recommendedRoute,
@@ -697,6 +698,9 @@ export function LivingGrammarStudio({
   initialTab?: GrammarStudioTab;
   onStartFirstLesson?: () => void;
   onLaunchRoute?: (routeId: string) => void;
+  onOpenExtractedArena?: (
+    arena: 'conjugation_arena' | 'sentence_forge' | 'particle_arena' | 'sense_arena'
+  ) => void;
   onActivityChange?: (active: boolean) => void;
   recommendedTitle?: string;
   recommendedRoute?: { id: string; title: string };
@@ -1029,8 +1033,8 @@ export function LivingGrammarStudio({
     }
   }
 
-  const labTabItems: ReadonlyArray<SegmentedPillTabItem<GrammarStudioTab>> = useMemo(
-    () => [
+  const labTabItems: ReadonlyArray<SegmentedPillTabItem<GrammarStudioTab>> = useMemo(() => {
+    const referenceTabs: SegmentedPillTabItem<GrammarStudioTab>[] = [
       {
         id: 'order',
         label: 'Word Order (SOV)',
@@ -1039,15 +1043,8 @@ export function LivingGrammarStudio({
         testId: 'grammar-tab-order',
       },
       {
-        id: 'contrast',
-        label: 'Particle × Verb',
-        icon: <Sparkles size={14} />,
-        badge: `${solvedContrastCount}/${totalContrastPairs}`,
-        testId: 'grammar-tab-contrast',
-      },
-      {
         id: 'particles',
-        label: 'Particle Compass',
+        label: 'Particle Reference',
         icon: <Sparkles size={14} />,
         badge: `${solvedQuizCount}/${PARTICLE_LESSONS.length}`,
         testId: 'grammar-tab-particles',
@@ -1061,11 +1058,28 @@ export function LivingGrammarStudio({
       },
       {
         id: 'conjugation',
-        label: 'Conjugation Lab',
+        label: 'Conjugation Reference',
         icon: <Sliders size={14} />,
         badge: CONJUGATION_DRILLS.length,
         testId: 'grammar-tab-conjugation',
       },
+    ];
+    if (onOpenExtractedArena) {
+      // Standalone practice arenas replace redundant buried gameplay tabs
+      return referenceTabs;
+    }
+    return [
+      referenceTabs[0],
+      {
+        id: 'contrast',
+        label: 'Particle × Verb',
+        icon: <Sparkles size={14} />,
+        badge: `${solvedContrastCount}/${totalContrastPairs}`,
+        testId: 'grammar-tab-contrast',
+      },
+      referenceTabs[1],
+      referenceTabs[2],
+      referenceTabs[3],
       {
         id: 'forge',
         label: 'Conjugation Forge',
@@ -1080,9 +1094,8 @@ export function LivingGrammarStudio({
         badge: `${solvedPuzzleCount}/${SANDBOX_PUZZLES.length}`,
         testId: 'grammar-tab-sandbox',
       },
-    ],
-    [solvedContrastCount, totalContrastPairs, solvedQuizCount, solvedPuzzleCount]
-  );
+    ];
+  }, [onOpenExtractedArena, solvedContrastCount, totalContrastPairs, solvedQuizCount, solvedPuzzleCount]);
 
   // Blueprint GlassFolder dossiers
   const blueprintDossiers: Array<{
@@ -1370,15 +1383,55 @@ export function LivingGrammarStudio({
         </section>
       )}
 
-      {/* 6-Lab Switcher via SegmentedPillTabs */}
+      {/* Standalone Extracted Practice Arenas Launcher (Point 08 Compartmentalization) */}
+      {onOpenExtractedArena && (
+        <div
+          data-testid="grammar-extracted-arenas-bar"
+          className="rounded-[14px] border border-white/[0.09] bg-[#0a0c12]/90 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5"
+        >
+          <div className="space-y-0.5">
+            <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#9aa5ba]">
+              Reference Studio · Interactive Practice Lives in Dedicated Arenas
+            </div>
+            <div className="text-xs text-[#cbd5e1]">
+              Inspect blueprints and conjugation tables below, or launch a full adaptive scored game:
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'conjugation_arena' as const, label: 'Conjugation Forge ↗', testId: 'grammar-launch-conjugation' },
+                { id: 'sentence_forge' as const, label: 'Sentence Forge ↗', testId: 'grammar-launch-sentence' },
+                { id: 'particle_arena' as const, label: 'Particle Arena ↗', testId: 'grammar-launch-particle' },
+                { id: 'sense_arena' as const, label: 'Sense Drill ↗', testId: 'grammar-launch-sense' },
+              ]
+            ).map((btn) => (
+              <button
+                key={btn.id}
+                type="button"
+                data-testid={btn.testId}
+                onClick={() => {
+                  playSound('stageSelect');
+                  onOpenExtractedArena(btn.id);
+                }}
+                className="px-3 py-1.5 rounded-[9px] border border-white/[0.11] bg-white/[0.04] hover:bg-white/[0.10] text-xs font-semibold text-white cursor-pointer"
+              >
+                {btn.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Reference Switcher via SegmentedPillTabs */}
       <SegmentedPillTabs
         items={labTabItems}
-        value={tab}
+        value={labTabItems.some((item) => item.id === tab) ? tab : 'order'}
         onChange={(nextTab) => {
           playSound('uiClick');
           switchTab(nextTab);
         }}
-        ariaLabel="Grammar modules"
+        ariaLabel="Grammar reference modules"
         variant="glass"
         data-testid="grammar-lab-tabs"
       />

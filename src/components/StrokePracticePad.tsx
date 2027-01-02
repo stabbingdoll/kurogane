@@ -137,6 +137,7 @@ export function StrokePracticePad({
   const [strokeAccuracies, setStrokeAccuracies] = useState<number[]>([]);
   const [strokeMetricsList, setStrokeMetricsList] = useState<StrokeFiveMetrics[]>([]);
   const [acceptedUserStrokes, setAcceptedUserStrokes] = useState<StrokePoint[][]>([]);
+  const [displayedUserStrokes, setDisplayedUserStrokes] = useState<StrokePoint[][]>([]);
   const [compareRef, setCompareRef] = useState<boolean>(false);
   const [lastWholeEval, setLastWholeEval] = useState<WholeKanjiEvaluation | null>(null);
   const [mistakes, setMistakes] = useState<number>(0);
@@ -254,6 +255,7 @@ export function StrokePracticePad({
     setCompletedCount(0);
     setStrokeAccuracies([]);
     setAcceptedUserStrokes([]);
+    setDisplayedUserStrokes([]);
     setStrokeMetricsList([]);
     setLastWholeEval(null);
     setCompareRef(false);
@@ -499,11 +501,21 @@ export function StrokePracticePad({
 
     if (completedCount >= sampledStrokes.length) return;
 
+    // Betterment 2.0 #10: Honor all 4 distinct strictness modes (guided / ghost / start_dot / blind)
+    // instead of collapsing Ghost & Start-Dot into Guided or Blind!
+    const activeEvalStrictness: StrokeStrictness = examMode
+      ? 'blind'
+      : showGuide
+        ? effectiveStrictness
+        : effectiveStrictness === 'start_dot'
+          ? 'start_dot'
+          : 'blind';
+
     const evalRes = evaluateDrawnStroke({
       userPoints: finished,
       kanjiPaths,
       expectedIndex: completedCount,
-      strictness: examMode ? 'blind' : showGuide ? 'guided' : 'blind',
+      strictness: activeEvalStrictness,
       priorAcceptedStrokes: acceptedUserStrokes,
     });
 
@@ -521,6 +533,11 @@ export function StrokePracticePad({
       const nextCount = completedCount + 1;
       const nextAccList = [...strokeAccuracies, evalRes.accuracy];
       const nextUserStrokes = [...acceptedUserStrokes, finished];
+      // Owner Jan 1 clarification: auto-tidy visually in Guided & Ghost ONLY; Blind/Start-Dot preserve raw user ink!
+      const nextDisplayedStrokes = [
+        ...displayedUserStrokes,
+        evalRes.tidiedPoints ?? finished,
+      ];
       const nextMetricsList = [
         ...strokeMetricsList,
         evalRes.fiveMetrics ?? {
@@ -534,6 +551,7 @@ export function StrokePracticePad({
       setCompletedCount(nextCount);
       setStrokeAccuracies(nextAccList);
       setAcceptedUserStrokes(nextUserStrokes);
+      setDisplayedUserStrokes(nextDisplayedStrokes);
       setStrokeMetricsList(nextMetricsList);
       setConsecutiveMissesOnStroke(0);
       setRejectedFlashStroke(null);
@@ -608,6 +626,7 @@ export function StrokePracticePad({
       setCompletedCount((c) => Math.max(0, c - 1));
       setStrokeAccuracies((prev) => prev.slice(0, -1));
       setAcceptedUserStrokes((prev) => prev.slice(0, -1));
+      setDisplayedUserStrokes((prev) => prev.slice(0, -1));
       setStrokeMetricsList((prev) => prev.slice(0, -1));
       setLastWholeEval(null);
       setConsecutiveMissesOnStroke(0);
@@ -622,6 +641,7 @@ export function StrokePracticePad({
     setCompletedCount(0);
     setStrokeAccuracies([]);
     setAcceptedUserStrokes([]);
+    setDisplayedUserStrokes([]);
     setStrokeMetricsList([]);
     setLastWholeEval(null);
     setCompareRef(false);
@@ -827,10 +847,10 @@ export function StrokePracticePad({
                 />
               ))}
 
-            {/* Completed Player ACTUAL Drawn Ink Strokes (never replaced with KanjiVG!) */}
+            {/* Completed Player Strokes (auto-tidied in Guided/Ghost; exact raw user handwriting preserved in Blind/Start-Dot!) */}
             {kanjiPaths &&
               animMode !== 'all' &&
-              acceptedUserStrokes.slice(0, completedCount).map((pts, idx) => {
+              displayedUserStrokes.slice(0, completedCount).map((pts, idx) => {
                 const userD = userPointsToSvgPath(pts);
                 if (!userD) return null;
                 return (

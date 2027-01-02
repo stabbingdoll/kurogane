@@ -9,6 +9,7 @@ import {
   unregisterGlowBox,
   useProfile2Effects,
 } from '../../engine/profile2EffectsStore';
+import { SpotlightEffectOverlay } from './SpotlightCard';
 
 export type { GlowingEffectTuning };
 
@@ -94,7 +95,10 @@ const GlowingEffect = memo(
     const storeResolved = getEffectiveGlowTuning(state, resolvedTheme, targetId);
     const activeTuning = tuningProp ?? storeResolved.tuning;
     const isSelectedInEditor = Boolean(
-      targetId && runtime.editorOpen && runtime.selectedBoxId === targetId
+      targetId &&
+        runtime.editorOpen &&
+        runtime.editorTab === 'glow' &&
+        (runtime.selectedBoxId === targetId || runtime.selectedBoxIds.includes(targetId))
     );
 
     const resolvedBlur = activeTuning ? activeTuning.blur : blur;
@@ -232,6 +236,7 @@ const GlowingEffect = memo(
     return (
       <>
         <span ref={anchorRef} aria-hidden="true" style={{ display: 'none' }} />
+        {targetId && <SpotlightEffectOverlay targetId={targetId} />}
         {!resolvedDisabled && (
           <div
             ref={containerRef}

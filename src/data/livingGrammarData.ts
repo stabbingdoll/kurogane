@@ -531,6 +531,8 @@ export interface ParticleLesson {
   examples: Array<{ jp: string; reading: string; en: string }>;
   quiz: {
     promptEn: string;
+    /** Natural English translation of the complete target Japanese sentence (distinct from instructional promptEn) */
+    translationEn?: string;
     before: string;
     after: string;
     options: string[];
@@ -552,6 +554,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Set “the entrance” as the topic you are asking about:',
+      translationEn: 'Where is the entrance?',
       before: '入口',
       after: 'どこですか。',
       options: ['は', 'を', 'で'],
@@ -579,6 +582,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Say you want a black pen:',
+      translationEn: 'I want a black pen.',
       before: '黒いペン',
       after: '欲しい。',
       options: ['が', 'を', 'で'],
@@ -607,6 +611,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Say “I’m waiting at the ticket gate”:',
+      translationEn: 'I’m waiting at the ticket gate.',
       before: '改札',
       after: '待ってるよ。',
       options: ['で', 'に', 'を'],
@@ -625,6 +630,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Ask to borrow an umbrella:',
+      translationEn: 'May I borrow an umbrella?',
       before: '傘',
       after: '借りてもいい？',
       options: ['を', 'に', 'が'],
@@ -652,6 +658,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Decide on coffee at a café:',
+      translationEn: 'I’ll go with coffee.',
       before: 'コーヒー',
       after: 'する。',
       options: ['に', 'を', 'は'],
@@ -672,6 +679,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Promise to return a book BY Wednesday (single deadline):',
+      translationEn: 'I’ll return it by Wednesday, okay?',
       before: '水曜日',
       after: '返すね。',
       options: ['までに', 'まで', 'から'],
@@ -692,6 +700,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Finish a polite question asking where the café is:',
+      translationEn: 'Where is the café?',
       before: 'カフェはどこです',
       after: '。',
       options: ['か', 'よ', 'を'],
@@ -720,6 +729,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Say “a seat by the window” (window-side’s seat):',
+      translationEn: 'A window seat, please.',
       before: '窓側',
       after: '席をお願いします。',
       options: ['の', 'を', 'で'],
@@ -748,6 +758,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Say “I’m free on Sunday too” (replacing は cleanly):',
+      translationEn: 'I’m free on Sunday too.',
       before: '日曜日',
       after: '空いているよ。',
       options: ['も', 'はも', 'をも'],
@@ -775,6 +786,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Emphasize “Only cash can be used here” (note the negative verb 使えません):',
+      translationEn: 'Only cash is accepted here.',
       before: '現金',
       after: '使えません。',
       options: ['しか', 'だけ', 'まで'],
@@ -795,6 +807,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Welcome a guest politely with “Right this way, please”:',
+      translationEn: 'Right this way, please.',
       before: 'こちら',
       after: 'どうぞ。',
       options: ['へ', 'を', 'で'],
@@ -815,6 +828,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Give an open sample list: “I read news, articles, and such”:',
+      translationEn: 'I often read news, articles, and things like that.',
       before: 'ニュース',
       after: '記事をよく読みます。',
       options: ['や', 'を', 'に'],
@@ -834,6 +848,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Say “The east exit is closer than the west exit”:',
+      translationEn: 'The east exit is closer than the west exit.',
       before: '西口',
       after: '東口の方が近いよ。',
       options: ['より', 'ほど', 'まで'],
@@ -861,6 +876,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Say politely “I know that cafe” (state of knowing):',
+      translationEn: 'I know that café.',
       before: 'そのカフェを',
       after: '。',
       options: ['知っています', '知ります', '知りました'],
@@ -881,6 +897,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Say “I’ll check the train time in advance” (preparation):',
+      translationEn: 'I’ll check the time while I have a moment.',
       before: '今のうちに時間を調べ',
       after: '。',
       options: ['ておく', 'てしまう', 'てみる'],
@@ -908,6 +925,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Thank a friend warmly: “Thanks for waiting for me!”',
+      translationEn: 'Thanks for waiting for me.',
       before: '待って',
       after: 'ありがとう。',
       options: ['くれて', 'あげて', 'もらって'],
@@ -928,6 +946,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Pick up your friend’s topic: “If it’s black tea you like, this shop is great”:',
+      translationEn: 'If it’s black tea you’re looking for, I recommend this shop.',
       before: '紅茶',
       after: '、このお店がおすすめだよ。',
       options: ['なら', 'と', 'のに'],
@@ -948,6 +967,7 @@ export const PARTICLE_LESSONS: ParticleLesson[] = [
     ],
     quiz: {
       promptEn: 'Look at the dark clouds and say “It looks like rain is about to fall”:',
+      translationEn: 'It looks like it’s going to rain, doesn’t it?',
       before: '雨が降り',
       after: 'だね。',
       options: ['そう', 'らしい', 'ので'],

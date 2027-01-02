@@ -38,6 +38,7 @@ import { SoundToggle } from '../ui/SoundToggle';
 import { ThemeModeToggle } from '../ui/ThemeModeToggle';
 import { VoiceCastToggle } from '../ui/VoiceCastToggle';
 import { AiriAnalystDock } from './AiriAnalystDock';
+import { AiriWeeklyReportModal } from './AiriWeeklyReportModal';
 import { ObservatoryAuraPanel } from './ObservatoryAuraPanel';
 import { ObservatoryStudiosAtoD } from './ObservatoryStudiosAtoD';
 import { ObservatoryStudiosEtoH } from './ObservatoryStudiosEtoH';
@@ -98,6 +99,7 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
   const [activeHorizon, setActiveHorizon] = useState<BriefingHorizon>('weekly');
   const [focusPacket, setFocusPacket] = useState<AnalystFocusPacket | null>(null);
   const [dossierTarget, setDossierTarget] = useState<{ uri: string; label: string } | null>(null);
+  const [weeklyReportOpen, setWeeklyReportOpen] = useState(false);
 
   const stabilityAxisMode = save.observatory?.stabilityAxisMode ?? 's90';
 
@@ -189,6 +191,14 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="obs-open-weekly-report-btn"
+              onClick={() => setWeeklyReportOpen(true)}
+              className="obs-pill-tab is-active !text-xs"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#f5d076]" /> Weekly Report
+            </button>
             {onOpenFeedback && (
               <button
                 type="button"
@@ -694,6 +704,18 @@ export const ObservatoryStudio: React.FC<ObservatoryStudioProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {weeklyReportOpen && (
+        <AiriWeeklyReportModal
+          save={save}
+          ledgerEvents={events}
+          onClose={() => setWeeklyReportOpen(false)}
+          onLaunchTarget={(target) => {
+            setWeeklyReportOpen(false);
+            onLaunchTarget(target);
+          }}
+        />
       )}
     </div>
   );
